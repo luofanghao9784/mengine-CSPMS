@@ -1,0 +1,122 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "./colors.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-sans: 'Geist Variable', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Noto Sans CJK SC', 'Microsoft YaHei', system-ui, sans-serif;
+    --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    --font-heading: var(--font-sans);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+    /* 主色 / 中性色阶（来自 colors.css，按主题切换） */
+    --color-p-50: var(--p-50); --color-p-100: var(--p-100); --color-p-200: var(--p-200);
+    --color-p-300: var(--p-300); --color-p-400: var(--p-400); --color-p-500: var(--p-500);
+    --color-p-600: var(--p-600); --color-p-700: var(--p-700); --color-p-800: var(--p-800);
+    --color-p-900: var(--p-900); --color-p-950: var(--p-950);
+    --color-n-50: var(--n-50); --color-n-100: var(--n-100); --color-n-200: var(--n-200);
+    --color-n-300: var(--n-300); --color-n-400: var(--n-400); --color-n-500: var(--n-500);
+    --color-n-600: var(--n-600); --color-n-700: var(--n-700); --color-n-800: var(--n-800);
+    --color-n-900: var(--n-900); --color-n-950: var(--n-950);
+}
+
+/* 三套主题的 shadcn 语义变量：中性色做底，主色只用于主按钮/选中/链接 */
+[data-theme="A"] {
+    --background: var(--n-50); --foreground: var(--n-900);
+    --card: #fff; --card-foreground: var(--n-900);
+    --popover: #fff; --popover-foreground: var(--n-900);
+    --primary: var(--p-600); --primary-foreground: #fff;
+    --secondary: var(--n-100); --secondary-foreground: var(--n-800);
+    --muted: var(--n-100); --muted-foreground: var(--n-500);
+    --accent: var(--n-100); --accent-foreground: var(--n-900);
+    --destructive: #dc2626; --border: var(--n-200); --input: var(--n-200); --ring: var(--p-500);
+    --radius: 0.375rem;
+    --sidebar: #0e1525; --sidebar-foreground: #e6e9ef;
+}
+[data-theme="B"] {
+    --background: #fff; --foreground: var(--n-900);
+    --card: #fff; --card-foreground: var(--n-900);
+    --popover: #fff; --popover-foreground: var(--n-900);
+    --primary: var(--p-600); --primary-foreground: #fff;
+    --secondary: var(--n-100); --secondary-foreground: var(--n-900);
+    --muted: var(--n-100); --muted-foreground: var(--n-500);
+    --accent: var(--n-100); --accent-foreground: var(--n-900);
+    --destructive: #e11d48; --border: var(--n-200); --input: var(--n-200); --ring: var(--p-400);
+    --radius: 0.625rem;
+    --sidebar: var(--n-50); --sidebar-foreground: var(--n-800);
+}
+[data-theme="C"] {
+    --background: var(--n-50); --foreground: var(--n-900);
+    --card: #fff; --card-foreground: var(--n-900);
+    --popover: #fff; --popover-foreground: var(--n-900);
+    --primary: var(--p-600); --primary-foreground: #fff;
+    --secondary: var(--n-100); --secondary-foreground: var(--n-800);
+    --muted: var(--n-100); --muted-foreground: var(--n-500);
+    --accent: var(--n-100); --accent-foreground: var(--n-900);
+    --destructive: #dc2626; --border: var(--n-200); --input: var(--n-200); --ring: var(--p-400);
+    --radius: 0.5rem;
+    --sidebar: var(--n-900); --sidebar-foreground: #fff;
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+  body { @apply bg-background text-foreground; margin: 0; font-size: 14px; line-height: 1.5; letter-spacing: 0; }
+  [data-theme="A"] body { font-size: 13px; }
+  /* Lucide 统一线宽 1.75 */
+  svg.lucide { stroke-width: 1.75; }
+}
+@utility tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .45s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes sheen { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+.accent-line { background: linear-gradient(90deg, transparent, var(--p-500), var(--p-300), var(--p-500), transparent); background-size: 200% 100%; animation: sheen 6s linear infinite; }
+
+/* ---------- 动效令牌（C 版使用）：150 / 200 / 300ms，统一 ease-out ---------- */
+:root { --dur-fast: 150ms; --dur: 200ms; --dur-slow: 300ms; --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1); }
+[data-theme="C"] [data-slot="skeleton"] {
+  animation: none; background: linear-gradient(90deg, var(--n-100) 0%, var(--n-200) 40%, var(--n-100) 80%); background-size: 240% 100%;
+  animation: skeleton-sheen 1.4s var(--ease-out) infinite;
+}
+@keyframes skeleton-sheen { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@keyframes soft-ping { 0% { transform: scale(1); opacity: .6; } 80%, 100% { transform: scale(2.4); opacity: 0; } }
+.soft-ping { animation: soft-ping 2.4s var(--ease-out) infinite; }
+.ease-out-ui { transition-timing-function: var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
