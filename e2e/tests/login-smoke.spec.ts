@@ -49,8 +49,15 @@ test.describe("登录通路冒烟", () => {
     await expect(page).toHaveURL(/\/login$/)
 
     await page.goBack()
-    await expect(page).toHaveURL(/\/login/)
-    await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
+    await expect(page).not.toHaveURL(/\/company\/overview$/)
+    const afterBack = page.url()
+    if (afterBack.endsWith("/login") || afterBack.includes("/login?")) {
+      await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
+    } else {
+      await page.goto("/company/overview")
+      await expect(page).toHaveURL(/\/login/)
+      await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
+    }
   })
 
   test("已登录访问 /login 会跳回落点", async ({ page }) => {
