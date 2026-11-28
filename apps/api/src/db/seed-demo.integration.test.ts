@@ -13,11 +13,15 @@ import { createDb } from '../data/db.ts';
 import { listProjectStatusEvents } from '../data/project-status.ts';
 import { findCredentialByPhone } from '../data/users.ts';
 import type { ApiEnv } from '../env.ts';
+import type { ProjectStatus } from '../data/types.ts';
 import {
   DEMO_TENANT_A_NAME,
   DEMO_TENANT_A_PROJECTS,
+  DEMO_TENANT_B_NAME,
+  DEMO_TENANT_B_PROJECT,
   demoAccountByKey,
 } from './seed-demo-catalog.ts';
+import { assertProjectStatusEventChain } from './seed-demo-event-chain.ts';
 import { readSeedCredentialsFile } from './seed-credentials.ts';
 import { dropSchema, withSchema } from './test-database.ts';
 import {
@@ -109,6 +113,72 @@ describe('需要真实数据库：F-21 演示种子', () => {
               [DEMO_TENANT_A_NAME],
             );
             expect(externalMembers.rows[0]?.count).toBe('3');
+
+            const tenantA = await db.query<{ id: string }>(`SELECT id FROM tenants WHERE name = $1`, [
+              DEMO_TENANT_A_NAME,
+            ]);
+            const tenantAId = tenantA.rows[0]!.id;
+            const tenantB = await db.query<{ id: string }>(`SELECT id FROM tenants WHERE name = $1`, [
+              DEMO_TENANT_B_NAME,
+            ]);
+            const tenantBId = tenantB.rows[0]!.id;
+
+            const staffRolesA = await db.query<{ code: string | null; count: string }>(
+              `SELECT r.code, count(*)::text AS count
+               FROM tenant_members tm
+               LEFT JOIN roles r ON r.id = tm.role_id
+               WHERE tm.tenant_id = $1 AND tm.kind = 'staff'
+               GROUP BY r.code`,
+              [tenantAId],
+            );
+            const roleCountA = new Map(
+              staffRolesA.rows.map((row) => [row.code ?? '(null)', Number(row.count)]),
+            );
+            expect(roleCountA.get('company_admin')).toBe(1);
+            expect(roleCountA.get('company_user')).toBe(5);
+            expect(roleCountA.get('company_readonly')).toBe(1);
+            expect(roleCountA.get('company_special')).toBe(1);
+
+            const staffRolesB = await db.query<{ code: string | null; count: string }>(
+              `SELECT r.code, count(*)::text AS count
+               FROM tenant_members tm
+               LEFT JOIN roles r ON r.id = tm.role_id
+               WHERE tm.tenant_id = $1 AND tm.kind = 'staff'
+               GROUP BY r.code`,
+              [tenantBId],
+            );
+            const roleCountB = new Map(
+              staffRolesB.rows.map((row) => [row.code ?? '(null)', Number(row.count)]),
+            );
+            expect(roleCountB.get('company_admin')).toBe(1);
+            expect(roleCountB.get('company_user')).toBe(1);
+
+            const ownersA = await db.query<{ count: string }>(
+              `SELECT count(*)::text AS count FROM tenant_members
+               WHERE tenant_id = $1 AND is_owner = TRUE`,
+              [tenantAId],
+            );
+            expect(ownersA.rows[0]?.count).toBe('1');
+
+            for (const def of DEMO_TENANT_A_PROJECTS) {
+              const project = await db.query<{ id: string; status: ProjectStatus }>(
+                `SELECT id, status FROM projects WHERE tenant_id = $1 AND code = $2`,
+                [tenantAId, def.code],
+              );
+              const row = project.rows[0];
+              expect(row).toBeDefined();
+              const events = await listProjectStatusEvents(db, tenantAId, row!.id);
+              assertProjectStatusEventChain(events, row!.status, def.targetStatus);
+            }
+
+            const projectB = await db.query<{ id: string; status: ProjectStatus }>(
+              `SELECT id, status FROM projects WHERE tenant_id = $1 AND code = $2`,
+              [tenantBId, DEMO_TENANT_B_PROJECT.code],
+            );
+            const bRow = projectB.rows[0];
+            expect(bRow).toBeDefined();
+            const eventsB = await listProjectStatusEvents(db, tenantBId, bRow!.id);
+            assertProjectStatusEventChain(eventsB, bRow!.status, DEMO_TENANT_B_PROJECT.targetStatus);
           } finally {
             await db.close();
           }
@@ -303,19 +373,6 @@ describe('需要真实数据库：F-21 演示种子', () => {
           ]);
           const tenantId = tenantA.rows[0]?.id;
           expect(tenantId).toBeDefined();
-
-          for (const def of DEMO_TENANT_A_PROJECTS) {
-            const row = await db.query<{ id: string }>(
-              `SELECT id FROM projects WHERE tenant_id = $1 AND code = $2`,
-              [tenantId, def.code],
-            );
-            const projectId = row.rows[0]?.id;
-            expect(projectId).toBeDefined();
-            const events = await listProjectStatusEvents(db, tenantId!, projectId!);
-            if (def.targetStatus !== 'pending_approval' && events.length > 0) {
-              expect(events[0]?.fromStatus).toBe('pending_approval');
-            }
-          }
 
           const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
           const ownerA = creds!.accounts.find((a) => a.key === 'a_owner')!;

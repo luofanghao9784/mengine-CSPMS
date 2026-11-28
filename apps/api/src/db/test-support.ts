@@ -65,18 +65,13 @@ export function registerDatabaseSuite(
   });
 }
 
-/**
- * 跑一次 CLI 子进程，返回退出码与合并输出；验证真正的入口而非内部函数。
- *
- * test-db job 不先 build `packages/shared`；演示种子会经 `project-members` 引用
- * `@mengine/shared`，须用 development 条件解析到源码（与 `pnpm dev:api` 一致）。
- */
+/** 跑一次 CLI 子进程，返回退出码与合并输出；验证真正的入口而非内部函数。 */
 export function runCli(
   args: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<{ readonly code: number | null; readonly output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--conditions=development', CLI_PATH, ...args], {
+    const child = spawn(process.execPath, [CLI_PATH, ...args], {
       cwd: API_ROOT,
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
