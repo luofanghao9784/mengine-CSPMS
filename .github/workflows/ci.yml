@@ -192,10 +192,14 @@ jobs:
   # F-14：PostgreSQL 16 服务容器上跑迁移重放检查与 api 数据库集成用例。
   # 口令均为 job 内一次性假值，不写入仓库 secrets。
   # 服务容器在 job 结束时销毁，状态不跨 job 复用。
+  # defaults.run.shell 使用 -euo pipefail，避免 `cmd | tee` 吞掉 cmd 的非零退出码。
   test-db:
     name: test-db
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
     env:
       PGHOST: localhost
       PGPORT: 5432
@@ -243,10 +247,19 @@ jobs:
         env:
           PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
         run: |
-          set -eu
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d mengine <<EOSQL
+          postgres_cid=$(docker ps -q -f "label=com.github.actions.service_name=postgres" | head -1)
+          if [ -z "$postgres_cid" ]; then
+            postgres_cid=$(docker ps -q -f ancestor=postgres:16 | head -1)
+          fi
+          if [ -z "$postgres_cid" ]; then
+            echo '未找到 postgres:16 服务容器' >&2
+            exit 1
+          fi
+          psql_in_svc() {
+            docker exec -i -e PGPASSWORD="$PGPASSWORD" "$postgres_cid" \
+              psql -v ON_ERROR_STOP=1 -U mengine_migrator "$@"
+          }
+          psql_in_svc -d mengine <<EOSQL
           CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
           GRANT CONNECT ON DATABASE mengine TO mengine_app;
           REVOKE ALL ON SCHEMA public FROM PUBLIC;
@@ -257,11 +270,11 @@ jobs:
             GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
           ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
           EOSQL
-          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d postgres <<EOSQL
+          psql_in_svc -d postgres <<EOSQL
           CREATE DATABASE mengine_test OWNER mengine_migrator;
           GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
           EOSQL
-          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d mengine_test <<EOSQL
+          psql_in_svc -d mengine_test <<EOSQL
           REVOKE ALL ON SCHEMA public FROM PUBLIC;
           GRANT USAGE ON SCHEMA public TO mengine_app;
           ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
@@ -272,7 +285,6 @@ jobs:
 
       - name: 运行 db:check（含空库迁移重放）
         run: |
-          set -eu
           OUTPUT_FILE=$(mktemp)
           pnpm db:check 2>&1 | tee "$OUTPUT_FILE"
           if grep -F '跳过在线重放检查' "$OUTPUT_FILE"; then
@@ -283,7 +295,6 @@ jobs:
 
       - name: 运行 api 数据库集成测试
         run: |
-          set -eu
           OUTPUT_FILE=$(mktemp)
           pnpm --filter @mengine/api test 2>&1 | tee "$OUTPUT_FILE"
           if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
@@ -301,7 +312,6 @@ jobs:
 
       - name: 记录 test-db 耗时
         run: |
-          set -eu
           END_MS=$(date +%s%3N)
           DURATION_MS=$((END_MS - TEST_DB_START_MS))
           echo "test-db 总耗时：${DURATION_MS} ms"
