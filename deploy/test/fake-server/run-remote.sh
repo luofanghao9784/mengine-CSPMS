@@ -43,8 +43,13 @@ stub_exports+="export SMOKE_CURL=$(printf '%q' "$SMOKE_CURL");"
 stub_exports+="export STUB_FAIL_SHA=$(printf '%q' "${STUB_FAIL_SHA:-0}");"
 stub_exports+="export STUB_OMIT_PRISMA_PROD=$(printf '%q' "${STUB_OMIT_PRISMA_PROD:-0}");"
 stub_exports+="export STUB_PSQL_FAIL=$(printf '%q' "${STUB_PSQL_FAIL:-0}");"
+stub_exports+="export STUB_API_DELAY=$(printf '%q' "${STUB_API_DELAY:-0}");"
+stub_exports+="export STUB_HEALTHZ_AVAILABLE_AFTER=$(printf '%q' "${STUB_HEALTHZ_AVAILABLE_AFTER:-}");"
+stub_exports+="export SMOKE_HEALTHZ_MAX_WAIT=$(printf '%q' "${SMOKE_HEALTHZ_MAX_WAIT:-5}");"
 stub_exports+="export DEPLOY_RUNTIME_BIN=$(printf '%q' "$DEPLOY_BASE/runtime/bin");"
 SCRIPT="${path_prefix}${stub_exports}${SCRIPT}"
+
+unset CURL_STUB_START_TS
 
 # 目录必须由 init_stub_server / init-server 预先创建（桩不自动补全发布目录树）
 if [ ! -f "$DEPLOY_ENV_FILE" ]; then

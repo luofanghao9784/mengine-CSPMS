@@ -21,14 +21,18 @@ PROXY_PORT="${DEPLOY_PROXY_PORT:-8090}"
 ENV_FILE="${DEPLOY_ENV_FILE:-$BASE/shared/.env}"
 
 TARGET_PREFIX=""
+TARGET_RELEASE=""
+USE_PREVIOUS=0
 DO_FORCE=0
 DRY_ROLLBACK=0
 
 usage_rollback() {
   cat <<'USAGE'
-用法：deploy/rollback-test.sh --to <提交前7位> [--force]
+用法：deploy/rollback-test.sh (--to <提交前7位> | --release <目录名> | --previous) [--force]
 
-将 current 切回匹配的 release；--force 时在停服前完成校验，按 deploy-meta 恢复备份；目标之后均无库变更时提示「无需恢复数据库」并仅切版本。
+将 current 切回匹配的 release；--to 命中当前版本时直接报告并退出，不停服。
+--previous 读取当前版本 deploy-meta 的 previous_release。
+--force 时在停服前完成校验，按 deploy-meta 恢复备份；目标之后均无库变更时提示「无需恢复数据库」并仅切版本。
 与 deploy-test.sh 使用相同的 HOST / BASE 变量。
 USAGE
 }
@@ -42,6 +46,18 @@ parse_args() {
         ;;
       --to=*)
         TARGET_PREFIX=${1#--to=}
+        shift
+        ;;
+      --release)
+        TARGET_RELEASE=$2
+        shift 2
+        ;;
+      --release=*)
+        TARGET_RELEASE=${1#--release=}
+        shift
+        ;;
+      --previous)
+        USE_PREVIOUS=1
         shift
         ;;
       --force)
@@ -63,13 +79,28 @@ parse_args() {
         ;;
     esac
   done
-  if [ -z "$TARGET_PREFIX" ]; then
-    deploy_err "必须指定 --to <提交前7位>"
+  local modes=0
+  [ -n "$TARGET_PREFIX" ] && modes=$((modes + 1))
+  [ -n "$TARGET_RELEASE" ] && modes=$((modes + 1))
+  [ "$USE_PREVIOUS" -eq 1 ] && modes=$((modes + 1))
+  if [ "$modes" -ne 1 ]; then
+    deploy_err '必须且只能指定一种目标：--to、--release 或 --previous'
     exit 2
   fi
-  if ! [[ "$TARGET_PREFIX" =~ ^[0-9a-fA-F]{7}$ ]]; then
+  if [ -n "$TARGET_PREFIX" ] && ! [[ "$TARGET_PREFIX" =~ ^[0-9a-fA-F]{7}$ ]]; then
     deploy_err "--to 必须是 7 位十六进制提交前缀：$TARGET_PREFIX"
     exit 2
+  fi
+  if [ -n "$TARGET_RELEASE" ]; then
+    if [ "$TARGET_RELEASE" = '.' ] || [ "$TARGET_RELEASE" = '..' ] || [[ "$TARGET_RELEASE" == *'/'* ]] \
+      || [[ "$TARGET_RELEASE" == *'..' ]]; then
+      deploy_err "--release 只能是 releases 下的目录名：$TARGET_RELEASE"
+      exit 2
+    fi
+    if ! [[ "$TARGET_RELEASE" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-fA-F]{12}$ ]]; then
+      deploy_err "--release 目录名格式不合法（期望 UTC-提交）：$TARGET_RELEASE"
+      exit 2
+    fi
   fi
 }
 
@@ -84,14 +115,20 @@ run_remote() {
 remote_rollback_body() {
   local force_q=$1
   local prefix_q=$2
+  local release_q=$3
+  local previous_q=$4
   local base_q
   base_q=$(printf '%q' "$BASE")
   prefix_q=$(printf '%q' "$prefix_q")
+  release_q=$(printf '%q' "$release_q")
+  previous_q=$(printf '%q' "$previous_q")
   force_q=$(printf '%q' "$force_q")
   cat <<EOF
 set -Eeuo pipefail
 BASE=$base_q
 PREFIX=$prefix_q
+RELEASE_NAME=$release_q
+USE_PREVIOUS=$previous_q
 FORCE=$force_q
 SERVICE_PREFIX=$SERVICE_PREFIX
 DB_CONTAINER=$DB_CONTAINER
@@ -115,7 +152,11 @@ resolve_script_lib() {
       commit12=\${commit12:0:12}
     fi
     lib_dir="\$BASE/shared/scripts/\$commit12/lib"
-  else
+    if [ ! -f "\$lib_dir/common.sh" ]; then
+      commit12=""
+    fi
+  fi
+  if [ -z "\$lib_dir" ] || [ ! -f "\$lib_dir/common.sh" ]; then
     for d in \$(ls -1dt "\$BASE/shared/scripts"/*/lib 2>/dev/null); do
       lib_dir="\$d"
       break
@@ -146,37 +187,92 @@ resolve_script_lib() {
 resolve_script_lib
 
 match=""
-best_utc=""
-for d in "\$BASE/releases"/*; do
-  [ -d "\$d" ] || continue
-  name=\$(basename -- "\$d")
-  commit_part=\${name##*-}
-  if [ "\${commit_part,,}" != "\${commit_part}" ]; then
-    :
+if [ "\$USE_PREVIOUS" = "1" ]; then
+  if [ ! -L "\$CURRENT_LINK" ]; then
+    deploy_err 'current 不是软链，无法读取 previous_release'
+    exit 1
   fi
-  commit_part=\$(printf '%s' "\$commit_part" | tr '[:upper:]' '[:lower:]')
-  pref=\$(printf '%s' "\$PREFIX" | tr '[:upper:]' '[:lower:]')
-  if [ "\${commit_part:0:7}" != "\$pref" ]; then
-    continue
+  cur_now=\$(deploy_realpath "\$CURRENT_LINK" 2>/dev/null || true)
+  if [ -z "\$cur_now" ] || [ ! -f "\$cur_now/deploy-meta.env" ]; then
+    deploy_err '当前 release 缺少 deploy-meta.env'
+    exit 1
   fi
-  utc_part=\${name%%-*}
-  if [ -n "\$best_utc" ] && [[ "\$utc_part" < "\$best_utc" ]]; then
-    continue
+  prev=\$(grep -E '^previous_release=' "\$cur_now/deploy-meta.env" | head -1 | cut -d= -f2-)
+  if [ -z "\$prev" ]; then
+    deploy_err 'deploy-meta 未记录 previous_release'
+    exit 1
   fi
-  if [ -z "\$best_utc" ] || [[ "\$utc_part" > "\$best_utc" ]]; then
-    best_utc="\$utc_part"
-    match="\$d"
+  prev_real=\$(deploy_realpath "\$prev" 2>/dev/null || printf '%s' "\$prev")
+  if [ ! -d "\$prev_real" ]; then
+    deploy_err "previous_release 不存在：\$prev"
+    exit 1
   fi
-done
-if [ -z "\$match" ]; then
-  deploy_err "找不到前缀为 \$PREFIX 的 release（按 UTC 取最新）"
+  match="\$prev_real"
+  deploy_note "回滚目标（--previous）：\$match"
+elif [ -n "\$RELEASE_NAME" ]; then
+  cand="\$BASE/releases/\$RELEASE_NAME"
+  if [ ! -d "\$cand" ]; then
+    deploy_err "找不到 release 目录：\$RELEASE_NAME"
+    exit 1
+  fi
+  match="\$cand"
+else
+  best_utc=""
+  for d in "\$BASE/releases"/*; do
+    [ -d "\$d" ] || continue
+    name=\$(basename -- "\$d")
+    commit_part=\${name##*-}
+    commit_part=\$(printf '%s' "\$commit_part" | tr '[:upper:]' '[:lower:]')
+    pref=\$(printf '%s' "\$PREFIX" | tr '[:upper:]' '[:lower:]')
+    if [ "\${commit_part:0:7}" != "\$pref" ]; then
+      continue
+    fi
+    utc_part=\${name%%-*}
+    if [ -n "\$best_utc" ] && [[ "\$utc_part" < "\$best_utc" ]]; then
+      continue
+    fi
+    if [ -z "\$best_utc" ] || [[ "\$utc_part" > "\$best_utc" ]]; then
+      best_utc="\$utc_part"
+      match="\$d"
+    fi
+  done
+  if [ -z "\$match" ]; then
+    deploy_err "找不到前缀为 \$PREFIX 的 release（按 UTC 取最新）"
+    exit 1
+  fi
+fi
+
+if [ -n "\$PREFIX" ] && [ -L "\$CURRENT_LINK" ]; then
+  cur_now=\$(deploy_realpath "\$CURRENT_LINK" 2>/dev/null || true)
+  cur_commit=""
+  if [ -n "\$cur_now" ] && [ -f "\$cur_now/deploy-meta.env" ]; then
+    cur_commit=\$(grep -E '^commit=' "\$cur_now/deploy-meta.env" | head -1 | cut -d= -f2-)
+  fi
+  if [ -n "\$cur_commit" ]; then
+    pref_lc=\$(printf '%s' "\$PREFIX" | tr '[:upper:]' '[:lower:]')
+    cur7=\$(printf '%s' "\$cur_commit" | tr '[:upper:]' '[:lower:]')
+    if [ "\${cur7:0:7}" = "\$pref_lc" ]; then
+      deploy_note '目标已是当前版本，跳过回滚（不停服）'
+      exit 0
+    fi
+  fi
+fi
+
+target_real=\$(deploy_realpath "\$match" 2>/dev/null || printf '%s' "\$match")
+if ! assert_deploy_path_allowed "\$match" '回滚目标'; then
   exit 1
 fi
+releases_root=\$(deploy_realpath "\$BASE/releases" 2>/dev/null || printf '%s/releases' "\$BASE")
+case "\$target_real" in
+  "\$releases_root"/*) ;;
+  *)
+    deploy_err "回滚目标不在 releases 下：\$target_real"
+    exit 1
+    ;;
+esac
 
 export DEPLOY_LOCK_FILE="\${DEPLOY_LOCK_FILE:-/var/lib/jianli/deploy.lock}"
 acquire_deploy_lock || exit 1
-
-target_real=\$(deploy_realpath "\$match")
 backup=""
 best_deploy=""
 for meta in "\$BASE/releases"/*/deploy-meta.env; do
@@ -242,8 +338,9 @@ PG_DB=$(printf '%q' "$PG_DB")
 export API_PORT PROXY_PORT
 systemctl stop "\${SERVICE_PREFIX}-api"
 if [ "\$RESTORE_DB" = "1" ]; then
-  if ! docker exec -i "\$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U $PG_USER -d $PG_DB <"\$backup"; then
-    deploy_err "备份恢复失败"
+  if ! restore_jianli_db_from_backup "\$DB_CONTAINER" $PG_USER $PG_DB "\$backup"; then
+    deploy_err "备份恢复失败，current 保持回滚前状态"
+    systemctl start "\${SERVICE_PREFIX}-api" 2>/dev/null || true
     exit 1
   fi
 fi
@@ -260,7 +357,13 @@ main() {
   export DEPLOY_LOG_TAG='回滚'
   assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || exit 1
   if [ "$DRY_ROLLBACK" -eq 1 ]; then
-    deploy_note "dry-run：将回滚到前缀 $TARGET_PREFIX（不会 ssh）"
+    if [ "$USE_PREVIOUS" -eq 1 ]; then
+      deploy_note 'dry-run：将回滚到 deploy-meta.previous_release（不会 ssh）'
+    elif [ -n "$TARGET_RELEASE" ]; then
+      deploy_note "dry-run：将回滚到 release $TARGET_RELEASE（不会 ssh）"
+    else
+      deploy_note "dry-run：将回滚到前缀 $TARGET_PREFIX（不会 ssh）"
+    fi
     exit 0
   fi
   local hn_body
@@ -270,7 +373,7 @@ hostname'
     deploy_err "ssh 失败"
     exit 1
   fi
-  if ! run_remote "$(remote_rollback_body "$DO_FORCE" "$TARGET_PREFIX")"; then
+  if ! run_remote "$(remote_rollback_body "$DO_FORCE" "$TARGET_PREFIX" "$TARGET_RELEASE" "$USE_PREVIOUS")"; then
     deploy_err "回滚失败"
     exit 1
   fi

@@ -7,8 +7,48 @@ ROOT="${STUB_SERVER_ROOT:?}"
 LOG="$ROOT/opt/jianli/.stub-systemctl.log"
 mkdir -p "$(dirname -- "$LOG")"
 
-action=$1
-unit=$2
+action=${1:-}
+shift
+unit=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --no-legend)
+      shift
+      ;;
+    *)
+      unit=$1
+      shift
+      break
+      ;;
+  esac
+done
+
+if [ "$action" = "is-enabled" ]; then
+  case "$unit" in
+    jianli-api) printf '%s\n' "${STUB_JIANLI_API_UNIT:-enabled}"; exit 0 ;;
+    jianli-proxy) printf '%s\n' enabled; exit 0 ;;
+    *)
+      echo '桩：不允许查询该 unit' >&2
+      exit 1
+      ;;
+  esac
+fi
+
+if [ "$action" = "list-unit-files" ]; then
+  case "$unit" in
+    jianli-api.service)
+      if [ "${STUB_JIANLI_API_UNIT:-enabled}" = "missing" ]; then
+        exit 0
+      fi
+      printf 'jianli-api.service %s\n' "${STUB_JIANLI_API_UNIT:-enabled}"
+      exit 0
+      ;;
+    *)
+      echo '桩：list-unit-files 仅支持 jianli-api.service' >&2
+      exit 1
+      ;;
+  esac
+fi
 
 case "$unit" in
   jianli-* ) ;;

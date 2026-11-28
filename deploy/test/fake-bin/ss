@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# 测试桩：模拟 ss -Hltn 输出。
+set -euo pipefail
+if [ -n "${STUB_PORTS:-}" ]; then
+  for port in ${STUB_PORTS}; do
+    printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n' "$port"
+  done
+fi

@@ -1,22 +1,56 @@
 #!/usr/bin/env bash
-# 测试桩：按 URL 路径返回固定 HTTP 状态（冒烟用）。
+# 测试桩：按 URL 模拟 healthz 等待、首页与静态资源 Content-Type。
 
 set -euo pipefail
 
 url=""
 fail_on_http=0
 outfile="/dev/null"
+header_file=""
+want_retry=0
+retry_max_time=0
+max_time=0
+head_only=0
+show_headers=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -f) fail_on_http=1; shift ;;
     -s | -S) shift ;;
+    -fs | -fsS | -fS | -sf | -sfS)
+      fail_on_http=1
+      shift
+      ;;
     -o)
       outfile=$2
       shift 2
       ;;
+    -D)
+      header_file=$2
+      shift 2
+      ;;
+    -I) head_only=1; shift ;;
     -w) shift 2 ;;
-    -*) shift ;;
+    --retry)
+      want_retry=1
+      shift
+      ;;
+    --retry-connrefused) shift ;;
+    --retry-delay) shift 2 ;;
+    --retry-max-time)
+      retry_max_time=$2
+      shift 2
+      ;;
+    --max-time)
+      max_time=$2
+      shift 2
+      ;;
+    -*)
+      if [[ $1 == *f* ]]; then
+        fail_on_http=1
+      fi
+      shift
+      ;;
     *)
       url=$1
       shift
@@ -25,8 +59,20 @@ while [ "$#" -gt 0 ]; do
 done
 
 mode=${STUB_SMOKE_MODE:-ok}
+delay=${STUB_API_DELAY:-0}
+if [ -n "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" ]; then
+  delay=$STUB_HEALTHZ_AVAILABLE_AFTER
+fi
+start_ts=${STUB_HEALTHZ_START_TS:-${CURL_STUB_START_TS:-}}
+if [ -z "$start_ts" ]; then
+  start_ts=$(date +%s)
+fi
+now=$(date +%s)
+elapsed=$((now - start_ts))
+
 code=200
 body='{"status":"ok"}'
+ctype='application/json; charset=utf-8'
 
 case "$mode" in
   fail-readyz)
@@ -42,10 +88,69 @@ case "$mode" in
       *:8090/*) code=404 ;;
     esac
     ;;
+  fail-static-html)
+    case "$url" in
+      *.js|*/assets/*) ctype='text/html; charset=utf-8' ;;
+    esac
+    ;;
 esac
 
+case "$url" in
+  */healthz)
+    if [ "$elapsed" -lt "$delay" ]; then
+      code=503
+      body='{"status":"starting"}'
+    else
+      body='{"status":"ok"}'
+    fi
+    ctype='application/json; charset=utf-8'
+    ;;
+  */readyz)
+    body='{"status":"ready"}'
+    ctype='application/json; charset=utf-8'
+    ;;
+  */assets/*.js)
+    body='console.log("演示静态资源");'
+    if [ "$mode" = "fail-static-html" ]; then
+      body='<!doctype html><title>SPA 回退</title>'
+      ctype='text/html; charset=utf-8'
+    else
+      ctype='application/javascript; charset=utf-8'
+    fi
+    ;;
+  *:8090/)
+    body='<!doctype html><html><head><title>演示</title></head><body><script src="/assets/demo-f28.js"></script></body></html>'
+    ctype='text/html; charset=utf-8'
+    ;;
+  *)
+    body='ok'
+    ctype='text/plain'
+    ;;
+esac
+
+if [ "$want_retry" -eq 1 ] && [ "$code" != "200" ] && [ "$retry_max_time" -gt 0 ] && [ "$elapsed" -ge "$retry_max_time" ]; then
+  deploy_err() { :; }
+  if [ "$fail_on_http" -eq 1 ]; then
+    exit 22
+  fi
+  exit 1
+fi
+
+if [ "$code" != "200" ] && [ "$fail_on_http" -eq 1 ]; then
+  printf '%s' "$body" >"$outfile"
+  exit 22
+fi
+
 printf '%s' "$body" >"$outfile"
-if [ "$code" != "200" ]; then
+if [ -n "$header_file" ]; then
+  {
+    printf 'HTTP/1.1 %s OK\r\n' "$code"
+    printf 'Content-Type: %s\r\n' "$ctype"
+    printf '\r\n'
+  } >"$header_file"
+fi
+
+if [ "$code" != "200" ] && [ "$want_retry" -eq 0 ]; then
   if [ "$fail_on_http" -eq 1 ]; then
     exit 22
   fi
