@@ -47,7 +47,7 @@ export function createPgProbe(options: PgProbeOptions): DatabaseProbe {
     max: 1,
     connectionTimeoutMillis: options.connectionTimeoutMs ?? DEFAULT_CONNECTION_TIMEOUT_MS,
     statement_timeout: options.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS,
-    // 探活失败时 pg 默认会重试一次；这里不允许重试，一次连不上就如实报未就绪。
+    // 闲置即退出：健康检查的连接不该长期占着，避免拖住进程退出。
     allowExitOnIdle: true,
   });
 

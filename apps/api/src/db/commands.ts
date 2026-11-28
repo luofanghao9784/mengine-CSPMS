@@ -101,7 +101,7 @@ export function runPrisma(options: RunPrismaOptions): Promise<number> {
 export interface DatabaseCommands {
   /** 执行迁移，可重复执行（已应用的迁移会被 Prisma 跳过）。 */
   migrate(target: DatabaseTarget): Promise<CommandResult>;
-  /** 删库重建后重放迁移；只对测试库有效。 */
+  /** 清空 schema 后重放全部迁移；只对测试库有效。 */
   reset(target: DatabaseTarget): Promise<CommandResult>;
   /** 占位种子：可重复执行，本任务没有业务表，只校验连通性。 */
   seed(target: DatabaseTarget): Promise<CommandResult>;
@@ -110,7 +110,7 @@ export interface DatabaseCommands {
 export interface CommandDependencies {
   readonly io: CommandIo;
   readonly runPrisma: (options: RunPrismaOptions) => Promise<number>;
-  /** 建库、删库、建 schema 这类 Prisma 不管的运维动作直接走 pg。 */
+  /** 建 schema、清空 schema 这类 Prisma 不管的运维动作直接走 pg。 */
   readonly query: (databaseUrl: string, sql: string) => Promise<void>;
 }
 
@@ -191,11 +191,21 @@ export async function runSql(databaseUrl: string, sql: string): Promise<void> {
   }
 }
 
+/** 允许的命令名 → 具体实现。写成表而不是 switch，未知命令与已知命令走同一条路径。 */
+const COMMAND_NAMES = new Map<
+  string,
+  (commands: DatabaseCommands, target: DatabaseTarget) => Promise<CommandResult>
+>([
+  ['migrate', (commands, target) => commands.migrate(target)],
+  ['reset', (commands, target) => commands.reset(target)],
+  ['seed', (commands, target) => commands.seed(target)],
+]);
+
 /**
- * 命令入口的公共部分：解析连接串 → 校验 → 执行 → 收尾。
+ * 命令入口的公共部分：解析连接串 → 校验 → 派发到具体命令。
  *
- * `maintenanceUrl` 用于 reset 时连到 `postgres` 库执行 `DROP DATABASE`：
- * 不能连在正在被删的库上做这件事。
+ * 未知命令在解析连接串之前就返回，这样 `cli.ts foo` 不会因为没有 DATABASE_URL
+ * 而报成「缺连接串」，误导排查方向。
  */
 export async function runCommand(
   argv: readonly string[],
@@ -204,6 +214,12 @@ export async function runCommand(
   io: CommandIo = PROCESS_IO,
 ): Promise<CommandResult> {
   const name = argv[0] ?? '';
+  const run = COMMAND_NAMES.get(name);
+  if (run === undefined) {
+    io.err(`未知的数据库命令：${name === '' ? '（空）' : name}`);
+    return { exitCode: 2 };
+  }
+
   let target: DatabaseTarget;
   try {
     target = parseDatabaseUrl(env['DATABASE_URL']);
@@ -213,15 +229,5 @@ export async function runCommand(
     return { exitCode: 1 };
   }
 
-  switch (name) {
-    case 'migrate':
-      return commands.migrate(target);
-    case 'reset':
-      return commands.reset(target);
-    case 'seed':
-      return commands.seed(target);
-    default:
-      io.err(`未知的数据库命令：${name === '' ? '（空）' : name}`);
-      return { exitCode: 2 };
-  }
+  return run(commands, target);
 }
