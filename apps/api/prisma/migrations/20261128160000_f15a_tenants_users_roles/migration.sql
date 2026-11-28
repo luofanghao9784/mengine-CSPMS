@@ -1,8 +1,8 @@
 -- F-15a：租户、用户、公司成员、角色与权限点（公司级目录种子）。
 --
 -- updated_at：由触发器 set_updated_at() 在 UPDATE 时维护（应用层本任务无仓储，选触发器保证库内一致）。
--- role_permissions 与角色的 scope 一致：BEFORE INSERT/UPDATE 触发器校验 roles.scope = permissions.scope
---   （未采用复合外键是因为 role_permissions 不冗余 scope 列，且 permissions.code 已全局唯一）。
+-- role_permissions.scope 与 roles、permissions 的 scope 通过复合外键对齐；
+-- permissions_code_scope_key / roles_id_scope_key 供 FK 引用，并阻止已挂边后篡改 scope。
 -- 每租户主管理员「至少一个」由 F-15b 开租户命令保证；本迁移仅「最多一个」部分唯一索引。
 -- tenant_members.party_id 外键在 F-16a 建 parties 时补全。
 
@@ -15,37 +15,6 @@ LANGUAGE plpgsql
 AS $$
 BEGIN
   NEW.updated_at = NOW();
-  RETURN NEW;
-END;
-$$;
-
--- ---------------------------------------------------------------------------
--- role_permissions：角色 scope 与权限点 scope 必须一致
--- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION check_role_permission_scope()
-RETURNS TRIGGER
-LANGUAGE plpgsql
-AS $$
-DECLARE
-  role_scope TEXT;
-  perm_scope TEXT;
-BEGIN
-  SELECT scope INTO role_scope FROM roles WHERE id = NEW.role_id;
-  SELECT scope INTO perm_scope FROM permissions WHERE code = NEW.permission_code;
-
-  IF role_scope IS NULL THEN
-    RAISE EXCEPTION 'role_permissions: 角色 % 不存在', NEW.role_id
-      USING ERRCODE = '23503';
-  END IF;
-  IF perm_scope IS NULL THEN
-    RAISE EXCEPTION 'role_permissions: 权限点 % 不存在', NEW.permission_code
-      USING ERRCODE = '23503';
-  END IF;
-  IF role_scope <> perm_scope THEN
-    RAISE EXCEPTION 'role_permissions: 角色 scope（%）与权限点 scope（%）不一致', role_scope, perm_scope
-      USING ERRCODE = '23514';
-  END IF;
-
   RETURN NEW;
 END;
 $$;
@@ -152,7 +121,7 @@ CREATE TABLE permissions (
   CONSTRAINT permissions_scope_check CHECK (scope IN ('tenant', 'project'))
 );
 
--- 支持 (code, scope) 复合引用（role_permissions 触发器校验用；code 已唯一）
+-- 供 role_permissions 复合外键引用 permissions(code, scope)
 CREATE UNIQUE INDEX permissions_code_scope_key ON permissions (code, scope);
 
 -- ---------------------------------------------------------------------------
@@ -168,19 +137,22 @@ CREATE TABLE roles (
   CONSTRAINT roles_scope_check CHECK (scope IN ('tenant', 'project'))
 );
 
+-- 供 role_permissions 复合外键引用 roles(id, scope)
+CREATE UNIQUE INDEX roles_id_scope_key ON roles (id, scope);
+
 -- ---------------------------------------------------------------------------
 -- 表：role_permissions
 -- ---------------------------------------------------------------------------
 CREATE TABLE role_permissions (
-  role_id UUID NOT NULL REFERENCES roles (id) ON DELETE CASCADE,
-  permission_code TEXT NOT NULL REFERENCES permissions (code) ON DELETE CASCADE,
-  PRIMARY KEY (role_id, permission_code)
+  role_id UUID NOT NULL,
+  permission_code TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  PRIMARY KEY (role_id, permission_code),
+  CONSTRAINT role_permissions_role_scope_fkey
+    FOREIGN KEY (role_id, scope) REFERENCES roles (id, scope) ON DELETE CASCADE,
+  CONSTRAINT role_permissions_permission_scope_fkey
+    FOREIGN KEY (permission_code, scope) REFERENCES permissions (code, scope) ON DELETE CASCADE
 );
-
-CREATE TRIGGER role_permissions_scope_check
-  BEFORE INSERT OR UPDATE ON role_permissions
-  FOR EACH ROW
-  EXECUTE FUNCTION check_role_permission_scope();
 
 -- ---------------------------------------------------------------------------
 -- 表：tenant_members（party_id 外键 F-16a 补）
@@ -215,6 +187,8 @@ CREATE TRIGGER tenant_members_set_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION set_updated_at();
 
+CREATE INDEX tenant_members_user_id_idx ON tenant_members (user_id);
+
 -- ---------------------------------------------------------------------------
 -- 种子：公司级权限点（与 @mengine/shared access-catalog 一致）
 -- ---------------------------------------------------------------------------
@@ -245,19 +219,19 @@ INSERT INTO roles (id, code, scope, name, is_system) VALUES
   ('a0000001-0000-4000-8000-000000000004', 'company_readonly', 'tenant', '只读用户', TRUE);
 
 -- company_admin → 全部 15 个公司级权限点
-INSERT INTO role_permissions (role_id, permission_code)
-SELECT 'a0000001-0000-4000-8000-000000000001', code
+INSERT INTO role_permissions (role_id, permission_code, scope)
+SELECT 'a0000001-0000-4000-8000-000000000001', code, 'tenant'
 FROM permissions
 WHERE scope = 'tenant';
 
 -- company_special / company_user / company_readonly → 基础三权限
-INSERT INTO role_permissions (role_id, permission_code) VALUES
-  ('a0000001-0000-4000-8000-000000000002', 'company.overview.view'),
-  ('a0000001-0000-4000-8000-000000000002', 'company.project.view'),
-  ('a0000001-0000-4000-8000-000000000002', 'company.knowledge.view'),
-  ('a0000001-0000-4000-8000-000000000003', 'company.overview.view'),
-  ('a0000001-0000-4000-8000-000000000003', 'company.project.view'),
-  ('a0000001-0000-4000-8000-000000000003', 'company.knowledge.view'),
-  ('a0000001-0000-4000-8000-000000000004', 'company.overview.view'),
-  ('a0000001-0000-4000-8000-000000000004', 'company.project.view'),
-  ('a0000001-0000-4000-8000-000000000004', 'company.knowledge.view');
+INSERT INTO role_permissions (role_id, permission_code, scope) VALUES
+  ('a0000001-0000-4000-8000-000000000002', 'company.overview.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000002', 'company.project.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000002', 'company.knowledge.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000003', 'company.overview.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000003', 'company.project.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000003', 'company.knowledge.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000004', 'company.overview.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000004', 'company.project.view', 'tenant'),
+  ('a0000001-0000-4000-8000-000000000004', 'company.knowledge.view', 'tenant');

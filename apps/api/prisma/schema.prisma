@@ -55,15 +55,17 @@ model Role {
   permissions   RolePermission[]
   tenantMembers TenantMember[]
 
+  @@unique([id, scope], map: "roles_id_scope_key")
   @@map("roles")
 }
 
 model RolePermission {
-  roleId          String @map("role_id") @db.Uuid
-  permissionCode  String @map("permission_code")
+  roleId         String @map("role_id") @db.Uuid
+  permissionCode String @map("permission_code")
+  scope          String
 
-  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission Permission @relation(fields: [permissionCode], references: [code], onDelete: Cascade)
+  role       Role       @relation(fields: [roleId, scope], references: [id, scope], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionCode, scope], references: [code, scope], onDelete: Cascade)
 
   @@id([roleId, permissionCode])
   @@map("role_permissions")
@@ -86,5 +88,6 @@ model TenantMember {
   role   Role?  @relation(fields: [roleId], references: [id])
 
   @@unique([tenantId, userId], map: "tenant_members_tenant_user_key")
+  @@index([userId], map: "tenant_members_user_id_idx")
   @@map("tenant_members")
 }

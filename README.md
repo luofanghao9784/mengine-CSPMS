@@ -148,7 +148,7 @@ pnpm db:down      # 停库（保留数据卷）
 
 选 Prisma 的主要原因是**脚本与语义直接对上手册**：`db:migrate` 就是 `migrate deploy`，`db:seed` 由 `prisma.config.ts` 的 `migrations.seed` 声明，空基线迁移是一条普通 SQL 文件，重放脚本能原样复用。代价是 Prisma 7 起连接串必须写在 `prisma.config.ts`（不再是 `schema.prisma` 的 `url`），且 `prisma migrate reset` 在代理环境会被自带拦截拒绝——因此 `db:reset` 改为自己执行 `DROP SCHEMA` + `CREATE SCHEMA` 再 `deploy`，语义等价且行为完全可控。
 
-本任务只建立迁移基座：`prisma/migrations/00000000000000_baseline` 是空基线（只有注释，无 DDL），**不建任何业务表**。
+迁移从空基线 `prisma/migrations/00000000000000_baseline`（仅注释、无 DDL）起按任务递增；F-15a 起已落地租户、用户、权限目录与公司成员等业务表（见 `20261128160000_f15a_tenants_users_roles`）。
 
 ### 测试库隔离
 

@@ -6,8 +6,8 @@
 
 import { randomUUID } from 'node:crypto';
 
-import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   defineRoleMatrix,
@@ -18,8 +18,13 @@ import {
   type TenantRoleCode,
 } from '@mengine/shared';
 
-import { dropSchema, withSchema } from './test-database.ts';
-import { type DatabaseSuite, registerDatabaseSuite, runCli } from './test-support.ts';
+import { connectPgClient, dropSchema, withSchema } from './test-database.ts';
+import {
+  DATABASE_INTEGRATION_TIMEOUT_MS,
+  type DatabaseSuite,
+  registerDatabaseSuite,
+  runCli,
+} from './test-support.ts';
 
 const FAKE_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
@@ -64,26 +69,6 @@ async function migrateFreshSchema(migrationUrl: string, schema: string): Promise
   return url;
 }
 
-/** Prisma 认 `?schema=`，node-pg 不认；迁移后查询前必须设置 search_path。 */
-function readSchemaFromUrl(url: string): string {
-  const name = new URL(url).searchParams.get('schema');
-  if (name === null || name === '') {
-    throw new Error('测试连接串缺少 schema 查询参数');
-  }
-  if (!/^test_[a-z0-9_]+$/u.test(name)) {
-    throw new Error(`测试 schema 名不合法：${name}`);
-  }
-  return name;
-}
-
-async function connectPg(url: string): Promise<pg.Client> {
-  const client = new pg.Client({ connectionString: url });
-  await client.connect();
-  const schema = readSchemaFromUrl(url);
-  await client.query(`SET search_path TO "${schema}"`);
-  return client;
-}
-
 async function queryRoleHasPermission(
   client: pg.Client,
   roleCode: TenantRoleCode,
@@ -119,7 +104,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('permissions / roles / role_permissions 与访问目录逐条相等', async () => {
       const schema = `${config.schema}_catalog`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         const permRows = await client.query<{ code: string; scope: string; description: string }>(
           'SELECT code, scope, description FROM permissions ORDER BY code',
@@ -175,25 +160,45 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
       }
     });
 
-    it.each(rolePermissionMatrix.rows)(
-      '双向权限：$label',
-      async ({ role, resource, effect }) => {
-        const schema = `${config.schema}_matrix_${effect}_${role}`;
-        const url = await migrateFreshSchema(config.migrationUrl, schema);
-        const client = await connectPg(url);
-        try {
-          const has = await queryRoleHasPermission(
-            client,
-            role as TenantRoleCode,
-            resource as TenantPermissionCode,
-          );
-          expect(has).toBe(effect === 'allow');
-        } finally {
-          await client.end();
-          await dropSchema(config.migrationUrl, schema);
-        }
-      },
-    );
+    const matrixSchema = `${config.schema}_matrix_shared`;
+    let matrixUrl = '';
+    let matrixClient: pg.Client | null = null;
+
+    beforeAll(async () => {
+      matrixUrl = await migrateFreshSchema(config.migrationUrl, matrixSchema);
+      matrixClient = await connectPgClient(matrixUrl);
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    afterAll(async () => {
+      if (matrixClient !== null) {
+        await matrixClient.end();
+        matrixClient = null;
+      }
+      await dropSchema(config.migrationUrl, matrixSchema);
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('正向：company_user 拥有 company.overview.view', async () => {
+      const client = matrixClient;
+      if (client === null) {
+        throw new Error('权限矩阵共享库未初始化');
+      }
+      expect(await queryRoleHasPermission(client, 'company_user', 'company.overview.view')).toBe(
+        true,
+      );
+    });
+
+    it.each(rolePermissionMatrix.rows)('双向权限：$label', async ({ role, resource, effect }) => {
+      const client = matrixClient;
+      if (client === null) {
+        throw new Error('权限矩阵共享库未初始化');
+      }
+      const has = await queryRoleHasPermission(
+        client,
+        role as TenantRoleCode,
+        resource as TenantPermissionCode,
+      );
+      expect(has).toBe(effect === 'allow');
+    });
   });
 
   registerDatabaseSuite('F-15a 表约束与边界', (database: DatabaseSuite) => {
@@ -202,7 +207,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('电话号重复插入被唯一约束拒绝', async () => {
       const schema = `${config.schema}_phone_dup`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         await client.query(
           `INSERT INTO users (phone, display_name, password_hash)
@@ -225,7 +230,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('同一租户第二个 is_owner=true 被部分唯一索引拒绝；不同租户各有一个主管理员可以', async () => {
       const schema = `${config.schema}_owner`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         const adminRoleId = await fetchRoleId(client, 'company_admin');
         const tenantA = (
@@ -293,7 +298,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('tenant_members kind 与 role_id / party_id / is_owner 组合约束', async () => {
       const schema = `${config.schema}_member_kind`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         const tenantId = (
           await client.query<{ id: string }>(
@@ -377,7 +382,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('role_permissions 不能把 project 级权限点挂到公司角色（事务回滚）', async () => {
       const schema = `${config.schema}_scope_rp`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         await client.query('BEGIN');
         try {
@@ -388,11 +393,11 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           const adminRoleId = await fetchRoleId(client, 'company_admin');
           await expect(
             client.query(
-              `INSERT INTO role_permissions (role_id, permission_code)
-               VALUES ($1, 'test.demo.view')`,
+              `INSERT INTO role_permissions (role_id, permission_code, scope)
+               VALUES ($1, 'test.demo.view', 'tenant')`,
               [adminRoleId],
             ),
-          ).rejects.toMatchObject({ code: '23514' });
+          ).rejects.toMatchObject({ code: '23503' });
         } finally {
           await client.query('ROLLBACK');
         }
@@ -406,10 +411,55 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
       }
     });
 
+    it('已被引用的 roles.scope / permissions.scope 不能 UPDATE', async () => {
+      const schema = `${config.schema}_scope_update`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const client = await connectPgClient(url);
+      try {
+        await expect(
+          client.query(`UPDATE roles SET scope = 'project' WHERE code = 'company_admin'`),
+        ).rejects.toMatchObject({ code: '23503' });
+        await expect(
+          client.query(
+            `UPDATE permissions SET scope = 'project' WHERE code = 'company.overview.view'`,
+          ),
+        ).rejects.toMatchObject({ code: '23503' });
+      } finally {
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('updated_at 触发器在 UPDATE 时刷新时间戳', async () => {
+      const schema = `${config.schema}_updated_at`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const client = await connectPgClient(url);
+      try {
+        const inserted = await client.query<{
+          created_at: Date;
+          updated_at: Date;
+        }>(`INSERT INTO tenants (name) VALUES ('测试-时间戳') RETURNING created_at, updated_at`);
+        const row = inserted.rows[0];
+        expect(row).toBeDefined();
+        expect(row?.created_at.getTime()).toBe(row?.updated_at.getTime());
+
+        await client.query(`SELECT pg_sleep(0.02)`);
+        const updated = await client.query<{ updated_at: Date }>(
+          `UPDATE tenants SET name = '测试-时间戳-已改' WHERE name = '测试-时间戳' RETURNING updated_at`,
+        );
+        const next = updated.rows[0]?.updated_at;
+        expect(next).toBeDefined();
+        expect(next!.getTime()).toBeGreaterThan(row!.updated_at.getTime());
+      } finally {
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it('id_card_last6 写 7 位被拒；password_hash 无默认值', async () => {
       const schema = `${config.schema}_user_cols`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPg(url);
+      const client = await connectPgClient(url);
       try {
         await expect(
           client.query(
