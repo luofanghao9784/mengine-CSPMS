@@ -52,6 +52,7 @@ import { Pagination } from "@/components/business/pagination"
 import { TableSkeleton } from "@/components/business/skeletons"
 import { StatusTag } from "@/components/business/status-tag"
 import { APPROVAL_STATUSES, PROJECT_STATUSES } from "@/lib/status-tones"
+import { ListGallerySection } from "./list-gallery-section"
 import { LoginGallerySection } from "./login-gallery-section"
 import { MotionGallerySection } from "./motion-gallery-section"
 import { ShellGallerySection } from "./shell-gallery-section"
@@ -422,6 +423,9 @@ export function ComponentsGallery() {
 
         {/* F-10 登录页区块：id="login"，可用 /components#login 直接定位 */}
         <LoginGallerySection />
+
+        {/* F-11 列表页模板：id="list-templates"，可用 /components#list-templates 直接定位 */}
+        <ListGallerySection />
       </main>
     </div>
   )

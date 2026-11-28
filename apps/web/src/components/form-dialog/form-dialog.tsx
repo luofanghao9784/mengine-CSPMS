@@ -1,0 +1,232 @@
+import { useCallback, useEffect, useId, useState } from "react"
+
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
+import { cn } from "cn"
+
+import type {
+  FormDialogField,
+  FormDialogFieldErrors,
+  FormDialogGroup,
+  FormDialogValues,
+} from "./types"
+
+export type FormDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  description?: string
+  groups: FormDialogGroup[]
+  fields: FormDialogField[]
+  values: FormDialogValues
+  onFieldChange: (fieldId: string, value: string) => void
+  dirty: boolean
+  onCancel: () => void
+  onDraft: (values: FormDialogValues) => void
+  onSave: (values: FormDialogValues) => void
+  className?: string
+}
+
+/** 按 id 校验必填项，返回各字段错误文案。 */
+export function validateFormDialogFields(
+  fields: FormDialogField[],
+  values: FormDialogValues,
+): FormDialogFieldErrors {
+  const errors: FormDialogFieldErrors = {}
+  for (const field of fields) {
+    if (!field.required) continue
+    const value = values[field.id]?.trim() ?? ""
+    if (value.length === 0) {
+      errors[field.id] = "请填写此项"
+    }
+  }
+  return errors
+}
+
+export function formDialogHasErrors(errors: FormDialogFieldErrors): boolean {
+  return Object.values(errors).some(Boolean)
+}
+
+/**
+ * 分组表单弹窗：取消 / 暂存 / 保存；必填校验；脏数据关闭需确认。
+ * 不发请求，字段与值均由父组件受控传入。
+ */
+function FormDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  groups,
+  fields,
+  values,
+  onFieldChange,
+  dirty,
+  onCancel,
+  onDraft,
+  onSave,
+  className,
+}: FormDialogProps) {
+  const formId = useId()
+  const [errors, setErrors] = useState<FormDialogFieldErrors>({})
+  const [discardOpen, setDiscardOpen] = useState(false)
+
+  useEffect(() => {
+    if (!open) {
+      setErrors({})
+      setDiscardOpen(false)
+    }
+  }, [open])
+
+  const requestClose = useCallback(() => {
+    if (dirty) {
+      setDiscardOpen(true)
+      return
+    }
+    onCancel()
+    onOpenChange(false)
+  }, [dirty, onCancel, onOpenChange])
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      if (dirty) {
+        setDiscardOpen(true)
+        return
+      }
+      onCancel()
+      onOpenChange(false)
+      return
+    }
+    onOpenChange(next)
+  }
+
+  const handleSave = () => {
+    const nextErrors = validateFormDialogFields(fields, values)
+    setErrors(nextErrors)
+    if (formDialogHasErrors(nextErrors)) return
+    onSave(values)
+    onOpenChange(false)
+  }
+
+  const handleDraft = () => {
+    onDraft(values)
+  }
+
+  const confirmDiscard = () => {
+    setDiscardOpen(false)
+    onCancel()
+    onOpenChange(false)
+  }
+
+  const fieldsByGroup = groups.map((group) => ({
+    group,
+    fields: fields.filter((field) => field.groupId === group.id),
+  }))
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className={cn("sm:max-w-lg", className)} aria-describedby={description ? `${formId}-desc` : undefined}>
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            {description ? (
+              <DialogDescription id={`${formId}-desc`}>{description}</DialogDescription>
+            ) : null}
+          </DialogHeader>
+
+          <div className="max-h-[min(60vh,28rem)] space-y-6 overflow-y-auto pr-1">
+            {fieldsByGroup.map(({ group, fields: groupFields }) => (
+              <fieldset key={group.id} className="space-y-3">
+                <legend className="text-sm font-medium text-foreground">{group.title}</legend>
+                {group.description ? (
+                  <p className="text-xs text-muted-foreground">{group.description}</p>
+                ) : null}
+                {groupFields.map((field) => {
+                  const error = errors[field.id]
+                  const fieldId = `${formId}-${field.id}`
+                  return (
+                    <div key={field.id} className="space-y-1.5">
+                      <Label htmlFor={fieldId}>
+                        {field.label}
+                        {field.required ? (
+                          <span className="text-destructive" aria-hidden="true">
+                            {" "}
+                            *
+                          </span>
+                        ) : null}
+                      </Label>
+                      {field.type === "textarea" ? (
+                        <Textarea
+                          id={fieldId}
+                          value={values[field.id] ?? ""}
+                          placeholder={field.placeholder}
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? `${fieldId}-error` : undefined}
+                          onChange={(event) => onFieldChange(field.id, event.target.value)}
+                        />
+                      ) : (
+                        <Input
+                          id={fieldId}
+                          value={values[field.id] ?? ""}
+                          placeholder={field.placeholder}
+                          aria-invalid={Boolean(error)}
+                          aria-describedby={error ? `${fieldId}-error` : undefined}
+                          onChange={(event) => onFieldChange(field.id, event.target.value)}
+                        />
+                      )}
+                      {error ? (
+                        <p id={`${fieldId}-error`} className="text-xs text-destructive" role="alert">
+                          {error}
+                        </p>
+                      ) : null}
+                    </div>
+                  )
+                })}
+              </fieldset>
+            ))}
+          </div>
+
+          <DialogFooter>
+            <Button variant="ghost" type="button" onClick={requestClose}>
+              取消
+            </Button>
+            <Button variant="outline" type="button" onClick={handleDraft}>
+              暂存
+            </Button>
+            <Button type="button" onClick={handleSave}>
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>放弃未保存的修改？</DialogTitle>
+            <DialogDescription>关闭后，尚未保存的修改将丢失（演示）。</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDiscardOpen(false)}>
+              继续编辑
+            </Button>
+            <Button variant="destructive" onClick={confirmDiscard}>
+              放弃修改
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+export { FormDialog }

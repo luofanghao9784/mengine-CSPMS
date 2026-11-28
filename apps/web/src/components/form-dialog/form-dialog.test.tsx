@@ -1,0 +1,155 @@
+import { useState } from "react"
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { Button } from "@/components/ui/button"
+
+import { FormDialog, validateFormDialogFields } from "./form-dialog"
+import type { FormDialogField, FormDialogGroup, FormDialogValues } from "./types"
+
+const groups: FormDialogGroup[] = [
+  { id: "basic", title: "基本信息（演示）" },
+  { id: "extra", title: "补充说明（演示）" },
+]
+
+const fields: FormDialogField[] = [
+  { id: "title", groupId: "basic", label: "标题（演示）", required: true },
+  { id: "code", groupId: "basic", label: "编码（演示）" },
+  { id: "note", groupId: "extra", label: "备注（演示）", type: "textarea" },
+]
+
+function Demo({
+  defaultOpen = false,
+  initialDirty = false,
+}: {
+  defaultOpen?: boolean
+  initialDirty?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const [values, setValues] = useState<FormDialogValues>({ title: "", code: "", note: "" })
+  const [dirty, setDirty] = useState(initialDirty)
+  const onSave = vi.fn()
+  const onDraft = vi.fn()
+  const onCancel = vi.fn()
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>打开表单弹窗</Button>
+      <FormDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="测试表单（演示）"
+        description="分组表单弹窗验收用例。"
+        groups={groups}
+        fields={fields}
+        values={values}
+        dirty={dirty}
+        onFieldChange={(fieldId, value) => {
+          setValues((prev) => ({ ...prev, [fieldId]: value }))
+          setDirty(true)
+        }}
+        onCancel={onCancel}
+        onDraft={onDraft}
+        onSave={onSave}
+      />
+    </>
+  )
+}
+
+describe("validateFormDialogFields 必填", () => {
+  it("反向：缺少必填项时返回错误", () => {
+    const errors = validateFormDialogFields(fields, { title: "  ", code: "X-1（演示）" })
+    expect(errors.title).toBe("请填写此项")
+    expect(errors.code).toBeUndefined()
+  })
+
+  it("正向：必填已填时无错误", () => {
+    const errors = validateFormDialogFields(fields, { title: "测试（演示）" })
+    expect(errors.title).toBeUndefined()
+  })
+})
+
+describe("FormDialog 保存与暂存", () => {
+  it("反向：保存时校验必填，未通过不关闭", async () => {
+    const user = userEvent.setup()
+    render(<Demo defaultOpen />)
+
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(screen.getByRole("alert")).toHaveTextContent("请填写此项")
+    expect(screen.getByRole("dialog", { name: "测试表单（演示）" })).toBeInTheDocument()
+  })
+
+  it("正向：暂存回调与保存回调区分", async () => {
+    const user = userEvent.setup()
+    const onDraft = vi.fn()
+    const onSave = vi.fn()
+
+    function Harness() {
+      const [open, setOpen] = useState(true)
+      const [values] = useState<FormDialogValues>({ title: "", code: "C-1（演示）", note: "" })
+      return (
+        <FormDialog
+          open={open}
+          onOpenChange={setOpen}
+          title="测试表单（演示）"
+          groups={groups}
+          fields={fields}
+          values={values}
+          dirty
+          onFieldChange={() => undefined}
+          onCancel={() => undefined}
+          onDraft={onDraft}
+          onSave={onSave}
+        />
+      )
+    }
+
+    render(<Harness />)
+    await user.click(screen.getByRole("button", { name: "暂存" }))
+    expect(onDraft).toHaveBeenCalledWith({ title: "", code: "C-1（演示）", note: "" })
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it("正向：必填通过后保存并关闭", async () => {
+    const user = userEvent.setup()
+    render(<Demo defaultOpen />)
+
+    await user.type(screen.getByLabelText(/标题（演示）/), "测试标题（演示）")
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(screen.queryByRole("dialog", { name: "测试表单（演示）" })).not.toBeInTheDocument()
+  })
+})
+
+describe("FormDialog 脏数据关闭", () => {
+  it("正向：有未保存修改时关闭需确认", async () => {
+    const user = userEvent.setup()
+    render(<Demo defaultOpen initialDirty />)
+
+    await user.click(screen.getByRole("button", { name: "取消" }))
+    expect(screen.getByRole("dialog", { name: "放弃未保存的修改？" })).toBeInTheDocument()
+    expect(screen.getByText("测试表单（演示）")).toBeInTheDocument()
+  })
+
+  it("键盘：弹窗打开时 Tab 不跑到外部按钮", async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <Demo defaultOpen />
+        <Button>外部按钮（演示）</Button>
+      </>
+    )
+
+    const dialog = screen.getByRole("dialog", { name: "测试表单（演示）" })
+    const outside = screen.getByText("外部按钮（演示）")
+
+    const visited = new Set<Element>()
+    for (let step = 0; step < 8; step += 1) {
+      await user.tab()
+      if (dialog.contains(document.activeElement)) visited.add(document.activeElement as Element)
+      expect(outside).not.toHaveFocus()
+    }
+
+    expect(visited.size).toBeGreaterThanOrEqual(2)
+  })
+})
