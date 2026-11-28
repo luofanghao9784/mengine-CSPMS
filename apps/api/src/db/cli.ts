@@ -17,6 +17,7 @@ import process from 'node:process';
 
 import { PROCESS_IO, createDatabaseCommands, runCommand, runPrisma, runSql } from './commands.ts';
 import { runMigrationCheck } from './check-migrations.ts';
+import { runTenantCreate } from './tenant-create.ts';
 
 async function main(argv: readonly string[]): Promise<number> {
   const commands = createDatabaseCommands({ io: PROCESS_IO, runPrisma, query: runSql });
@@ -24,6 +25,11 @@ async function main(argv: readonly string[]): Promise<number> {
   if (argv[0] === 'check') {
     const report = await runMigrationCheck(process.env, PROCESS_IO);
     return report.exitCode;
+  }
+
+  if (argv[0] === 'tenant:create') {
+    const result = await runTenantCreate(argv.slice(1), process.env, PROCESS_IO);
+    return result.exitCode;
   }
 
   const result = await runCommand(argv, commands, process.env, PROCESS_IO);

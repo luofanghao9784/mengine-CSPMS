@@ -4,10 +4,12 @@ import {
   DatabaseUrlError,
   TEST_DATABASE_SUFFIX,
   assertIdentifier,
+  assertProductionDatabaseUrlWithoutSchema,
   describeResetRefusal,
   describeTarget,
   isTestDatabaseName,
   parseDatabaseUrl,
+  splitSchemaFromDatabaseUrl,
 } from './target.ts';
 
 // 所有连接串都是编造的，主机固定 127.0.0.1、端口 55432、口令为「测试-」开头的假值。
@@ -145,6 +147,35 @@ describe('assertIdentifier', () => {
     for (const bad of ['public"; DROP SCHEMA x; --', '1abc', 'a b', '', 'a-b']) {
       expect(() => assertIdentifier(bad, 'schema 名')).toThrow();
     }
+  });
+});
+
+describe('splitSchemaFromDatabaseUrl', () => {
+  it('剥离 schema 查询参数并供 search_path 使用', () => {
+    const withSchema = `${TEST_URL}?schema=test_ab12`;
+    const split = splitSchemaFromDatabaseUrl(withSchema);
+
+    expect(split.searchPath).toBe('test_ab12');
+    expect(new URL(split.connectionString).searchParams.get('schema')).toBeNull();
+    expect(new URL(split.connectionString).pathname).toBe('/mengine_test');
+  });
+
+  it('无 schema 参数时 searchPath 为 null', () => {
+    expect(splitSchemaFromDatabaseUrl(TEST_URL).searchPath).toBeNull();
+  });
+});
+
+describe('assertProductionDatabaseUrlWithoutSchema', () => {
+  it('生产环境拒绝带 schema 的连接串', () => {
+    expect(() =>
+      assertProductionDatabaseUrlWithoutSchema(`${TEST_URL}?schema=public`, 'production'),
+    ).toThrow(DatabaseUrlError);
+  });
+
+  it('非生产环境允许 schema 参数', () => {
+    expect(() =>
+      assertProductionDatabaseUrlWithoutSchema(`${TEST_URL}?schema=test_ab12`, 'test'),
+    ).not.toThrow();
   });
 });
 

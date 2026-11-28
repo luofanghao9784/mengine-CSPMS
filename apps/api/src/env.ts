@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RANGES } from './auth/constants.ts';
+import { assertProductionDatabaseUrlWithoutSchema } from './db/target.ts';
 import { LOG_LEVELS } from './logging.ts';
 
 /**
@@ -114,5 +115,14 @@ export function loadEnv(source: Record<string, string | undefined>): ApiEnv {
   if (!parsed.success) {
     throw new EnvError(parsed.error.issues.map(describeIssue));
   }
-  return parsed.data;
+  const data = parsed.data;
+  if (data.DATABASE_URL !== undefined) {
+    try {
+      assertProductionDatabaseUrlWithoutSchema(data.DATABASE_URL, data.APP_ENV);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new EnvError([`DATABASE_URL：${message}`]);
+    }
+  }
+  return data;
 }

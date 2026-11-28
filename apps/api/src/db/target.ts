@@ -118,3 +118,39 @@ export function describeResetRefusal(target: DatabaseTarget): string | null {
 export function describeTarget(target: DatabaseTarget): string {
   return `${target.host}:${target.port}/${target.database}`;
 }
+
+/** node-pg 不识别连接串里的 `?schema=`；由此函数取出 schema 并返回去掉该参数的 DSN。 */
+export function splitSchemaFromDatabaseUrl(
+  rawUrl: string,
+): { readonly connectionString: string; readonly searchPath: string | null } {
+  const parsed = new URL(rawUrl);
+  const schema = parsed.searchParams.get('schema');
+  if (schema !== null) {
+    parsed.searchParams.delete('schema');
+  }
+  let searchPath: string | null = null;
+  if (schema !== null && schema !== '') {
+    assertIdentifier(schema, 'schema 名');
+    searchPath = schema;
+  }
+  return { connectionString: parsed.toString(), searchPath };
+}
+
+/**
+ * 生产环境连接串不允许带 `?schema=`（只允许通过库级 public schema 连接）。
+ * 测试与迁移可继续使用 schema 参数，配合 `splitSchemaFromDatabaseUrl` 设置 search_path。
+ */
+export function assertProductionDatabaseUrlWithoutSchema(
+  rawUrl: string,
+  appEnv: string | undefined,
+): void {
+  if (appEnv !== 'production') {
+    return;
+  }
+  const schema = new URL(rawUrl).searchParams.get('schema');
+  if (schema !== null && schema !== '') {
+    throw new DatabaseUrlError(
+      '生产环境 DATABASE_URL 不允许带 schema 查询参数：请使用目标库的默认 schema',
+    );
+  }
+}

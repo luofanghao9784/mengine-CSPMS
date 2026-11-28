@@ -1,0 +1,54 @@
+export interface UserRecord {
+  readonly id: string;
+  readonly phone: string;
+  readonly displayName: string;
+  readonly isActive: boolean;
+  readonly isPlatformAdmin: boolean;
+  readonly tokenVersion: number;
+  readonly idCardLast6: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+/** 仅供登录校验；不得在业务接口响应中返回。 */
+export interface UserCredential {
+  readonly id: string;
+  readonly phone: string;
+  readonly passwordHash: string;
+  readonly isActive: boolean;
+  readonly tokenVersion: number;
+}
+
+export interface TenantRecord {
+  readonly id: string;
+  readonly name: string;
+  readonly isActive: boolean;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export interface TenantMemberRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly kind: 'staff' | 'external';
+  readonly roleId: string | null;
+  readonly roleCode: string | null;
+  readonly isOwner: boolean;
+  readonly partyId: string | null;
+  readonly isActive: boolean;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+/** 成员规则用：操作者在本租户的成员快照。 */
+export interface MemberRuleActor {
+  readonly tenantId: string;
+  readonly isOwner: boolean;
+}
+
+/** 将要创建/修改/删除的 `company_admin` 成员上下文。 */
+export interface CompanyAdminTarget {
+  readonly tenantId: string;
+  readonly roleCode: string;
+}

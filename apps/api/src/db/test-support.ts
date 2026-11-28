@@ -16,7 +16,11 @@ import process from 'node:process';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 
-import { type TestDatabaseConfig, resolveTestDatabase } from './test-database.ts';
+import {
+  connectPgClient as connectPgFromTestDatabase,
+  type TestDatabaseConfig,
+  resolveTestDatabase,
+} from './test-database.ts';
 
 export interface DatabaseSuite {
   /** 本次运行独占的 schema 名，跑完由用例自己清掉。 */
@@ -137,6 +141,11 @@ export async function readRoleFacts(url: string, database: string): Promise<Role
   } finally {
     await client.end();
   }
+}
+
+/** 连接测试库并设置 search_path（与 `withSchema` 配对；node-pg 不认 `?schema=`）。 */
+export async function connectPg(url: string): Promise<pg.Client> {
+  return connectPgFromTestDatabase(url);
 }
 
 /** 查某个 schema 里已应用的迁移条数；schema 或迁移记录表不存在时返回 null。 */
