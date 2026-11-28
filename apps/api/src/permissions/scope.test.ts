@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import type { ActiveTenantMembership } from '../data/tenant-access.ts';
 import {
   assertOwnRecord,
+  projectScopeForProvisioning,
   scopeFromAccess,
+  scopeFromActiveMembership,
   scopeSelfFromAccess,
   selfScopeForProvisioning,
+  tenantScopeOf,
 } from './scope.ts';
 
 describe('scopeFromAccess', () => {
@@ -64,6 +68,37 @@ describe('scopeSelfFromAccess', () => {
         permissions: [],
       }),
     ).toThrow(/memberId/u);
+  });
+});
+
+describe('tenantScopeOf', () => {
+  it('从项目范围派生同租户范围', () => {
+    const project = projectScopeForProvisioning('tenant-a', 'project-a');
+    const tenant = tenantScopeOf(project);
+    expect(tenant.kind).toBe('tenant');
+    expect(tenant.tenantId).toBe('tenant-a');
+  });
+});
+
+describe('scopeFromActiveMembership', () => {
+  it('从已校验成员记录派生租户范围', () => {
+    const membership = {
+      id: 'm1',
+      tenantId: 'tenant-x',
+      userId: 'u1',
+      kind: 'staff' as const,
+      roleId: null,
+      roleCode: null,
+      isOwner: false,
+      partyId: null,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      tenantName: '公司X',
+    } as ActiveTenantMembership;
+    const scope = scopeFromActiveMembership(membership);
+    expect(scope.kind).toBe('tenant');
+    expect(scope.tenantId).toBe('tenant-x');
   });
 });
 

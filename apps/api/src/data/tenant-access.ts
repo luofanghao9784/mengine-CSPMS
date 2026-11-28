@@ -29,6 +29,17 @@ const MEMBER_WITH_TENANT_NAME_SELECT = `SELECT m.id, m.tenant_id, m.user_id, m.k
                                         LEFT JOIN roles r ON r.id = m.role_id
                                         INNER JOIN tenants t ON t.id = m.tenant_id`;
 
+declare const activeMembershipBrand: unique symbol;
+
+/** 仅可由 `listActiveTenantMembershipsForUser` 构造；业务层不得手拼。 */
+export type ActiveTenantMembership = TenantMemberWithName & {
+  readonly [activeMembershipBrand]: true;
+};
+
+export interface TenantMemberWithName extends TenantMemberRecord {
+  readonly tenantName: string;
+}
+
 function toMemberRecord(row: MemberRow): TenantMemberRecord {
   return {
     id: row.id,
@@ -45,8 +56,8 @@ function toMemberRecord(row: MemberRow): TenantMemberRecord {
   };
 }
 
-export interface TenantMemberWithName extends TenantMemberRecord {
-  readonly tenantName: string;
+function markActiveMembership(row: TenantMemberWithName): ActiveTenantMembership {
+  return row as ActiveTenantMembership;
 }
 
 /** 用户在某租户下的活跃成员行；用户或成员停用则返回 null。 */
@@ -70,7 +81,7 @@ export async function findActiveTenantMemberForUser(
 export async function listActiveTenantMembershipsForUser(
   db: Db,
   userId: string,
-): Promise<readonly TenantMemberWithName[]> {
+): Promise<readonly ActiveTenantMembership[]> {
   const result = await db.query<MemberRow & { tenant_name: string }>(
     `${MEMBER_WITH_TENANT_NAME_SELECT}
      INNER JOIN users u ON u.id = m.user_id
@@ -78,8 +89,10 @@ export async function listActiveTenantMembershipsForUser(
      ORDER BY t.name, m.created_at`,
     [userId],
   );
-  return result.rows.map((row) => ({
-    ...toMemberRecord(row),
-    tenantName: row.tenant_name,
-  }));
+  return result.rows.map((row) =>
+    markActiveMembership({
+      ...toMemberRecord(row),
+      tenantName: row.tenant_name,
+    }),
+  );
 }

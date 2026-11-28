@@ -562,5 +562,29 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         await dropSchema(config.migrationUrl, schema);
       }
     });
+
+    it('跨租户写：B 范围不能启用 A 已停用成员', async () => {
+      const schema = `${config.schema}_xw_tm_reactivate`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        await setTenantMemberActive(db, tScope(seed.tenantAId), seed.staffAMemberId, false);
+        const inactive = await findTenantMemberById(db, tScope(seed.tenantAId), seed.staffAMemberId);
+        expect(inactive?.isActive).toBe(false);
+        try {
+          await setTenantMemberActive(db, tScope(seed.tenantBId), seed.staffAMemberId, true);
+          expect.fail('应抛出 DataError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(DataError);
+          expect((error as DataError).code).toBe(DATA_ERROR_CODES.memberNotFound);
+        }
+        const stillInactive = await findTenantMemberById(db, tScope(seed.tenantAId), seed.staffAMemberId);
+        expect(stillInactive?.isActive).toBe(false);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
   });
 });

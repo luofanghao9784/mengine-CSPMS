@@ -1,4 +1,5 @@
 import type { ProjectScope, SelfScope, TenantScope } from './scope.ts';
+import { scopeFromActiveMembership } from './scope.ts';
 
 /**
  * 编译期用例：业务代码不能手拼范围对象（无品牌字段）。
@@ -21,6 +22,9 @@ const _badSelf: SelfScope = {
   tenantId: '00000000-0000-0000-0000-000000000001',
   memberId: '00000000-0000-0000-0000-000000000003',
 };
+
+// @ts-expect-error 未校验的成员记录不得派生范围
+scopeFromActiveMembership({ tenantId: 'arbitrary-string' });
 
 void _badTenant;
 void _badProject;

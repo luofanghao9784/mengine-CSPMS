@@ -745,6 +745,48 @@ describe('范围伪造入口（F-20b）', () => {
     });
     expect(rulesOf(result.report)).not.toContain('provisioning-scope');
   });
+
+  it('生产路径 import test-scope.ts 失败', () => {
+    const bad = [
+      "import { tScope } from '../data/test-scope.ts';",
+      'export function leak() { return tScope("00000000-0000-4000-8000-000000000001"); }',
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/permissions/leak-scope.ts': bad },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('provisioning-scope');
+  });
+
+  it('生产路径调用 pScope 失败', () => {
+    const bad = [
+      "import { projectScopeForProvisioning } from '../permissions/scope.ts';",
+      'export function leak(t: string, p: string) { return projectScopeForProvisioning(t, p); void pScope(t, p); }',
+      "import { pScope } from './test-scope.ts';",
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/leak-p.ts': bad },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('provisioning-scope');
+  });
+
+  it('测试文件 import test-scope 通过', () => {
+    const ok = [
+      "import { tScope } from './test-scope.ts';",
+      "it('x', () => { expect(tScope('t')).toBeDefined(); });",
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/test-scope-use.test.ts': ok },
+    });
+    expect(rulesOf(result.report)).not.toContain('provisioning-scope');
+  });
 });
 
 describe('自身作为改动文件', () => {

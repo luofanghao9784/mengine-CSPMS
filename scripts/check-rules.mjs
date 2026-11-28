@@ -97,6 +97,8 @@ const PROVISIONING_SCOPE_NAMES = [
   'projectScopeForProvisioning',
   'selfScopeForProvisioning',
 ];
+const TEST_SCOPE_IMPORT_PATTERN = /(?:from|import)\s+['"][^'"]*\/test-scope\.ts['"]/u;
+const TEST_SCOPE_HELPER_PATTERN = /\b(?:tScope|pScope)\s*\(/u;
 const PROVISIONING_SCOPE_ALLOWED = [
   /^apps\/api\/src\/permissions\/scope\.ts$/u,
   /^apps\/api\/src\/data\/test-scope\.ts$/u,
@@ -792,6 +794,22 @@ function checkProvisioningScopeImports(changedFiles, getContext) {
           message: `不得引用 ${name}（仅测试/种子/test-scope 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership`,
         });
       }
+    }
+    if (TEST_SCOPE_IMPORT_PATTERN.test(context.text)) {
+      violations.push({
+        rule: 'provisioning-scope',
+        file: filePath,
+        line: null,
+        message: '不得 import data/test-scope.ts（仅测试/种子/permissions/scope.ts 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership',
+      });
+    }
+    if (TEST_SCOPE_HELPER_PATTERN.test(context.text)) {
+      violations.push({
+        rule: 'provisioning-scope',
+        file: filePath,
+        line: null,
+        message: '不得调用 tScope / pScope（仅测试/种子/permissions/scope.ts 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership',
+      });
     }
   }
   return violations;

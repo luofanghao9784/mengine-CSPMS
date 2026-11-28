@@ -1,4 +1,4 @@
-import type { TenantMemberWithName } from '../data/tenant-access.ts';
+import type { ActiveTenantMembership } from '../data/tenant-access.ts';
 import type { Db } from '../data/db.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import { listProjectsForMember, listProjectsForTenant } from '../data/projects.ts';
@@ -68,10 +68,9 @@ export function scopeSelfFromAccess(access: RequestAccess): SelfScope {
 }
 
 /**
- * 从已校验的活跃公司成员记录派生租户范围。
- * 入参类型限定为 `listActiveTenantMembershipsForUser` 的返回元素，避免业务层手拼 tenantId 字符串。
+ * 从已校验的活跃公司成员记录派生租户范围（入参须为 `listActiveTenantMembershipsForUser` 返回值）。
  */
-export function scopeFromActiveMembership(membership: Pick<TenantMemberWithName, 'tenantId'>): TenantScope {
+export function scopeFromActiveMembership(membership: ActiveTenantMembership): TenantScope {
   return tenantScope(membership.tenantId);
 }
 
