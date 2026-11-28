@@ -171,7 +171,7 @@ describe('db:seed', () => {
 
     expect(result.exitCode).toBe(0);
     expect(recorder.sql).toEqual(['SELECT 1']);
-    expect(recorder.out.join('\n')).toContain('跳过写入');
+    expect(recorder.out.join('\n')).toContain('演示种子未启用');
   });
 
   it('连不上时以非 0 退出，错误信息不含连接串', async () => {

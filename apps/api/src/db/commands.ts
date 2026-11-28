@@ -103,7 +103,7 @@ export interface DatabaseCommands {
   migrate(target: DatabaseTarget): Promise<CommandResult>;
   /** 清空 schema 后重放全部迁移；只对测试库有效。 */
   reset(target: DatabaseTarget): Promise<CommandResult>;
-  /** 占位种子：可重复执行，本任务没有业务表，只校验连通性。 */
+  /** 已由 `cli.ts` 的 `runDemoSeed` 处理；此处保留占位以兼容旧引用。 */
   seed(target: DatabaseTarget): Promise<CommandResult>;
 }
 
@@ -173,7 +173,7 @@ export function createDatabaseCommands(deps: CommandDependencies): DatabaseComma
       io.err(`种子入口执行失败：无法连接 ${describeTarget(target)}（${name}）`);
       return { exitCode: 1 };
     }
-    io.out('种子入口：本任务没有业务表，跳过写入（可重复执行）');
+    io.out('演示种子未启用（设置 SEED_DEMO_ENABLED=1 后重试）');
     return { exitCode: 0 };
   }
 

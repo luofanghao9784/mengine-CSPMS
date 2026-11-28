@@ -32,6 +32,12 @@ async function main(argv: readonly string[]): Promise<number> {
     return result.exitCode;
   }
 
+  if (argv[0] === 'seed') {
+    const { runDemoSeed } = await import('./seed-demo.ts');
+    const result = await runDemoSeed(argv.slice(1), process.env, PROCESS_IO);
+    return result.exitCode;
+  }
+
   const result = await runCommand(argv, commands, process.env, PROCESS_IO);
   return result.exitCode;
 }

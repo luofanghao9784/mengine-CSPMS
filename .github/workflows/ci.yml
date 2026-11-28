@@ -284,6 +284,9 @@ jobs:
             GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
           EOSQL
 
+      - name: 构建 @mengine/shared（db:seed 解析 dist，与部署路径一致）
+        run: pnpm --filter @mengine/shared build
+
       - name: 运行 db:check（含空库迁移重放）
         run: |
           OUTPUT_FILE=$(mktemp)
