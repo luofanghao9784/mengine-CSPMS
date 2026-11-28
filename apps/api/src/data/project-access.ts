@@ -15,18 +15,6 @@ interface ProjectMemberRow {
   updated_at: Date;
 }
 
-interface ProjectRow {
-  id: string;
-  tenant_id: string;
-  code: string;
-  name: string;
-  status: ProjectRecord['status'];
-  start_date: string;
-  end_date: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
-
 /** 成员行 JOIN 项目行；项目列必须使用别名，避免与 `pm.id` 冲突。 */
 interface ProjectMemberWithProjectRow extends ProjectMemberRow {
   readonly p_id: string;
@@ -68,20 +56,6 @@ function toProjectMemberRecord(row: ProjectMemberRow): ProjectMemberRecord {
     roleCode: row.role_code,
     partyId: row.party_id,
     isActive: row.is_active,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
-}
-
-function toProjectRecord(row: ProjectRow): ProjectRecord {
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    code: row.code,
-    name: row.name,
-    status: row.status,
-    startDate: row.start_date,
-    endDate: row.end_date,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -143,26 +117,4 @@ export async function listActiveProjectMembershipsForUser(
     member: toProjectMemberRecord(row),
     project: toProjectRecordFromJoin(row),
   }));
-}
-
-/** 某租户下公司管理员可见的全部项目（成员侧另行合并，成员优先）。 */
-export async function listProjectsVisibleAsCompanyAdmin(
-  db: Db,
-  userId: string,
-  tenantId: string,
-): Promise<readonly ProjectRecord[]> {
-  const result = await db.query<ProjectRow>(
-    `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
-            p.created_at, p.updated_at
-     FROM projects p
-     INNER JOIN tenant_members tm ON tm.tenant_id = p.tenant_id
-     INNER JOIN users u ON u.id = tm.user_id
-     INNER JOIN roles r ON r.id = tm.role_id
-     WHERE p.tenant_id = $1 AND tm.user_id = $2
-       AND tm.is_active = TRUE AND u.is_active = TRUE
-       AND tm.kind = 'staff' AND r.code = 'company_admin'
-     ORDER BY p.created_at`,
-    [tenantId, userId],
-  );
-  return result.rows.map(toProjectRecord);
 }

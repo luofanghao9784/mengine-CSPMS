@@ -34,6 +34,7 @@ import {
 import { createTenant } from './tenants.ts';
 import { createUser, deactivateUser, setUserActive } from './users.ts';
 import type { ProjectStatus } from './types.ts';
+import { pScope, tScope } from './test-scope.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
 const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
@@ -141,8 +142,8 @@ async function seedTenantForStatus(dbUrl: string): Promise<StatusSeed> {
       userId: ownerUser.id,
       adminRoleId,
     });
-    const staffMember = await addTenantMember(db, {
-      tenantId: tenant.id,
+    const staffMember = await addTenantMember(db, tScope(tenant.id), {
+
       userId: staffUser.id,
       kind: 'staff',
       roleId: userRoleId,
@@ -165,7 +166,7 @@ async function advanceTo(
   target: ProjectStatus,
   perms: readonly string[] = ALL_TENANT_PERMISSIONS,
 ): Promise<void> {
-  const loaded = await findProjectById(db, tenantId, projectId);
+  const loaded = await findProjectById(db, tScope(tenantId), projectId);
   if (loaded === null) {
     throw new Error('项目不存在');
   }
@@ -181,7 +182,7 @@ async function advanceTo(
       return;
     }
     if (step.from === status) {
-      await transitionProjectStatus(db, {
+      await transitionProjectStatus(db, tScope(tenantId), {
         projectId,
         toStatus: step.to,
         actorMemberId,
@@ -224,8 +225,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         const seed = await seedTenantForStatus(url);
         const db = createDb(url);
         try {
-          const project = await createProject(db, {
-            tenantId: seed.tenantId,
+          const project = await createProject(db, tScope(seed.tenantId), {
+
             code: `测试-PRJ-${from}-${to}`,
             name: '测试-状态链（演示）',
             startDate: '2026-01-01',
@@ -234,9 +235,9 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, from);
           }
 
-          const beforeEvents = await listProjectStatusEvents(db, seed.tenantId, project.id);
+          const beforeEvents = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
 
-          const { project: updated, event } = await transitionProjectStatus(db, {
+          const { project: updated, event } = await transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: to,
             actorMemberId: seed.ownerMemberId,
@@ -251,7 +252,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           expect(event.actorMemberId).toBe(seed.ownerMemberId);
           expect(event.reason).toBe(reason);
 
-          const events = await listProjectStatusEvents(db, seed.tenantId, project.id);
+          const events = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
           expect(events).toHaveLength(beforeEvents.length + 1);
           expect(events.at(-1)?.id).toBe(event.id);
         } finally {
@@ -267,8 +268,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-非法',
           name: '测试-非法转换（演示）',
           startDate: '2026-01-01',
@@ -279,24 +280,24 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           { to: 'in_progress' },
         ];
         for (const { to } of illegal) {
-          const eventsBefore = await listProjectStatusEvents(db, seed.tenantId, project.id);
+          const eventsBefore = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
           await expect(
-            transitionProjectStatus(db, {
+            transitionProjectStatus(db, tScope(seed.tenantId), {
               projectId: project.id,
               toStatus: to,
               actorMemberId: seed.ownerMemberId,
               actorPermissions: ALL_TENANT_PERMISSIONS,
             }),
           ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.transitionNotAllowed });
-          const loaded = await findProjectById(db, seed.tenantId, project.id);
+          const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
           expect(loaded?.status).toBe('pending_approval');
-          const eventsAfter = await listProjectStatusEvents(db, seed.tenantId, project.id);
+          const eventsAfter = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
           expect(eventsAfter).toHaveLength(eventsBefore.length);
         }
 
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'in_progress');
         await expect(
-          transitionProjectStatus(db, {
+          transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'pending_approval',
             actorMemberId: seed.ownerMemberId,
@@ -306,7 +307,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
 
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
         await expect(
-          transitionProjectStatus(db, {
+          transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
@@ -325,14 +326,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-重启',
           name: '测试-重启链（演示）',
           startDate: '2026-01-01',
         });
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
-        await transitionProjectStatus(db, {
+        await transitionProjectStatus(db, tScope(seed.tenantId), {
           projectId: project.id,
           toStatus: 'pending_approval',
           actorMemberId: seed.ownerMemberId,
@@ -340,7 +341,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           expectedFromStatus: 'closed',
         });
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
-        const loaded = await findProjectById(db, seed.tenantId, project.id);
+        const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
         expect(loaded?.status).toBe('closed');
       } finally {
         await db.close();
@@ -354,14 +355,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-无权限',
           name: '测试-缺权限（演示）',
           startDate: '2026-01-01',
         });
         await expect(
-          transitionProjectStatus(db, {
+          transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'negotiating',
             actorMemberId: seed.ownerMemberId,
@@ -371,7 +372,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           code: PROJECT_STATUS_ERROR_CODES.permissionDenied,
           message: expect.stringContaining('project.approve'),
         });
-        const loaded = await findProjectById(db, seed.tenantId, project.id);
+        const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
         expect(loaded?.status).toBe('pending_approval');
       } finally {
         await db.close();
@@ -386,8 +387,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const db = createDb(url);
       const client = await connectPg(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-触发器',
           name: '测试-触发器（演示）',
           startDate: '2026-01-01',
@@ -395,7 +396,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           client.query(`UPDATE projects SET status = 'closed' WHERE id = $1`, [project.id]),
         ).rejects.toMatchObject({ code: '23514' });
-        const loaded = await findProjectById(db, seed.tenantId, project.id);
+        const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
         expect(loaded?.status).toBe('pending_approval');
 
         await expect(
@@ -416,11 +417,11 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           client.query(`DELETE FROM projects WHERE id = $1`, [project.id]),
         ).rejects.toMatchObject({ code: '23514' });
-        expect(await findProjectById(db, seed.tenantId, project.id)).not.toBeNull();
+        expect(await findProjectById(db, tScope(seed.tenantId), project.id)).not.toBeNull();
 
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
         await client.query(`DELETE FROM projects WHERE id = $1`, [project.id]);
-        expect(await findProjectById(db, seed.tenantId, project.id)).toBeNull();
+        expect(await findProjectById(db, tScope(seed.tenantId), project.id)).toBeNull();
       } finally {
         await db.close();
         await client.end();
@@ -434,32 +435,32 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-并发',
           name: '测试-并发（演示）',
           startDate: '2026-01-01',
         });
-        await transitionProjectStatus(db, {
+        await transitionProjectStatus(db, tScope(seed.tenantId), {
           projectId: project.id,
           toStatus: 'negotiating',
           actorMemberId: seed.ownerMemberId,
           actorPermissions: ALL_TENANT_PERMISSIONS,
         });
 
-        const eventsBefore = await listProjectStatusEvents(db, seed.tenantId, project.id);
+        const eventsBefore = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
 
         const dbA = createDb(url);
         const dbB = createDb(url);
         const results = await Promise.allSettled([
-          transitionProjectStatus(dbA, {
+          transitionProjectStatus(dbA, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
             expectedFromStatus: 'negotiating',
           }),
-          transitionProjectStatus(dbB, {
+          transitionProjectStatus(dbB, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
@@ -479,9 +480,9 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             reason.code === PROJECT_STATUS_ERROR_CODES.transitionNotAllowed,
         ).toBe(true);
 
-        const loaded = await findProjectById(db, seed.tenantId, project.id);
+        const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
         expect(loaded?.status).toBe('in_progress');
-        const events = await listProjectStatusEvents(db, seed.tenantId, project.id);
+        const events = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
         expect(events).toHaveLength(eventsBefore.length + 1);
       } finally {
         await db.close();
@@ -497,8 +498,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         const seed = await seedTenantForStatus(url);
         const db = createDb(url);
         try {
-          const project = await createProject(db, {
-            tenantId: seed.tenantId,
+          const project = await createProject(db, tScope(seed.tenantId), {
+
             code: `测试-PRJ-DEL-${status}`,
             name: '测试-删除边界（演示）',
             startDate: '2026-01-01',
@@ -507,13 +508,13 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, status);
           }
           await expect(
-            deleteProject(db, {
+            deleteProject(db, tScope(seed.tenantId), {
               projectId: project.id,
               actorMemberId: seed.ownerMemberId,
               actorPermissions: ALL_TENANT_PERMISSIONS,
             }),
           ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.deleteNotAllowed });
-          expect(await findProjectById(db, seed.tenantId, project.id)).not.toBeNull();
+          expect(await findProjectById(db, tScope(seed.tenantId), project.id)).not.toBeNull();
         } finally {
           await db.close();
           await dropSchema(config.migrationUrl, schema);
@@ -528,27 +529,26 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const db = createDb(url);
       const client = await connectPg(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-删',
           name: '测试-删除成功（演示）',
           startDate: '2026-01-01',
         });
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: seed.staffMemberId,
           position: 'inspector',
         });
 
-        await deleteProject(db, {
+        await deleteProject(db, tScope(seed.tenantId), {
           projectId: project.id,
           actorMemberId: seed.ownerMemberId,
           actorPermissions: ALL_TENANT_PERMISSIONS,
         });
 
-        expect(await findProjectById(db, seed.tenantId, project.id)).toBeNull();
+        expect(await findProjectById(db, tScope(seed.tenantId), project.id)).toBeNull();
         const members = await client.query(
           `SELECT 1 FROM project_members WHERE project_id = $1`,
           [project.id],
@@ -573,14 +573,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seedB = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seedA.tenantId,
+        const project = await createProject(db, tScope(seedA.tenantId), {
+
           code: '测试-PRJ-跨租户',
           name: '测试-跨租户（演示）',
           startDate: '2026-01-01',
         });
         await expect(
-          transitionProjectStatus(db, {
+          transitionProjectStatus(db, tScope(seedA.tenantId), {
             projectId: project.id,
             toStatus: 'negotiating',
             actorMemberId: seedB.ownerMemberId,
@@ -599,8 +599,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-总监',
           name: '测试-总监槽位（演示）',
           startDate: '2026-01-01',
@@ -616,30 +616,28 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           passwordHash: await hashPassword(TEST_PASSWORD),
         });
         const userRoleId = await findRoleIdByCode(db, 'company_user');
-        const chiefMember1 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember1 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser1.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        const chiefMember2 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember2 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser2.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember1.id,
           position: 'chief_supervisor',
         });
-        await setTenantMemberActive(db, seed.tenantId, chiefMember1.id, false);
-        const memberAfter = await findTenantMemberById(db, seed.tenantId, chiefMember1.id);
+        await setTenantMemberActive(db, tScope(seed.tenantId), chiefMember1.id, false);
+        const memberAfter = await findTenantMemberById(db, tScope(seed.tenantId), chiefMember1.id);
         expect(memberAfter?.isActive).toBe(false);
-        const replacement = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        const replacement = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember2.id,
           position: 'chief_supervisor',
         });
@@ -657,8 +655,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const seed = await seedTenantForStatus(url);
       const db = createDb(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-用户停用',
           name: '测试-deactivateUser 总监（演示）',
           startDate: '2026-01-01',
@@ -674,28 +672,26 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           displayName: '测试-总监用户乙（演示）',
           passwordHash: await hashPassword(TEST_PASSWORD),
         });
-        const chiefMember1 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember1 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser1.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        const chiefMember2 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember2 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser2.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember1.id,
           position: 'chief_supervisor',
         });
         await deactivateUser(db, chiefUser1.id);
-        const replacement = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        const replacement = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember2.id,
           position: 'chief_supervisor',
         });
@@ -714,8 +710,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const db = createDb(url);
       const client = await connectPg(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-重启用',
           name: '测试-重启用（演示）',
           startDate: '2026-01-01',
@@ -726,22 +722,21 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           displayName: '测试-员工重启用（演示）',
           passwordHash: await hashPassword(TEST_PASSWORD),
         });
-        const staffMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const staffMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: staffUser.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        const joined = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        const joined = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: staffMember.id,
           position: 'inspector',
         });
         expect(joined.isActive).toBe(true);
         await deactivateUser(db, staffUser.id);
         await setUserActive(db, staffUser.id, true);
-        await setTenantMemberActive(db, seed.tenantId, staffMember.id, true);
+        await setTenantMemberActive(db, tScope(seed.tenantId), staffMember.id, true);
         const row = await client.query<{ is_active: boolean }>(
           `SELECT is_active FROM project_members WHERE id = $1`,
           [joined.id],
@@ -761,15 +756,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       const db = createDb(url);
       const client = await connectPg(url);
       try {
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-成员门槛',
           name: '测试-成员活跃（演示）',
           startDate: '2026-01-01',
         });
-        const allowed = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        const allowed = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: seed.staffMemberId,
           position: 'inspector',
         });
@@ -782,17 +776,16 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           displayName: '测试-停用员工（演示）',
           passwordHash: await hashPassword(TEST_PASSWORD),
         });
-        const inactiveStaff = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const inactiveStaff = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: inactiveUser.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        await setTenantMemberActive(db, seed.tenantId, inactiveStaff.id, false);
+        await setTenantMemberActive(db, tScope(seed.tenantId), inactiveStaff.id, false);
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: inactiveStaff.id,
             position: 'inspector',
           }),
@@ -803,17 +796,16 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           displayName: '测试-总监停用（演示）',
           passwordHash: await hashPassword(TEST_PASSWORD),
         });
-        const chiefMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        await setTenantMemberActive(db, seed.tenantId, chiefMember.id, false);
+        await setTenantMemberActive(db, tScope(seed.tenantId), chiefMember.id, false);
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: chiefMember.id,
             position: 'chief_supervisor',
           }),
@@ -843,8 +835,8 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           const seed = await seedTenantForStatus(url);
           const db = createDb(url);
           try {
-            const project = await createProject(db, {
-              tenantId: seed.tenantId,
+            const project = await createProject(db, tScope(seed.tenantId), {
+
               code: `测试-MX-DEL-${schemaIndex}`,
               name: '测试-矩阵删除（演示）',
               startDate: '2026-01-01',
@@ -852,15 +844,15 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
             const perms = permissionsForRole(role);
             if (effect === 'allow') {
-              await deleteProject(db, {
+              await deleteProject(db, tScope(seed.tenantId), {
                 projectId: project.id,
                 actorMemberId: seed.ownerMemberId,
                 actorPermissions: perms,
               });
-              expect(await findProjectById(db, seed.tenantId, project.id)).toBeNull();
+              expect(await findProjectById(db, tScope(seed.tenantId), project.id)).toBeNull();
             } else {
               await expect(
-                deleteProject(db, {
+                deleteProject(db, tScope(seed.tenantId), {
                   projectId: project.id,
                   actorMemberId: seed.ownerMemberId,
                   actorPermissions: perms,
@@ -879,15 +871,15 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         const seed = await seedTenantForStatus(url);
         const db = createDb(url);
         try {
-          const project = await createProject(db, {
-            tenantId: seed.tenantId,
+          const project = await createProject(db, tScope(seed.tenantId), {
+
             code: `测试-MX-${schemaIndex}`,
             name: '测试-矩阵转换（演示）',
             startDate: '2026-01-01',
           });
           const perms = permissionsForRole(role);
           if (effect === 'allow') {
-            const { project: updated } = await transitionProjectStatus(db, {
+            const { project: updated } = await transitionProjectStatus(db, tScope(seed.tenantId), {
               projectId: project.id,
               toStatus: 'negotiating',
               actorMemberId: seed.ownerMemberId,
@@ -896,14 +888,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             expect(updated.status).toBe('negotiating');
           } else {
             await expect(
-              transitionProjectStatus(db, {
+              transitionProjectStatus(db, tScope(seed.tenantId), {
                 projectId: project.id,
                 toStatus: 'negotiating',
                 actorMemberId: seed.ownerMemberId,
                 actorPermissions: perms,
               }),
             ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.permissionDenied });
-            const loaded = await findProjectById(db, seed.tenantId, project.id);
+            const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
             expect(loaded?.status).toBe('pending_approval');
           }
         } finally {

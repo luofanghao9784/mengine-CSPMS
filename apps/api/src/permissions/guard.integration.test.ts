@@ -21,6 +21,7 @@ import {
 import type { ApiEnv } from '../env.ts';
 import { loginToken, seedAccessFixture } from '../routes/access-test-seed.ts';
 import { TENANT_ID_HEADER } from './guard.ts';
+import { tScope } from '../data/test-scope.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -164,7 +165,7 @@ describe('权限守卫集成', () => {
           );
           const memberId = member.rows[0]?.id;
           expect(memberId).toBeDefined();
-          await setTenantMemberActive(db, fixture.tenantA.tenantId, memberId!, false);
+          await setTenantMemberActive(db, tScope(fixture.tenantA.tenantId), memberId!, false);
 
           const after = await handle.app.inject({
             method: 'GET',

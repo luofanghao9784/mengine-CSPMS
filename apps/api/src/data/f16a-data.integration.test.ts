@@ -35,6 +35,7 @@ import {
 } from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
 import { createUser } from './users.ts';
+import { pScope, tScope } from './test-scope.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
 const FAKE_HASH =
@@ -81,8 +82,8 @@ async function seedTenantWithStaff(dbUrl: string): Promise<{
       userId: ownerUser.id,
       adminRoleId,
     });
-    const staffMember = await addTenantMember(db, {
-      tenantId: tenant.id,
+    const staffMember = await addTenantMember(db, tScope(tenant.id), {
+
       userId: staffUser.id,
       kind: 'staff',
       roleId: userRoleId,
@@ -104,8 +105,8 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const client = await connectPg(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-001',
           name: '测试-项目（演示）',
           startDate: '2026-01-01',
@@ -116,7 +117,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         expect(project.endDate).toBe('2026-12-31');
         expect(typeof project.startDate).toBe('string');
 
-        const loaded = await findProjectById(db, seed.tenantId, project.id);
+        const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
         expect(loaded?.startDate).toBe('2026-01-01');
         expect(loaded?.endDate).toBe('2026-12-31');
 
@@ -326,69 +327,68 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       try {
         const seedA = await seedTenantWithStaff(url);
         const seedB = await seedTenantWithStaff(url);
-        const projectA = await createProject(db, {
-          tenantId: seedA.tenantId,
+        const projectA = await createProject(db, tScope(seedA.tenantId), {
+
           code: '测试-隔离-A',
           name: '测试-项目甲（演示）',
           startDate: '2026-04-01',
         });
-        const projectB = await createProject(db, {
-          tenantId: seedB.tenantId,
+        const projectB = await createProject(db, tScope(seedB.tenantId), {
+
           code: '测试-隔离-B',
           name: '测试-项目乙（演示）',
           startDate: '2026-04-02',
         });
-        const partyA = await createParty(db, {
-          tenantId: seedA.tenantId,
+        const partyA = await createParty(db, tScope(seedA.tenantId), {
+
           type: 'owner',
           name: '测试-单位甲（演示）',
         });
-        const partyB = await createParty(db, {
-          tenantId: seedB.tenantId,
+        const partyB = await createParty(db, tScope(seedB.tenantId), {
+
           type: 'contractor',
           name: '测试-单位乙（演示）',
         });
 
-        const foundProject = await findProjectById(db, seedA.tenantId, projectA.id);
+        const foundProject = await findProjectById(db, tScope(seedA.tenantId), projectA.id);
         expect(foundProject?.id).toBe(projectA.id);
-        const foundProjectB = await findProjectById(db, seedB.tenantId, projectB.id);
+        const foundProjectB = await findProjectById(db, tScope(seedB.tenantId), projectB.id);
         expect(foundProjectB?.id).toBe(projectB.id);
-        expect(await findProjectById(db, seedB.tenantId, projectA.id)).toBeNull();
-        expect(await findProjectById(db, seedA.tenantId, projectB.id)).toBeNull();
+        expect(await findProjectById(db, tScope(seedB.tenantId), projectA.id)).toBeNull();
+        expect(await findProjectById(db, tScope(seedA.tenantId), projectB.id)).toBeNull();
 
-        const foundPartyA = await findPartyById(db, seedA.tenantId, partyA.id);
+        const foundPartyA = await findPartyById(db, tScope(seedA.tenantId), partyA.id);
         expect(foundPartyA?.id).toBe(partyA.id);
-        const foundPartyB = await findPartyById(db, seedB.tenantId, partyB.id);
+        const foundPartyB = await findPartyById(db, tScope(seedB.tenantId), partyB.id);
         expect(foundPartyB?.id).toBe(partyB.id);
-        expect(await findPartyById(db, seedB.tenantId, partyA.id)).toBeNull();
-        expect(await findPartyById(db, seedA.tenantId, partyB.id)).toBeNull();
+        expect(await findPartyById(db, tScope(seedB.tenantId), partyA.id)).toBeNull();
+        expect(await findPartyById(db, tScope(seedA.tenantId), partyB.id)).toBeNull();
 
-        const listA = await listProjectsForTenant(db, seedA.tenantId);
-        const listB = await listProjectsForTenant(db, seedB.tenantId);
+        const listA = await listProjectsForTenant(db, tScope(seedA.tenantId));
+        const listB = await listProjectsForTenant(db, tScope(seedB.tenantId));
         expect(listA.some((row) => row.id === projectA.id)).toBe(true);
         expect(listA.some((row) => row.id === projectB.id)).toBe(false);
         expect(listB.some((row) => row.id === projectB.id)).toBe(true);
         expect(listB.some((row) => row.id === projectA.id)).toBe(false);
 
-        await addProjectMember(db, {
-          tenantId: seedA.tenantId,
-          projectId: projectA.id,
+        await addProjectMember(db, pScope(seedA.tenantId, projectA.id), {
+
           tenantMemberId: seedA.staffMemberId,
           position: 'inspector',
         });
-        expect(await listProjectsForMember(db, seedA.tenantId, seedA.staffUserId)).toHaveLength(1);
-        expect(await listProjectsForMember(db, seedB.tenantId, seedA.staffUserId)).toHaveLength(0);
-        expect(await listProjectsForMember(db, seedB.tenantId, seedB.staffUserId)).toHaveLength(0);
+        expect(await listProjectsForMember(db, tScope(seedA.tenantId), seedA.staffUserId)).toHaveLength(1);
+        expect(await listProjectsForMember(db, tScope(seedB.tenantId), seedA.staffUserId)).toHaveLength(0);
+        expect(await listProjectsForMember(db, tScope(seedB.tenantId), seedB.staffUserId)).toHaveLength(0);
 
         await expect(
-          linkPartyToProject(db, seedA.tenantId, projectA.id, partyB.id),
+          linkPartyToProject(db, pScope(seedA.tenantId, projectA.id), partyB.id),
         ).rejects.toMatchObject({ code: '23503' });
         await expect(
-          linkPartyToProject(db, seedB.tenantId, projectB.id, partyA.id),
+          linkPartyToProject(db, pScope(seedB.tenantId, projectB.id), partyA.id),
         ).rejects.toMatchObject({ code: '23503' });
-        await linkPartyToProject(db, seedA.tenantId, projectA.id, partyA.id);
+        await linkPartyToProject(db, pScope(seedA.tenantId, projectA.id), partyA.id);
 
-        await unlinkPartyFromProject(db, seedA.tenantId, projectA.id, partyA.id);
+        await unlinkPartyFromProject(db, pScope(seedA.tenantId, projectA.id), partyA.id);
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
@@ -401,38 +401,37 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const db = createDb(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-取消关联',
           name: '测试-取消关联（演示）',
           startDate: '2026-05-01',
         });
-        const party = await createParty(db, {
-          tenantId: seed.tenantId,
+        const party = await createParty(db, tScope(seed.tenantId), {
+
           type: 'owner',
           name: '测试-建设单位（演示）',
         });
-        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        await linkPartyToProject(db, pScope(seed.tenantId, project.id), party.id);
         const passwordHash = await hashPassword(TEST_PASSWORD);
         const extUser = await createUser(db, {
           phone: nextUniqueTestPhone(),
           displayName: '测试-外部-unlink',
           passwordHash,
         });
-        const extMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser.id,
           kind: 'external',
           partyId: party.id,
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: extMember.id,
           position: 'external',
         });
         await expect(
-          unlinkPartyFromProject(db, seed.tenantId, project.id, party.id),
+          unlinkPartyFromProject(db, pScope(seed.tenantId, project.id), party.id),
         ).rejects.toMatchObject({ code: '23503' });
       } finally {
         await db.close();
@@ -447,33 +446,32 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const client = await connectPg(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-party-type',
           name: '测试-type锁（演示）',
           startDate: '2026-06-01',
         });
-        const party = await createParty(db, {
-          tenantId: seed.tenantId,
+        const party = await createParty(db, tScope(seed.tenantId), {
+
           type: 'owner',
           name: '测试-type（演示）',
         });
-        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        await linkPartyToProject(db, pScope(seed.tenantId, project.id), party.id);
         const passwordHash = await hashPassword(TEST_PASSWORD);
         const extUser = await createUser(db, {
           phone: nextUniqueTestPhone(),
           displayName: '测试-外部-type',
           passwordHash,
         });
-        const extMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser.id,
           kind: 'external',
           partyId: party.id,
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: extMember.id,
           position: 'external',
         });
@@ -483,7 +481,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
             party.id,
           ]),
         ).rejects.toMatchObject({ code: '23514' });
-        const row = await findPartyById(db, seed.tenantId, party.id);
+        const row = await findPartyById(db, tScope(seed.tenantId), party.id);
         expect(row?.type).toBe('owner');
       } finally {
         await db.close();
@@ -501,26 +499,26 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       let clientAHasOpenTransaction = false;
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-并发-kind',
           name: '测试-并发（演示）',
           startDate: '2026-07-01',
         });
-        const party = await createParty(db, {
-          tenantId: seed.tenantId,
+        const party = await createParty(db, tScope(seed.tenantId), {
+
           type: 'owner',
           name: '测试-并发单位（演示）',
         });
-        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        await linkPartyToProject(db, pScope(seed.tenantId, project.id), party.id);
         const passwordHash = await hashPassword(TEST_PASSWORD);
         const extUser = await createUser(db, {
           phone: nextUniqueTestPhone(),
           displayName: '测试-并发外部',
           passwordHash,
         });
-        const extMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser.id,
           kind: 'external',
           partyId: party.id,
@@ -569,31 +567,31 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       let clientAHasOpenTransaction = false;
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-并发-party',
           name: '测试-并发-party（演示）',
           startDate: '2026-07-02',
         });
-        const partyA = await createParty(db, {
-          tenantId: seed.tenantId,
+        const partyA = await createParty(db, tScope(seed.tenantId), {
+
           type: 'owner',
           name: '测试-单位A（演示）',
         });
-        const partyB = await createParty(db, {
-          tenantId: seed.tenantId,
+        const partyB = await createParty(db, tScope(seed.tenantId), {
+
           type: 'contractor',
           name: '测试-单位B（演示）',
         });
-        await linkPartyToProject(db, seed.tenantId, project.id, partyA.id);
+        await linkPartyToProject(db, pScope(seed.tenantId, project.id), partyA.id);
         const passwordHash = await hashPassword(TEST_PASSWORD);
         const extUser = await createUser(db, {
           phone: nextUniqueTestPhone(),
           displayName: '测试-并发-party-用户',
           passwordHash,
         });
-        const extMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser.id,
           kind: 'external',
           partyId: partyA.id,
@@ -639,24 +637,22 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       try {
         const seedA = await seedTenantWithStaff(url);
         const seedB = await seedTenantWithStaff(url);
-        const projectA = await createProject(db, {
-          tenantId: seedA.tenantId,
+        const projectA = await createProject(db, tScope(seedA.tenantId), {
+
           code: '测试-仓储-A',
           name: '测试-仓储（演示）',
           startDate: '2026-03-01',
         });
         await expect(
-          addProjectMember(db, {
-            tenantId: seedA.tenantId,
-            projectId: projectA.id,
+          addProjectMember(db, pScope(seedA.tenantId, projectA.id), {
+
             tenantMemberId: seedB.staffMemberId,
             position: 'inspector',
           }),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberNotFound });
 
-        const ok = await addProjectMember(db, {
-          tenantId: seedA.tenantId,
-          projectId: projectA.id,
+        const ok = await addProjectMember(db, pScope(seedA.tenantId, projectA.id), {
+
           tenantMemberId: seedA.staffMemberId,
           position: 'inspector',
         });
@@ -674,8 +670,8 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const db = createDb(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-总监',
           name: '测试-总监约束（演示）',
           startDate: '2026-01-01',
@@ -692,28 +688,26 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
           displayName: '测试-总监乙（演示）',
           passwordHash,
         });
-        const chiefMember1 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember1 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        const chiefMember2 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const chiefMember2 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: chiefUser2.id,
           kind: 'staff',
           roleId: userRoleId,
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember1.id,
           position: 'chief_supervisor',
         });
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: chiefMember2.id,
             position: 'chief_supervisor',
           }),
@@ -724,9 +718,8 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
            WHERE tenant_id = $1 AND project_id = $2 AND tenant_member_id = $3`,
           [seed.tenantId, project.id, chiefMember1.id],
         );
-        const replacement = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        const replacement = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: chiefMember2.id,
           position: 'chief_supervisor',
         });
@@ -744,37 +737,34 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const db = createDb(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project1 = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project1 = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-A',
           name: '测试-项目A（演示）',
           startDate: '2026-01-01',
         });
-        const project2 = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project2 = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-B',
           name: '测试-项目B（演示）',
           startDate: '2026-02-01',
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project1.id,
+        await addProjectMember(db, pScope(seed.tenantId, project1.id), {
+
           tenantMemberId: seed.staffMemberId,
           position: 'inspector',
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project2.id,
+        await addProjectMember(db, pScope(seed.tenantId, project2.id), {
+
           tenantMemberId: seed.staffMemberId,
           position: 'prof_supervisor',
         });
-        const listed = await listProjectsForMember(db, seed.tenantId, seed.staffUserId);
+        const listed = await listProjectsForMember(db, tScope(seed.tenantId), seed.staffUserId);
         expect(listed).toHaveLength(2);
 
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project1.id,
+          addProjectMember(db, pScope(seed.tenantId, project1.id), {
+
             tenantMemberId: seed.staffMemberId,
             position: 'inspector',
           }),
@@ -792,14 +782,14 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const client = await connectPg(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-外部',
           name: '测试-外部成员（演示）',
           startDate: '2026-01-01',
         });
-        const party = await createParty(db, {
-          tenantId: seed.tenantId,
+        const party = await createParty(db, tScope(seed.tenantId), {
+
           type: 'owner',
           name: '测试-建设单位（演示）',
         });
@@ -809,26 +799,24 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
           displayName: '测试-外部联系人（演示）',
           passwordHash,
         });
-        const extMember = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser.id,
           kind: 'external',
           partyId: party.id,
         });
 
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: extMember.id,
             position: 'external',
           }),
         ).rejects.toMatchObject({ code: '23503' });
 
-        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
-        const linked = await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await linkPartyToProject(db, pScope(seed.tenantId, project.id), party.id);
+        const linked = await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: extMember.id,
           position: 'external',
         });
@@ -849,16 +837,15 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
           displayName: '测试-外部二（演示）',
           passwordHash,
         });
-        const extMember2 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const extMember2 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: extUser2.id,
           kind: 'external',
           partyId: party.id,
         });
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: extMember2.id,
             position: 'external',
             roleId: chiefRole,
@@ -878,15 +865,14 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const client = await connectPg(url);
       try {
         const seed = await seedTenantWithStaff(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-kind',
           name: '测试-kind锁（演示）',
           startDate: '2026-01-01',
         });
-        await addProjectMember(db, {
-          tenantId: seed.tenantId,
-          projectId: project.id,
+        await addProjectMember(db, pScope(seed.tenantId, project.id), {
+
           tenantMemberId: seed.staffMemberId,
           position: 'inspector',
         });
@@ -898,23 +884,22 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
           displayName: '测试-员工二（演示）',
           passwordHash,
         });
-        const staffMember2 = await addTenantMember(db, {
-          tenantId: seed.tenantId,
+        const staffMember2 = await addTenantMember(db, tScope(seed.tenantId), {
+
           userId: staff2.id,
           kind: 'staff',
           roleId: userRoleId,
         });
         await expect(
-          addProjectMember(db, {
-            tenantId: seed.tenantId,
-            projectId: project.id,
+          addProjectMember(db, pScope(seed.tenantId, project.id), {
+
             tenantMemberId: staffMember2.id,
             position: 'external',
           }),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberKindPositionMismatch });
 
-        const party = await createParty(db, {
-          tenantId: seed.tenantId,
+        const party = await createParty(db, tScope(seed.tenantId), {
+
           type: 'contractor',
           name: '测试-单位（演示）',
         });
@@ -938,8 +923,8 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       try {
         const seed = await seedTenantWithStaff(url);
         const db = createDb(url);
-        const project = await createProject(db, {
-          tenantId: seed.tenantId,
+        const project = await createProject(db, tScope(seed.tenantId), {
+
           code: '测试-PRJ-角色',
           name: '测试-角色约束（演示）',
           startDate: '2026-01-01',

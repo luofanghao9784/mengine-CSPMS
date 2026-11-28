@@ -28,6 +28,7 @@ import {
 } from '../db/test-support.ts';
 import type { ApiEnv } from '../env.ts';
 import { ACCESS_TEST_PASSWORD, loginToken, seedAccessFixture } from './access-test-seed.ts';
+import { pScope, tScope } from '../data/test-scope.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -373,7 +374,7 @@ describe('F-18b 访问接口', () => {
           const chiefToken = await loginToken(handle.app, fixture.users.chief.phone);
           await setProjectMemberActive(
             db,
-            fixture.tenantA.tenantId,
+            pScope(fixture.tenantA.tenantId, fixture.tenantA.projectAId),
             fixture.members.plainProjectMemberId,
             false,
           );
@@ -424,7 +425,7 @@ describe('F-18b 访问接口', () => {
           );
           const memberId = member.rows[0]?.id;
           if (memberId !== undefined) {
-            await setTenantMemberActive(db, fixture.tenantA.tenantId, memberId, false);
+            await setTenantMemberActive(db, tScope(fixture.tenantA.tenantId), memberId, false);
           }
           const me = await handle.app.inject({
             method: 'GET',

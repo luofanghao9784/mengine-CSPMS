@@ -3,6 +3,10 @@
   "compilerOptions": {
     "noEmit": true
   },
-  "include": ["src/permissions/access-config.ts", "src/permissions/access-config.typecheck.ts"],
+  "include": [
+    "src/permissions/access-config.ts",
+    "src/permissions/access-config.typecheck.ts",
+    "src/permissions/scope.typecheck.ts"
+  ],
   "exclude": []
 }

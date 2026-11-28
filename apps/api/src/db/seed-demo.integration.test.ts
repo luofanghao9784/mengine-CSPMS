@@ -24,6 +24,7 @@ import {
 import { assertProjectStatusEventChain } from './seed-demo-event-chain.ts';
 import { readSeedCredentialsFile } from './seed-credentials.ts';
 import { dropSchema, withSchema } from './test-database.ts';
+import { pScope } from '../data/test-scope.ts';
 import {
   DATABASE_INTEGRATION_TIMEOUT_MS,
   type DatabaseSuite,
@@ -167,7 +168,7 @@ describe('需要真实数据库：F-21 演示种子', () => {
               );
               const row = project.rows[0];
               expect(row).toBeDefined();
-              const events = await listProjectStatusEvents(db, tenantAId, row!.id);
+              const events = await listProjectStatusEvents(db, pScope(tenantAId, row!.id));
               assertProjectStatusEventChain(events, row!.status, def.targetStatus);
             }
 
@@ -177,7 +178,7 @@ describe('需要真实数据库：F-21 演示种子', () => {
             );
             const bRow = projectB.rows[0];
             expect(bRow).toBeDefined();
-            const eventsB = await listProjectStatusEvents(db, tenantBId, bRow!.id);
+            const eventsB = await listProjectStatusEvents(db, pScope(tenantBId, bRow!.id));
             assertProjectStatusEventChain(eventsB, bRow!.status, DEMO_TENANT_B_PROJECT.targetStatus);
           } finally {
             await db.close();

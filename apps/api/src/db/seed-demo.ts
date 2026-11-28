@@ -4,6 +4,10 @@ import { createDb } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
+import {
+  projectScopeForProvisioning as pScope,
+  tenantScopeForProvisioning as tScope,
+} from '../permissions/scope.ts';
 import { createProject, findProjectById } from '../data/projects.ts';
 import {
   addTenantMember,
@@ -114,6 +118,7 @@ async function findProjectIdByCode(
 
 async function advanceProjectToStatus(
   db: ReturnType<typeof createDb>,
+  tenantId: string,
   projectId: string,
   actorMemberId: string,
   target: ProjectStatus,
@@ -138,7 +143,7 @@ async function advanceProjectToStatus(
       return;
     }
     if (step.from === status) {
-      await transitionProjectStatus(db, {
+      await transitionProjectStatus(db, tScope(tenantId), {
         projectId,
         toStatus: step.to,
         actorMemberId,
@@ -173,8 +178,7 @@ async function ensureTenantMember(
   if (found !== undefined) {
     return found;
   }
-  const member = await addTenantMember(db, {
-    tenantId,
+  const member = await addTenantMember(db, tScope(tenantId), {
     userId,
     kind,
     roleId: roleId ?? undefined,
@@ -188,7 +192,7 @@ async function ensureProjectMember(
   tenantId: string,
   projectId: string,
   tenantMemberId: string,
-  position: Parameters<typeof addProjectMember>[1]['position'],
+  position: Parameters<typeof addProjectMember>[2]['position'],
 ): Promise<void> {
   const exists = await db.query<{ id: string }>(
     `SELECT id FROM project_members WHERE project_id = $1 AND tenant_member_id = $2`,
@@ -197,9 +201,7 @@ async function ensureProjectMember(
   if (exists.rows[0] !== undefined) {
     return;
   }
-  await addProjectMember(db, {
-    tenantId,
-    projectId,
+  await addProjectMember(db, pScope(tenantId, projectId), {
     tenantMemberId,
     position,
   });
@@ -219,7 +221,7 @@ async function ensureProjectPartyLink(
   if (exists.rows[0] !== undefined) {
     return;
   }
-  await linkPartyToProject(db, tenantId, projectId, partyId);
+  await linkPartyToProject(db, pScope(tenantId, projectId), partyId);
 }
 
 async function seedDemoData(
@@ -307,8 +309,8 @@ async function seedDemoData(
     for (const def of DEMO_TENANT_A_PROJECTS) {
       let projectId = await findProjectIdByCode(db, tenantA.id, def.code);
       if (projectId === null) {
-        const project = await createProject(db, {
-          tenantId: tenantA.id,
+        const project = await createProject(db, tScope(tenantA.id), {
+
           code: def.code,
           name: def.name,
           startDate: '2026-01-01',
@@ -316,9 +318,9 @@ async function seedDemoData(
         projectId = project.id;
       }
       projectIds.set(def.code, projectId);
-      const current = await findProjectById(db, tenantA.id, projectId);
+      const current = await findProjectById(db, tScope(tenantA.id), projectId);
       if (current !== null && current.status !== def.targetStatus) {
-        await advanceProjectToStatus(db, projectId, ownerMemberId, def.targetStatus, tenantPermissions);
+        await advanceProjectToStatus(db, tenantA.id, projectId, ownerMemberId, def.targetStatus, tenantPermissions);
       }
     }
 
@@ -343,8 +345,8 @@ async function seedDemoData(
       );
       let partyId = existing.rows[0]?.id;
       if (partyId === undefined) {
-        const party = await createParty(db, {
-          tenantId: tenantA.id,
+        const party = await createParty(db, tScope(tenantA.id), {
+
           type: def.type,
           name: def.name,
           creditCode: def.credit,
@@ -405,17 +407,17 @@ async function seedDemoData(
 
     let bProjectId = await findProjectIdByCode(db, tenantB.id, DEMO_TENANT_B_PROJECT.code);
     if (bProjectId === null) {
-      const created = await createProject(db, {
-        tenantId: tenantB.id,
+      const created = await createProject(db, tScope(tenantB.id), {
+
         code: DEMO_TENANT_B_PROJECT.code,
         name: DEMO_TENANT_B_PROJECT.name,
         startDate: '2026-02-01',
       });
       bProjectId = created.id;
     }
-    const currentB = await findProjectById(db, tenantB.id, bProjectId);
+    const currentB = await findProjectById(db, tScope(tenantB.id), bProjectId);
     if (currentB !== null && currentB.status !== 'in_progress') {
-      await advanceProjectToStatus(db, bProjectId, bOwnerMemberId, 'in_progress', tenantPermissions);
+      await advanceProjectToStatus(db, tenantB.id, bProjectId, bOwnerMemberId, 'in_progress', tenantPermissions);
     }
 
     const bChiefMemberId = await provisionAccount('b_chief', {

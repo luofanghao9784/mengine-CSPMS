@@ -51,12 +51,61 @@ const TIMEOUT_KEYS = ['testTimeout', 'timeout'];
 const DIFF_METADATA_PATTERN =
   /^(?:index |old mode |new mode |deleted file mode |new file mode |similarity index |dissimilarity index |rename from |rename to |copy from |copy to |Binary files |Subproject commit )/u;
 
-const RULE_ORDER = ['swallowed-exception', 'shared-module', 'test-relaxation'];
+const RULE_ORDER = [
+  'swallowed-exception',
+  'shared-module',
+  'test-relaxation',
+  'data-scope',
+  'provisioning-scope',
+];
 const RULE_TITLES = {
   'swallowed-exception': '吞异常',
   'shared-module': '共用模块',
   'test-relaxation': '放宽测试',
+  'data-scope': '仓储范围参数',
+  'provisioning-scope': '范围伪造入口',
 };
+
+const DATA_LAYER_DIR = /^apps\/api\/src\/data\//u;
+const DATA_SCOPE_FILE_WHITELIST = new Set([
+  'apps/api/src/data/db.ts',
+  'apps/api/src/data/db-unavailable.ts',
+  'apps/api/src/data/errors.ts',
+  'apps/api/src/data/types.ts',
+  'apps/api/src/data/test-phone.ts',
+  'apps/api/src/data/test-scope.ts',
+  'apps/api/src/data/users-test-helpers.ts',
+  'apps/api/src/data/users.ts',
+  'apps/api/src/data/tenants.ts',
+  'apps/api/src/data/tenant-access.ts',
+  'apps/api/src/data/project-access.ts',
+]);
+const DATA_SCOPE_FN_WHITELIST = new Set([
+  'provisionTenantOwnerMember',
+  'listMembershipsForUser',
+  'listProjectMembershipsForUser',
+  'findRoleIdByCode',
+  'findProjectByIdGlobal',
+]);
+const DATA_BUSINESS_TABLE_PATTERN =
+  /\b(?:FROM|INTO|UPDATE|JOIN)\s+(?:projects|tenant_members|project_members|parties|project_status_events|project_parties)\b/iu;
+const EXPORT_FN_PATTERN = /export\s+(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)/gu;
+const SCOPE_PARAM_TYPE_PATTERN = /:\s*\w+Scope\b/u;
+const TEMPLATE_CONST_PATTERN = /const\s+(\w+)\s*=\s*`([^`\\]*(?:\\.[^`\\]*)*)`/gsu;
+const PROVISIONING_SCOPE_NAMES = [
+  'tenantScopeForProvisioning',
+  'projectScopeForProvisioning',
+  'selfScopeForProvisioning',
+];
+const TEST_SCOPE_IMPORT_PATTERN = /(?:from|import)\s+['"][^'"]*\/test-scope\.ts['"]/u;
+const TEST_SCOPE_HELPER_PATTERN = /\b(?:tScope|pScope)\s*\(/u;
+const PROVISIONING_SCOPE_ALLOWED = [
+  /^apps\/api\/src\/permissions\/scope\.ts$/u,
+  /^apps\/api\/src\/data\/test-scope\.ts$/u,
+  /^apps\/api\/src\/routes\/access-test-seed\.ts$/u,
+  /^apps\/api\/src\/db\/seed-demo\.ts$/u,
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/iu,
+];
 
 const HELP_TEXT = `用法：node scripts/check-rules.mjs [--base <ref>] [--labels <label1,label2>]
 
@@ -66,6 +115,9 @@ const HELP_TEXT = `用法：node scripts/check-rules.mjs [--base <ref>] [--label
      需要 label ${SHARED_MODULE_LABEL}
   3. 放宽测试：新增 skip/only/todo/xit/xdescribe、增大 testTimeout/timeout、
      新增 retry/retries、expect 数量净减少，需要 label ${TEST_CHANGE_LABEL}
+  4. 仓储范围：apps/api/src/data/ 下触及业务表的导出函数须有 *Scope 第二参数（白名单除外）；
+     含 SQL 模板常量展开，不因漏写 tenant_id 而跳过
+  5. 范围伪造入口：*ForProvisioning 仅允许测试、test-scope、种子文件引用
 
 退出码：0 通过；1 有违规；2 输入或解析失败。
 `;
@@ -631,6 +683,138 @@ function checkTestRelaxations({ parsedFiles, changedFiles, getContext, loadBase 
   return violations;
 }
 
+/** 收集文件内 `const NAME = \`...\`` 模板片段，供 SQL 展开。 */
+export function collectTemplateConstMap(fileText) {
+  const map = new Map();
+  let match;
+  TEMPLATE_CONST_PATTERN.lastIndex = 0;
+  while ((match = TEMPLATE_CONST_PATTERN.exec(fileText)) !== null) {
+    map.set(match[1], match[2]);
+  }
+  return map;
+}
+
+/** 将函数体与其引用的 SQL 模板常量拼成用于静态检查的 SQL 表面。 */
+export function sqlSurfaceForFunction(fileText, body) {
+  const constMap = collectTemplateConstMap(fileText);
+  let surface = body;
+  for (const [name, tpl] of constMap) {
+    if (body.includes(`\${${name}}`)) {
+      surface += `\n${tpl}`;
+    }
+  }
+  return surface;
+}
+
+/** 第二参须为类型注解 *Scope，不接受参数名里带 Scope 的字符串参数。 */
+export function secondParamHasScopeType(paramSegment) {
+  return SCOPE_PARAM_TYPE_PATTERN.test(paramSegment);
+}
+
+/**
+ * F-20b：`apps/api/src/data/` 导出函数若 SQL 触及业务表（含模板常量展开），
+ * 第二个参数（`db` 之后）的类型注解须为 *Scope。
+ */
+function checkDataLayerScope(changedFiles, getContext) {
+  const violations = [];
+
+  for (const change of changedFiles) {
+    const filePath = change.path;
+    if (filePath === null || change.status === 'D') continue;
+    if (!DATA_LAYER_DIR.test(filePath)) continue;
+    if (DATA_SCOPE_FILE_WHITELIST.has(filePath)) continue;
+    if (/\.(?:test|spec)\.[cm]?[jt]sx?$/iu.test(filePath)) continue;
+
+    const context = getContext(filePath);
+    if (!context) continue;
+    const text = context.text;
+
+    let match;
+    EXPORT_FN_PATTERN.lastIndex = 0;
+    while ((match = EXPORT_FN_PATTERN.exec(text)) !== null) {
+      const fnName = match[1];
+      const params = match[2];
+      if (DATA_SCOPE_FN_WHITELIST.has(fnName)) continue;
+
+      const bodyStart = match.index;
+      const nextExport = text.indexOf('export ', bodyStart + match[0].length);
+      const body = text.slice(bodyStart, nextExport === -1 ? text.length : nextExport);
+      const sqlSurface = sqlSurfaceForFunction(text, body);
+
+      if (!DATA_BUSINESS_TABLE_PATTERN.test(sqlSurface)) {
+        continue;
+      }
+
+      const parts = params
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length < 2) {
+        violations.push({
+          rule: 'data-scope',
+          file: filePath,
+          line: null,
+          message: `导出函数 ${fnName} 查询业务表但缺少范围参数（db 之后须有 *Scope）`,
+        });
+        continue;
+      }
+      const secondParam = parts[1];
+      if (!secondParamHasScopeType(secondParam)) {
+        violations.push({
+          rule: 'data-scope',
+          file: filePath,
+          line: null,
+          message: `导出函数 ${fnName} 第二参数类型须为 *Scope，当前为「${secondParam}」`,
+        });
+      }
+    }
+  }
+
+  return violations;
+}
+
+/** 禁止生产代码直接引用 *ForProvisioning（测试/种子路径除外）。 */
+function checkProvisioningScopeImports(changedFiles, getContext) {
+  const violations = [];
+  for (const change of changedFiles) {
+    const filePath = change.path;
+    if (filePath === null || change.status === 'D') continue;
+    if (!filePath.startsWith('apps/api/')) continue;
+    if (PROVISIONING_SCOPE_ALLOWED.some((pattern) => pattern.test(filePath))) continue;
+
+    const context = getContext(filePath);
+    if (!context) continue;
+
+    for (const name of PROVISIONING_SCOPE_NAMES) {
+      if (context.text.includes(name)) {
+        violations.push({
+          rule: 'provisioning-scope',
+          file: filePath,
+          line: null,
+          message: `不得引用 ${name}（仅测试/种子/test-scope 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership`,
+        });
+      }
+    }
+    if (TEST_SCOPE_IMPORT_PATTERN.test(context.text)) {
+      violations.push({
+        rule: 'provisioning-scope',
+        file: filePath,
+        line: null,
+        message: '不得 import data/test-scope.ts（仅测试/种子/permissions/scope.ts 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership',
+      });
+    }
+    if (TEST_SCOPE_HELPER_PATTERN.test(context.text)) {
+      violations.push({
+        rule: 'provisioning-scope',
+        file: filePath,
+        line: null,
+        message: '不得调用 tScope / pScope（仅测试/种子/permissions/scope.ts 允许）；请用 scopeFromAccess、tenantScopeOf 或 scopeFromActiveMembership',
+      });
+    }
+  }
+  return violations;
+}
+
 /**
  * 纯函数核心：给定解析好的 diff 与文件读取函数，返回违规列表。
  * loadBase/loadHead 返回文件内容，文件在该版本不存在时返回 null。
@@ -659,6 +843,9 @@ export function analyze({ parsedFiles, changedFiles, labels, loadBase, loadHead 
   } else {
     violations.push(...checkTestRelaxations({ parsedFiles, changedFiles, getContext, loadBase }));
   }
+
+  violations.push(...checkDataLayerScope(changedFiles, getContext));
+  violations.push(...checkProvisioningScopeImports(changedFiles, getContext));
 
   const order = new Map(RULE_ORDER.map((rule, index) => [rule, index]));
   violations.sort((left, right) => {

@@ -641,7 +641,151 @@ describe('输入异常', () => {
     expect(result.output).toContain('[通过] 吞异常');
     expect(result.output).toContain('[通过] 共用模块');
     expect(result.output).toContain('[通过] 放宽测试');
+    expect(result.output).toContain('[通过] 仓储范围参数');
+    expect(result.output).toContain('[通过] 范围伪造入口');
     expect(result.output).toContain('结论：规则检查通过。');
+  });
+});
+
+describe('仓储范围参数（F-20b）', () => {
+  const GOOD_FN = [
+    "import type { TenantScope } from '../permissions/scope.ts';",
+    "import type { Db } from './db.ts';",
+    'export async function listWidgets(db: Db, scope: TenantScope): Promise<void> {',
+    '  await db.query(`SELECT id FROM projects WHERE tenant_id = $1`, [scope.tenantId]);',
+    '}',
+    '',
+  ].join('\n');
+
+  const BAD_FN = [
+    "import type { Db } from './db.ts';",
+    'export async function listWidgets(db: Db, tenantId: string): Promise<void> {',
+    '  await db.query(`SELECT id FROM projects WHERE tenant_id = $1`, [tenantId]);',
+    '}',
+    '',
+  ].join('\n');
+
+  it('缺少 Scope 第二参数时失败', () => {
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/widget-bad.ts': BAD_FN },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('data-scope');
+    expect(result.output).toContain('[失败] 仓储范围参数');
+  });
+
+  it('带 TenantScope 第二参数时通过', () => {
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/widget-good.ts': GOOD_FN },
+    });
+    expect(result.code).toBe(0);
+    expect(rulesOf(result.report)).not.toContain('data-scope');
+    expect(result.output).toContain('[通过] 仓储范围参数');
+  });
+
+  it('查 projects 但 SQL 无 tenant_id、且无 Scope 参数时失败', () => {
+    const leakFn = [
+      "import type { Db } from './db.ts';",
+      'export async function leakProject(db: Db, projectId: string) {',
+      '  await db.query(`SELECT * FROM projects WHERE id = $1`, [projectId]);',
+      '}',
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/leak-project.ts': leakFn },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('data-scope');
+  });
+
+  it('参数名含 Scope 但类型为 string 时失败', () => {
+    const leakMembers = [
+      "import type { Db } from './db.ts';",
+      'export async function leakMembers(db: Db, noScope: string, memberId: string) {',
+      '  await db.query(`SELECT id FROM tenant_members WHERE tenant_id = $1 AND id = $2`, [noScope, memberId]);',
+      '}',
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/leak-members.ts': leakMembers },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('data-scope');
+  });
+});
+
+describe('范围伪造入口（F-20b）', () => {
+  it('生产路径引用 tenantScopeForProvisioning 失败', () => {
+    const bad = [
+      "import { tenantScopeForProvisioning } from '../permissions/scope.ts';",
+      'export function leak() { return tenantScopeForProvisioning("00000000-0000-4000-8000-000000000001"); }',
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/permissions/me.ts': bad },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('provisioning-scope');
+  });
+
+  it('测试文件引用 tenantScopeForProvisioning 通过', () => {
+    const ok = [
+      "import { tenantScopeForProvisioning } from '../permissions/scope.ts';",
+      "describe('x', () => { it('y', () => { expect(tenantScopeForProvisioning('t')).toBeDefined(); }); });",
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/scope-provision-ok.test.ts': ok },
+    });
+    expect(rulesOf(result.report)).not.toContain('provisioning-scope');
+  });
+
+  it('生产路径 import test-scope.ts 失败', () => {
+    const bad = [
+      "import { tScope } from '../data/test-scope.ts';",
+      'export function leak() { return tScope("00000000-0000-4000-8000-000000000001"); }',
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/permissions/leak-scope.ts': bad },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('provisioning-scope');
+  });
+
+  it('生产路径调用 pScope 失败', () => {
+    const bad = [
+      "import { projectScopeForProvisioning } from '../permissions/scope.ts';",
+      'export function leak(t: string, p: string) { return projectScopeForProvisioning(t, p); void pScope(t, p); }',
+      "import { pScope } from './test-scope.ts';",
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/leak-p.ts': bad },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('provisioning-scope');
+  });
+
+  it('测试文件 import test-scope 通过', () => {
+    const ok = [
+      "import { tScope } from './test-scope.ts';",
+      "it('x', () => { expect(tScope('t')).toBeDefined(); });",
+      '',
+    ].join('\n');
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/test-scope-use.test.ts': ok },
+    });
+    expect(rulesOf(result.report)).not.toContain('provisioning-scope');
   });
 });
 

@@ -1,3 +1,4 @@
+import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import type { ProjectRecord, ProjectStatus } from './types.ts';
 
@@ -28,7 +29,6 @@ function toProjectRecord(row: ProjectRow): ProjectRecord {
 }
 
 export interface CreateProjectInput {
-  readonly tenantId: string;
   readonly code: string;
   readonly name: string;
   readonly startDate: string;
@@ -36,12 +36,16 @@ export interface CreateProjectInput {
 }
 
 /** 新建项目状态固定为 `pending_approval`（F-16b 负责状态流转）。 */
-export async function createProject(db: Db, input: CreateProjectInput): Promise<ProjectRecord> {
+export async function createProject(
+  db: Db,
+  scope: TenantScope,
+  input: CreateProjectInput,
+): Promise<ProjectRecord> {
   const result = await db.query<ProjectRow>(
     `INSERT INTO projects (tenant_id, code, name, status, start_date, end_date)
      VALUES ($1, $2, $3, 'pending_approval', $4, $5)
      RETURNING id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at`,
-    [input.tenantId, input.code, input.name, input.startDate, input.endDate ?? null],
+    [scope.tenantId, input.code, input.name, input.startDate, input.endDate ?? null],
   );
   const row = result.rows[0];
   if (row === undefined) {
@@ -63,13 +67,13 @@ export async function findProjectByIdGlobal(db: Db, projectId: string): Promise<
 
 export async function findProjectById(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   projectId: string,
 ): Promise<ProjectRecord | null> {
   const result = await db.query<ProjectRow>(
     `SELECT id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at
      FROM projects WHERE tenant_id = $1 AND id = $2`,
-    [tenantId, projectId],
+    [scope.tenantId, projectId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toProjectRecord(row);
@@ -77,12 +81,12 @@ export async function findProjectById(
 
 export async function listProjectsForTenant(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
 ): Promise<readonly ProjectRecord[]> {
   const result = await db.query<ProjectRow>(
     `SELECT id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at
      FROM projects WHERE tenant_id = $1 ORDER BY created_at`,
-    [tenantId],
+    [scope.tenantId],
   );
   return result.rows.map(toProjectRecord);
 }
@@ -90,7 +94,7 @@ export async function listProjectsForTenant(
 /** 列出用户作为活跃项目成员可访问的项目（不含公司管理员旁路）。 */
 export async function listProjectsForMember(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   userId: string,
 ): Promise<readonly ProjectRecord[]> {
   const result = await db.query<ProjectRow>(
@@ -101,7 +105,7 @@ export async function listProjectsForMember(
      INNER JOIN tenant_members tm ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
      WHERE p.tenant_id = $1 AND tm.user_id = $2 AND pm.is_active = TRUE AND tm.is_active = TRUE
      ORDER BY p.created_at`,
-    [tenantId, userId],
+    [scope.tenantId, userId],
   );
   return result.rows.map(toProjectRecord);
 }

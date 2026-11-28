@@ -28,6 +28,7 @@ import {
   setTenantMemberActive,
 } from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
+import { tScope } from './test-scope.ts';
 import {
   createUser,
   deactivateUser,
@@ -163,21 +164,18 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-继任主管理',
           passwordHash: FAKE_HASH,
         });
-        const successor = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const successor = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: successorUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        await promoteMemberToCompanyAdmin(
-          db,
-          seeded.tenantId,
-          seeded.ownerMemberId,
+        await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId,
           successor.id,
         );
-        await transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, successor.id);
-        const from = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
-        const to = await findTenantMemberById(db, seeded.tenantId, successor.id);
+        await transferOwnership(db, tScope(seeded.tenantId), seeded.ownerMemberId, successor.id);
+        const from = await findTenantMemberById(db, tScope(seeded.tenantId), seeded.ownerMemberId);
+        const to = await findTenantMemberById(db, tScope(seeded.tenantId), successor.id);
         expect(from?.isOwner).toBe(false);
         expect(to?.isOwner).toBe(true);
         const owners = await db.query<{ count: string }>(
@@ -203,16 +201,16 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-普通继任',
           passwordHash: FAKE_HASH,
         });
-        const member = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const member = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: memberUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
         await expect(
-          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, member.id),
+          transferOwnership(db, tScope(seeded.tenantId), seeded.ownerMemberId, member.id),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.transferInvalidTarget });
-        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        const owner = await findTenantMemberById(db, tScope(seeded.tenantId), seeded.ownerMemberId);
         expect(owner?.isOwner).toBe(true);
       } finally {
         await db.close();
@@ -231,8 +229,8 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-停用用户',
           passwordHash: FAKE_HASH,
         });
-        await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: memberUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
@@ -262,7 +260,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
         const after = await findUserById(db, seeded.ownerUserId);
         expect(after?.isActive).toBe(true);
         expect(after?.tokenVersion).toBe(versionBefore);
-        const ownerRow = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        const ownerRow = await findTenantMemberById(db, tScope(seeded.tenantId), seeded.ownerMemberId);
         expect(ownerRow?.isOwner).toBe(true);
       } finally {
         await db.close();
@@ -281,16 +279,13 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-待晋升',
           passwordHash: FAKE_HASH,
         });
-        const member = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const member = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: memberUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        const promoted = await promoteMemberToCompanyAdmin(
-          db,
-          seeded.tenantId,
-          seeded.ownerMemberId,
+        const promoted = await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId,
           member.id,
         );
         expect(promoted.roleCode).toBe('company_admin');
@@ -316,28 +311,25 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-晋升目标',
           passwordHash: FAKE_HASH,
         });
-        const adminMember = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const adminMember = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: adminUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        await promoteMemberToCompanyAdmin(
-          db,
-          seeded.tenantId,
-          seeded.ownerMemberId,
+        await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId,
           adminMember.id,
         );
-        const target = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const target = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: targetUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
         await expect(
-          promoteMemberToCompanyAdmin(db, seeded.tenantId, adminMember.id, target.id),
+          promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), adminMember.id, target.id),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.notOwner });
-        const after = await findTenantMemberById(db, seeded.tenantId, target.id);
+        const after = await findTenantMemberById(db, tScope(seeded.tenantId), target.id);
         expect(after?.roleCode).toBe('company_user');
       } finally {
         await db.close();
@@ -356,18 +348,18 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-停用受让',
           passwordHash: FAKE_HASH,
         });
-        const member = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const member = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: user.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, member.id);
-        await setTenantMemberActive(db, seeded.tenantId, member.id, false);
+        await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId, member.id);
+        await setTenantMemberActive(db, tScope(seeded.tenantId), member.id, false);
         await expect(
-          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, member.id),
+          transferOwnership(db, tScope(seeded.tenantId), seeded.ownerMemberId, member.id),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberInactive });
-        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        const owner = await findTenantMemberById(db, tScope(seeded.tenantId), seeded.ownerMemberId);
         expect(owner?.isOwner).toBe(true);
       } finally {
         await db.close();
@@ -386,13 +378,13 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-普通成员停用',
           passwordHash: FAKE_HASH,
         });
-        const member = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const member = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: user.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        const updated = await setTenantMemberActive(db, seeded.tenantId, member.id, false);
+        const updated = await setTenantMemberActive(db, tScope(seeded.tenantId), member.id, false);
         expect(updated.isActive).toBe(false);
       } finally {
         await db.close();
@@ -407,9 +399,9 @@ describe('需要真实数据库：F-15b 数据层', () => {
       const db = createDb(url);
       try {
         await expect(
-          setTenantMemberActive(db, seeded.tenantId, seeded.ownerMemberId, false),
+          setTenantMemberActive(db, tScope(seeded.tenantId), seeded.ownerMemberId, false),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.cannotDeactivateOwner });
-        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        const owner = await findTenantMemberById(db, tScope(seeded.tenantId), seeded.ownerMemberId);
         expect(owner?.isActive).toBe(true);
         expect(owner?.isOwner).toBe(true);
       } finally {
@@ -430,16 +422,16 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-跨租户受害者',
           passwordHash: FAKE_HASH,
         });
-        const victim = await addTenantMember(db, {
-          tenantId: seededA.tenantId,
+        const victim = await addTenantMember(db, tScope(seededA.tenantId), {
+
           userId: extraUser.id,
           kind: 'staff',
           roleId: seededA.userRoleId,
         });
         await expect(
-          setTenantMemberActive(db, seededB.tenantId, victim.id, false),
+          setTenantMemberActive(db, tScope(seededB.tenantId), victim.id, false),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberNotFound });
-        const unchanged = await findTenantMemberById(db, seededA.tenantId, victim.id);
+        const unchanged = await findTenantMemberById(db, tScope(seededA.tenantId), victim.id);
         expect(unchanged?.isActive).toBe(true);
       } finally {
         await db.close();
@@ -463,24 +455,24 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-并发B',
           passwordHash: FAKE_HASH,
         });
-        const memberA = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const memberA = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: userA.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        const memberB = await addTenantMember(db, {
-          tenantId: seeded.tenantId,
+        const memberB = await addTenantMember(db, tScope(seeded.tenantId), {
+
           userId: userB.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, memberA.id);
-        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, memberB.id);
+        await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId, memberA.id);
+        await promoteMemberToCompanyAdmin(db, tScope(seeded.tenantId), seeded.ownerMemberId, memberB.id);
 
         const results = await Promise.allSettled([
-          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, memberA.id),
-          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, memberB.id),
+          transferOwnership(db, tScope(seeded.tenantId), seeded.ownerMemberId, memberA.id),
+          transferOwnership(db, tScope(seeded.tenantId), seeded.ownerMemberId, memberB.id),
         ]);
         const fulfilled = results.filter((item) => item.status === 'fulfilled');
         const rejected = results.filter((item) => item.status === 'rejected');
