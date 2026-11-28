@@ -1,0 +1,41 @@
+# F-13 本地开发用数据库（仅本地，不参与部署）。
+#
+# 约定：
+#   - 端口只绑 127.0.0.1，不对外暴露；
+#   - 账号口令全是本地假值，只用于本地开发，不用于任何测试或生产环境；
+#     CI 与部署环境一律由环境变量注入真实连接串，仓库里不放。
+#   - 两个角色分离：mengine_migrator 建库建表（迁移），mengine_app 只给应用所需权限。
+#     详见 README「数据库」一节。
+#
+# 起库：pnpm db:up
+# 迁移：pnpm db:migrate
+# 一条命令起库并迁移：pnpm db:setup
+
+name: mengine-cspms-dev
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: mengine-cspms-postgres-dev
+    environment:
+      # 三个值都是本地假值，不构成任何真实凭据。
+      POSTGRES_USER: mengine_migrator
+      POSTGRES_PASSWORD: local-dev-only-migrator
+      POSTGRES_DB: mengine
+      # 初始化脚本建应用角色，并收窄 public schema 的默认权限。
+      POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256'
+    ports:
+      # 只绑本机回环，局域网内其他机器连不上。
+      - '127.0.0.1:55432:5432'
+    volumes:
+      - postgres-dev-data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # 健康检查用迁移角色，避免应用角色权限变更影响起库判定。
+      test: ['CMD-SHELL', 'pg_isready -U mengine_migrator -d mengine']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-dev-data:

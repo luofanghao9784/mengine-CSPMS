@@ -59,7 +59,7 @@ pnpm --filter web dev
 
 `apps/web` 目前是 Vite + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui 脚手架，只有显示系统名的占位页；路由方案（hash / browser）与业务页面待层级方案确定后再接入。根目录暂不提供聚合的 `pnpm dev`。
 
-后端（`apps/api`）是 Fastify + TypeScript 骨架：只有 `GET /healthz`（进程存活）与 `GET /readyz`（进程就绪，数据库检查预留），不连数据库，也没有鉴权和业务接口。启动前需要环境变量，键与示例值见 `apps/api/.env.example`（`.env` 不入库）：
+后端（`apps/api`）是 Fastify + TypeScript 骨架：`GET /healthz`（进程存活）与 `GET /readyz`（进程就绪，含数据库连通检查），没有鉴权和业务接口。启动前需要环境变量，键与示例值见 `apps/api/.env.example`（`.env` 不入库）：
 
 ```bash
 cp apps/api/.env.example apps/api/.env
@@ -81,6 +81,90 @@ APP_ENV=test PORT=3100 pnpm start:api   # /healthz 应返回 200
 ```
 
 `APP_ENV`、`PORT` 为必需项，缺失或取值非法时进程以非 0 退出码结束，错误信息只报变量名与原因，不回显变量的值。所有响应都带 `x-request-id`，非 2xx 响应统一为 `{ code, message, requestId }`。运行期出现未处理的 Promise 拒绝时，进程记一条脱敏后的 error 日志并以退出码 1 结束，不带着未知状态继续服务。
+
+## 数据库
+
+PostgreSQL 16。迁移用 **Prisma Migrate**（选型理由见下），迁移文件版本化，不接受手改库。
+
+### 一条命令起库并迁移
+
+```bash
+pnpm db:setup     # 起本地库（127.0.0.1:55432）→ 等健康检查 → 跑迁移
+```
+
+只想起库、或起完自己跑迁移：
+
+```bash
+pnpm db:up        # 只起库并等健康检查通过
+pnpm db:migrate   # 执行迁移（已应用的会跳过，可重复执行）
+pnpm db:down      # 停库（保留数据卷）
+```
+
+`pnpm db:setup` / `db:up` 需要本机装好 Docker。本地库由 `docker-compose.dev.yml` 定义：**只绑 `127.0.0.1`**，端口 `55432`，账号口令全是 `local-dev-only-*` 的本地假值——仓库里不放任何真实连接串，CI 与部署环境一律由环境变量注入。
+
+### 迁移与种子脚本
+
+根目录与 `apps/api` 下都有同名脚本，行为一致：
+
+| 脚本 | 作用 | 约束 |
+| --- | --- | --- |
+| `pnpm db:migrate` | 执行待应用的迁移 | 可重复执行；只追加，不破坏数据 |
+| `pnpm db:reset` | 清空 schema 后重放全部迁移 | **只允许库名以 `_test` 结尾**，否则直接拒绝且不建任何连接 |
+| `pnpm db:seed` | 占位种子入口 | 幂等；当前没有业务表，只校验连通性、不写数据 |
+| `pnpm db:check` | 检查迁移可在空库重放 | 有测试库时真跑两遍（第二遍必须没有待应用迁移）并清理自己的 schema |
+
+`db:reset` 的库名判定只看**库名**，不看 `APP_ENV`：环境变量可能配错，库名是硬边界。指向非测试库时进程以非 0 退出码结束并打印拒绝原因，这条路径有单元测试与真实入口测试两个方向。
+
+### 连接串：迁移角色与应用角色分开
+
+两个角色职责不同，连接串也分开：
+
+| 变量 | 角色 | 权限 |
+| --- | --- | --- |
+| `MIGRATION_DATABASE_URL` | `mengine_migrator` | 库属主，负责 DDL：建 schema、跑迁移 |
+| `DATABASE_URL` | `mengine_app` | 应用运行期角色：`CONNECT` + `public` 的 `USAGE`，**没有** `CREATE` |
+
+约定：应用角色**不是**超级用户、**不是**库属主，因此不能 `DROP DATABASE`，也不能在 `public` 里建表；业务表一律由迁移角色创建。这条边界有真实数据库用例双向验证（有权限能做 / 无权限做不了），本地初始化脚本见 `docker/postgres/init/`。
+
+### `readyz` 与数据库
+
+`GET /readyz` 会真的探活数据库：
+
+- 库可连：`200`，`{ status: "ready", checks: { process: "up", database: "up" } }`；
+- 库连不上：`503`，统一错误格式 `{ code: "DATABASE_UNAVAILABLE", message, requestId }`；
+- 未配置 `DATABASE_URL`：`503`，`message` 明确写「数据库未配置」，便于区分「没配」和「连不上」。
+
+响应与日志都不含连接串、口令、驱动错误原文；探活失败只以枚举原因（`not-configured` / `unreachable`）记一条 warn 日志。未配置数据库时进程仍能启动，只是 `/readyz` 不就绪。
+
+### 迁移工具选型：Prisma Migrate
+
+| 维度 | Prisma Migrate 7 | Drizzle Kit 0.31 |
+| --- | --- | --- |
+| 脚本命名 | 自带 `migrate deploy` / `migrate status`，与手册的 `db:migrate` / `db:seed` 命名一致 | 需要自己拼 `generate` + `migrate` 两步，`db:seed` 也得自己写 |
+| 空基线迁移 | 一条只有注释的 `migration.sql` 即可建立 `_prisma_migrations` 与版本链 | 靠 schema 快照 diff 生成，空基线要手工造目录 |
+| 重放与幂等 | `migrate deploy` 天然幂等，已应用迁移跳过 | `migrate` 也幂等，但两套目录/日志文件增加理解成本 |
+| 并发隔离 | 迁移按 `?schema=` 作用域，advisory lock 按 schema 生效；两组测试并发互不影响（已验证） | 同样支持，但没有 schema 级版本表的现成语义 |
+| 依赖 | `prisma`（含 schema-engine），pnpm 12 需在 `pnpm-workspace.yaml` 的 `allowBuilds` 批准其 postinstall | `drizzle-kit` 会拉入 esbuild，同样需要批准构建脚本 |
+
+选 Prisma 的主要原因是**脚本与语义直接对上手册**：`db:migrate` 就是 `migrate deploy`，`db:seed` 由 `prisma.config.ts` 的 `migrations.seed` 声明，空基线迁移是一条普通 SQL 文件，重放脚本能原样复用。代价是 Prisma 7 起连接串必须写在 `prisma.config.ts`（不再是 `schema.prisma` 的 `url`），且 `prisma migrate reset` 在代理环境会被自带拦截拒绝——因此 `db:reset` 改为自己执行 `DROP SCHEMA` + `CREATE SCHEMA` 再 `deploy`，语义等价且行为完全可控。
+
+本任务只建立迁移基座：`prisma/migrations/00000000000000_baseline` 是空基线（只有注释，无 DDL），**不建任何业务表**。
+
+### 测试库隔离
+
+每次测试运行使用**独立 schema**（`test_<随机十六进制>`），跑完即删。相比独立库，schema 方案不用为每次运行建库删库、也不会撞上 `pg_database` 的并发限制，两组测试并发跑时互不可见。实现见 `apps/api/src/db/test-database.ts`。
+
+测试用例按环境条件注册：没有测试库连接串时，需要真实数据库的用例**不注册**（不使用 `.skip` / `.only`），而是注册一条断言「跳过原因已写明」的用例并打印原因。F-13 阶段 CI 还没有数据库 job（由 F-14 负责），这是本阶段唯一允许的跳过；F-14 接上数据库后同一份测试会自动真实执行，不需要改测试。
+
+需要在本地跑数据库用例时：
+
+```bash
+pnpm db:setup
+cd apps/api
+TEST_DATABASE_URL='postgresql://mengine_migrator:local-dev-only-migrator@127.0.0.1:55432/mengine_test' \
+APP_DATABASE_URL='postgresql://mengine_app:local-dev-only-app@127.0.0.1:55432/mengine_test' \
+pnpm test
+```
 
 ## 目录约定（目标）
 

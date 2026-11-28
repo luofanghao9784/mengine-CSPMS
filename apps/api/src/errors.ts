@@ -4,6 +4,8 @@ export const ERROR_CODES = {
   invalidRequest: 'INVALID_REQUEST',
   notFound: 'NOT_FOUND',
   internalError: 'INTERNAL_ERROR',
+  /** 就绪检查失败：数据库连不上或未配置。 */
+  databaseUnavailable: 'DATABASE_UNAVAILABLE',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import type { ApiEnv } from './env.ts';
+import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import { ERROR_CODES, buildErrorBody } from './errors.ts';
 import {
   type AppLogger,
@@ -19,11 +20,18 @@ export interface BuildAppOptions {
   readonly env: ApiEnv;
   /** 日志输出目标；测试里传入内存 sink，生产走 stdout。 */
   readonly sink?: LogSink;
+  /**
+   * 数据库探针；不传时按 `env.DATABASE_URL` 决定用真探针还是「未配置」探针。
+   * 测试里可以注入假探针，不必连库。
+   */
+  readonly database?: DatabaseProbe;
 }
 
 export interface AppHandle {
   readonly app: FastifyInstance;
   readonly logger: AppLogger;
+  /** 数据库探针；入口在关闭应用时一并释放连接池。 */
+  readonly database: DatabaseProbe;
 }
 
 const STDOUT_SINK: LogSink = {
@@ -52,6 +60,7 @@ function isClientErrorStatus(statusCode: unknown): statusCode is number {
  */
 export function buildApp(options: BuildAppOptions): AppHandle {
   const logger = createLogger(options.env.LOG_LEVEL, options.sink ?? STDOUT_SINK);
+  const database = options.database ?? createDatabaseProbe(options.env.DATABASE_URL);
 
   const app: FastifyInstance = Fastify({
     // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。
@@ -148,14 +157,36 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     });
   });
 
-  // 预留数据库检查：本 PR 不连库，只报告进程本身就绪。
+  // 数据库连通检查（F-13）：连得上才 200；连不上或未配置时 503，
+  // 响应沿用统一错误格式，且只报枚举原因，不回显连接串/驱动错误原文。
   app.get('/readyz', async (request, reply) => {
+    const result = await database.ping();
+    if (!result.ok) {
+      logger.warn(
+        { requestId: request.id, databaseReason: result.reason },
+        'readiness check failed',
+      );
+      reply
+        .code(503)
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(
+            ERROR_CODES.databaseUnavailable,
+            result.reason === 'not-configured'
+              ? '数据库未配置，服务未就绪'
+              : '数据库不可用，服务未就绪',
+            request.id,
+          ),
+        );
+      return;
+    }
+
     reply.type('application/json; charset=utf-8').send({
       status: 'ready',
-      checks: { process: 'up', database: 'not-configured' },
+      checks: { process: 'up', database: 'up' },
       requestId: request.id,
     });
   });
 
-  return { app, logger };
+  return { app, logger, database };
 }

@@ -1,0 +1,11 @@
+// F-13 数据库基座。
+//
+// 本任务只搭迁移基座，**不建任何业务表**，所以这里只有数据源声明，
+// 没有任何 model。业务表由后续任务各自新增迁移文件。
+//
+// 连接串不写在这里：Prisma 7 起 datasource.url 从 prisma.config.ts 读取，
+// 由环境变量 DATABASE_URL 提供；仓库里不存任何连接串。
+
+datasource db {
+  provider = "postgresql"
+}

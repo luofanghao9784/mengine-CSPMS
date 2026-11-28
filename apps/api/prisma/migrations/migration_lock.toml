@@ -1,0 +1,2 @@
+# Prisma 迁移锁：provider 一经确定不再改动，改了就说明迁移历史与库不兼容。
+provider = "postgresql"

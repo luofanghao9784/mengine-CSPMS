@@ -18,22 +18,26 @@ function describeThrown(error: unknown): string {
  */
 async function main(): Promise<void> {
   const env = loadEnv(process.env);
-  const { app, logger } = buildApp({ env });
+  const { app, logger, database } = buildApp({ env });
 
   // 复用应用自己的 logger 记录未处理的拒绝；进程随后以非 0 退出码结束，不带着未知状态继续服务。
   installUnhandledRejectionHandler({ logger });
 
   const shutdown = (signal: string): void => {
     logger.info({ signal }, 'shutting down');
-    app.close().then(
-      () => {
-        process.exitCode = 0;
-      },
-      (error: unknown) => {
-        process.stderr.write(`关闭时出错：${describeThrown(error)}\n`);
-        process.exitCode = 1;
-      },
-    );
+    // 先关应用、再释放数据库连接池；任一步失败都以非 0 退出码结束。
+    app
+      .close()
+      .then(() => database.close())
+      .then(
+        () => {
+          process.exitCode = 0;
+        },
+        (error: unknown) => {
+          process.stderr.write(`关闭时出错：${describeThrown(error)}\n`);
+          process.exitCode = 1;
+        },
+      );
   };
   process.on('SIGINT', () => {
     shutdown('SIGINT');
