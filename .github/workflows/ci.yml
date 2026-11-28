@@ -3,6 +3,7 @@
 # 不包含 schedule、workflow_dispatch、pull_request_target。
 # GITHUB_TOKEN 只读，不请求写权限。
 # concurrency 按 PR 编号分组；同组出现新运行时，取消仍在进行的旧运行。
+# 并发组草稿：PR 运行与 main 推送分开。
 name: CI
 
 on:
