@@ -5,7 +5,7 @@ import { listActiveProjectMembershipsForUser } from '../data/project-access.ts';
 import { listActiveTenantMembershipsForUser } from '../data/tenant-access.ts';
 import { findUserById } from '../data/users.ts';
 import { computeLanding } from './compute-landing.ts';
-import { listVisibleProjects, tenantScopeForProvisioning } from './scope.ts';
+import { listVisibleProjects, scopeFromActiveMembership } from './scope.ts';
 import { tenantPermissionsForMember } from './tenant-permissions.ts';
 
 export interface MeUser {
@@ -74,7 +74,7 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
   }
 
   for (const membership of memberships) {
-    const scope = tenantScopeForProvisioning(membership.tenantId);
+    const scope = scopeFromActiveMembership(membership);
     const visible = await listVisibleProjects(db, scope, {
       userId,
       kind: membership.kind,

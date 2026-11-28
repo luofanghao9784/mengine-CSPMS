@@ -1,3 +1,4 @@
+import type { TenantMemberWithName } from '../data/tenant-access.ts';
 import type { Db } from '../data/db.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import { listProjectsForMember, listProjectsForTenant } from '../data/projects.ts';
@@ -52,37 +53,46 @@ export function scopeFromAccess(access: RequestAccess): TenantScope | ProjectSco
   throw new Error('无法从 access 推导范围：缺少 tenantId 或 projectId');
 }
 
-/** 构造本人范围；调用方须已确认 `memberId` 属于当前租户成员。 */
-export function scopeSelfFromAccess(access: RequestAccess, memberId: string): SelfScope {
+/**
+ * 从守卫解析后的 access 构造本人范围；`memberId` 仅来自守卫，不接受调用方传入。
+ */
+export function scopeSelfFromAccess(access: RequestAccess): SelfScope {
   const tenantId = access.tenantId;
   if (tenantId === undefined) {
     throw new Error('本人范围缺少 tenantId');
   }
-  return selfScope(tenantId, memberId);
+  if (access.memberId === undefined) {
+    throw new Error('本人范围缺少 memberId');
+  }
+  return selfScope(tenantId, access.memberId);
 }
 
-/** 测试与种子数据用：在类型层面仍不可由业务模块伪造品牌类型。 */
+/**
+ * 从已校验的活跃公司成员记录派生租户范围。
+ * 入参类型限定为 `listActiveTenantMembershipsForUser` 的返回元素，避免业务层手拼 tenantId 字符串。
+ */
+export function scopeFromActiveMembership(membership: Pick<TenantMemberWithName, 'tenantId'>): TenantScope {
+  return tenantScope(membership.tenantId);
+}
+
+/** 从已有项目范围派生同租户的租户范围（不接收裸 tenantId 字符串）。 */
+export function tenantScopeOf(scope: ProjectScope): TenantScope {
+  return tenantScope(scope.tenantId);
+}
+
+/** 仅测试、种子与 test-scope 重导出允许使用；生产代码由 check-rules 禁止直接引用。 */
 export function tenantScopeForProvisioning(tenantId: string): TenantScope {
   return tenantScope(tenantId);
 }
 
+/** 仅测试、种子与 test-scope 重导出允许使用。 */
 export function projectScopeForProvisioning(tenantId: string, projectId: string): ProjectScope {
   return projectScope(tenantId, projectId);
 }
 
+/** 仅测试、种子与 test-scope 重导出允许使用。 */
 export function selfScopeForProvisioning(tenantId: string, memberId: string): SelfScope {
   return selfScope(tenantId, memberId);
-}
-
-export function tenantIdOf(scope: DataScope): string {
-  return scope.tenantId;
-}
-
-/** 项目范围入参上的 `projectId` 必须与范围一致。 */
-export function assertProjectIdInScope(scope: ProjectScope, projectId: string): void {
-  if (scope.projectId !== projectId) {
-    throw new DataError(DATA_ERROR_CODES.wrongTenant, '项目 ID 与范围不一致');
-  }
 }
 
 export interface OwnRecord {

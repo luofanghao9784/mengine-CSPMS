@@ -12,18 +12,38 @@ import {
   registerDatabaseSuite,
   runCli,
 } from '../db/test-support.ts';
-import { assertOwnRecord, listVisibleProjects, selfScopeForProvisioning } from '../permissions/scope.ts';
+import { TENANT_PERMISSION_CODES } from '@mengine/shared';
+
+import {
+  assertOwnRecord,
+  listVisibleProjects,
+  selfScopeForProvisioning,
+} from '../permissions/scope.ts';
 import { createDb } from './db.ts';
-import { addProjectMember, listProjectMembers } from './project-members.ts';
-import { findPartyById, createParty } from './parties.ts';
-import { createProject, findProjectById, listProjectsForTenant } from './projects.ts';
+import { DATA_ERROR_CODES, DataError } from './errors.ts';
+import { addProjectMember, listProjectMembers, setProjectMemberActive } from './project-members.ts';
+import { createParty, findPartyById, linkPartyToProject } from './parties.ts';
+import {
+  deleteProject,
+  PROJECT_STATUS_ERROR_CODES,
+  ProjectStatusError,
+  transitionProjectStatus,
+} from './project-status.ts';
+import { createProject, findProjectById } from './projects.ts';
 import { tScope, pScope } from './test-scope.ts';
-import { findTenantMemberById, addTenantMember, findRoleIdByCode, provisionTenantOwnerMember } from './tenant-members.ts';
+import {
+  addTenantMember,
+  findRoleIdByCode,
+  findTenantMemberById,
+  provisionTenantOwnerMember,
+  setTenantMemberActive,
+} from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
 import { createUser } from './users.ts';
 import { nextUniqueTestPhone } from './test-phone.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
+const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
@@ -38,6 +58,8 @@ async function seedTwoTenants(dbUrl: string): Promise<{
   staffAUserId: string;
   staffAMemberId: string;
   adminBUserId: string;
+  ownerAMemberId: string;
+  ownerBMemberId: string;
   projectA1Id: string;
   projectA2Id: string;
   projectB1Id: string;
@@ -66,7 +88,7 @@ async function seedTwoTenants(dbUrl: string): Promise<{
   const tenantA = await createTenant(db, `测试-租户A（演示）-${Date.now()}`);
   const tenantB = await createTenant(db, `测试-租户B（演示）-${Date.now()}`);
 
-  await provisionTenantOwnerMember(db, {
+  const ownerMemberA = await provisionTenantOwnerMember(db, {
     tenantId: tenantA.id,
     userId: adminA.id,
     adminRoleId,
@@ -76,7 +98,7 @@ async function seedTwoTenants(dbUrl: string): Promise<{
     kind: 'staff',
     roleId: userRoleId,
   });
-  await provisionTenantOwnerMember(db, {
+  const ownerMemberB = await provisionTenantOwnerMember(db, {
     tenantId: tenantB.id,
     userId: adminB.id,
     adminRoleId,
@@ -112,6 +134,8 @@ async function seedTwoTenants(dbUrl: string): Promise<{
     staffAUserId: staffA.id,
     staffAMemberId: staffMemberA.id,
     adminBUserId: adminB.id,
+    ownerAMemberId: ownerMemberA.id,
+    ownerBMemberId: ownerMemberB.id,
     projectA1Id: projectA1.id,
     projectA2Id: projectA2.id,
     projectB1Id: projectB1.id,
@@ -190,38 +214,38 @@ describe('需要真实数据库：F-20b 数据范围', () => {
       }
     });
 
-    it(
-      '双向：公司管理员见本租户全部项目 / 非管理员只见参与项目',
-      async () => {
-        const schema = `${config.schema}_visible`;
-        const url = await migrateFreshSchema(config.migrationUrl, schema);
-        const db = createDb(url);
-        try {
-          const seed = await seedTwoTenants(url);
-          const adminList = await listVisibleProjects(db, tScope(seed.tenantAId), {
-            userId: seed.adminAUserId,
-            kind: 'staff',
-            roleCode: 'company_admin',
-          });
-          const staffList = await listVisibleProjects(db, tScope(seed.tenantAId), {
-            userId: seed.staffAUserId,
-            kind: 'staff',
-            roleCode: 'company_user',
-          });
-          expect(adminList.map((p) => p.id).sort()).toEqual(
-            [seed.projectA1Id, seed.projectA2Id].sort(),
-          );
-          expect(staffList.map((p) => p.id)).toEqual([seed.projectA1Id]);
+    it('双向：公司管理员见本租户全部项目 / 普通用户只见参与项目', async () => {
+      const schema = `${config.schema}_visible`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        const adminList = await listVisibleProjects(db, tScope(seed.tenantAId), {
+          userId: seed.adminAUserId,
+          kind: 'staff',
+          roleCode: 'company_admin',
+        });
+        const staffList = await listVisibleProjects(db, tScope(seed.tenantAId), {
+          userId: seed.staffAUserId,
+          kind: 'staff',
+          roleCode: 'company_user',
+        });
+        expect(adminList.map((p) => p.id).sort()).toEqual(
+          [seed.projectA1Id, seed.projectA2Id].sort(),
+        );
+        expect(staffList.map((p) => p.id)).toEqual([seed.projectA1Id]);
 
-          const adminBList = await listProjectsForTenant(db, tScope(seed.tenantBId));
-          const adminAScopeOnB = adminBList.filter((p) => p.tenantId === seed.tenantAId);
-          expect(adminAScopeOnB).toHaveLength(0);
-        } finally {
-          await db.close();
-          await dropSchema(config.migrationUrl, schema);
-        }
-      },
-    );
+        const adminBList = await listVisibleProjects(db, tScope(seed.tenantBId), {
+          userId: seed.adminBUserId,
+          kind: 'staff',
+          roleCode: 'company_admin',
+        });
+        expect(adminBList.map((p) => p.id)).toEqual([seed.projectB1Id]);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
 
     it('双向：项目成员能读本项目成员 / 非成员项目范围为空', async () => {
       const schema = `${config.schema}_pm_read`;
@@ -268,11 +292,273 @@ describe('需要真实数据库：F-20b 数据范围', () => {
           seed.tenantAId,
           '00000000-0000-4000-8000-000000000099',
         );
-        expect(() =>
-          assertOwnRecord(otherScope, { createdByMemberId: createdBy! }),
-        ).toThrow();
+        try {
+          assertOwnRecord(otherScope, { createdByMemberId: createdBy! });
+          expect.fail('应抛出 DataError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(DataError);
+          expect((error as DataError).code).toBe(DATA_ERROR_CODES.permissionDenied);
+        }
       } finally {
         await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('listVisibleProjects：只读、特殊、外部联系人仅见被授权项目', async () => {
+      const schema = `${config.schema}_roles_vis`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const passwordHash = await hashPassword(TEST_PASSWORD);
+        const adminRoleId = await findRoleIdByCode(db, 'company_admin');
+        const readonlyRoleId = await findRoleIdByCode(db, 'company_readonly');
+        const specialRoleId = await findRoleIdByCode(db, 'company_special');
+        const tenant = await createTenant(db, `测试-租户（演示）-${Date.now()}`);
+        const ownerUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-主管理（演示）',
+          passwordHash,
+        });
+        const readonlyUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-只读（演示）',
+          passwordHash,
+        });
+        const specialUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-特殊（演示）',
+          passwordHash,
+        });
+        await provisionTenantOwnerMember(db, {
+          tenantId: tenant.id,
+          userId: ownerUser.id,
+          adminRoleId,
+        });
+        const readonlyMember = await addTenantMember(db, tScope(tenant.id), {
+          userId: readonlyUser.id,
+          kind: 'staff',
+          roleId: readonlyRoleId,
+        });
+        const specialMember = await addTenantMember(db, tScope(tenant.id), {
+          userId: specialUser.id,
+          kind: 'staff',
+          roleId: specialRoleId,
+        });
+        const project1 = await createProject(db, tScope(tenant.id), {
+          code: '测试-VIS-1',
+          name: '测试-可见1（演示）',
+          startDate: '2026-01-01',
+        });
+        const project2 = await createProject(db, tScope(tenant.id), {
+          code: '测试-VIS-2',
+          name: '测试-可见2（演示）',
+          startDate: '2026-02-01',
+        });
+        await addProjectMember(db, pScope(tenant.id, project1.id), {
+          tenantMemberId: readonlyMember.id,
+          position: 'inspector',
+        });
+        await addProjectMember(db, pScope(tenant.id, project1.id), {
+          tenantMemberId: specialMember.id,
+          position: 'inspector',
+        });
+        const party = await createParty(db, tScope(tenant.id), {
+          type: 'owner',
+          name: '测试-外部单位（演示）',
+        });
+        const extUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-外部（演示）',
+          passwordHash,
+        });
+        const extMember = await addTenantMember(db, tScope(tenant.id), {
+          userId: extUser.id,
+          kind: 'external',
+          partyId: party.id,
+        });
+        await linkPartyToProject(db, pScope(tenant.id, project1.id), party.id);
+        await addProjectMember(db, pScope(tenant.id, project1.id), {
+          tenantMemberId: extMember.id,
+          position: 'external',
+        });
+
+        const readonlyList = await listVisibleProjects(db, tScope(tenant.id), {
+          userId: readonlyUser.id,
+          kind: 'staff',
+          roleCode: 'company_readonly',
+        });
+        const specialList = await listVisibleProjects(db, tScope(tenant.id), {
+          userId: specialUser.id,
+          kind: 'staff',
+          roleCode: 'company_special',
+        });
+        const extList = await listVisibleProjects(db, tScope(tenant.id), {
+          userId: extUser.id,
+          kind: 'external',
+          roleCode: null,
+        });
+        expect(readonlyList.map((p) => p.id)).toEqual([project1.id]);
+        expect(specialList.map((p) => p.id)).toEqual([project1.id]);
+        expect(extList.map((p) => p.id)).toEqual([project1.id]);
+        expect(readonlyList.some((p) => p.id === project2.id)).toBe(false);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('listVisibleProjects：公司成员停用后为空（项目成员仍 active）', async () => {
+      const schema = `${config.schema}_inactive_tm`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const client = await connectPg(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        await client.query(`UPDATE tenant_members SET is_active = FALSE WHERE id = $1`, [
+          seed.staffAMemberId,
+        ]);
+        const visible = await listVisibleProjects(db, tScope(seed.tenantAId), {
+          userId: seed.staffAUserId,
+          kind: 'staff',
+          roleCode: 'company_user',
+        });
+        expect(visible).toHaveLength(0);
+        const pm = await listProjectMembers(db, pScope(seed.tenantAId, seed.projectA1Id));
+        expect(pm[0]?.isActive).toBe(true);
+      } finally {
+        await client.end();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('项目 1 范围不能停用项目 2 的成员', async () => {
+      const schema = `${config.schema}_pm_scope`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        const onP1 = await listProjectMembers(db, pScope(seed.tenantAId, seed.projectA1Id));
+        const pmId = onP1[0]?.id;
+        expect(pmId).toBeDefined();
+        try {
+          await setProjectMemberActive(
+            db,
+            pScope(seed.tenantAId, seed.projectA2Id),
+            pmId!,
+            false,
+          );
+          expect.fail('应抛出 DataError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(DataError);
+          expect((error as DataError).code).toBe(DATA_ERROR_CODES.memberNotFound);
+        }
+        const still = await listProjectMembers(db, pScope(seed.tenantAId, seed.projectA1Id));
+        expect(still[0]?.isActive).toBe(true);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('跨租户写：B 范围 transitionProjectStatus 不改 A 项目状态', async () => {
+      const schema = `${config.schema}_xw_transition`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        const before = await findProjectById(db, tScope(seed.tenantAId), seed.projectA1Id);
+        expect(before?.status).toBe('pending_approval');
+        try {
+          await transitionProjectStatus(db, tScope(seed.tenantBId), {
+            projectId: seed.projectA1Id,
+            toStatus: 'negotiating',
+            actorMemberId: seed.ownerBMemberId,
+            actorPermissions: ALL_TENANT_PERMISSIONS,
+          });
+          expect.fail('应抛出 ProjectStatusError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ProjectStatusError);
+          expect((error as ProjectStatusError).code).toBe(
+            PROJECT_STATUS_ERROR_CODES.projectNotFound,
+          );
+        }
+        const after = await findProjectById(db, tScope(seed.tenantAId), seed.projectA1Id);
+        expect(after?.status).toBe('pending_approval');
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('跨租户写：B 范围 deleteProject 不删 A 项目', async () => {
+      const schema = `${config.schema}_xw_delete`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        await transitionProjectStatus(db, tScope(seed.tenantAId), {
+          projectId: seed.projectA1Id,
+          toStatus: 'negotiating',
+          actorMemberId: seed.ownerAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+        });
+        await transitionProjectStatus(db, tScope(seed.tenantAId), {
+          projectId: seed.projectA1Id,
+          toStatus: 'in_progress',
+          actorMemberId: seed.ownerAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+        });
+        await transitionProjectStatus(db, tScope(seed.tenantAId), {
+          projectId: seed.projectA1Id,
+          toStatus: 'closing',
+          actorMemberId: seed.ownerAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+        });
+        await transitionProjectStatus(db, tScope(seed.tenantAId), {
+          projectId: seed.projectA1Id,
+          toStatus: 'closed',
+          actorMemberId: seed.ownerAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+        });
+        try {
+          await deleteProject(db, tScope(seed.tenantBId), {
+            projectId: seed.projectA1Id,
+            actorMemberId: seed.ownerBMemberId,
+            actorPermissions: ALL_TENANT_PERMISSIONS,
+          });
+          expect.fail('应抛出 ProjectStatusError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(ProjectStatusError);
+          expect((error as ProjectStatusError).code).toBe(
+            PROJECT_STATUS_ERROR_CODES.projectNotFound,
+          );
+        }
+        expect(await findProjectById(db, tScope(seed.tenantAId), seed.projectA1Id)).not.toBeNull();
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('跨租户写：B 范围 setTenantMemberActive 不停用 A 成员', async () => {
+      const schema = `${config.schema}_xw_tm_active`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTwoTenants(url);
+        try {
+          await setTenantMemberActive(db, tScope(seed.tenantBId), seed.staffAMemberId, false);
+          expect.fail('应抛出 DataError');
+        } catch (error) {
+          expect(error).toBeInstanceOf(DataError);
+          expect((error as DataError).code).toBe(DATA_ERROR_CODES.memberNotFound);
+        }
+        const member = await findTenantMemberById(db, tScope(seed.tenantAId), seed.staffAMemberId);
+        expect(member?.isActive).toBe(true);
+      } finally {
+        await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     });

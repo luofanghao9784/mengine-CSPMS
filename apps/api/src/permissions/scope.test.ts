@@ -44,14 +44,26 @@ describe('scopeFromAccess', () => {
 });
 
 describe('scopeSelfFromAccess', () => {
-  it('构造本人范围', () => {
-    const scope = scopeSelfFromAccess(
-      { userId: 'u1', tenantId: 't1', permissions: [] },
-      'm1',
-    );
+  it('从 access.memberId 构造本人范围', () => {
+    const scope = scopeSelfFromAccess({
+      userId: 'u1',
+      tenantId: 't1',
+      memberId: 'm1',
+      permissions: [],
+    });
     expect(scope.kind).toBe('self');
     expect(scope.memberId).toBe('m1');
     expect(scope.tenantId).toBe('t1');
+  });
+
+  it('access 无 memberId 时抛错', () => {
+    expect(() =>
+      scopeSelfFromAccess({
+        userId: 'u1',
+        tenantId: 't1',
+        permissions: [],
+      }),
+    ).toThrow(/memberId/u);
   });
 });
 

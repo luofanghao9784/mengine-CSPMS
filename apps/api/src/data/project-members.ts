@@ -8,7 +8,7 @@ import {
 } from '@mengine/shared';
 
 import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
-import { tenantScopeForProvisioning } from '../permissions/scope.ts';
+import { tenantScopeOf } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findPartyById } from './parties.ts';
@@ -93,7 +93,7 @@ export async function addProjectMember(
   scope: ProjectScope,
   input: AddProjectMemberInput,
 ): Promise<ProjectMemberRecord> {
-  const tenantScope = tenantScopeForProvisioning(scope.tenantId);
+  const tenantScope = tenantScopeOf(scope);
   const tenantMember = await findTenantMemberById(db, tenantScope, input.tenantMemberId);
   if (tenantMember === null) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
@@ -166,22 +166,22 @@ export async function addProjectMember(
 
 export async function setProjectMemberActive(
   db: Db,
-  scope: TenantScope,
+  scope: ProjectScope,
   projectMemberId: string,
   isActive: boolean,
 ): Promise<ProjectMemberRecord> {
   const result = await db.query<{ id: string }>(
-    `UPDATE project_members SET is_active = $3
-     WHERE tenant_id = $1 AND id = $2
+    `UPDATE project_members SET is_active = $4
+     WHERE tenant_id = $1 AND project_id = $2 AND id = $3
      RETURNING id`,
-    [scope.tenantId, projectMemberId, isActive],
+    [scope.tenantId, scope.projectId, projectMemberId, isActive],
   );
   if (result.rows[0] === undefined) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '项目成员不存在');
   }
   const enriched = await db.query<ProjectMemberRow>(
-    `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.id = $2`,
-    [scope.tenantId, projectMemberId],
+    `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.id = $3`,
+    [scope.tenantId, scope.projectId, projectMemberId],
   );
   const full = enriched.rows[0];
   if (full === undefined) {

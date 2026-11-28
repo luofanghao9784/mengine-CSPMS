@@ -1,5 +1,4 @@
 import type { TenantScope } from '../permissions/scope.ts';
-import { tenantScopeForProvisioning } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import type { TenantMemberRecord } from './types.ts';
@@ -131,10 +130,9 @@ export async function provisionTenantOwnerMember(
   if (row === undefined) {
     throw new Error('添加主管理员失败：没有返回行');
   }
-  const scope = tenantScopeForProvisioning(input.tenantId);
   const enriched = await db.query<MemberRow>(
     `${MEMBER_SELECT} WHERE m.tenant_id = $1 AND m.id = $2`,
-    [scope.tenantId, row.id],
+    [input.tenantId, row.id],
   );
   const full = enriched.rows[0];
   if (full === undefined) {

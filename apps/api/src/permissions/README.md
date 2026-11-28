@@ -24,6 +24,7 @@ request.access = {
   userId,
   tenantId?,      // 公司级、项目级均有
   projectId?,     // 项目级
+  memberId?,      // 公司/项目权限路由解析后的 tenant_members.id
   permissions,    // 当前上下文有效权限点列表
   via?,           // 项目级：member | company_admin
 };
@@ -38,6 +39,7 @@ request.access = {
 ```typescript
 import type { FastifyRequest } from 'fastify';
 
+import { scopeFromAccess } from './scope.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
 
 async function approveProjectHandler(
@@ -52,7 +54,12 @@ async function approveProjectHandler(
     throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
   }
 
-  return transitionProjectStatus(db, {
+  const scope = scopeFromAccess(access);
+  if (scope.kind !== 'tenant') {
+    throw new Error('状态流转须在公司租户范围上下文执行');
+  }
+
+  return transitionProjectStatus(db, scope, {
     projectId,
     actorMemberId,
     toStatus,
