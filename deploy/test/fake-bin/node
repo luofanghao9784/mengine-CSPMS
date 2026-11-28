@@ -21,6 +21,19 @@ if [ -n "${STUB_SERVER_ROOT:-}" ] && [[ "${*:-}" == *prisma/build/index.js*migra
   echo 'migrate deploy 成功（演示）'
   exit 0
 fi
-NODE_REAL=$(command -v node 2>/dev/null | while read -r p; do case "$p" in *fake-bin*) continue ;; *) echo "$p"; break ;; esac; done)
-[ -n "$NODE_REAL" ] || NODE_REAL=$(command -v node 2>/dev/null | head -1)
-exec "${NODE_REAL:?缺少 node}" "$@"
+NODE_REAL=""
+# 桩 runtime/bin/node 仍是本脚本副本；委派给系统 Node 供 jq/smoke 解析 JSON。
+NODE_REAL=$(PATH=/usr/bin:/bin:/usr/local/bin command -v node 2>/dev/null || true)
+if [ -z "$NODE_REAL" ] || [[ "$NODE_REAL" == *fake-bin* ]] || [ "$NODE_REAL" = "$0" ]; then
+  while IFS= read -r p; do
+    case "$p" in
+      "" | "$0" | *fake-bin*) continue ;;
+      *) NODE_REAL=$p; break ;;
+    esac
+  done < <(PATH=/usr/bin:/bin:/usr/local/bin type -ap node 2>/dev/null || true)
+fi
+if [ -z "$NODE_REAL" ]; then
+  echo '桩 node：找不到真实 node 可执行文件' >&2
+  exit 127
+fi
+exec "$NODE_REAL" "$@"

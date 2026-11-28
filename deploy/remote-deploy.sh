@@ -5,6 +5,7 @@
 set -Eeuo pipefail
 
 BASE="${DEPLOY_BASE:-/opt/jianli}"
+SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/credentials/demo-seed.json}"
 SERVICE_PREFIX="${DEPLOY_SERVICE_PREFIX:-jianli}"
 API_PORT="${DEPLOY_API_PORT:-4100}"
 PROXY_PORT="${DEPLOY_PROXY_PORT:-8090}"
@@ -59,6 +60,7 @@ COMMIT=""
 EXPECTED_SHA=""
 DO_SEED=0
 DO_FORCE=0
+DO_REQUIRE_LOGIN_SMOKE=0
 LAST_BACKUP=""
 MIGRATE_RAN=0
 MIGRATE_ATTEMPTED=0
@@ -71,7 +73,7 @@ DEPLOY_IN_ROLLBACK=0
 
 usage_remote() {
   cat <<'USAGE'
-用法：remote-deploy.sh --artifact <tar.gz> --commit <sha> --sha256 <hex> [--seed] [--force]
+用法：remote-deploy.sh --artifact <tar.gz> --commit <sha> --sha256 <hex> [--seed] [--force] [--require-login-smoke]
 
 在服务器上执行发布；失败时自动回滚数据库（若已备份且跑过迁移）与 current 软链。
 USAGE
@@ -98,6 +100,10 @@ parse_remote_args() {
         ;;
       --force)
         DO_FORCE=1
+        shift
+        ;;
+      --require-login-smoke)
+        DO_REQUIRE_LOGIN_SMOKE=1
         shift
         ;;
       -h | --help)
@@ -287,9 +293,23 @@ run_seed() {
   local release_dir=$1
   release_dir=$(release_workdir "$release_dir")
   DB_MUTATED=1
+  export SEED_DEMO_ENABLED=1
+  export SEED_CREDENTIALS_FILE
   if ! (cd "$release_dir" && pnpm --filter @mengine/api db:seed); then
     deploy_err "db:seed 失败"
     return 1
+  fi
+  if [ -f "$SEED_CREDENTIALS_FILE" ]; then
+    if id jianli >/dev/null 2>&1; then
+      chown jianli:jianli "$SEED_CREDENTIALS_FILE" || {
+        deploy_err '无法设置凭据文件属主'
+        return 1
+      }
+    fi
+    chmod 0600 "$SEED_CREDENTIALS_FILE" || {
+      deploy_err '无法设置凭据文件权限 0600'
+      return 1
+    }
   fi
   deploy_note '种子执行完成（演示）'
 }
@@ -474,6 +494,9 @@ on_err() {
 
 main_remote() {
   parse_remote_args "$@"
+  if [ "${DEPLOY_REQUIRE_LOGIN_SMOKE:-0}" = "1" ]; then
+    DO_REQUIRE_LOGIN_SMOKE=1
+  fi
   trap 'on_err $LINENO' ERR
   for p in "$BASE" "$RELEASES_DIR" "$INCOMING_DIR" "$BACKUP_DIR" "$LOG_DIR"; do
     assert_deploy_path_allowed "$p" || exit 1
@@ -543,6 +566,11 @@ main_remote() {
   switch_current "$release_dir"
   assert_f27_paths "$(deploy_realpath "$CURRENT_LINK")"
   start_services
+
+  SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/credentials/demo-seed.json}"
+  export DEPLOY_SEED_CREDENTIALS_FILE="$SEED_CREDENTIALS_FILE"
+  export DEPLOY_REQUIRE_LOGIN_SMOKE="$DO_REQUIRE_LOGIN_SMOKE"
+  export DEPLOY_BASE="$BASE"
 
   if ! run_smoke_checks; then
     deploy_err '冒烟失败，触发回滚'

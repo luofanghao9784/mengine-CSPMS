@@ -61,6 +61,24 @@ if [[ "$line" == *"db:migrate"* ]] || [[ "$line" == *"migrate deploy"* ]]; then
 fi
 
 if [[ "$line" == *"db:seed"* ]]; then
+  cred="${SEED_CREDENTIALS_FILE:-}"
+  if [ -n "$cred" ]; then
+    mkdir -p "$(dirname "$cred")"
+    cat >"$cred" <<'JSON'
+{
+  "version": 1,
+  "accounts": [
+    {
+      "key": "a_owner",
+      "phone": "13900001001",
+      "password": "测试-口令-仅桩",
+      "expectedLandingPath": "/company/overview"
+    }
+  ]
+}
+JSON
+    chmod 0600 "$cred" 2>/dev/null || true
+  fi
   echo '种子（演示）'
   exit 0
 fi

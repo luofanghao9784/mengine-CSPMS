@@ -5,6 +5,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUN_REMOTE="$HERE/../fake-server/run-remote.sh"
+# shellcheck source=../lib/jianli-path-stub-map.sh
+source "$HERE/../lib/jianli-path-stub-map.sh"
 
 if [ -n "${STUB_SSH_LOG:-}" ]; then
   printf 'ssh %s\n' "$*" >>"$STUB_SSH_LOG"
@@ -82,7 +84,7 @@ probe_bin="$(cd "$HERE/../fake-bin" && pwd)"
 export PATH="$probe_bin:$PATH"
 
 if [ -n "${STUB_SERVER_ROOT:-}" ]; then
-  script_body=${script_body//\/opt\/jianli/${STUB_SERVER_ROOT}\/opt\/jianli}
+  script_body=$(_stub_map_jianli_paths "$script_body" "${STUB_SERVER_ROOT}/opt/jianli")
 fi
 
 # 部分用例通过环境变量注入桩状态；systemd-api 等仍执行真实命令体。

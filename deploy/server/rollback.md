@@ -11,6 +11,7 @@
 | 部署根目录 | `/opt/jianli`（含 `current`、`config`、`runtime`、`nginx`、`log`、`shared`、`data`） |
 | 独立 Node 22 | `/opt/jianli/runtime` |
 | 共享 env | `/opt/jianli/shared/.env`（不入库） |
+| 演示种子凭据 | `/opt/jianli/shared/credentials/demo-seed.json`（`0600`，不入库；发布 `--seed` 后生成） |
 | Nginx 独立实例 | 配置 `/opt/jianli/config/nginx-jianli.conf`，前缀 `/opt/jianli/nginx` |
 | systemd 单元 | `/etc/systemd/system/jianli-api.service`、`/etc/systemd/system/jianli-proxy.service` |
 | PostgreSQL 数据 | 宿主机卷 `/var/lib/jianli/postgres`，容器 `jianli-postgres` |
@@ -48,3 +49,10 @@ ss -Hltn | awk '{print $4}' | grep -E ':(4100|8090|15433)$' || true
 
 无输出表示 4100 / 8090 / 15433 已不再被本系统监听。
 不打听 `80`、`8080`、`3000`、`4000`、`15432`、`16379`、`18xxx` 段——它们归属其它系统。
+
+## 演示凭据轮换与冒烟
+
+- 发布带 `--seed` 时会设置 `SEED_DEMO_ENABLED=1` 与 `SEED_CREDENTIALS_FILE`（默认 `/opt/jianli/shared/credentials/demo-seed.json`）。
+- 仅轮换口令而不重跑全量种子：在 `current` 指向的 release 根目录执行  
+  `SEED_DEMO_ENABLED=1 SEED_CREDENTIALS_FILE=/opt/jianli/shared/credentials/demo-seed.json pnpm --filter @mengine/api db:seed -- --rotate-passwords`
+- 发布后远端 `remote-deploy.sh` 冒烟会走登录检查；失败会触发与 F-26 相同的自动回滚路径。

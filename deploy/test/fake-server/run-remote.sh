@@ -7,10 +7,13 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 DEPLOY_TEST_DIR=$(cd "$HERE/.." && pwd)
 FAKE_BIN="$DEPLOY_TEST_DIR/fake-bin"
 FAKE_SYSTEMD="$DEPLOY_TEST_DIR/fake-systemd-run"
+# shellcheck source=../lib/jianli-path-stub-map.sh
+source "$HERE/../lib/jianli-path-stub-map.sh"
 
 ROOT="${STUB_SERVER_ROOT:?}"
 export STUB_SERVER_ROOT="$ROOT"
 export DEPLOY_BASE="${DEPLOY_BASE:-$ROOT/opt/jianli}"
+export BASE="$DEPLOY_BASE"
 export DEPLOY_DATA="$DEPLOY_BASE/data"
 export DEPLOY_ENV_FILE="$DEPLOY_BASE/shared/.env"
 export PATH="$FAKE_BIN:$FAKE_SYSTEMD:$PATH"
@@ -26,7 +29,7 @@ export DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-$STUB_SERVER_ROOT/var/lib/jianli/de
 
 SCRIPT=$1
 shift || true
-SCRIPT=${SCRIPT//\/opt\/jianli/$DEPLOY_BASE}
+SCRIPT=$(_stub_map_jianli_paths "$SCRIPT" "$DEPLOY_BASE")
 path_prefix="export PATH=$(printf '%q' "$PATH");"
 stub_exports="export STUB_PENDING_MIGRATIONS=$(printf '%q' "${STUB_PENDING_MIGRATIONS:-0}");"
 stub_exports+="export STUB_SMOKE_MODE=$(printf '%q' "${STUB_SMOKE_MODE:-ok}");"
@@ -47,6 +50,12 @@ stub_exports+="export STUB_API_DELAY=$(printf '%q' "${STUB_API_DELAY:-0}");"
 stub_exports+="export STUB_HEALTHZ_AVAILABLE_AFTER=$(printf '%q' "${STUB_HEALTHZ_AVAILABLE_AFTER:-}");"
 stub_exports+="export SMOKE_HEALTHZ_MAX_WAIT=$(printf '%q' "${SMOKE_HEALTHZ_MAX_WAIT:-5}");"
 stub_exports+="export DEPLOY_RUNTIME_BIN=$(printf '%q' "$DEPLOY_BASE/runtime/bin");"
+stub_exports+="export STUB_LOGIN_SMOKE_MODE=$(printf '%q' "${STUB_LOGIN_SMOKE_MODE:-ok}");"
+_require_login_smoke="${DEPLOY_REQUIRE_LOGIN_SMOKE:-${DO_REQUIRE_LOGIN_SMOKE:-1}}"
+stub_exports+="export DEPLOY_REQUIRE_LOGIN_SMOKE=$(printf '%q' "$_require_login_smoke");"
+_seed_cred_default="${DEPLOY_BASE}/shared/credentials/demo-seed.json"
+stub_exports+="export DEPLOY_SEED_CREDENTIALS_FILE=$(printf '%q' "${DEPLOY_SEED_CREDENTIALS_FILE:-$_seed_cred_default}");"
+stub_exports+="export STUB_CURL_ARGV_LOG=$(printf '%q' "${STUB_CURL_ARGV_LOG:-$DEPLOY_BASE/.stub-curl-argv.log}");"
 SCRIPT="${path_prefix}${stub_exports}${SCRIPT}"
 
 unset CURL_STUB_START_TS
