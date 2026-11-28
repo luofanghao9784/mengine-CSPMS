@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 
 BASE="${DEPLOY_BASE:-/opt/jianli}"
-SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/seed-credentials.json}"
+SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/credentials/demo-seed.json}"
 SERVICE_PREFIX="${DEPLOY_SERVICE_PREFIX:-jianli}"
 API_PORT="${DEPLOY_API_PORT:-4100}"
 PROXY_PORT="${DEPLOY_PROXY_PORT:-8090}"
@@ -567,7 +567,7 @@ main_remote() {
   assert_f27_paths "$(deploy_realpath "$CURRENT_LINK")"
   start_services
 
-  SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/seed-credentials.json}"
+  SEED_CREDENTIALS_FILE="${DEPLOY_SEED_CREDENTIALS_FILE:-$BASE/shared/credentials/demo-seed.json}"
   export DEPLOY_SEED_CREDENTIALS_FILE="$SEED_CREDENTIALS_FILE"
   export DEPLOY_REQUIRE_LOGIN_SMOKE="$DO_REQUIRE_LOGIN_SMOKE"
   export DEPLOY_BASE="$BASE"

@@ -41,8 +41,8 @@ remote_deploy_payload() {
   fi
   env_prefix=${DEPLOY_REMOTE_EXEC_PREFIX:-}
   if [ -z "$env_prefix" ]; then
-    env_prefix=$(printf 'export PATH=%q; export DEPLOY_RUNTIME_BIN=%q; export DEPLOY_BASE=%q; export DEPLOY_REQUIRE_LOGIN_SMOKE=%q; export DEPLOY_SEED_CREDENTIALS_FILE=%q; ' \
-      "$DEPLOY_REMOTE_PATH" "$BASE/runtime/bin" "$BASE" "${DO_REQUIRE_LOGIN_SMOKE:-1}" "$BASE/shared/seed-credentials.json")
+    env_prefix=$(printf 'export PATH=%q; export DEPLOY_RUNTIME_BIN=%q; ' \
+      "$DEPLOY_REMOTE_PATH" "$BASE/runtime/bin")
   fi
   printf '(%s bash %q --artifact %q --commit %q --sha256 %q%s ); ec=$?; echo "$ec" > %q; exit "$ec"' \
     "$env_prefix" "$remote_sh" "$artifact_path" "$COMMIT" "$sha" "$extra" "$status_file"

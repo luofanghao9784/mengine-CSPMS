@@ -185,6 +185,7 @@ if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
 elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016,SC2097,SC2098,SC2163,SC2126 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
   "$STUB_BIN/node" "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
+  "$HERE/lib/jianli-path-stub-map.sh" \
   "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
   pass 'shellcheck 通过（部署脚本、server 初始化、桩与本脚本）'
 else
@@ -296,7 +297,7 @@ ENV
 
 write_stub_seed_credentials() {
   local root=$1
-  local cred="$root/opt/jianli/shared/seed-credentials.json"
+  local cred="$root/opt/jianli/shared/credentials/demo-seed.json"
   mkdir -p "$(dirname "$cred")"
   cat >"$cred" <<'JSON'
 {
@@ -335,8 +336,8 @@ run_release() {
     export STUB_PORTS="${STUB_PORTS:-4100 8090 15433}"
     PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     export DEPLOY_REMOTE_EXEC_PREFIX
-    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export DEPLOY_BASE=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; export STUB_FAIL_SHA=%q; export STUB_PSQL_FAIL=%q; export STUB_OMIT_PRISMA_PROD=%q; export STUB_API_DELAY=%q; export STUB_HEALTHZ_AVAILABLE_AFTER=%q; export SMOKE_HEALTHZ_MAX_WAIT=%q; export STUB_JIANLI_API_UNIT=%q; export STUB_LOGIN_SMOKE_MODE=%q; export DEPLOY_REQUIRE_LOGIN_SMOKE=%q; export DEPLOY_SEED_CREDENTIALS_FILE=%q; ' \
-      "$PATH" "$root" "$root/opt/jianli" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}" "${STUB_FAIL_SHA:-0}" "${STUB_PSQL_FAIL:-0}" "${STUB_OMIT_PRISMA_PROD:-0}" "${STUB_API_DELAY:-0}" "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" "${SMOKE_HEALTHZ_MAX_WAIT:-5}" "${STUB_JIANLI_API_UNIT:-enabled}" "${STUB_LOGIN_SMOKE_MODE:-ok}" "${DO_REQUIRE_LOGIN_SMOKE:-1}" "$root/opt/jianli/shared/seed-credentials.json")
+    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; export STUB_FAIL_SHA=%q; export STUB_PSQL_FAIL=%q; export STUB_OMIT_PRISMA_PROD=%q; export STUB_API_DELAY=%q; export STUB_HEALTHZ_AVAILABLE_AFTER=%q; export SMOKE_HEALTHZ_MAX_WAIT=%q; export STUB_JIANLI_API_UNIT=%q; export STUB_LOGIN_SMOKE_MODE=%q; ' \
+      "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}" "${STUB_FAIL_SHA:-0}" "${STUB_PSQL_FAIL:-0}" "${STUB_OMIT_PRISMA_PROD:-0}" "${STUB_API_DELAY:-0}" "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" "${SMOKE_HEALTHZ_MAX_WAIT:-5}" "${STUB_JIANLI_API_UNIT:-enabled}" "${STUB_LOGIN_SMOKE_MODE:-ok}")
     export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
     export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
     export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
@@ -348,7 +349,7 @@ run_release() {
 }
 
 section '3. 正式发布（桩 ssh + 桩服务器）'
-unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_OMIT_PRISMA_PROD \
+unset STUB_SERVER_ROOT STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_OMIT_PRISMA_PROD \
   STUB_DIR_BASE STUB_DIR_DATA STUB_DIR_INCOMING STUB_DIR_RELEASES STUB_DIR_BACKUPS \
   STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS || true
 init_stub_server
@@ -977,6 +978,7 @@ touch "$rel_dir/apps/api/dist/index.js" "$rel_dir/apps/web/dist/index.html" "$re
 rc=0
 export STUB_SERVER_ROOT="$b2_root" BASE="$b2_root/opt/jianli" DEPLOY_LOG_TAG='B2' STUB_OMIT_PRISMA_PROD=1
 export DEPLOY_RUNTIME_BIN="$b2_root/opt/jianli/runtime/bin"
+PATH="$STUB_BIN:$PATH"
   # shellcheck source=../lib/common.sh
 source "$DEPLOY_DIR/lib/common.sh"
 # shellcheck source=../lib/release-layout.sh
@@ -1585,14 +1587,17 @@ else
 fi
 
 section '19. F-29 登录冒烟与种子凭据'
-case_dry 'smoke-json 探测 node/jq' ok 'env:STUB_HOSTNAME=mengine-test' '包含:登录冒烟依赖'
+unset STUB_SERVER_ROOT STUB_PORTS || true
+init_stub_server
+case_dry 'smoke-json 探测 node/jq' ok 'env:STUB_HOSTNAME=mengine-test' 'env:STUB_PORTS=15433' '包含:登录冒烟依赖'
 
 f29_round() {
   local round=$1
   local stub_root cred_file argv_log rc
 
+  export STUB_PORTS='4100 8090 15433'
   stub_root=$(deploy_stub_path)
-  cred_file="$stub_root/opt/jianli/shared/seed-credentials.json"
+  cred_file="$stub_root/opt/jianli/shared/credentials/demo-seed.json"
   argv_log="$stub_root/opt/jianli/.stub-curl-argv.log"
 
   init_stub_server
@@ -1601,7 +1606,7 @@ f29_round() {
   : >"$argv_log"
   rc=0
   run_release --output-dir "$WORK/out-f29-ok-r${round}" || rc=$?
-  if [ "$rc" -eq 0 ] || grep -q '登录冒烟通过' "$WORK/out.txt" "$WORK/err.txt" 2>/dev/null; then
+  if [ "$rc" -eq 0 ]; then
     pass "F-29-R${round}：含凭据时发布与登录冒烟成功"
   else
     fail "F-29-R${round}：登录冒烟成功路径失败（$rc）"

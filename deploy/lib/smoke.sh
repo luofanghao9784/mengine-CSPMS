@@ -18,14 +18,14 @@ smoke_curl_bin() {
 smoke_credentials_file() {
   local base stub_cred
   if [ -n "${STUB_SERVER_ROOT:-}" ]; then
-    stub_cred="${STUB_SERVER_ROOT}/opt/jianli/shared/seed-credentials.json"
+    stub_cred="${STUB_SERVER_ROOT}/opt/jianli/shared/credentials/demo-seed.json"
     if [ -f "$stub_cred" ]; then
       printf '%s' "$stub_cred"
       return 0
     fi
   fi
   base="${DEPLOY_BASE:-/opt/jianli}"
-  printf '%s' "${DEPLOY_SEED_CREDENTIALS_FILE:-$base/shared/seed-credentials.json}"
+  printf '%s' "${DEPLOY_SEED_CREDENTIALS_FILE:-$base/shared/credentials/demo-seed.json}"
 }
 
 smoke_require_login() {
@@ -234,8 +234,8 @@ smoke_login() {
   local base_proxy=$1
   local cred_file
   cred_file=$(smoke_credentials_file)
-  if [ ! -f "$cred_file" ] && [ -n "${DEPLOY_BASE:-}" ] && [ -f "$DEPLOY_BASE/shared/seed-credentials.json" ]; then
-    cred_file="$DEPLOY_BASE/shared/seed-credentials.json"
+  if [ ! -f "$cred_file" ] && [ -n "${DEPLOY_BASE:-}" ] && [ -f "$DEPLOY_BASE/shared/credentials/demo-seed.json" ]; then
+    cred_file="$DEPLOY_BASE/shared/credentials/demo-seed.json"
   fi
 
   if [ ! -f "$cred_file" ]; then

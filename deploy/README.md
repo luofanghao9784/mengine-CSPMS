@@ -38,7 +38,7 @@
 | `DEPLOY_POLL_ATTEMPTS` | `1200` | 远端发布轮询次数（默认约 40 分钟，`×` `DEPLOY_POLL_INTERVAL`） |
 | `DEPLOY_POLL_INTERVAL` | `2` | 轮询间隔（秒） |
 | `SMOKE_HEALTHZ_MAX_WAIT` | `60` | 冒烟前等待 API `/healthz` 的最长时间（秒） |
-| `DEPLOY_SEED_CREDENTIALS_FILE` | `/opt/jianli/shared/seed-credentials.json` | F-21 演示种子写入的凭据 JSON（不入库） |
+| `DEPLOY_SEED_CREDENTIALS_FILE` | `/opt/jianli/shared/credentials/demo-seed.json` | F-21 演示种子写入的凭据 JSON（不入库） |
 
 发布额外 CLI 参数：
 
@@ -94,10 +94,10 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 
 ### 演示凭据文件
 
-- 默认路径：`/opt/jianli/shared/seed-credentials.json`（权限 `0600`，属主 `jianli`；由 `remote-deploy.sh --seed` 在种子执行后设置）。
+- 默认路径：`/opt/jianli/shared/credentials/demo-seed.json`（权限 `0600`，属主 `jianli`；由 `remote-deploy.sh --seed` 在种子执行后设置）。若服务器上仍有旧路径 `shared/seed-credentials.json`，可一次性迁移：`mkdir -p "$BASE/shared/credentials" && mv -f "$BASE/shared/seed-credentials.json" "$BASE/shared/credentials/demo-seed.json"`（再 `chown jianli:jianli` 与 `chmod 600`）。
 - 内容由 F-21 `db:seed` 写入；**不入库、不进日志**。
 - 轮换口令（测试环境）：在 release 根执行  
-  `SEED_DEMO_ENABLED=1 SEED_CREDENTIALS_FILE=/opt/jianli/shared/seed-credentials.json pnpm --filter @mengine/api db:seed -- --rotate-passwords`  
+  `SEED_DEMO_ENABLED=1 SEED_CREDENTIALS_FILE=/opt/jianli/shared/credentials/demo-seed.json pnpm --filter @mengine/api db:seed -- --rotate-passwords`  
   （会更新库内哈希并覆写凭据 JSON。）
 
 ## 可选国内镜像（默认关闭）
