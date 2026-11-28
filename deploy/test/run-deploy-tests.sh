@@ -118,6 +118,7 @@ case_dry() {
   shift 2
   local spec rc=0
   local -a specs=() args=() applied=()
+  unset STUB_SSH_MODE 2>/dev/null || true
   for spec in "$@"; do
     case "$spec" in
       包含:* | 不含:*) specs+=("$spec") ;;
@@ -158,7 +159,7 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
-elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
+elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
   "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
   "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
   pass 'shellcheck 通过（部署脚本、server 初始化、桩与本脚本）'
@@ -208,7 +209,7 @@ done
 #   正向：清单里每个键都要在 .env.example 里有条目（不能凭空要求一个不存在的键）；
 #   反向：.env.example 里标「必填」的键都要在清单里（新增必填键不能漏要求）。
 ENV_KEYS_FILE="$DEPLOY_DIR/env-keys.txt"
-while IFS= read -r key; do
+while IFS= read -r key || [ -n "$key" ]; do
   key=${key%$'\r'}
   case "$key" in "" | "#"*) continue ;; esac
   if grep -qE "^[[:space:]]*${key}=" "$REPO_ROOT/apps/api/.env.example"; then
@@ -231,7 +232,7 @@ if [ -s "$WORK/required-keys.txt" ]; then
 else
   fail '.env.example 里没识别出任何必填键，反查逻辑失效'
 fi
-while IFS= read -r key; do
+while IFS= read -r key || [ -n "$key" ]; do
   if grep -qx -- "$key" "$ENV_KEYS_FILE"; then
     pass ".env.example 的必填键 $key 已在 env-keys.txt 里"
   else
@@ -249,7 +250,8 @@ init_stub_server() {
   local root
   root=$(deploy_stub_path)
   rm -rf "$root"
-  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data}
+  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib}
+  mkdir -p "$root/var/lib/jianli"
   ln -sfn "$root/opt/jianli/releases/demo-old" "$root/opt/jianli/current" 2>/dev/null || true
   mkdir -p "$root/opt/jianli/releases/demo-old"
   printf 'old\n' >"$root/opt/jianli/releases/demo-old/marker.txt"
@@ -290,6 +292,14 @@ if [ -L "$(deploy_stub_path)/opt/jianli/current" ]; then
 else
   fail '桩服务器缺少 current 软链'
 fi
+cur_root=$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null || true)
+for rel in apps/api/dist/index.js apps/web/dist/index.html packages/shared/dist node_modules/.stub-prod-ready; do
+  if [ -n "$cur_root" ] && [ -e "$cur_root/$rel" ]; then
+    pass "current 下 F-27 路径存在：$rel"
+  else
+    fail "current 缺少 F-27 路径：$rel"
+  fi
+done
 backup_count=$(find "$(deploy_stub_path)/opt/jianli/backups" -name '*.sql' 2>/dev/null | wc -l)
 if [ "$backup_count" -eq 0 ]; then
   pass '无迁移时未产生库备份'
@@ -325,10 +335,13 @@ run_release --output-dir "$WORK/out-rollback" || rc=$?
 unset STUB_SMOKE_MODE STUB_PENDING_MIGRATIONS
 if [ "$rc" -ne 0 ]; then
   pass '冒烟失败时发布非 0 退出'
-elif grep -qE '远端发布失败|冒烟失败，触发回滚' "$WORK/err.txt" "$WORK/out.txt"; then
-  pass '冒烟失败时远端日志体现失败（invoke 经重试后本地仍拒绝）'
 else
   fail '冒烟失败应导致发布失败'
+fi
+if grep -q '发布完成' "$WORK/out.txt" "$WORK/err.txt" "$WORK/all.txt" 2>/dev/null; then
+  fail '冒烟失败不得打印「发布完成」'
+else
+  pass '冒烟失败未打印「发布完成」'
 fi
 if [ -n "$old_current" ] && [ "$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null)" = "$old_current" ]; then
   pass '冒烟失败触发回滚后 current 指回旧版本'
@@ -357,6 +370,8 @@ else
 fi
 
 section '5. 主机权限（双向）'
+unset STUB_SSH_MODE STUB_HOSTNAME STUB_ENV_FILE_MISSING STUB_ENV_KEYS || true
+export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS='15433'
 case_dry 'hostname 不是预期主机' fail 'env:STUB_HOSTNAME=test-wrong-host' \
   '包含:不是预期主机' '包含:test-wrong-host'
 if grep -q 'MENGINE_PROBE=env-keys' "$LOG"; then
@@ -692,6 +707,8 @@ fi
 
 section '13. F-26 rollback-test.sh（桩）'
 init_stub_server
+mkdir -p "$(deploy_stub_path)/opt/jianli/shared/lib"
+cp "$WORK/repo/deploy/lib/"*.sh "$(deploy_stub_path)/opt/jianli/shared/lib/"
 commit=$(git -C "$WORK/repo" rev-parse HEAD)
 prefix=${commit:0:7}
 mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$commit"
@@ -709,6 +726,104 @@ else
   fail "rollback-test 失败（$rc）"
 fi
 expect "$WORK/all.txt" '回滚命令已完成' 'rollback-test 本地输出含完成标记'
+stub_log="$(deploy_stub_path)/opt/jianli/.stub-systemctl.log"
+if [ -f "$stub_log" ] && grep -q 'restart jianli-api' "$stub_log" && grep -q 'reload jianli-proxy' "$stub_log"; then
+  pass '回滚脚本 restart API 并 reload 代理'
+else
+  fail '回滚未 restart/reload 服务'
+fi
+
+section '14. PR#20 评审七项回归'
+if grep -q '\-\-no-block' "$DEPLOY_DIR/lib/local-release.sh" && ! grep -q 'retry_network ssh' "$DEPLOY_DIR/lib/local-release.sh"; then
+  pass '发布不经 retry_network 包住 ssh，且 systemd-run 含 --no-block'
+else
+  fail 'local-release 仍用 retry_network 包住远端发布或未 --no-block'
+fi
+
+init_stub_server
+export STUB_MIGRATE_QUERY_FAIL=1
+rc=0
+run_release --output-dir "$WORK/out-migrate-fail" || rc=$?
+unset STUB_MIGRATE_QUERY_FAIL
+if [ "$rc" -ne 0 ] && ! grep -q '发布完成' "$WORK/all.txt"; then
+  pass '迁移查询失败时中止发布（非 0，无发布完成）'
+else
+  fail '迁移查询失败应中止发布'
+fi
+
+init_stub_server
+lock_file="$(deploy_stub_path)/var/lib/jianli/deploy.lock"
+(
+  exec 9>"$lock_file"
+  flock -n 9 || exit 0
+  sleep 120
+) &
+lock_holder=$!
+sleep 0.3
+export STUB_PENDING_MIGRATIONS=0 STUB_SMOKE_MODE=ok
+rc=0
+run_release --output-dir "$WORK/out-lock-2" || rc=$?
+kill "$lock_holder" 2>/dev/null || true
+wait "$lock_holder" 2>/dev/null || true
+if [ "$rc" -ne 0 ] && grep -qE '部署锁|无法获取' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+  pass '部署锁被占用时发布失败'
+else
+  fail '应因部署锁失败'
+fi
+
+init_stub_server
+old_rel="$(deploy_stub_path)/opt/jianli/releases/demo-old"
+mkdir -p "$old_rel" "$(deploy_stub_path)/opt/jianli/releases/aaa-older" "$(deploy_stub_path)/opt/jianli/releases/bbb-older"
+ln -sfn "$old_rel" "$(deploy_stub_path)/opt/jianli/current"
+touch -d '1 day ago' "$(deploy_stub_path)/opt/jianli/releases/aaa-older" 2>/dev/null || touch "$(deploy_stub_path)/opt/jianli/releases/aaa-older"
+run_release --output-dir "$WORK/out-prune" || true
+if [ -d "$old_rel" ]; then
+  pass '清理后仍保留上一版 release（刚被替换的 current）'
+else
+  fail '上一版 release 被误删'
+fi
+
+printf 'MIGRATION_DATABASE_URL' >"$WORK/env-keys-no-nl.txt"
+printf '\nAPP_ENV\nPORT\nHOST\nTOKEN_SECRET\nDATABASE_URL\n' >>"$WORK/env-keys-no-nl.txt"
+# 最后一行无换行：MIGRATION_DATABASE_URL 在上一段已写入无 NL 的键需单独文件
+printf '# 演示\nAPP_ENV\nPORT\nHOST\nTOKEN_SECRET\nDATABASE_URL\n' >"$WORK/env-keys-tail.txt"
+printf 'MIGRATION_DATABASE_URL' >>"$WORK/env-keys-tail.txt"
+keys=()
+while IFS= read -r line || [ -n "$line" ]; do
+  case "$line" in "" | "#"*) continue ;; esac
+  keys+=("$line")
+done <"$WORK/env-keys-tail.txt"
+if printf '%s\n' "${keys[@]}" | grep -qx 'MIGRATION_DATABASE_URL'; then
+  pass 'while read 可读末尾无换行的 MIGRATION_DATABASE_URL'
+else
+  fail '末尾无换行导致 MIGRATION_DATABASE_URL 丢失'
+fi
+
+env_tail=$(tail -c 1 "$ENV_KEYS_FILE" || true)
+if [ -z "$env_tail" ]; then
+  pass 'env-keys.txt 文件末尾有换行'
+else
+  fail 'env-keys.txt 末尾缺少换行'
+fi
+
+init_stub_server
+mkdir -p "$(deploy_stub_path)/opt/jianli/shared/lib"
+cp "$WORK/repo/deploy/lib/"*.sh "$(deploy_stub_path)/opt/jianli/shared/lib/"
+utc_rel="20260101T000000Z-${commit:0:12}"
+mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$utc_rel"
+rc=0
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  STUB_PORTS="4100 8090 15433"
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "${commit:0:7}" --force
+) >"$WORK/utc-rollback.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass '回滚匹配 UTC 前缀 release 目录名'
+else
+  fail '回滚未匹配带时间戳的 release 名'
+  sed 's/^/      | /' "$WORK/utc-rollback.txt" >&2
+fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

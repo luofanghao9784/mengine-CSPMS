@@ -18,7 +18,10 @@ export SMOKE_CURL="$FAKE_BIN/curl"
 export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
 export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
 export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
+export STUB_MIGRATE_QUERY_FAIL="${STUB_MIGRATE_QUERY_FAIL:-0}"
+export STUB_DEPLOY_LOCK_HELD="${STUB_DEPLOY_LOCK_HELD:-0}"
 export STUB_CONTAINER="${STUB_CONTAINER:-running}"
+export DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-$STUB_SERVER_ROOT/var/lib/jianli/deploy.lock}"
 
 SCRIPT=$1
 shift || true
@@ -27,14 +30,18 @@ path_prefix="export PATH=$(printf '%q' "$PATH");"
 stub_exports="export STUB_PENDING_MIGRATIONS=$(printf '%q' "${STUB_PENDING_MIGRATIONS:-0}");"
 stub_exports+="export STUB_SMOKE_MODE=$(printf '%q' "${STUB_SMOKE_MODE:-ok}");"
 stub_exports+="export STUB_MIGRATE_FAIL=$(printf '%q' "${STUB_MIGRATE_FAIL:-0}");"
+stub_exports+="export STUB_MIGRATE_QUERY_FAIL=$(printf '%q' "${STUB_MIGRATE_QUERY_FAIL:-0}");"
+stub_exports+="export STUB_DEPLOY_LOCK_HELD=$(printf '%q' "${STUB_DEPLOY_LOCK_HELD:-0}");"
 stub_exports+="export STUB_CONTAINER=$(printf '%q' "${STUB_CONTAINER:-running}");"
+stub_exports+="export DEPLOY_LOCK_FILE=$(printf '%q' "${DEPLOY_LOCK_FILE}");"
 stub_exports+="export STUB_SERVER_ROOT=$(printf '%q' "$STUB_SERVER_ROOT");"
 stub_exports+="export DEPLOY_BASE=$(printf '%q' "$DEPLOY_BASE");"
 stub_exports+="export DEPLOY_ENV_FILE=$(printf '%q' "$DEPLOY_ENV_FILE");"
 stub_exports+="export SMOKE_CURL=$(printf '%q' "$SMOKE_CURL");"
 SCRIPT="${path_prefix}${stub_exports}${SCRIPT}"
 
-mkdir -p "$DEPLOY_BASE"/{incoming,shared,releases,backups,deploy-logs,data}
+mkdir -p "$DEPLOY_BASE"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib}
+mkdir -p "$(dirname -- "$DEPLOY_LOCK_FILE")"
 if [ ! -f "$DEPLOY_ENV_FILE" ]; then
   cat >"$DEPLOY_ENV_FILE" <<'ENV'
 APP_ENV=test

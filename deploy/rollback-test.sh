@@ -100,17 +100,23 @@ ENV_FILE=$(printf '%q' "$ENV_FILE")
 source "\$BASE/shared/lib/common.sh"
 # shellcheck source=lib/smoke.sh
 source "\$BASE/shared/lib/smoke.sh"
+# shellcheck source=lib/flock.sh
+source "\$BASE/shared/lib/flock.sh"
+export DEPLOY_LOCK_FILE="\${DEPLOY_LOCK_FILE:-/var/lib/jianli/deploy.lock}"
 match=""
 for d in "\$BASE/releases"/*; do
   [ -d "\$d" ] || continue
   name=\$(basename -- "\$d")
-  if [ "\${name:0:7}" = "\$PREFIX" ]; then
+  if [ "\${name:0:7}" = "\$PREFIX" ] || [[ "\$name" == *"-\$PREFIX"* ]]; then
     match="\$d"
     break
   fi
 done
 if [ -z "\$match" ]; then
   deploy_err "找不到前缀为 \$PREFIX 的 release"
+  exit 1
+fi
+if ! acquire_deploy_lock; then
   exit 1
 fi
 latest=\$(ls -1t "\$BASE/backups"/*.sql 2>/dev/null | head -n 1 || true)
@@ -122,8 +128,8 @@ if [ -n "\$latest" ] && [ "\$FORCE" = "1" ]; then
   docker exec -i "\$DB_CONTAINER" psql -U $PG_USER -d $PG_DB <"\$latest" || deploy_err "备份恢复失败"
 fi
 ln -sfn "\$match" "\$BASE/current"
-systemctl start "\${SERVICE_PREFIX}-api"
-systemctl start "\${SERVICE_PREFIX}-proxy"
+systemctl restart "\${SERVICE_PREFIX}-api"
+systemctl reload "\${SERVICE_PREFIX}-proxy"
 run_smoke_checks || { deploy_err "回滚后冒烟失败"; exit 1; }
 deploy_note "回滚完成 -> \$match"
 EOF
@@ -143,7 +149,7 @@ hostname'
     deploy_err "ssh 失败"
     exit 1
   fi
-  if ! retry_network run_remote "$(remote_rollback_body "$DO_FORCE" "$TARGET_PREFIX")"; then
+  if ! run_remote "$(remote_rollback_body "$DO_FORCE" "$TARGET_PREFIX")"; then
     deploy_err "回滚失败"
     exit 1
   fi

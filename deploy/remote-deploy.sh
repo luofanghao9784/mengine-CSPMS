@@ -20,6 +20,7 @@ CURRENT_LINK="$BASE/current"
 LOG_DIR="$BASE/deploy-logs"
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export DEPLOY_LOCK_FILE="${DEPLOY_LOCK_FILE:-/var/lib/jianli/deploy.lock}"
 export DEPLOY_LOG_TAG='远端发布'
 # shellcheck source=lib/common.sh
 if [ -f "$SCRIPT_DIR/lib/common.sh" ]; then
@@ -29,18 +30,19 @@ elif [ -f "$BASE/shared/lib/common.sh" ]; then
   # shellcheck disable=SC1091
   source "$BASE/shared/lib/common.sh"
 else
-  # 极简回退（不应在生产依赖）
   deploy_note() { printf '[远端发布] %s\n' "$*"; }
   deploy_err() { printf '[远端发布] %s\n' "$*" >&2; }
 fi
-# shellcheck source=lib/smoke.sh
-if [ -f "$SCRIPT_DIR/lib/smoke.sh" ]; then
-  # shellcheck disable=SC1091
-  source "$SCRIPT_DIR/lib/smoke.sh"
-elif [ -f "$BASE/shared/lib/smoke.sh" ]; then
-  # shellcheck disable=SC1091
-  source "$BASE/shared/lib/smoke.sh"
+_lib_dir="$SCRIPT_DIR/lib"
+if [ ! -d "$_lib_dir" ] && [ -d "$BASE/shared/lib" ]; then
+  _lib_dir="$BASE/shared/lib"
 fi
+# shellcheck source=lib/smoke.sh
+source "$_lib_dir/smoke.sh"
+# shellcheck source=lib/flock.sh
+source "$_lib_dir/flock.sh"
+# shellcheck source=lib/release-layout.sh
+source "$_lib_dir/release-layout.sh"
 
 ARTIFACT=""
 COMMIT=""
@@ -50,6 +52,7 @@ DO_FORCE=0
 LAST_BACKUP=""
 MIGRATE_RAN=0
 ROLLBACK_CURRENT=""
+RELEASE_DIR_NAME=""
 
 usage_remote() {
   cat <<'USAGE'
@@ -121,23 +124,21 @@ load_shared_env() {
   fi
   # shellcheck disable=SC1090
   set -a
-  # 只加载键，不在此打印值
   # shellcheck source=/dev/null
   source "$ENV_FILE"
   set +a
 }
 
 release_workdir() {
-  local release_dir=$1
-  if [ -d "$release_dir/source" ]; then
-    printf '%s/source' "$release_dir"
-  else
-    printf '%s' "$release_dir"
-  fi
+  printf '%s' "$1"
 }
 
 has_pending_migrations() {
   local release_dir=$1
+  if [ -n "${STUB_SERVER_ROOT:-}" ] && [ "${STUB_MIGRATE_QUERY_FAIL:-0}" = "1" ]; then
+    deploy_err '查询迁移状态失败（桩模拟）'
+    return 2
+  fi
   if [ -n "${STUB_SERVER_ROOT:-}" ] && [ "${STUB_PENDING_MIGRATIONS:-0}" = "1" ]; then
     deploy_note '检测到待执行迁移（桩环境）'
     return 0
@@ -149,8 +150,8 @@ has_pending_migrations() {
     return 2
   fi
   local out rc
+  rc=0
   out=$(cd "$release_dir" && DATABASE_URL="$migrator_url" pnpm --filter @mengine/api exec prisma migrate status 2>&1) || rc=$?
-  rc=${rc:-0}
   if grep -qiE 'not yet been applied|following migration' <<<"$out"; then
     deploy_note "检测到待执行迁移"
     return 0
@@ -159,10 +160,15 @@ has_pending_migrations() {
     deploy_note "没有待执行的迁移"
     return 1
   fi
-  if [ "$rc" -ne 0 ] && [ "$DO_FORCE" -ne 1 ]; then
-    deploy_err "prisma migrate status 失败（可用 --force 跳过）"
-    return "$rc"
+  if [ "$rc" -ne 0 ]; then
+    deploy_err "prisma migrate status 查询失败（非迁移已是最新）"
+    if [ "$DO_FORCE" -eq 1 ]; then
+      deploy_warn '--force 已开启，按无待执行迁移继续'
+      return 1
+    fi
+    return 2
   fi
+  deploy_note "没有待执行的迁移"
   return 1
 }
 
@@ -193,9 +199,20 @@ prune_backups() {
   if [ "${#all[@]}" -le 10 ]; then
     return 0
   fi
-  mapfile -t sorted < <(printf '%s\n' "${all[@]}" | sort -r)
-  local i
+  mapfile -t sorted < <(
+    for f in "${all[@]}"; do
+      if stat -c '%Y %n' "$f" 2>/dev/null; then
+        :
+      else
+        stat -f '%m %N' "$f"
+      fi
+    done | sort -rn | awk '{ $1=""; sub(/^ /,""); print }'
+  )
+  local i protect="${LAST_BACKUP:-}"
   for ((i = 10; i < ${#sorted[@]}; i++)); do
+    if [ -n "$protect" ] && [ "${sorted[$i]}" = "$protect" ]; then
+      continue
+    fi
     rm -f "${sorted[$i]}"
     deploy_note "清理旧备份：$(basename -- "${sorted[$i]}")"
   done
@@ -205,6 +222,14 @@ stop_api() {
   assert_service_name_allowed "${SERVICE_PREFIX}-api" || return 1
   systemctl stop "${SERVICE_PREFIX}-api"
   deploy_note "已停止 ${SERVICE_PREFIX}-api"
+}
+
+restart_api_and_reload_proxy() {
+  assert_service_name_allowed "${SERVICE_PREFIX}-api" || return 1
+  assert_service_name_allowed "${SERVICE_PREFIX}-proxy" || return 1
+  systemctl restart "${SERVICE_PREFIX}-api"
+  systemctl reload "${SERVICE_PREFIX}-proxy"
+  deploy_note 'API 已 restart，代理已 reload'
 }
 
 start_services() {
@@ -219,6 +244,10 @@ run_migrate() {
   local release_dir=$1
   release_dir=$(release_workdir "$release_dir")
   local migrator_url=${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}
+  if [ -z "$migrator_url" ]; then
+    deploy_err '执行迁移缺少 MIGRATION_DATABASE_URL / DATABASE_URL'
+    return 1
+  fi
   if ! (cd "$release_dir" && DATABASE_URL="$migrator_url" pnpm --filter @mengine/api db:migrate); then
     deploy_err "db:migrate 失败"
     return 1
@@ -246,11 +275,14 @@ switch_current() {
 }
 
 extract_release() {
-  local dest="$RELEASES_DIR/$COMMIT"
+  local utc dest
+  utc=$(date -u +%Y%m%dT%H%M%SZ)
+  RELEASE_DIR_NAME="${utc}-${COMMIT:0:12}"
+  dest="$RELEASES_DIR/$RELEASE_DIR_NAME"
   assert_deploy_path_allowed "$dest" '发布目录' || return 1
   mkdir -p "$dest"
-  tar -xzf "$ARTIFACT" -C "$dest" --strip-components=0
-  deploy_note "已解压到 $dest" >&2
+  tar -xzf "$ARTIFACT" -C "$dest"
+  deploy_note "已解压到 $dest"
   printf '%s' "$dest"
 }
 
@@ -269,15 +301,35 @@ prune_releases() {
   if [ "${#dirs[@]}" -le 3 ]; then
     return 0
   fi
-  mapfile -t sorted < <(printf '%s\n' "${dirs[@]}" | sort -r)
-  local i current_target
+  local current_target previous_target
   current_target=$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)
-  for ((i = 3; i < ${#sorted[@]}; i++)); do
-  if [ "$current_target" = "${sorted[$i]}" ]; then
-    continue
+  previous_target=$(readlink -f "$ROLLBACK_CURRENT" 2>/dev/null || true)
+  local -A retain protect
+  if [ -n "$current_target" ]; then
+    protect["$current_target"]=1
   fi
-  rm -rf "${sorted[$i]}"
-  deploy_note "清理旧 release：$(basename -- "${sorted[$i]}")"
+  if [ -n "$previous_target" ]; then
+    protect["$previous_target"]=1
+  fi
+  mapfile -t sorted < <(
+    for d in "${dirs[@]}"; do
+      if stat -c '%Y %n' "$d" 2>/dev/null; then
+        :
+      else
+        stat -f '%m %N' "$d"
+      fi
+    done | sort -rn | awk '{ $1=""; sub(/^ /,""); print }'
+  )
+  local i
+  for ((i = 0; i < 3 && i < ${#sorted[@]}; i++)); do
+    retain["${sorted[$i]}"]=1
+  done
+  for d in "${dirs[@]}"; do
+    if [ -n "${protect[$d]+x}" ] || [ -n "${retain[$d]+x}" ]; then
+      continue
+    fi
+    rm -rf "$d"
+    deploy_note "清理旧 release：$(basename -- "$d")"
   done
 }
 
@@ -290,6 +342,7 @@ write_deploy_log() {
     printf 'status=%s\n' "$status"
     printf 'commit=%s\n' "$COMMIT"
     printf 'artifact=%s\n' "$(basename -- "$ARTIFACT")"
+    printf 'release=%s\n' "$RELEASE_DIR_NAME"
     printf 'migrate_ran=%s\n' "$MIGRATE_RAN"
     printf 'backup=%s\n' "${LAST_BACKUP:-none}"
   } >>"$logfile"
@@ -298,6 +351,7 @@ write_deploy_log() {
 
 rollback_deploy() {
   deploy_warn '开始自动回滚…'
+  stop_api || true
   if [ -n "$LAST_BACKUP" ] && [ "$MIGRATE_RAN" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
     if docker exec -i "$DB_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" <"$LAST_BACKUP"; then
       deploy_note '数据库已从备份恢复'
@@ -310,7 +364,7 @@ rollback_deploy() {
   if [ -n "$ROLLBACK_CURRENT" ] && [ -e "$ROLLBACK_CURRENT" ]; then
     switch_current "$ROLLBACK_CURRENT" || true
   fi
-  start_services || true
+  restart_api_and_reload_proxy || true
   if declare -f run_smoke_checks >/dev/null 2>&1; then
     run_smoke_checks || deploy_warn '回滚后冒烟未全部通过'
   fi
@@ -321,6 +375,7 @@ on_err() {
   deploy_err "发布在约第 $line 行失败"
   rollback_deploy
   write_deploy_log failed
+  release_deploy_lock
   exit 1
 }
 
@@ -332,6 +387,11 @@ main_remote() {
   done
   assert_deploy_path_allowed "$CURRENT_LINK" 'current' || exit 1
 
+  if ! acquire_deploy_lock; then
+    exit 1
+  fi
+  trap 'release_deploy_lock' EXIT
+
   if [ -L "$CURRENT_LINK" ] || [ -d "$CURRENT_LINK" ]; then
     ROLLBACK_CURRENT=$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)
   fi
@@ -339,21 +399,34 @@ main_remote() {
   verify_sha256 "$ARTIFACT" "$EXPECTED_SHA"
   load_shared_env
   release_dir=$(extract_release)
+  assemble_release_tree "$release_dir"
+  install_production_dependencies "$release_dir"
+  assert_f27_paths "$release_dir"
 
-  if has_pending_migrations "$release_dir"; then
-    pg_backup
-    stop_api
-    run_migrate "$release_dir"
-  else
-    deploy_note '跳过迁移与库备份'
-    stop_api
-  fi
+  local migrate_state=0
+  has_pending_migrations "$release_dir" || migrate_state=$?
+  case "$migrate_state" in
+    0)
+      pg_backup
+      stop_api
+      run_migrate "$release_dir"
+      ;;
+    1)
+      deploy_note '跳过迁移与库备份'
+      stop_api
+      ;;
+    *)
+      deploy_err '无法确定迁移状态，中止发布'
+      exit 1
+      ;;
+  esac
 
   if [ "$DO_SEED" -eq 1 ]; then
     run_seed "$release_dir"
   fi
 
   switch_current "$release_dir"
+  assert_f27_paths "$(readlink -f "$CURRENT_LINK")"
   start_services
 
   if ! run_smoke_checks; then

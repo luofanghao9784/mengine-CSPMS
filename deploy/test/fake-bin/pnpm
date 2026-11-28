@@ -4,12 +4,29 @@
 set -euo pipefail
 
 line=$*
-if [[ "$line" == *"migrate status"* ]]; then
+if [[ "$line" == *"migrate status"* ]] || [[ "$line" == *"prisma migrate status"* ]]; then
+  if [ "${STUB_MIGRATE_QUERY_FAIL:-0}" = "1" ]; then
+    echo 'migrate status query failed（演示）' >&2
+    exit 1
+  fi
   if [ "${STUB_PENDING_MIGRATIONS:-0}" = "1" ]; then
     echo 'Following migration have not yet been applied'
     exit 0
   fi
   echo 'Database schema is up to date!'
+  exit 0
+fi
+
+if [[ "$line" == *"install --prod"* ]] || [[ "$line" == *"install"* && "$line" == *"--prod"* ]]; then
+  root=$(pwd)
+  mkdir -p "$root/node_modules/.prisma/client"
+  touch "$root/node_modules/.stub-prod-ready"
+  echo '桩 pnpm install --prod'
+  exit 0
+fi
+
+if [[ "$line" == *"prisma generate"* ]]; then
+  echo '桩 prisma generate'
   exit 0
 fi
 

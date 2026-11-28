@@ -313,7 +313,7 @@ check_remote_host() {
 check_remote_env_keys() {
   local line
   local -a required=()
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     case "$line" in
       "" | "#"*) continue ;;
@@ -332,7 +332,7 @@ check_remote_env_keys() {
   fi
 
   local -a present=()
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     if [ -n "$line" ]; then
       present+=("$line")
@@ -367,7 +367,7 @@ check_remote_dirs() {
     record_failure "读取服务器目录状态失败"
     return 0
   fi
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
     case "$line" in
       base=dir) note "部署根目录 $BASE 已存在" ;;
