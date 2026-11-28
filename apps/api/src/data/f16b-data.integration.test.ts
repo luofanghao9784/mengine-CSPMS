@@ -71,6 +71,28 @@ const statusTransitionMatrix = defineRoleMatrix({
   ],
 });
 
+const MATRIX_CASES = statusTransitionMatrix.rows.map((row, schemaIndex) => ({
+  ...row,
+  schemaIndex,
+}));
+
+const PG_SCHEMA_NAME_MAX_LEN = 63;
+
+/** 权限矩阵用例专用 schema 名：仅 ASCII 小写与数字，总长 ≤63。 */
+function schemaNameForMatrixCase(
+  baseSchema: string,
+  schemaIndex: number,
+  kind: 'transition' | 'delete',
+): string {
+  const tag = kind === 'delete' ? 'mxd' : 'mxt';
+  const suffix = `${tag}${String(schemaIndex).padStart(2, '0')}`;
+  const name = `${baseSchema}_${suffix}`;
+  if (!/^[a-z0-9_]+$/u.test(name) || name.length > PG_SCHEMA_NAME_MAX_LEN) {
+    throw new Error(`矩阵用例 schema 名不合法：${name}`);
+  }
+  return name;
+}
+
 function permissionsForRole(role: string): readonly string[] {
   if (role === '有权审批') {
     return ['project.approve'];
@@ -600,18 +622,18 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       }
     });
 
-    it.each(statusTransitionMatrix.rows)(
+    it.each(MATRIX_CASES)(
       '[$effect] $role → $resource：$label',
-      async ({ role, resource, effect }) => {
+      async ({ role, resource, effect, schemaIndex }) => {
         if (resource === '删除 closed 项目') {
-          const schema = `${config.schema}_matrix_del_${role}`;
+          const schema = schemaNameForMatrixCase(config.schema, schemaIndex, 'delete');
           const url = await migrateFreshSchema(config.migrationUrl, schema);
           const seed = await seedTenantForStatus(url);
           const db = createDb(url);
           try {
             const project = await createProject(db, {
               tenantId: seed.tenantId,
-              code: `测试-MX-DEL-${role}`,
+              code: `测试-MX-DEL-${schemaIndex}`,
               name: '测试-矩阵删除（演示）',
               startDate: '2026-01-01',
             });
@@ -640,14 +662,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           return;
         }
 
-        const schema = `${config.schema}_matrix_${role}`;
+        const schema = schemaNameForMatrixCase(config.schema, schemaIndex, 'transition');
         const url = await migrateFreshSchema(config.migrationUrl, schema);
         const seed = await seedTenantForStatus(url);
         const db = createDb(url);
         try {
           const project = await createProject(db, {
             tenantId: seed.tenantId,
-            code: `测试-MX-${role}`,
+            code: `测试-MX-${schemaIndex}`,
             name: '测试-矩阵转换（演示）',
             startDate: '2026-01-01',
           });
