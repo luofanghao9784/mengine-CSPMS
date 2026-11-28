@@ -63,11 +63,24 @@ pnpm --filter web dev
 
 ```bash
 cp apps/api/.env.example apps/api/.env
-pnpm dev:api                  # 开发模式：node --watch 直接跑 TS 源码
+pnpm dev:api                  # 开发模式：node --conditions=development --watch，直接跑 TS 源码
 pnpm build && pnpm start:api  # 先构建，再用 dist 产物启动
 ```
 
-`APP_ENV`、`PORT` 为必需项，缺失或取值非法时进程以非 0 退出码结束，错误信息只报变量名与原因，不回显变量的值。所有响应都带 `x-request-id`，非 2xx 响应统一为 `{ code, message, requestId }`。
+`apps/api` 通过包名 `@mengine/shared` 引用共用模块，不再用相对路径深入别的包。该包的 `exports` 有两条路径：
+
+- 带 `--conditions=development`（`pnpm dev:api`）时解析到 `packages/shared/src/index.ts`，改 shared 源码不用先构建；
+- 默认解析到 `packages/shared/dist/index.js`，所以 `start:api` 前必须先 `pnpm build`。
+
+`pnpm build` 用 pnpm 的依赖拓扑排序，`packages/shared` 会先于 `apps/api` 构建。验证方法：删掉各包 `dist` 后执行全量构建，再启动：
+
+```bash
+rm -rf packages/shared/dist apps/api/dist
+pnpm build
+APP_ENV=test PORT=3100 pnpm start:api   # /healthz 应返回 200
+```
+
+`APP_ENV`、`PORT` 为必需项，缺失或取值非法时进程以非 0 退出码结束，错误信息只报变量名与原因，不回显变量的值。所有响应都带 `x-request-id`，非 2xx 响应统一为 `{ code, message, requestId }`。运行期出现未处理的 Promise 拒绝时，进程记一条脱敏后的 error 日志并以退出码 1 结束，不带着未知状态继续服务。
 
 ## 目录约定（目标）
 

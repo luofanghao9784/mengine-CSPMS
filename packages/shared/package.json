@@ -3,6 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
   "scripts": {
     "lint": "oxlint --deny-warnings --disable-nested-config --config ../../.oxlintrc.json src",
     "typecheck": "tsc -p tsconfig.json --noEmit",

@@ -2,6 +2,7 @@ import process from 'node:process';
 
 import { buildApp } from './app.ts';
 import { EnvError, loadEnv } from './env.ts';
+import { installUnhandledRejectionHandler } from './startup.ts';
 
 function describeThrown(error: unknown): string {
   if (error instanceof Error && error.stack !== undefined) {
@@ -11,13 +12,16 @@ function describeThrown(error: unknown): string {
 }
 
 /**
- * 进程入口：读取环境变量 → 创建应用 → 监听端口。
+ * 进程入口：读取环境变量 → 注册未处理拒绝的处理 → 创建应用 → 监听端口。
  *
  * 环境变量不合法时把错误写到 stderr 并以退出码 1 结束；错误信息只含变量名与原因，不含变量值。
  */
 async function main(): Promise<void> {
   const env = loadEnv(process.env);
   const { app, logger } = buildApp({ env });
+
+  // 复用应用自己的 logger 记录未处理的拒绝；进程随后以非 0 退出码结束，不带着未知状态继续服务。
+  installUnhandledRejectionHandler({ logger });
 
   const shutdown = (signal: string): void => {
     logger.info({ signal }, 'shutting down');
@@ -41,12 +45,6 @@ async function main(): Promise<void> {
   await app.listen({ port: env.PORT, host: env.HOST });
   logger.info({ port: env.PORT, host: env.HOST, appEnv: env.APP_ENV }, 'api started');
 }
-
-// 启动阶段的未预期异常：记录堆栈并让进程以非 0 退出码结束，不吞。
-process.on('unhandledRejection', (reason) => {
-  process.stderr.write(`未处理的 Promise 拒绝：${describeThrown(reason)}\n`);
-  process.exitCode = 1;
-});
 
 main().catch((error: unknown) => {
   if (error instanceof EnvError) {

@@ -1,4 +1,4 @@
-import { redactForLog } from '../../../packages/shared/src/redact.ts';
+import { redactForLog } from '@mengine/shared';
 
 /**
  * 日志：统一输出 JSON 行，字段先经过 `@mengine/shared` 的 `redactForLog` 脱敏。

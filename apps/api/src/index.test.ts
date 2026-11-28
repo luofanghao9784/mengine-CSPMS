@@ -10,6 +10,12 @@ const FAKE_ENV_VALUE = '测试-假环境值-不可回显';
 
 const API_ROOT = path.resolve(import.meta.dirname, '..');
 
+/**
+ * 子进程与 `pnpm dev:api` 一致地带上 `development` 条件，
+ * 这样 `@mengine/shared` 解析到源码入口，不依赖 shared 是否已经构建。
+ */
+const ENTRY_ARGS = ['--conditions=development', 'src/index.ts'];
+
 /** 子进程只拿到显式传入的变量，避免本机已有的 APP_ENV / PORT 把用例结果带偏。 */
 function baseEnv(extra: Record<string, string>): Record<string, string> {
   return { PATH: process.env['PATH'] ?? '', ...extra };
@@ -25,7 +31,7 @@ interface RunResult {
  * 超时未退出时 status 为 null，断言会直接失败，不会被当成成功。
  */
 function runEntryExpectingExit(env: Record<string, string>): RunResult {
-  const result = spawnSync(process.execPath, ['src/index.ts'], {
+  const result = spawnSync(process.execPath, ENTRY_ARGS, {
     cwd: API_ROOT,
     encoding: 'utf8',
     timeout: 20_000,
@@ -66,7 +72,7 @@ describe('入口对环境变量的校验', () => {
   it('环境变量合法时能启动，收到 SIGTERM 后正常退出', async () => {
     // 端口取一个高位随机值，降低与本机已占用端口冲突的概率。
     const port = String(32_000 + Math.floor(Math.random() * 2_000));
-    const child = spawn(process.execPath, ['src/index.ts'], {
+    const child = spawn(process.execPath, ENTRY_ARGS, {
       cwd: API_ROOT,
       env: baseEnv({ APP_ENV: 'test', PORT: port }),
       stdio: ['ignore', 'pipe', 'pipe'],
