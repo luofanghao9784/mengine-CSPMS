@@ -498,6 +498,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const db = createDb(url);
       const clientA = await connectPg(url);
       const clientB = await connectPg(url);
+      let clientAHasOpenTransaction = false;
       try {
         const seed = await seedTenantWithStaff(url);
         const project = await createProject(db, {
@@ -528,6 +529,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         const userRoleId = await findRoleIdByCode(db, 'company_user');
 
         await clientA.query('BEGIN');
+        clientAHasOpenTransaction = true;
         const insertPromise = clientA.query(
           `INSERT INTO project_members (tenant_id, project_id, tenant_member_id, position, role_id, party_id)
            VALUES ($1, $2, $3, 'external', $4, $5)`,
@@ -544,10 +546,13 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         ]);
         expect(waitedMs).toBe(CONCURRENCY_MAX_WAIT_MS);
         await clientA.query('COMMIT');
+        clientAHasOpenTransaction = false;
         await insertPromise;
         await expect(updatePromise).rejects.toMatchObject({ code: '23514' });
       } finally {
-        await clientA.query('ROLLBACK').catch(() => undefined);
+        if (clientAHasOpenTransaction) {
+          await clientA.query('ROLLBACK');
+        }
         await clientA.end();
         await clientB.end();
         await db.close();
@@ -561,6 +566,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
       const db = createDb(url);
       const clientA = await connectPg(url);
       const clientB = await connectPg(url);
+      let clientAHasOpenTransaction = false;
       try {
         const seed = await seedTenantWithStaff(url);
         const project = await createProject(db, {
@@ -595,6 +601,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         const extRoleId = await findRoleIdByCode(db, 'ext_owner');
 
         await clientA.query('BEGIN');
+        clientAHasOpenTransaction = true;
         const insertPromise = clientA.query(
           `INSERT INTO project_members (tenant_id, project_id, tenant_member_id, position, role_id, party_id)
            VALUES ($1, $2, $3, 'external', $4, $5)`,
@@ -611,10 +618,13 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         ]);
         expect(waitedMs).toBe(CONCURRENCY_MAX_WAIT_MS);
         await clientA.query('COMMIT');
+        clientAHasOpenTransaction = false;
         await insertPromise;
         await expect(updatePromise).rejects.toMatchObject({ code: '23514' });
       } finally {
-        await clientA.query('ROLLBACK').catch(() => undefined);
+        if (clientAHasOpenTransaction) {
+          await clientA.query('ROLLBACK');
+        }
         await clientA.end();
         await clientB.end();
         await db.close();
