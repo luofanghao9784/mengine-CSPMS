@@ -174,6 +174,29 @@ describe("产物检查脚本", () => {
     expect(runCheck(dist).code).toBe(1)
   })
 
+  it("反向：F-30a 路由区块不会被塞进生产产物", () => {
+    const dist = makeDist({
+      "index-abc.js": "const a=1",
+      "routing-def.js": 'import("./dev/routing-gallery-section")',
+    })
+
+    const result = runCheck(dist)
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("routing-def.js")
+  })
+
+  it("反向：路由区块的标题出现在产物里也退出 1", () => {
+    const dist = makeDist({ "index-abc.js": 'const title="工作区与路由（F-30a）"' })
+
+    expect(runCheck(dist).code).toBe(1)
+  })
+
+  it("反向：演示访问来源模块不得进入生产产物", () => {
+    const dist = makeDist({ "index-abc.js": 'import("./app/access-source-demo")' })
+
+    expect(runCheck(dist).code).toBe(1)
+  })
+
   it("反向：没有产物目录时退出 2，不静默通过", () => {
     const result = runCheck(join(tmpdir(), "definitely-missing-dist-dir"))
 

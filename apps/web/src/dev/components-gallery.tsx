@@ -54,6 +54,7 @@ import { StatusTag } from "@/components/business/status-tag"
 import { APPROVAL_STATUSES, PROJECT_STATUSES } from "@/lib/status-tones"
 import { CommandPaletteGallerySection } from "./command-palette-gallery-section"
 import { ListGallerySection } from "./list-gallery-section"
+import { RoutingGallerySection } from "./routing-gallery-section"
 import { LoginGallerySection } from "./login-gallery-section"
 import { MotionGallerySection } from "./motion-gallery-section"
 import { ShellGallerySection } from "./shell-gallery-section"
@@ -430,6 +431,9 @@ export function ComponentsGallery() {
 
         {/* F-11 列表页模板：id="list-templates"，可用 /components#list-templates 直接定位 */}
         <ListGallerySection />
+
+        {/* F-30a 工作区与路由：id="routing"，可用 /components#routing 直接定位 */}
+        <RoutingGallerySection />
       </main>
     </div>
   )

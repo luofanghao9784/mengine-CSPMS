@@ -29,6 +29,10 @@ export const GALLERY_MARKERS = [
   "登录页（F-10）",
   "list-gallery-section",
   "列表页模板（F-11）",
+  "routing-gallery-section",
+  "工作区与路由（F-30a）",
+  "access-source-demo",
+  "DEMO_COMPANY_ADMIN",
 ]
 
 /** 返回命中的标记列表；空数组表示干净。 */
