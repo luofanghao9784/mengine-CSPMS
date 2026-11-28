@@ -73,6 +73,7 @@ afterEach(async () => {
   if (current !== null) {
     await current.handle.app.close();
     await current.handle.database.close();
+    await current.handle.appDb?.close();
     current = null;
   }
 });
