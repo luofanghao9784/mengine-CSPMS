@@ -580,9 +580,15 @@ describe('F-19 登录限流', () => {
     it(
       '30 路并发首次失败：无 500，电话号计数恰为 30',
       async () => {
+        // 阈值须大于并发数：达阈值后先闸门 429，不再 recordLoginFailure，此处专测 UPSERT 原子性。
+        const concurrentEnv: ApiEnv = {
+          ...STRICT_RATE_ENV,
+          LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 50,
+          LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 50,
+        };
         await withHarness(
           'concurrent_30',
-          STRICT_RATE_ENV,
+          concurrentEnv,
           async (dbUrl, phone) => {
             const db = createDb(dbUrl);
             try {
@@ -602,10 +608,23 @@ describe('F-19 登录限流', () => {
                 }),
               ),
             );
+            let count401 = 0;
+            let count429 = 0;
+            let count500 = 0;
             for (const res of results) {
-              expect(res.statusCode).toBe(401);
-              expect(res.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+              if (res.statusCode === 500) {
+                count500 += 1;
+              } else if (res.statusCode === 401) {
+                count401 += 1;
+                expect(res.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+              } else if (res.statusCode === 429) {
+                count429 += 1;
+              }
             }
+            expect(count500).toBe(0);
+            expect(count401 + count429).toBe(30);
+            expect(count401).toBe(30);
+            expect(count429).toBe(0);
             const digest = hashPhoneForRateLimit(phone);
             const row = await db.query<{ fail_count: number }>(
               `SELECT fail_count FROM login_attempts WHERE key_type = 'phone' AND key_value = $1`,
