@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest"
+
+import { normalizePath } from "@/components/shell/shell-state"
+
+import { isValidProjectId, matchRoute } from "./routes"
+
+describe("matchRoute", () => {
+  it("根路径返回 root", () => {
+    expect(matchRoute("/")).toEqual({ kind: "root" })
+    expect(matchRoute("/")).toEqual(matchRoute(normalizePath("/")))
+  })
+
+  it("login 与尾斜杠", () => {
+    expect(matchRoute("/login")).toEqual({ kind: "login" })
+    expect(matchRoute("/login/")).toEqual({ kind: "login" })
+    expect(matchRoute("/login/extra")).toEqual({ kind: "not-found" })
+  })
+
+  it("company 段提取与重定向", () => {
+    expect(matchRoute("/company")).toEqual({ kind: "redirect", to: "/company/overview" })
+    expect(matchRoute("/company/members")).toEqual({ kind: "company", section: "members" })
+    expect(matchRoute("/company/unknown")).toEqual({ kind: "not-found" })
+  })
+
+  it("projects 列表与项目段", () => {
+    expect(matchRoute("/projects")).toEqual({ kind: "projects-list" })
+    expect(matchRoute("/projects/demo-pid-001")).toEqual({
+      kind: "redirect",
+      to: "/projects/demo-pid-001/home",
+    })
+    expect(matchRoute("/projects/demo-pid-001/records")).toEqual({
+      kind: "project",
+      pid: "demo-pid-001",
+      section: "records",
+    })
+  })
+
+  it("非法 pid 与多余路径段", () => {
+    expect(matchRoute("/projects/x/records")).toEqual({ kind: "not-found" })
+    expect(matchRoute("/projects/demo-pid-001/records/extra")).toEqual({ kind: "not-found" })
+  })
+
+  it("403 与未知顶级路径", () => {
+    expect(matchRoute("/403")).toEqual({ kind: "forbidden" })
+    expect(matchRoute("/nope")).toEqual({ kind: "not-found" })
+  })
+})
+
+describe("isValidProjectId", () => {
+  it("演示 pid 合法", () => {
+    expect(isValidProjectId("demo-pid-001")).toBe(true)
+  })
+
+  it("过短或非法字符", () => {
+    expect(isValidProjectId("ab")).toBe(false)
+    expect(isValidProjectId("UPPER")).toBe(false)
+  })
+})

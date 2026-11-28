@@ -1,16 +1,20 @@
-import { render, screen, within } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "./App"
-import { stubMatchMedia } from "./test/motion-env"
+import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "./test/motion-env"
 
-const rail = () => screen.getByRole("complementary", { name: "侧边导航" })
+const FAKE_PHONE = "00000000001"
+const FAKE_PASSWORD = "test-1234"
+
+let intersection: ReturnType<typeof stubIntersectionObserver>
 
 beforeEach(() => {
   window.localStorage.clear()
-  window.history.pushState({}, "", "/")
   stubMatchMedia(false)
+  intersection = stubIntersectionObserver()
+  stubCanvas2d()
 })
 
 afterEach(() => {
@@ -19,41 +23,68 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-describe("应用入口", () => {
-  it("正向：入口挂上外壳，侧栏里是唯一假配置的两个占位项", () => {
+describe("生产入口（匿名访问来源）", () => {
+  it("默认路径重定向到登录并显示登录标题", async () => {
+    window.history.pushState({}, "", "/")
     render(<App />)
-
-    const links = within(rail()).getAllByRole("link")
-    expect(links).toHaveLength(2)
-    expect(within(rail()).getByRole("link", { name: "测试-总览（演示）" })).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "测试-记录（演示）" })).toBeInTheDocument()
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+    expect(screen.getByLabelText("电话号")).toBeInTheDocument()
+    expect(screen.queryByRole("complementary", { name: "侧边导航" })).not.toBeInTheDocument()
   })
 
-  it("正向：顶栏标题是系统名", () => {
+  it("受保护深链落到登录", async () => {
+    window.history.pushState({}, "", "/projects/demo-pid-001/home")
     render(<App />)
-
-    expect(screen.getByRole("heading", { level: 1, name: "梦擎监理管理系统" })).toBeInTheDocument()
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
   })
 
-  it("正向：点击导航项后内容区路径随之更新，选中项切到该项", async () => {
+  it("公司深链同样落到登录", async () => {
+    window.history.pushState({}, "", "/company/overview")
+    render(<App />)
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+  })
+
+  it("短 pid 项目深链落到登录而非 404", async () => {
+    window.history.pushState({}, "", "/projects/x/home")
+    render(<App />)
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.queryByRole("heading", { level: 2, name: "页面不存在" })).not.toBeInTheDocument()
+  })
+
+  it("提交登录时展示接入中提示", async () => {
     const user = userEvent.setup()
+    window.history.pushState({}, "", "/login")
     render(<App />)
+    act(() => intersection.intersectAll())
 
-    await user.click(within(rail()).getByRole("link", { name: "测试-记录（演示）" }))
+    await user.type(screen.getByLabelText("电话号"), FAKE_PHONE)
+    await user.type(screen.getByLabelText("密码"), FAKE_PASSWORD)
+    await user.click(screen.getByRole("button", { name: /^登录$/u }))
 
-    expect(window.location.pathname).toBe("/test-records")
-    expect(screen.getByText("/test-records")).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "测试-记录（演示）" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    )
+    expect(await screen.findByRole("alert")).toHaveTextContent("登录功能接入中（演示）")
   })
 
-  it("反向：页面文案全部带演示标记，没有真实人名与手机号", () => {
+  it("页面文案不含真实手机号与敏感格式", () => {
+    window.history.pushState({}, "", "/login")
     const { container } = render(<App />)
+    act(() => intersection.intersectAll())
 
     const text = container.textContent ?? ""
-    expect(text).toContain("（演示）")
     expect(text).not.toMatch(/1[3-9]\d{9}/u)
     expect(text).not.toMatch(/\d{17}[\dXx]/u)
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()

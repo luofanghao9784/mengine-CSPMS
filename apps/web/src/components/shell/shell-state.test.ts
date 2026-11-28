@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   SIDEBAR_COLLAPSED_KEY,
+  navigateTo,
   normalizePath,
   readCollapsed,
   readPathname,
@@ -79,6 +80,19 @@ describe("当前路径读取", () => {
   it("正向：读 jsdom 的 location.pathname 并归一", () => {
     window.history.pushState({}, "", "/test-records/")
     expect(readPathname()).toBe("/test-records")
+    window.history.pushState({}, "", "/")
+  })
+})
+
+describe("navigateTo", () => {
+  it("replace 时不新增历史条目", () => {
+    window.history.pushState({}, "", "/test-replace-a")
+    const lengthBeforeReplace = window.history.length
+    navigateTo("/test-replace-b", { replace: true })
+    expect(window.history.length).toBe(lengthBeforeReplace)
+    expect(readPathname()).toBe("/test-replace-b")
+    navigateTo("/test-replace-c")
+    expect(window.history.length).toBe(lengthBeforeReplace + 1)
     window.history.pushState({}, "", "/")
   })
 })

@@ -28,11 +28,21 @@ export function readPathname(): string {
   return normalizePath(typeof window === "undefined" ? "/" : window.location.pathname)
 }
 
+export interface NavigateOptions {
+  /** 为 true 时用 replaceState，守卫重定向用它避免返回键陷阱。 */
+  replace?: boolean
+}
+
 /** 最小导航：同一路径不重复压历史，随后通知外壳重新读取路径。 */
-export function navigateTo(path: string): void {
+export function navigateTo(path: string, options?: NavigateOptions): void {
   if (typeof window === "undefined") return
-  if (readPathname() !== normalizePath(path)) {
-    window.history.pushState({}, "", path)
+  const normalized = normalizePath(path)
+  if (readPathname() !== normalized) {
+    if (options?.replace) {
+      window.history.replaceState({}, "", path)
+    } else {
+      window.history.pushState({}, "", path)
+    }
   }
   window.dispatchEvent(new Event(NAVIGATE_EVENT))
 }

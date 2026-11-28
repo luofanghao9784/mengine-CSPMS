@@ -1,0 +1,38 @@
+import type { LoginSubmitPayload } from "@/components/auth/login-page"
+
+export interface DemoProject {
+  id: string
+  name: string
+}
+
+export type ProjectPermissionState = "loading" | "forbidden" | Set<string>
+
+export interface AccessSource {
+  status: "unknown" | "anonymous" | "authenticated"
+  landingPath: string
+  companyPermissions(): Set<string>
+  projects: readonly DemoProject[]
+  projectPermissions(pid: string): ProjectPermissionState
+  login?(payload: LoginSubmitPayload): void | Promise<void>
+}
+
+/** 会话恢复中占位：受保护路径只显示骨架，不判 403。 */
+export const unknownAccessSource: AccessSource = {
+  status: "unknown",
+  landingPath: "/login",
+  companyPermissions: () => new Set(),
+  projects: [],
+  projectPermissions: () => "loading",
+}
+
+/** 生产默认：未登录一律去登录页，提交时提示接入中。 */
+export const anonymousAccessSource: AccessSource = {
+  status: "anonymous",
+  landingPath: "/login",
+  companyPermissions: () => new Set(),
+  projects: [],
+  projectPermissions: () => "forbidden",
+  login: () => {
+    throw new Error("登录功能接入中（演示）")
+  },
+}

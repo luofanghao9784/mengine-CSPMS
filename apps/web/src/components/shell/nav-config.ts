@@ -1,4 +1,22 @@
-import { ClipboardList, Circle, Gauge, type LucideIcon } from "lucide-react"
+import {
+  AlertTriangle,
+  Archive,
+  Bell,
+  BookMarked,
+  BookOpen,
+  Building2,
+  CheckSquare,
+  ClipboardList,
+  Circle,
+  FolderKanban,
+  Gauge,
+  HardHat,
+  Home,
+  Library,
+  Search,
+  Users,
+  type LucideIcon,
+} from "lucide-react"
 
 /**
  * 导航配置（F-08）：外壳只认这份结构，不写死任何业务菜单。
@@ -37,6 +55,19 @@ const NAV_ICONS: Readonly<Record<string, LucideIcon>> = {
   gauge: Gauge,
   "clipboard-list": ClipboardList,
   circle: Circle,
+  "folder-kanban": FolderKanban,
+  users: Users,
+  "building-2": Building2,
+  "hard-hat": HardHat,
+  "book-open": BookOpen,
+  home: Home,
+  "check-square": CheckSquare,
+  "alert-triangle": AlertTriangle,
+  bell: Bell,
+  archive: Archive,
+  search: Search,
+  "book-marked": BookMarked,
+  library: Library,
 }
 
 /** 图标名不认识时使用的占位图标。 */
