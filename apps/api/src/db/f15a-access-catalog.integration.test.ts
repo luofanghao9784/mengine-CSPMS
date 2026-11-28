@@ -4,16 +4,18 @@
  * 需要真实 PostgreSQL；目录内容与 @mengine/shared 逐条对齐。
  */
 
-import { randomUUID } from 'node:crypto';
-
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
   defineRoleMatrix,
-  listTenantPermissionRecords,
+  listAllPermissionRecords,
+  listAllRoleRecords,
+  listProjectRolePermissionEdges,
   listTenantRolePermissionEdges,
-  listTenantRoleRecords,
+  projectReadOnlyPermissions,
+  type ProjectPermissionCode,
+  type ProjectRoleCode,
   type TenantPermissionCode,
   type TenantRoleCode,
 } from '@mengine/shared';
@@ -31,6 +33,69 @@ const FAKE_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 
 const ROLES = ['company_admin', 'company_readonly', 'company_user'] as const;
+
+const PROJECT_ROLES = [
+  'chief',
+  'prof_supervisor',
+  'inspector',
+  'ext_owner',
+  'ext_contractor',
+  'ext_authority',
+] as const;
+
+const projectRolePermissionMatrix = defineRoleMatrix({
+  table: 'F-16a 项目角色 × 项目权限点（数据层）',
+  roles: PROJECT_ROLES,
+  resources: [
+    'project.approval.decide',
+    'project.archive.view',
+    'project.record.create',
+  ] as const,
+  cases: [
+    {
+      name: '总监可审批',
+      role: 'chief',
+      resource: 'project.approval.decide',
+      effect: 'allow',
+    },
+    {
+      name: '专业监理不能审批',
+      role: 'prof_supervisor',
+      resource: 'project.approval.decide',
+      effect: 'deny',
+    },
+    {
+      name: '监理员不能审批',
+      role: 'inspector',
+      resource: 'project.approval.decide',
+      effect: 'deny',
+    },
+    {
+      name: '建设单位可看归档',
+      role: 'ext_owner',
+      resource: 'project.archive.view',
+      effect: 'allow',
+    },
+    {
+      name: '施工单位不能看归档',
+      role: 'ext_contractor',
+      resource: 'project.archive.view',
+      effect: 'deny',
+    },
+    {
+      name: '监理员可创建记录',
+      role: 'inspector',
+      resource: 'project.record.create',
+      effect: 'allow',
+    },
+    {
+      name: '主管部门不能创建记录',
+      role: 'ext_authority',
+      resource: 'project.record.create',
+      effect: 'deny',
+    },
+  ],
+});
 
 const rolePermissionMatrix = defineRoleMatrix({
   table: 'F-15a 公司角色 × 公司权限点（数据层）',
@@ -72,8 +137,8 @@ async function migrateFreshSchema(migrationUrl: string, schema: string): Promise
 
 async function queryRoleHasPermission(
   client: pg.Client,
-  roleCode: TenantRoleCode,
-  permissionCode: TenantPermissionCode,
+  roleCode: TenantRoleCode | ProjectRoleCode,
+  permissionCode: TenantPermissionCode | ProjectPermissionCode,
 ): Promise<boolean> {
   const result = await client.query<{ exists: boolean }>(
     `SELECT EXISTS (
@@ -110,7 +175,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
         const permRows = await client.query<{ code: string; scope: string; description: string }>(
           'SELECT code, scope, description FROM permissions ORDER BY code',
         );
-        const expectedPerms = listTenantPermissionRecords();
+        const expectedPerms = listAllPermissionRecords();
         expect(permRows.rows).toHaveLength(expectedPerms.length);
         for (const expected of expectedPerms) {
           const row = permRows.rows.find((item) => item.code === expected.code);
@@ -127,7 +192,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           name: string;
           is_system: boolean;
         }>('SELECT code, scope, name, is_system FROM roles ORDER BY code');
-        const expectedRoles = listTenantRoleRecords();
+        const expectedRoles = listAllRoleRecords();
         expect(roleRows.rows).toHaveLength(expectedRoles.length);
         for (const expected of expectedRoles) {
           const row = roleRows.rows.find((item) => item.code === expected.code);
@@ -145,7 +210,10 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
            INNER JOIN roles r ON r.id = rp.role_id
            ORDER BY r.code, rp.permission_code`,
         );
-        const expectedEdges = listTenantRolePermissionEdges();
+        const expectedEdges = [
+          ...listTenantRolePermissionEdges(),
+          ...listProjectRolePermissionEdges(),
+        ];
         expect(edgeRows.rows).toHaveLength(expectedEdges.length);
         for (const expected of expectedEdges) {
           const row = edgeRows.rows.find(
@@ -155,6 +223,21 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           );
           expect(row).toBeDefined();
         }
+
+        const readonlyDb = await client.query<{ permission_code: string }>(
+          `SELECT rp.permission_code
+           FROM role_permissions rp
+           INNER JOIN roles r ON r.id = rp.role_id
+           WHERE r.code = 'chief' AND rp.permission_code LIKE '%.view'
+           ORDER BY rp.permission_code`,
+        );
+        const expectedReadonly = projectReadOnlyPermissions();
+        for (const code of expectedReadonly) {
+          expect(readonlyDb.rows.some((row) => row.permission_code === code)).toBe(
+            code.endsWith('.view') || code === 'project.search.use',
+          );
+        }
+        expect(expectedReadonly).toHaveLength(9);
       } finally {
         await client.end();
         await dropSchema(config.migrationUrl, schema);
@@ -200,6 +283,22 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
       );
       expect(has).toBe(effect === 'allow');
     });
+
+    it.each(projectRolePermissionMatrix.rows)(
+      '双向权限（项目级）：$label',
+      async ({ role, resource, effect }) => {
+        const client = matrixClient;
+        if (client === null) {
+          throw new Error('权限矩阵共享库未初始化');
+        }
+        const has = await queryRoleHasPermission(
+          client,
+          role as ProjectRoleCode,
+          resource as ProjectPermissionCode,
+        );
+        expect(has).toBe(effect === 'allow');
+      },
+    );
   });
 
   registerDatabaseSuite('F-15a 表约束与边界', (database: DatabaseSuite) => {
@@ -314,9 +413,16 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           )
         ).rows[0]?.id;
         const userRoleId = await fetchRoleId(client, 'company_user');
-        const partyId = randomUUID();
+        const partyId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO parties (tenant_id, type, name)
+             VALUES ($1, 'owner', '测试-参建单位（演示）') RETURNING id`,
+            [tenantId],
+          )
+        ).rows[0]?.id;
         expect(tenantId).toBeDefined();
         expect(userId).toBeDefined();
+        expect(partyId).toBeDefined();
 
         await expect(
           client.query(
@@ -512,7 +618,13 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
             [FAKE_PASSWORD_HASH],
           )
         ).rows[0]?.id;
-        const partyId = randomUUID();
+        const partyId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO parties (tenant_id, type, name)
+             VALUES ($1, 'contractor', '测试-施工单位（演示）') RETURNING id`,
+            [tenantId],
+          )
+        ).rows[0]?.id;
         const memberId = (
           await client.query<{ id: string }>(
             `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
@@ -521,6 +633,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           )
         ).rows[0]?.id;
         expect(memberId).toBeDefined();
+        expect(partyId).toBeDefined();
 
         await expect(
           client.query(`UPDATE tenant_members SET kind = 'external', party_id = $1 WHERE id = $2`, [

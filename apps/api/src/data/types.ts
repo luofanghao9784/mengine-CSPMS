@@ -52,3 +52,56 @@ export interface CompanyAdminTarget {
   readonly tenantId: string;
   readonly roleCode: string;
 }
+
+export type ProjectStatus =
+  | 'pending_approval'
+  | 'negotiating'
+  | 'in_progress'
+  | 'closing'
+  | 'closed';
+
+export interface ProjectRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly code: string;
+  readonly name: string;
+  readonly status: ProjectStatus;
+  readonly startDate: string;
+  readonly endDate: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export type PartyType = 'authority' | 'owner' | 'contractor';
+
+export interface PartyRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly type: PartyType;
+  readonly name: string;
+  readonly creditCode: string | null;
+  readonly region: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export type ProjectPosition =
+  | 'chief_supervisor'
+  | 'prof_supervisor'
+  | 'safety_supervisor'
+  | 'inspector'
+  | 'external';
+
+export interface ProjectMemberRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly tenantMemberId: string;
+  readonly position: ProjectPosition;
+  readonly roleId: string;
+  readonly roleCode: string;
+  readonly partyId: string | null;
+  readonly isActive: boolean;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}

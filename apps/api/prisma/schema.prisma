@@ -12,7 +12,9 @@ model Tenant {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  members TenantMember[]
+  members  TenantMember[]
+  parties  Party[]
+  projects Project[]
 
   @@map("tenants")
 }
@@ -52,8 +54,9 @@ model Role {
   name     String
   isSystem Boolean @default(true) @map("is_system")
 
-  permissions   RolePermission[]
-  tenantMembers TenantMember[]
+  permissions    RolePermission[]
+  tenantMembers  TenantMember[]
+  projectMembers ProjectMember[]
 
   @@unique([id, scope], map: "roles_id_scope_key")
   @@map("roles")
@@ -95,11 +98,88 @@ model TenantMember {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role   Role?  @relation(fields: [roleId], references: [id])
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           Role?           @relation(fields: [roleId], references: [id])
+  party          Party?          @relation(fields: [tenantId, partyId], references: [tenantId, id])
+  projectMembers ProjectMember[]
 
   @@unique([tenantId, userId], map: "tenant_members_tenant_user_key")
+  @@unique([tenantId, id], map: "tenant_members_tenant_id_id_key")
   @@index([userId], map: "tenant_members_user_id_idx")
   @@map("tenant_members")
+}
+
+model Party {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  type       String
+  name       String
+  creditCode String?  @map("credit_code")
+  region     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenantMembers TenantMember[]
+  projectLinks  ProjectParty[]
+  projectMembers ProjectMember[]
+
+  @@unique([tenantId, id], map: "parties_tenant_id_id_key")
+  @@map("parties")
+}
+
+model Project {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  code      String
+  name      String
+  status    String    @default("pending_approval")
+  startDate DateTime  @map("start_date") @db.Date
+  endDate   DateTime? @map("end_date") @db.Date
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  parties   ProjectParty[]
+  members   ProjectMember[]
+
+  @@unique([tenantId, code], map: "projects_tenant_code_key")
+  @@unique([tenantId, id], map: "projects_tenant_id_id_key")
+  @@map("projects")
+}
+
+model ProjectParty {
+  tenantId  String   @map("tenant_id") @db.Uuid
+  projectId String   @map("project_id") @db.Uuid
+  partyId   String   @map("party_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  party   Party   @relation(fields: [tenantId, partyId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, projectId, partyId])
+  @@map("project_parties")
+}
+
+model ProjectMember {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  tenantMemberId  String   @map("tenant_member_id") @db.Uuid
+  position        String
+  roleId          String   @map("role_id") @db.Uuid
+  partyId         String?  @map("party_id") @db.Uuid
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  project      Project      @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  tenantMember TenantMember @relation(fields: [tenantId, tenantMemberId], references: [tenantId, id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id])
+  party        Party?       @relation(fields: [tenantId, partyId], references: [tenantId, id])
+
+  @@unique([projectId, tenantMemberId], map: "project_members_project_member_key")
+  @@index([tenantId, tenantMemberId], map: "project_members_tenant_member_idx")
+  @@map("project_members")
 }
