@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { TokenService } from '../auth/token.ts';
 import { TokenError } from '../auth/errors.ts';
 import type { Db } from '../data/db.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { findUserById } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -75,7 +76,23 @@ export async function authenticateRequest(
     return false;
   }
 
-  const user = await findUserById(deps.db, payload.sub);
+  let user;
+  try {
+    user = await findUserById(deps.db, payload.sub);
+  } catch (error) {
+    if (isDbUnavailableError(error)) {
+      deps.logger.warn(
+        { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+        'database query failed',
+      );
+      reply
+        .code(503)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', request.id));
+      return false;
+    }
+    throw error;
+  }
   if (user === null) {
     deps.logger.warn({ requestId: request.id, authFailureCode: 'USER_NOT_FOUND' }, 'authentication failed');
     reply

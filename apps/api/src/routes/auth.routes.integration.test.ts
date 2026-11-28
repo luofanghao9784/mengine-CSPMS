@@ -540,6 +540,49 @@ describe('F-18a 鉴权路由', () => {
     );
 
     it(
+      '改密后登录重哈希不得覆盖新密码',
+      async () => {
+        await withUserHarness('rehash_after_change', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const lowHash = await hashPassword(TEST_PASSWORD, LOW_COST_POLICY);
+            await createUser(db, { phone, displayName: '测试-改密重哈希', passwordHash: lowHash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const changed = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(changed.statusCode).toBe(204);
+          const credAfterChange = await findCredentialByPhone(db, phone);
+          expect(credAfterChange?.passwordHash).toContain('m=19456');
+          await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD_NEW },
+          });
+          const credAfterLogin = await findCredentialByPhone(db, phone);
+          expect(credAfterLogin?.passwordHash).toBe(credAfterChange?.passwordHash);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       '双向权限：有效令牌可调 change_password / 无效令牌 401',
       async () => {
         await withUserHarness('bidir', async (dbUrl, phone) => {

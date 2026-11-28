@@ -8,6 +8,7 @@ import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
 import { ERROR_CODES, buildErrorBody } from './errors.ts';
+import { registerAccessRoutes } from './routes/access.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import {
   type AppLogger,
@@ -200,6 +201,19 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   });
 
   registerAuthRoutes(app, { env: options.env, db: appDb, logger, tokenService });
+
+  registerAccessRoutes(app, {
+    db: appDb,
+    logger,
+    authenticateDeps:
+      appDb !== null
+        ? {
+          tokenService,
+          db: appDb,
+          logger,
+        }
+        : null,
+  });
 
   return { app, logger, database, appDb };
 }
