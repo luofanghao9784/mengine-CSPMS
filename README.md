@@ -49,7 +49,7 @@ pnpm test
 pnpm build
 ```
 
-以上检查都在仓库根目录执行，并递归跑 `apps/*` 与 `packages/*`。`apps/api`、`packages/shared` 尚无用例，其 `test` 脚本带 `--passWithNoTests`；`apps/web` 已有渲染用例，会真实执行。`design/` 已在 `pnpm-workspace.yaml` 里显式排除，lint 配置也忽略该目录，根脚本不会扫描它。
+以上检查都在仓库根目录执行，并递归跑 `apps/*` 与 `packages/*`。`packages/shared` 与 `apps/web` 已有用例，会真实执行；`apps/api` 尚无用例，其 `test` 脚本带 `--passWithNoTests`，有用例后应去掉。`design/` 已在 `pnpm-workspace.yaml` 里显式排除，lint 配置也忽略该目录，根脚本不会扫描它。
 
 前端开发服务器：
 
