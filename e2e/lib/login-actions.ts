@@ -11,13 +11,26 @@ async function enterPassword(page: Page, password: string): Promise<void> {
 /**
  * 等待登录页就绪后填表并只点一次提交。
  */
-export async function submitLogin(page: Page, phone: string, password: string): Promise<void> {
+export interface SubmitLoginOptions {
+  /** 勾选后令牌写入 sessionStorage，供 `page.goto` 全页刷新后仍保持登录。 */
+  readonly remember?: boolean
+}
+
+export async function submitLogin(
+  page: Page,
+  phone: string,
+  password: string,
+  options: SubmitLoginOptions = {},
+): Promise<void> {
   await page.goto("/login")
   const submit = page.getByRole("button", { name: "登录", exact: true })
   await submit.waitFor({ state: "visible" })
   await expectSubmitEnabled(submit)
 
   await page.getByLabel("电话号", { exact: true }).fill(phone)
+  if (options.remember === true) {
+    await page.getByRole("checkbox", { name: "记住密码" }).check()
+  }
   await enterPassword(page, password)
   await submit.click()
 }

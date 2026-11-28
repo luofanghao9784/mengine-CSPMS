@@ -44,7 +44,7 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, owner.phone, owner.password)
     await expect(page).toHaveURL(/\/company\/overview$/)
 
-    await page.getByRole("button", { haspopup: "menu" }).click()
+    await page.getByRole("button", { name: /（演示）/ }).click()
     await page.getByRole("menuitem", { name: "退出登录" }).click()
     await expect(page).toHaveURL(/\/login$/)
 
@@ -55,7 +55,7 @@ test.describe("登录通路冒烟", () => {
 
   test("已登录访问 /login 会跳回落点", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)
-    await submitLogin(page, owner.phone, owner.password)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
     await expect(page).toHaveURL(/\/company\/overview$/)
 
     await page.goto("/login")
@@ -66,10 +66,11 @@ test.describe("登录通路冒烟", () => {
 test.describe("双向权限：公司工作区", () => {
   test("外部联系人深链 /company/overview 显示 403", async ({ page }) => {
     const ext = accountByKey("a_ext_contractor", credentials)
-    await submitLogin(page, ext.phone, ext.password)
+    await submitLogin(page, ext.phone, ext.password, { remember: true })
     await expect(page).toHaveURL(/\/projects\/[^/]+\/home$/)
 
     await page.goto("/company/overview")
-    await expect(page.getByRole("heading", { name: "没有访问权限" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeVisible()
+    await expect(page.getByText("403")).toBeVisible()
   })
 })
