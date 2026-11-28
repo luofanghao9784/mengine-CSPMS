@@ -21,9 +21,15 @@
     "db:migrate": "pnpm --filter @mengine/api db:migrate",
     "db:reset": "pnpm --filter @mengine/api db:reset",
     "db:seed": "pnpm --filter @mengine/api db:seed",
-    "db:check": "pnpm --filter @mengine/api db:check"
+    "db:check": "pnpm --filter @mengine/api db:check",
+    "e2e": "node e2e/scripts/run-e2e.mjs",
+    "e2e:playwright": "playwright test -c e2e/playwright.config.ts",
+    "typecheck:e2e": "tsc -p e2e/tsconfig.json --noEmit",
+    "lint:e2e": "oxlint --deny-warnings --disable-nested-config --config .oxlintrc.json e2e"
   },
   "devDependencies": {
+    "@types/node": "22.20.7",
+    "@playwright/test": "1.65.1",
     "oxlint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
