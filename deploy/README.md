@@ -38,13 +38,16 @@
 | `DEPLOY_POLL_ATTEMPTS` | `1200` | 远端发布轮询次数（默认约 40 分钟，`×` `DEPLOY_POLL_INTERVAL`） |
 | `DEPLOY_POLL_INTERVAL` | `2` | 轮询间隔（秒） |
 | `SMOKE_HEALTHZ_MAX_WAIT` | `60` | 冒烟前等待 API `/healthz` 的最长时间（秒） |
+| `DEPLOY_SEED_CREDENTIALS_FILE` | `/opt/jianli/shared/seed-credentials.json` | F-21 演示种子写入的凭据 JSON（不入库） |
 
 发布额外 CLI 参数：
 
 | 参数 | 作用 |
 | --- | --- |
 | `--force` | **不**把迁移查询失败当作「无迁移」 |
-| `--seed` | 执行种子；无迁移时也会先 `pg_dump` 备份 |
+| `--seed` | 执行种子（`SEED_DEMO_ENABLED=1` + `SEED_CREDENTIALS_FILE`）；无迁移时也会先 `pg_dump` 备份 |
+| `--require-login-smoke` | 凭据文件缺失时登录冒烟判失败（`deploy-test.sh` 默认开启） |
+| `--no-require-login-smoke` | 凭据文件缺失时跳过登录冒烟 |
 
 数据库备份与恢复仅允许 **`jianli-postgres`** / 用户 **`jianli_demo`** / 库 **`jianli_demo_db`**（见 `lib/db-constants.sh`）。
 
@@ -82,10 +85,20 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 3. `systemd-run --unit=jianli-deploy-*`（无 `--scope`）执行 `remote-deploy.sh`；`systemd-run` 立即失败则本地立刻报错；失败时可 ssh `tail` 远端日志。
 4. 校验 Node 22 与 sha256 → 解压 → `pnpm install --prod` → 迁移 → 写 `deploy-meta.env` → 原子切 `current` → 启停 → 冒烟。
 
-## 冒烟（无账号密码）
+## 冒烟
 
 - 先轮询 `http://127.0.0.1:4100/healthz`（默认最多 60 秒，见 `SMOKE_HEALTHZ_MAX_WAIT`），再测 `/readyz`
 - `http://127.0.0.1:8090/` 首页解析 `/assets/*.js`，校验 `Content-Type` 含 `javascript`
+- **登录冒烟（F-29）**：从 `DEPLOY_SEED_CREDENTIALS_FILE` 读取 `a_owner` 的电话号与口令（由 `node` 或 `jq` 解析，预检会检查目标机是否已安装其一）；`POST /api/auth/login`（经代理 `/api/`）与 `GET /api/auth/me` 校验 `landing.path` 为 `/company/overview`；错误口令应返回 401 / `INVALID_CREDENTIALS`。口令经标准输入传给 `curl --data @-`，不出现在命令行参数；日志不打印口令与令牌。
+- 凭据文件不存在：带 `--require-login-smoke`（或 `deploy-test.sh` 默认）时冒烟失败；否则打印「未找到演示凭据文件，跳过登录冒烟」并继续。
+
+### 演示凭据文件
+
+- 默认路径：`/opt/jianli/shared/seed-credentials.json`（权限 `0600`，属主 `jianli`；由 `remote-deploy.sh --seed` 在种子执行后设置）。
+- 内容由 F-21 `db:seed` 写入；**不入库、不进日志**。
+- 轮换口令（测试环境）：在 release 根执行  
+  `SEED_DEMO_ENABLED=1 SEED_CREDENTIALS_FILE=/opt/jianli/shared/seed-credentials.json pnpm --filter @mengine/api db:seed -- --rotate-passwords`  
+  （会更新库内哈希并覆写凭据 JSON。）
 
 ## 可选国内镜像（默认关闭）
 

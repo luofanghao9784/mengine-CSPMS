@@ -25,7 +25,8 @@ remote_deploy_payload() {
   local sha=$2
   local seed_flag=$3
   local force_flag=$4
-  local status_file=$5
+  local require_login_flag=$5
+  local status_file=$6
   local remote_sh extra env_prefix
   remote_sh=$(remote_deploy_sh_path)
   extra=''
@@ -35,10 +36,13 @@ remote_deploy_payload() {
   if [ "$force_flag" -eq 1 ]; then
     extra+=' --force'
   fi
+  if [ "$require_login_flag" -eq 1 ]; then
+    extra+=' --require-login-smoke'
+  fi
   env_prefix=${DEPLOY_REMOTE_EXEC_PREFIX:-}
   if [ -z "$env_prefix" ]; then
-    env_prefix=$(printf 'export PATH=%q; export DEPLOY_RUNTIME_BIN=%q; ' \
-      "$DEPLOY_REMOTE_PATH" "$BASE/runtime/bin")
+    env_prefix=$(printf 'export PATH=%q; export DEPLOY_RUNTIME_BIN=%q; export DEPLOY_BASE=%q; export DEPLOY_REQUIRE_LOGIN_SMOKE=%q; export DEPLOY_SEED_CREDENTIALS_FILE=%q; ' \
+      "$DEPLOY_REMOTE_PATH" "$BASE/runtime/bin" "$BASE" "${DO_REQUIRE_LOGIN_SMOKE:-1}" "$BASE/shared/seed-credentials.json")
   fi
   printf '(%s bash %q --artifact %q --commit %q --sha256 %q%s ); ec=$?; echo "$ec" > %q; exit "$ec"' \
     "$env_prefix" "$remote_sh" "$artifact_path" "$COMMIT" "$sha" "$extra" "$status_file"
@@ -181,7 +185,7 @@ invoke_remote_via_systemd() {
   status_file="$BASE/deploy-logs/${unit}.exit"
   log_file="$BASE/deploy-logs/${unit}.log"
   qf=$(printf '%q' "$status_file")
-  payload=$(remote_deploy_payload "$artifact_path" "$sha" "$DO_SEED" "$DO_FORCE" "$status_file")
+  payload=$(remote_deploy_payload "$artifact_path" "$sha" "$DO_SEED" "$DO_FORCE" "${DO_REQUIRE_LOGIN_SMOKE:-0}" "$status_file")
   set +e
   local qlf qpid
   qlf=$(printf '%q' "$log_file")
@@ -272,6 +276,7 @@ run_deploy_release() {
     check_remote_dirs_release
     check_remote_ports_release
     check_remote_container_release
+    check_remote_smoke_json_tool
   fi
 
   if [ "$FAILURES" -ne 0 ]; then

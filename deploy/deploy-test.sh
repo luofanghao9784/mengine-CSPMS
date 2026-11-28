@@ -45,6 +45,7 @@ DRY_RUN=0
 DO_BUILD=0
 DO_FORCE=0
 DO_SEED=0
+DO_REQUIRE_LOGIN_SMOKE=1
 SHOW_HELP=0
 VERSION="HEAD"
 OUTPUT_DIR=""
@@ -94,6 +95,8 @@ usage() {
   --output-dir <dir>     打包产物输出目录，默认 ${TMPDIR:-/tmp}/mengine-cspms-deploy
   --force                传给远端：跳过部分非关键校验
   --seed                 发布后执行 db:seed（演示数据）
+  --require-login-smoke  冒烟必须做登录检查（测试环境默认开启）
+  --no-require-login-smoke  凭据文件缺失时跳过登录冒烟
   -h, --help             显示本说明
 
 退出码：0 成功；1 失败；2 参数错误
@@ -140,6 +143,14 @@ parse_args() {
       --seed)
         DO_SEED=1
         export DO_SEED
+        ;;
+      --require-login-smoke)
+        DO_REQUIRE_LOGIN_SMOKE=1
+        export DO_REQUIRE_LOGIN_SMOKE
+        ;;
+      --no-require-login-smoke)
+        DO_REQUIRE_LOGIN_SMOKE=0
+        export DO_REQUIRE_LOGIN_SMOKE
         ;;
       -h | --help)
         SHOW_HELP=1
@@ -344,6 +355,26 @@ probe_current_kind() {
   local q
   q=$(printf '%q' "$BASE/current")
   run_remote current-kind "if [ -L $q ]; then echo symlink; elif [ -d $q ]; then echo directory; elif [ -e $q ]; then echo other; else echo missing; fi"
+}
+
+probe_smoke_json_tool() {
+  run_remote smoke-json 'if command -v node >/dev/null 2>&1; then echo node; elif command -v jq >/dev/null 2>&1; then echo jq; else echo missing; fi'
+}
+
+check_remote_smoke_json_tool() {
+  local output
+  if ! output=$(probe_smoke_json_tool); then
+    record_failure '读取服务器 node/jq 状态失败（登录冒烟依赖）'
+    return 0
+  fi
+  output=${output//$'\r'/}
+  output=${output//$'\n'/}
+  case "$output" in
+    node) note '登录冒烟依赖：目标机有 node' ;;
+    jq) note '登录冒烟依赖：目标机有 jq' ;;
+    missing) record_failure '登录冒烟需要目标机已安装 node 或 jq' ;;
+    *) record_failure "无法识别的 smoke-json 探测输出：${output:-空}" ;;
+  esac
 }
 
 probe_jianli_api_unit() {
@@ -589,6 +620,8 @@ main() {
     fi
     mkdir -p "$OUTPUT_DIR"
     OUTPUT_DIR=$(cd "$OUTPUT_DIR" && pwd)
+    export DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-25}"
+    export SMOKE_HEALTHZ_MAX_WAIT="${SMOKE_HEALTHZ_MAX_WAIT:-60}"
     # shellcheck source=lib/local-release.sh
     source "$SCRIPT_DIR/lib/local-release.sh"
     if run_deploy_release; then
@@ -624,6 +657,7 @@ main() {
     check_remote_dirs
     check_remote_ports
     check_remote_container
+    check_remote_smoke_json_tool
   fi
 
   print_plan

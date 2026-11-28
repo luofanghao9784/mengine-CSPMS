@@ -34,10 +34,16 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/deploy-tests.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 # 桩开关不得从外部环境泄漏（本地调试 Cloud Agent 等）
-unset STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_PSQL_FAIL_IMPORT STUB_SYSTEMCTL_FAIL_START \
+unset STUB_SERVER_ROOT STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_PSQL_FAIL_IMPORT STUB_SYSTEMCTL_FAIL_START \
   STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_MIGRATE_QUERY_FAIL \
   STUB_SERVER_ROOT DEPLOY_RUNTIME_BIN STUB_HEALTHZ_AVAILABLE_AFTER STUB_API_DELAY \
-  STUB_JIANLI_API_UNIT CURL_STUB_START_TS STUB_HEALTHZ_START_TS JIANLI_PNPM_REGISTRY || true
+  STUB_JIANLI_API_UNIT CURL_STUB_START_TS STUB_HEALTHZ_START_TS JIANLI_PNPM_REGISTRY \
+  STUB_LOGIN_SMOKE_MODE DEPLOY_REQUIRE_LOGIN_SMOKE DEPLOY_SEED_CREDENTIALS_FILE STUB_CURL_ARGV_LOG \
+  STUB_DIR_BASE STUB_DIR_DATA STUB_DIR_INCOMING STUB_DIR_RELEASES STUB_DIR_BACKUPS \
+  STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS DO_REQUIRE_LOGIN_SMOKE || true
+
+STUB_FAKE_PASSWORD='测试-口令-仅桩'
+STUB_FAKE_TOKEN='测试-令牌-仅桩-不可外泄'
 
 PASSED=0
 FAILED=0
@@ -285,6 +291,27 @@ TOKEN_SECRET=演示
 DATABASE_URL=postgres://测试
 MIGRATION_DATABASE_URL=postgres://测试
 ENV
+  write_stub_seed_credentials "$(deploy_stub_path)"
+}
+
+write_stub_seed_credentials() {
+  local root=$1
+  local cred="$root/opt/jianli/shared/seed-credentials.json"
+  mkdir -p "$(dirname "$cred")"
+  cat >"$cred" <<'JSON'
+{
+  "version": 1,
+  "accounts": [
+    {
+      "key": "a_owner",
+      "phone": "13900001001",
+      "password": "测试-口令-仅桩",
+      "expectedLandingPath": "/company/overview"
+    }
+  ]
+}
+JSON
+  chmod 0600 "$cred" 2>/dev/null || true
 }
 
 stub_seed_previous_release() {
@@ -308,11 +335,12 @@ run_release() {
     export STUB_PORTS="${STUB_PORTS:-4100 8090 15433}"
     PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     export DEPLOY_REMOTE_EXEC_PREFIX
-    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; export STUB_FAIL_SHA=%q; export STUB_PSQL_FAIL=%q; export STUB_OMIT_PRISMA_PROD=%q; export STUB_API_DELAY=%q; export STUB_HEALTHZ_AVAILABLE_AFTER=%q; export SMOKE_HEALTHZ_MAX_WAIT=%q; export STUB_JIANLI_API_UNIT=%q; ' \
-      "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}" "${STUB_FAIL_SHA:-0}" "${STUB_PSQL_FAIL:-0}" "${STUB_OMIT_PRISMA_PROD:-0}" "${STUB_API_DELAY:-0}" "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" "${SMOKE_HEALTHZ_MAX_WAIT:-60}" "${STUB_JIANLI_API_UNIT:-enabled}")
+    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export DEPLOY_BASE=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; export STUB_FAIL_SHA=%q; export STUB_PSQL_FAIL=%q; export STUB_OMIT_PRISMA_PROD=%q; export STUB_API_DELAY=%q; export STUB_HEALTHZ_AVAILABLE_AFTER=%q; export SMOKE_HEALTHZ_MAX_WAIT=%q; export STUB_JIANLI_API_UNIT=%q; export STUB_LOGIN_SMOKE_MODE=%q; export DEPLOY_REQUIRE_LOGIN_SMOKE=%q; export DEPLOY_SEED_CREDENTIALS_FILE=%q; ' \
+      "$PATH" "$root" "$root/opt/jianli" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}" "${STUB_FAIL_SHA:-0}" "${STUB_PSQL_FAIL:-0}" "${STUB_OMIT_PRISMA_PROD:-0}" "${STUB_API_DELAY:-0}" "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" "${SMOKE_HEALTHZ_MAX_WAIT:-5}" "${STUB_JIANLI_API_UNIT:-enabled}" "${STUB_LOGIN_SMOKE_MODE:-ok}" "${DO_REQUIRE_LOGIN_SMOKE:-1}" "$root/opt/jianli/shared/seed-credentials.json")
     export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
     export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
     export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
+    export DO_REQUIRE_LOGIN_SMOKE="${DO_REQUIRE_LOGIN_SMOKE:-1}"
     bash "$WORK/repo/deploy/deploy-test.sh" "$@"
   ) >"$WORK/out.txt" 2>"$WORK/err.txt" || rc=$?
   cat "$WORK/out.txt" "$WORK/err.txt" >"$WORK/all.txt"
@@ -1554,6 +1582,126 @@ if [ "$rc" -eq 0 ] && grep -qE '临时 worktree|已 install \+ build' "$WORK/all
   pass 'F-28-7：--version 非 HEAD 使用 worktree + --build 打包'
 else
   fail 'F-28-7：非 HEAD 打包未走 worktree'
+fi
+
+section '19. F-29 登录冒烟与种子凭据'
+case_dry 'smoke-json 探测 node/jq' ok 'env:STUB_HOSTNAME=mengine-test' '包含:登录冒烟依赖'
+
+f29_round() {
+  local round=$1
+  local stub_root cred_file argv_log rc
+
+  stub_root=$(deploy_stub_path)
+  cred_file="$stub_root/opt/jianli/shared/seed-credentials.json"
+  argv_log="$stub_root/opt/jianli/.stub-curl-argv.log"
+
+  init_stub_server
+  unset STUB_LOGIN_SMOKE_MODE STUB_SMOKE_MODE
+  export STUB_LOGIN_SMOKE_MODE=ok STUB_SMOKE_MODE=ok
+  : >"$argv_log"
+  rc=0
+  run_release --output-dir "$WORK/out-f29-ok-r${round}" || rc=$?
+  if [ "$rc" -eq 0 ] || grep -q '登录冒烟通过' "$WORK/out.txt" "$WORK/err.txt" 2>/dev/null; then
+    pass "F-29-R${round}：含凭据时发布与登录冒烟成功"
+  else
+    fail "F-29-R${round}：登录冒烟成功路径失败（$rc）"
+    sed 's/^/      | /' "$WORK/err.txt" >&2
+  fi
+  refute "$WORK/all.txt" "$STUB_FAKE_PASSWORD" "F-29-R${round}：输出不含假口令"
+  refute "$WORK/all.txt" "$STUB_FAKE_TOKEN" "F-29-R${round}：输出不含假令牌"
+  if [ -f "$argv_log" ] && ! grep -qF "$STUB_FAKE_PASSWORD" "$argv_log"; then
+    pass "F-29-R${round}：curl argv 未含假口令"
+  else
+    fail "F-29-R${round}：curl argv 泄漏口令或日志缺失"
+  fi
+
+  init_stub_server
+  stub_seed_previous_release
+  old_current=$(readlink -f "$stub_root/opt/jianli/current" 2>/dev/null || true)
+  export STUB_LOGIN_SMOKE_MODE=fail-401 STUB_SMOKE_MODE=ok
+  : >"$argv_log"
+  rc=0
+  run_release --output-dir "$WORK/out-f29-401-r${round}" || rc=$?
+  unset STUB_LOGIN_SMOKE_MODE
+  if [ "$rc" -ne 0 ] && grep -q '登录冒烟' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+    pass "F-29-R${round}：登录 401 导致发布失败"
+  else
+    fail "F-29-R${round}：登录 401 未失败"
+  fi
+  if [ -n "$old_current" ] && [ "$(readlink -f "$stub_root/opt/jianli/current" 2>/dev/null)" = "$old_current" ]; then
+    pass "F-29-R${round}：登录 401 触发回滚"
+  else
+    fail "F-29-R${round}：登录 401 未回滚 current"
+  fi
+
+  init_stub_server
+  stub_seed_previous_release
+  old_current=$(readlink -f "$stub_root/opt/jianli/current" 2>/dev/null || true)
+  export STUB_LOGIN_SMOKE_MODE=fail-landing STUB_SMOKE_MODE=ok
+  rc=0
+  run_release --output-dir "$WORK/out-f29-landing-r${round}" || rc=$?
+  unset STUB_LOGIN_SMOKE_MODE
+  if [ "$rc" -ne 0 ] && grep -qE 'landing\.path 不符|登录冒烟' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+    pass "F-29-R${round}：landing.path 不符导致失败"
+  else
+    fail "F-29-R${round}：landing 用例未通过"
+  fi
+  if [ -n "$old_current" ] && [ "$(readlink -f "$stub_root/opt/jianli/current" 2>/dev/null)" = "$old_current" ]; then
+    pass "F-29-R${round}：landing 失败触发回滚"
+  else
+    fail "F-29-R${round}：landing 失败未回滚"
+  fi
+
+  init_stub_server
+  rm -f "$cred_file"
+  rc=0
+  (
+    export STUB_SERVER_ROOT="$stub_root" API_PORT=4100 PROXY_PORT=8090
+    export DEPLOY_BASE="$stub_root/opt/jianli" DEPLOY_REQUIRE_LOGIN_SMOKE=1
+    export STUB_SMOKE_MODE=ok STUB_LOGIN_SMOKE_MODE=ok
+    PATH="$STUB_BIN:$PATH" SMOKE_CURL="$STUB_BIN/curl"
+    # shellcheck source=../lib/smoke.sh
+    source "$DEPLOY_DIR/lib/smoke.sh"
+    smoke_login "http://127.0.0.1:8090"
+  ) >"$WORK/f29-missing-req-r${round}.txt" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] && grep -q '未找到演示凭据文件' "$WORK/f29-missing-req-r${round}.txt"; then
+    pass "F-29-R${round}：凭据缺失且 require 时失败"
+  else
+    fail "F-29-R${round}：凭据缺失 require 未失败"
+  fi
+
+  init_stub_server
+  rm -f "$cred_file"
+  rc=0
+  (
+    export STUB_SERVER_ROOT="$stub_root" API_PORT=4100 PROXY_PORT=8090
+    export DEPLOY_REQUIRE_LOGIN_SMOKE=0
+    PATH="$STUB_BIN:$PATH" SMOKE_CURL="$STUB_BIN/curl"
+    # shellcheck source=../lib/smoke.sh
+    source "$DEPLOY_DIR/lib/smoke.sh"
+    run_smoke_checks
+  ) >"$WORK/f29-skip-r${round}.txt" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ] && grep -q '跳过登录冒烟' "$WORK/f29-skip-r${round}.txt"; then
+    pass "F-29-R${round}：无 require 时凭据缺失跳过"
+  else
+    fail "F-29-R${round}：跳过登录冒烟未通过"
+  fi
+}
+
+for f29_iter in 1 2 3; do
+  f29_round "$f29_iter"
+done
+
+if grep -q check_remote_smoke_json_tool "$DEPLOY_SH"; then
+  pass 'F-29：deploy-test 含 smoke-json 预检'
+else
+  fail 'F-29：缺少 smoke-json 预检'
+fi
+
+if grep -q 'SEED_DEMO_ENABLED' "$REMOTE_SH" && grep -q 'SEED_CREDENTIALS_FILE' "$REMOTE_SH"; then
+  pass 'F-29：remote-deploy --seed 传递种子环境变量'
+else
+  fail 'F-29：种子环境变量未接入'
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"

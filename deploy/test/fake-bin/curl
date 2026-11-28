@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# 测试桩：按 URL 模拟 healthz 等待、首页与静态资源 Content-Type。
+# 测试桩：healthz/静态资源 + 登录与 /auth/me 冒烟（F-29）。
 
 set -euo pipefail
+
+STUB_FAKE_PASSWORD='测试-口令-仅桩'
+STUB_FAKE_TOKEN='测试-令牌-仅桩-不可外泄'
+STUB_BAD_PASSWORD='测试-口令-错误-仅冒烟'
 
 url=""
 fail_on_http=0
@@ -11,54 +15,139 @@ want_retry=0
 retry_max_time=0
 max_time=0
 head_only=0
-show_headers=0
+method="GET"
+data_file=""
+data_stdin=0
+write_out=""
+auth_header=""
+content_type=""
+argv_log=()
+
+log_argv_line() {
+  local line=$1
+  local log_file
+  log_file="${STUB_CURL_ARGV_LOG:-}"
+  if [ -z "$log_file" ] && [ -n "${STUB_SERVER_ROOT:-}" ]; then
+    log_file="${STUB_SERVER_ROOT}/opt/jianli/.stub-curl-argv.log"
+  fi
+  [ -n "$log_file" ] || return 0
+  printf '%s\n' "$line" >>"$log_file"
+}
+
+redact_for_log() {
+  local s=$1
+  s=${s//Authorization: Bearer */Authorization: Bearer [redacted]}
+  s=${s//Authorization: bearer */Authorization: bearer [redacted]}
+  s=${s//${STUB_FAKE_PASSWORD}/[redacted-password]}
+  s=${s//${STUB_BAD_PASSWORD}/[redacted-password]}
+  s=${s//${STUB_FAKE_TOKEN}/[redacted-token]}
+  printf '%s' "$s"
+}
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    -f) fail_on_http=1; shift ;;
-    -s | -S) shift ;;
+    -f) fail_on_http=1; argv_log+=("$1"); shift ;;
+    -s | -S) argv_log+=("$1"); shift ;;
     -fs | -fsS | -fS | -sf | -sfS)
       fail_on_http=1
+      argv_log+=("$1")
       shift
       ;;
     -o)
       outfile=$2
+      argv_log+=("$1" "$2")
       shift 2
       ;;
     -D)
       header_file=$2
+      argv_log+=("$1" "$2")
       shift 2
       ;;
-    -I) head_only=1; shift ;;
-    -w) shift 2 ;;
-    --retry)
-      want_retry=1
+    -I) head_only=1; argv_log+=("$1"); shift ;;
+    -w)
+      write_out=$2
+      argv_log+=("$1" "[write-out]")
+      shift 2
+      ;;
+    -X)
+      method=$2
+      argv_log+=("$1" "$2")
+      shift 2
+      ;;
+    -H)
+      argv_log+=("$1" "$(redact_for_log "$2")")
+      case "$2" in
+        [Aa]uthorization:[[:space:]]*Bearer[[:space:]]*)
+          auth_header=${2#*:}
+          auth_header=${auth_header#"${auth_header%%[![:space:]]*}"}
+          ;;
+        Content-Type:* | content-type:*)
+          content_type=${2#*:}
+          content_type=${content_type#"${content_type%%[![:space:]]*}"}
+          ;;
+      esac
+      shift 2
+      ;;
+    --data)
+      data_file=$2
+      argv_log+=("$1" "$(redact_for_log "$2")")
+      shift 2
+      ;;
+    --data=@-)
+      data_stdin=1
+      argv_log+=("$1")
       shift
       ;;
-    --retry-connrefused) shift ;;
-    --retry-delay) shift 2 ;;
+    --retry)
+      want_retry=1
+      argv_log+=("$1")
+      shift
+      ;;
+    --retry-connrefused) argv_log+=("$1"); shift ;;
+    --retry-delay) argv_log+=("$1" "$2"); shift 2 ;;
     --retry-max-time)
       retry_max_time=$2
+      argv_log+=("$1" "$2")
       shift 2
       ;;
     --max-time)
       max_time=$2
+      argv_log+=("$1" "$2")
       shift 2
       ;;
     -*)
       if [[ $1 == *f* ]]; then
         fail_on_http=1
       fi
+      argv_log+=("$1")
       shift
       ;;
     *)
       url=$1
+      argv_log+=("$1")
       shift
       ;;
   esac
 done
 
+if [ "${#argv_log[@]}" -gt 0 ]; then
+  log_argv_line "$(redact_for_log "${argv_log[*]}")"
+fi
+
+post_body=""
+if [ "$data_stdin" -eq 1 ]; then
+  post_body=$(cat)
+elif [ -n "$data_file" ]; then
+  if [[ "$data_file" == @* ]]; then
+    data_file=${data_file#@}
+    post_body=$(cat "$data_file")
+  else
+    post_body=$data_file
+  fi
+fi
+
 mode=${STUB_SMOKE_MODE:-ok}
+login_mode=${STUB_LOGIN_SMOKE_MODE:-ok}
 delay=${STUB_API_DELAY:-0}
 if [ -n "${STUB_HEALTHZ_AVAILABLE_AFTER:-}" ]; then
   delay=$STUB_HEALTHZ_AVAILABLE_AFTER
@@ -96,6 +185,55 @@ case "$mode" in
 esac
 
 case "$url" in
+  */api/auth/login|*/auth/login)
+    case "$method" in
+      POST)
+        if [ "$login_mode" = fail-401 ]; then
+          code=401
+          body='{"code":"INVALID_CREDENTIALS","message":"电话号或密码错误"}'
+        else
+          req_password=""
+          if command -v node >/dev/null 2>&1 && [ -n "$post_body" ]; then
+            req_password=$(node -e '
+const doc = JSON.parse(process.argv[1]);
+if (typeof doc.password === "string") process.stdout.write(doc.password);
+' "$post_body" 2>/dev/null || true)
+          fi
+          if [ -z "$req_password" ] && [ -n "$post_body" ]; then
+            req_password=$(printf '%s' "$post_body" | sed -nE 's/.*"password"[[:space:]]*:[[:space:]]*"([^"]*)".*/\1/p' | head -1)
+          fi
+          if [ "$req_password" != "$STUB_FAKE_PASSWORD" ]; then
+            code=401
+            body='{"code":"INVALID_CREDENTIALS","message":"电话号或密码错误"}'
+          else
+            code=200
+            body=$(printf '{"token":"%s"}' "$STUB_FAKE_TOKEN")
+          fi
+        fi
+        ;;
+      *)
+        code=405
+        body='{"code":"INVALID_REQUEST","message":"方法不允许"}'
+        ;;
+    esac
+    ctype='application/json; charset=utf-8'
+    ;;
+  */api/auth/me|*/auth/me)
+    if [ "$login_mode" = fail-me-401 ]; then
+      code=401
+      body='{"code":"UNAUTHENTICATED","message":"未登录"}'
+    elif [ "$login_mode" = fail-landing ]; then
+      code=200
+      body='{"landing":{"path":"/projects"}}'
+    elif [ -z "$auth_header" ]; then
+      code=401
+      body='{"code":"UNAUTHENTICATED","message":"未登录"}'
+    else
+      code=200
+      body='{"landing":{"path":"/company/overview"}}'
+    fi
+    ctype='application/json; charset=utf-8'
+    ;;
   */healthz)
     if [ "$elapsed" -lt "$delay" ]; then
       code=503
@@ -129,7 +267,6 @@ case "$url" in
 esac
 
 if [ "$want_retry" -eq 1 ] && [ "$code" != "200" ] && [ "$retry_max_time" -gt 0 ] && [ "$elapsed" -ge "$retry_max_time" ]; then
-  deploy_err() { :; }
   if [ "$fail_on_http" -eq 1 ]; then
     exit 22
   fi
@@ -148,6 +285,12 @@ if [ -n "$header_file" ]; then
     printf 'Content-Type: %s\r\n' "$ctype"
     printf '\r\n'
   } >"$header_file"
+fi
+
+if [ -n "$write_out" ]; then
+  case "$write_out" in
+    '%{http_code}') printf '%s' "$code" ;;
+  esac
 fi
 
 if [ "$code" != "200" ] && [ "$want_retry" -eq 0 ]; then
