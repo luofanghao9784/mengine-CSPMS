@@ -20,6 +20,13 @@ const TEST_ENV: ApiEnv = {
   PORT: 3100,
   HOST: '127.0.0.1',
   LOG_LEVEL: 'trace',
+  // F-17 引入的必填项；这里只需要能通过校验的假值，与令牌/口令哈希无关。
+  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_TTL_SECONDS: 3600,
+  TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+  PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+  PASSWORD_HASH_TIME_COST: 2,
+  PASSWORD_HASH_PARALLELISM: 1,
 };
 
 let current: AppHandle | null = null;
