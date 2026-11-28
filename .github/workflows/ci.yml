@@ -386,7 +386,9 @@ jobs:
           pnpm lint:e2e
 
       - name: trace 脱敏脚本单测
-        run: pnpm exec vitest run e2e/scripts/trace-redaction.test.mjs
+        run: |
+          pnpm exec vitest run e2e/scripts/trace-redaction.test.mjs
+          pnpm exec vitest run e2e/scripts/ci-artifact-upload-guard.test.mjs
 
       - name: 初始化角色与测试库
         env:
@@ -437,15 +439,18 @@ jobs:
         run: pnpm e2e
 
       - name: trace 产物脱敏
+        id: redaction-sanitize
         if: always()
         run: node e2e/scripts/sanitize-trace-artifacts.mjs
 
       - name: trace 脱敏自检（失败产物）
+        id: redaction-verify
         if: always()
         run: node e2e/scripts/verify-trace-redaction.mjs
 
+      # 仅当脱敏与自检均成功时才上传；verify 检出明文时必须不上传未脱敏 trace。
       - name: 上传 Playwright 产物
-        if: failure()
+        if: failure() && steps.redaction-sanitize.outcome == 'success' && steps.redaction-verify.outcome == 'success'
         uses: actions/upload-artifact@v4.6.2
         with:
           name: e2e-playwright-${{ github.run_id }}
