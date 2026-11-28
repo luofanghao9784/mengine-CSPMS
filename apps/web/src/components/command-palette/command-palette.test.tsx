@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { stubMatchMedia } from "@/test/motion-env"
 import { CommandPalette } from "./command-palette"
 import { DEMO_COMMAND_GROUPS } from "./demo-groups"
+import { filterGroups, flatItemIds } from "./match"
 import type { CommandPaletteItem } from "./types"
 import { useCommandPaletteHotkey } from "./use-command-palette-hotkey"
+
+const DEMO_FLAT_IDS = flatItemIds(filterGroups(DEMO_COMMAND_GROUPS, ""))
 
 function Harness({
   defaultOpen = false,
@@ -86,22 +89,22 @@ describe("验收 2：选择与空态", () => {
     const user = userEvent.setup()
     render(<Harness defaultOpen />)
 
-    const input = screen.getByRole("searchbox")
-    const options = () => screen.getAllByRole("option")
+    const firstId = `cmdk-option-${DEMO_FLAT_IDS[0]}`
+    const lastId = `cmdk-option-${DEMO_FLAT_IDS.at(-1)!}`
     const selectedId = () =>
-      options().find((node) => node.getAttribute("aria-selected") === "true")?.id
+      screen
+        .getAllByRole("option")
+        .find((node) => node.getAttribute("aria-selected") === "true")?.id
 
-    expect(selectedId()).toBe("cmdk-option-overview")
+    await waitFor(() => expect(selectedId()).toBe(firstId))
 
-    for (let step = 0; step < options().length; step += 1) {
+    for (let step = 0; step < DEMO_FLAT_IDS.length; step += 1) {
       await user.keyboard("{ArrowDown}")
     }
-    expect(selectedId()).toBe("cmdk-option-overview")
+    await waitFor(() => expect(selectedId()).toBe(firstId))
 
     await user.keyboard("{ArrowUp}")
-    expect(selectedId()).not.toBe("cmdk-option-overview")
-
-    await user.click(input)
+    await waitFor(() => expect(selectedId()).toBe(lastId))
   })
 
   it("无匹配结果时展示空态", async () => {
