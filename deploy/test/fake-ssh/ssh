@@ -1,23 +1,10 @@
 #!/usr/bin/env bash
-# 部署脚本测试用的 ssh 桩（F-25）。
-#
-# 只在测试里通过 PATH 前置生效，绝不进入正常使用路径。行为由环境变量控制：
-#   STUB_SSH_MODE=fail       模拟连接失败（退出码 255）
-#   STUB_SSH_MODE=ok         模拟连通：按远端脚本首行的探测标识返回固定输出
-#   STUB_HOSTNAME            远端 hostname 探针的返回值，默认 mengine-test
-#   STUB_ENV_FILE_MISSING=1  env 文件不存在
-#   STUB_ENV_KEYS            远端 env 文件里的键名，逗号分隔，默认 APP_ENV,PORT,HOST,TOKEN_SECRET
-#                            （与 deploy/env-keys.txt 的必需键一致）
-#   STUB_PORTS               远端已监听端口，空格分隔，默认空
-#   STUB_CONTAINER           running / stopped / missing / no-docker，默认 missing
-#   STUB_DIR_BASE            远端 BASE 目录状态：dir / other / missing，默认 missing
-#   STUB_DIR_DATA            远端 DATA 目录状态：dir / other / missing，默认 missing
-#   STUB_SSH_LOG             记录每次调用与远端命令的文件
-#
-# 除返回固定输出外，桩还会拒绝任何看起来会改动服务器的远端命令，
-# 让「预检只读」这件事由运行时用例兜住，而不是只靠人工看代码。
+# 部署脚本测试用的 ssh 桩（F-25/F-26）。
 
 set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+RUN_REMOTE="$HERE/../fake-server/run-remote.sh"
 
 if [ -n "${STUB_SSH_LOG:-}" ]; then
   printf 'ssh %s\n' "$*" >>"$STUB_SSH_LOG"
@@ -29,9 +16,32 @@ if [ "${STUB_SSH_MODE:-ok}" = "fail" ]; then
 fi
 
 payload=${*: -1}
+remote_mode=""
+if [[ $payload =~ MENGINE_REMOTE=([A-Za-z0-9_-]+) ]]; then
+  remote_mode=${BASH_REMATCH[1]}
+fi
+
 probe=""
 if [[ $payload =~ MENGINE_PROBE=([A-Za-z0-9_-]+) ]]; then
   probe=${BASH_REMATCH[1]}
+fi
+
+if [ -n "$remote_mode" ]; then
+  script=${payload#*: \"MENGINE_REMOTE=\"$remote_mode\"\"}
+  script=${script#*$'\n'}
+  if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+    echo '桩：远端执行需要 STUB_SERVER_ROOT' >&2
+    exit 94
+  fi
+  case "$remote_mode" in
+    exec | rollback)
+      exec "$RUN_REMOTE" "$script"
+      ;;
+    *)
+      echo "桩：未知远端模式 $remote_mode" >&2
+      exit 93
+      ;;
+  esac
 fi
 
 if [ -z "$probe" ]; then
@@ -39,8 +49,6 @@ if [ -z "$probe" ]; then
   exit 96
 fi
 
-# 先去掉只指向 /dev/null 或 stderr 的重定向（预检里用它静默探测），
-# 剩下的 > 才是写文件；再检查有没有写操作或危险动词。
 scrubbed=$payload
 for redirect in '2>&1' '>&2' '2>/dev/null' '>/dev/null'; do
   scrubbed=${scrubbed//"$redirect"/}
@@ -63,11 +71,35 @@ case "$probe" in
       echo '__ENV_FILE_MISSING__'
       exit 0
     fi
-    printf '%s\n' "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET,DATABASE_URL}" | tr ',' '\n'
+    printf '%s\n' \
+      "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET,DATABASE_URL,MIGRATION_DATABASE_URL}" | tr ',' '\n'
     ;;
   dirs)
-    echo "base=${STUB_DIR_BASE:-missing}"
-    echo "data=${STUB_DIR_DATA:-missing}"
+    if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+      echo "base=${STUB_DIR_BASE:-missing}"
+      echo "data=${STUB_DIR_DATA:-missing}"
+      exit 0
+    fi
+    probe_root="${STUB_SERVER_ROOT}/opt/jianli"
+    for label in base data incoming releases backups deploy_logs shared_lib shared_scripts; do
+      case "$label" in
+        base) target="$probe_root" ;;
+        data) target="$probe_root/data" ;;
+        incoming) target="$probe_root/incoming" ;;
+        releases) target="$probe_root/releases" ;;
+        backups) target="$probe_root/backups" ;;
+        deploy_logs) target="$probe_root/deploy-logs" ;;
+        shared_lib) target="$probe_root/shared/lib" ;;
+        shared_scripts) target="$probe_root/shared/scripts" ;;
+      esac
+      if [ -d "$target" ]; then
+        echo "${label}=dir"
+      elif [ -e "$target" ]; then
+        echo "${label}=other"
+      else
+        echo "${label}=missing"
+      fi
+    done
     ;;
   ports)
     if [ -n "${STUB_PORTS:-}" ]; then

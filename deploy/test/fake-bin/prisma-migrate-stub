@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# 测试桩：Prisma CLI（供 migrate-tools 上传；模拟 migrate status / deploy）。
+
+set -euo pipefail
+
+cmd=${*:-}
+if [[ "$cmd" == *"migrate status"* ]]; then
+  if [ "${STUB_MIGRATE_QUERY_FAIL:-0}" = "1" ]; then
+    echo 'migrate status query failed（演示）' >&2
+    exit 1
+  fi
+  if [ "${STUB_PENDING_MIGRATIONS:-0}" = "1" ]; then
+    echo 'Following migration have not yet been applied'
+    exit 0
+  fi
+  echo 'Database schema is up to date!'
+  exit 0
+fi
+
+if [[ "$cmd" == *"migrate deploy"* ]]; then
+  if [ "${STUB_MIGRATE_FAIL:-0}" = "1" ]; then
+    echo 'migrate deploy 失败（演示）' >&2
+    exit 1
+  fi
+  echo 'migrate deploy 成功（演示）'
+  exit 0
+fi
+
+echo "桩 prisma：$*" >&2
+exit 0

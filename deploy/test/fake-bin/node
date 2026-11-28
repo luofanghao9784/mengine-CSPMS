@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# 测试桩：模拟 F-27 runtime Node 22。
+set -euo pipefail
+if [[ "${1:-}" = "-v" ]]; then
+  echo 'v22.0.0-stub'
+  exit 0
+fi
+if [ -n "${STUB_SERVER_ROOT:-}" ] && [[ "${*:-}" == *prisma/build/index.js*migrate* ]]; then
+  if [ "${STUB_PENDING_MIGRATIONS:-0}" = "1" ] && [[ "${*:-}" == *status* ]]; then
+    echo 'Following migration have not yet been applied'
+    exit 0
+  fi
+  if [[ "${*:-}" == *status* ]]; then
+    echo 'Database schema is up to date!'
+    exit 0
+  fi
+  if [ "${STUB_MIGRATE_FAIL:-0}" = "1" ] && [[ "${*:-}" == *deploy* ]]; then
+    echo 'migrate deploy 失败（演示）' >&2
+    exit 1
+  fi
+  echo 'migrate deploy 成功（演示）'
+  exit 0
+fi
+NODE_REAL=$(command -v node 2>/dev/null | while read -r p; do case "$p" in *fake-bin*) continue ;; *) echo "$p"; break ;; esac; done)
+[ -n "$NODE_REAL" ] || NODE_REAL=$(command -v node 2>/dev/null | head -1)
+exec "${NODE_REAL:?缺少 node}" "$@"

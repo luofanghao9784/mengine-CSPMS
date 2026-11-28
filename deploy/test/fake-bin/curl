@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# 测试桩：按 URL 路径返回固定 HTTP 状态（冒烟用）。
+
+set -euo pipefail
+
+url=""
+fail_on_http=0
+outfile="/dev/null"
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -f) fail_on_http=1; shift ;;
+    -s | -S) shift ;;
+    -o)
+      outfile=$2
+      shift 2
+      ;;
+    -w) shift 2 ;;
+    -*) shift ;;
+    *)
+      url=$1
+      shift
+      ;;
+  esac
+done
+
+mode=${STUB_SMOKE_MODE:-ok}
+code=200
+body='{"status":"ok"}'
+
+case "$mode" in
+  fail-readyz)
+    case "$url" in
+      */readyz) code=503 ;;
+    esac
+    ;;
+  fail-all)
+    code=503
+    ;;
+  fail-home)
+    case "$url" in
+      *:8090/*) code=404 ;;
+    esac
+    ;;
+esac
+
+printf '%s' "$body" >"$outfile"
+if [ "$code" != "200" ]; then
+  if [ "$fail_on_http" -eq 1 ]; then
+    exit 22
+  fi
+  exit 0
+fi
+exit 0

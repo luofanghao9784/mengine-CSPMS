@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# 测试桩：仅支持 jianli-postgres 的 inspect / exec pg_dump / psql。
+
+set -euo pipefail
+
+ROOT="${STUB_SERVER_ROOT:?}"
+STATE="$ROOT/opt/jianli/.stub-state"
+mkdir -p "$(dirname -- "$STATE")"
+touch "$STATE"
+
+read_state() {
+  # shellcheck disable=SC1090
+  source "$STATE" 2>/dev/null || true
+}
+
+write_state() {
+  cat >"$STATE" <<STATE
+STUB_CONTAINER=${STUB_CONTAINER:-running}
+STUB_BACKUP_SIZE=${STUB_BACKUP_SIZE:-128}
+STATE
+}
+
+cmd=${1:-}
+shift || true
+
+case "$cmd" in
+  inspect)
+    read_state
+    if [ "${STUB_CONTAINER:-running}" = "running" ]; then
+      echo true
+    else
+      exit 1
+    fi
+    ;;
+  exec)
+    if [ "${1:-}" = "-i" ]; then
+      shift
+    fi
+    container=$1
+    shift
+    if [ "$container" != "jianli-postgres" ]; then
+      echo '桩：只允许 jianli-postgres' >&2
+      exit 1
+    fi
+    while [ "${1:-}" = "-v" ]; do
+      shift 2
+    done
+    sub=$1
+    shift
+    case "$sub" in
+      pg_dump)
+        echo '-- 演示 pg_dump'
+        echo 'SELECT 1;'
+        mkdir -p "$ROOT/opt/jianli/backups"
+        ;;
+      psql)
+        if [ "${STUB_PSQL_FAIL:-0}" = "1" ]; then
+          echo '桩 psql 失败（演示）' >&2
+          exit 1
+        fi
+        echo '桩 psql 执行完成'
+        ;;
+      *)
+        echo "桩：不支持的 docker exec：$sub" >&2
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    echo '桩：只读 docker 命令在此测试中未实现' >&2
+    exit 1
+    ;;
+esac

@@ -25,3 +25,6 @@ TOKEN_SECRET
 # PostgreSQL 应用连接串（F-13）；测试环境填 127.0.0.1:15433，库名与 compose 一致（jianli_demo_db）。
 # 格式见 deploy/server/README.md；缺省时 API 能启动但 /readyz 返回 503。
 DATABASE_URL
+
+# 迁移用连接串（F-13 / F-26 db:migrate）；可与应用角色相同或单独 migrator，只比对键名。
+MIGRATION_DATABASE_URL

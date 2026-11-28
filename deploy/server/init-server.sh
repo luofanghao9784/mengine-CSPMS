@@ -152,28 +152,43 @@ write_env_skeleton() {
     exit 1
   fi
   if [ "$APPLY" -eq 1 ]; then
-    note "执行：写入 $SHARED_ENV 骨架（键名 + 空值，不含口令）"
+    note "执行：补全 $SHARED_ENV 缺失键（不覆盖已有值）"
+  else
+    note "计划：写入 $SHARED_ENV 骨架（含 deploy/env-keys.txt 全部键名 + 空值，含 DATABASE_URL）"
+    note "计划：追加 JIANLI_DB_PASSWORD=（空值，供 docker compose 使用）"
+    return 0
+  fi
+  touch "$SHARED_ENV"
+  chown "$SERVICE_USER:$SERVICE_USER" "$SHARED_ENV"
+  chmod 600 "$SHARED_ENV"
+  if [ ! -s "$SHARED_ENV" ]; then
     {
       printf '# 梦擎监理管理系统（演示）共享环境变量\n'
       printf '# 键值由负责人填写后重启服务；不入库、不进日志。\n'
       printf '# TOKEN_SECRET 须为至少 32 字符的随机值（见 deploy/server/README.md）。\n'
-      while IFS= read -r line; do
-        line=${line%$'\r'}
-        case "$line" in
-          "" | "#"*) continue ;;
-        esac
-        key=$line
-        printf '%s=\n' "$key"
-      done <"$ENV_KEYS_FILE"
-      printf '# 数据库容器口令（演示环境，自行生成随机值）\n'
-      printf 'JIANLI_DB_PASSWORD=\n'
-    } >"$SHARED_ENV"
-    chown "$SERVICE_USER:$SERVICE_USER" "$SHARED_ENV"
-    chmod 600 "$SHARED_ENV"
-  else
-    note "计划：写入 $SHARED_ENV 骨架（含 deploy/env-keys.txt 全部键名 + 空值，含 DATABASE_URL）"
-    note "计划：追加 JIANLI_DB_PASSWORD=（空值，供 docker compose 使用）"
+    } >>"$SHARED_ENV"
   fi
+  if [ -s "$SHARED_ENV" ]; then
+    last_byte=$(tail -c 1 "$SHARED_ENV" 2>/dev/null || true)
+    if [ -n "$last_byte" ] && [ "$last_byte" != $'\n' ]; then
+      printf '\n' >>"$SHARED_ENV"
+    fi
+  fi
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    case "$line" in
+      "" | "#"*) continue ;;
+    esac
+    key=$line
+    if ! grep -qE "^[[:space:]]*${key}=" "$SHARED_ENV"; then
+      printf '%s=\n' "$key" >>"$SHARED_ENV"
+    fi
+  done <"$ENV_KEYS_FILE"
+  if ! grep -qE '^[[:space:]]*JIANLI_DB_PASSWORD=' "$SHARED_ENV"; then
+    printf '\n# 数据库容器口令（演示环境，自行生成随机值）\nJIANLI_DB_PASSWORD=\n' >>"$SHARED_ENV"
+  fi
+  chown "$SERVICE_USER:$SERVICE_USER" "$SHARED_ENV"
+  chmod 600 "$SHARED_ENV"
 }
 
 resolve_node_arch_suffix() {
@@ -308,6 +323,16 @@ main() {
     exit 0
   fi
 
+  if [ "${JIANLI_INIT_ENV_ONLY:-0}" = "1" ]; then
+    APPLY=1
+    assert_paths_allowed
+    require_root_if_apply
+    plan_or_create_user
+    plan_or_mkdir "$BASE/shared"
+    write_env_skeleton
+    exit 0
+  fi
+
   assert_paths_allowed
   require_root_if_apply
 
@@ -317,9 +342,12 @@ main() {
   plan_or_create_user
 
   for dir in "$BASE" "$DATA" "$CONFIG_DIR" "$NGINX_PREFIX/run" "$BASE/log" \
-    "$BASE/shared" "$BASE/current" "$VAR_LIB" "$POSTGRES_DATA" "$RUNTIME_DIR"; do
+    "$BASE/shared" "$BASE/shared/lib" "$BASE/shared/scripts" \
+    "$BASE/incoming" "$BASE/releases" "$BASE/backups" "$BASE/deploy-logs" \
+    "$VAR_LIB" "$POSTGRES_DATA" "$RUNTIME_DIR"; do
     plan_or_mkdir "$dir"
   done
+  note "current 软链由首次发布创建（init 不创建 current 目录，避免 ln 无法覆盖）"
 
   plan_chown_tree
 
