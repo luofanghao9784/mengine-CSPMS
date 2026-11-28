@@ -28,6 +28,12 @@ const API_ROOT = path.resolve(import.meta.dirname, '..', '..');
 const CLI_PATH = path.join(API_ROOT, 'src', 'db', 'cli.ts');
 
 /**
+ * 需要真实数据库的集成用例会多次 spawn Prisma / CLI 子进程，CI 冷启动下
+ * Vitest 默认 5s 不够；只作用于本模块注册的 suite，不拉长其它单测。
+ */
+export const DATABASE_INTEGRATION_TIMEOUT_MS = 30_000;
+
+/**
  * 条件注册：
  *   - 有测试库时跑 `suite` 里的真实用例；
  *   - 没有时只注册一条，断言跳过原因非空且点明「跳过」，防止静默不跑。
@@ -39,7 +45,7 @@ export function registerDatabaseSuite(
   const decision = resolveTestDatabase(process.env);
   if (decision.config !== null) {
     const ready = decision.config;
-    describe(name, () => {
+    describe(name, { timeout: DATABASE_INTEGRATION_TIMEOUT_MS }, () => {
       suite({ config: ready, schema: ready.schema });
     });
     return;
