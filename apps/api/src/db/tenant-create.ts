@@ -75,6 +75,17 @@ export function generateInitialPassword(length: number = INITIAL_PASSWORD_LENGTH
   return out;
 }
 
+async function removeCredentialsFileIfPresent(credentialsPath: string): Promise<void> {
+  try {
+    await unlink(credentialsPath);
+  } catch (error: unknown) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return;
+    }
+    throw error;
+  }
+}
+
 async function writeCredentials(
   handle: FileHandle,
   phone: string,
@@ -180,7 +191,7 @@ export async function runTenantCreate(
       } catch (writeError) {
         await handle.close();
         credentials.handle = null;
-        await unlink(credentialsPath).catch(() => undefined);
+        await removeCredentialsFileIfPresent(credentialsPath);
         throw writeError;
       }
 
@@ -199,7 +210,7 @@ export async function runTenantCreate(
       await credentials.handle.close();
       credentials.handle = null;
     }
-    await unlink(credentialsPath).catch(() => undefined);
+    await removeCredentialsFileIfPresent(credentialsPath);
 
     const name = error instanceof Error ? error.name : typeof error;
     const message = error instanceof Error ? error.message : String(error);
