@@ -116,7 +116,7 @@ export function AppRouter({
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
-  const [loginError, setLoginError] = useState<string | undefined>(() => consumeLoginNotice())
+  const [loginError, setLoginError] = useState<string | undefined>()
   const [loginSubmitting, setLoginSubmitting] = useState(false)
   const loginInFlight = useRef(false)
 
@@ -124,6 +124,14 @@ export function AppRouter({
     const target = resolveRedirect(match, accessSource, pathname)
     if (target) navigateTo(target.to, { replace: target.replace })
   }, [match, accessSource, pathname])
+
+  useEffect(() => {
+    if (match.kind !== "login") return
+    const notice = consumeLoginNotice()
+    if (notice !== undefined) {
+      setLoginError(notice)
+    }
+  }, [match.kind, pathname])
 
   const handleLogin = useCallback(
     async (payload: LoginSubmitPayload) => {

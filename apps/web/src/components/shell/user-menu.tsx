@@ -129,6 +129,7 @@ export function UserMenu({ displayName, onLogout, onPasswordChanged }: UserMenuP
         }}
         title="修改密码"
         description={submitError ?? "修改成功后需要重新登录。"}
+        descriptionRole={submitError ? "alert" : undefined}
         groups={CHANGE_PASSWORD_GROUPS}
         fields={CHANGE_PASSWORD_FIELDS}
         values={values}

@@ -26,6 +26,8 @@ export type FormDialogProps = {
   onOpenChange: (open: boolean) => void
   title: string
   description?: string
+  /** 为描述文案设置 ARIA role（如改密失败时用 alert）。 */
+  descriptionRole?: "alert"
   groups: FormDialogGroup[]
   fields: FormDialogField[]
   values: FormDialogValues
@@ -66,6 +68,7 @@ function FormDialog({
   onOpenChange,
   title,
   description,
+  descriptionRole,
   groups,
   fields,
   values,
@@ -142,7 +145,9 @@ function FormDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description ? (
-              <DialogDescription id={`${formId}-desc`}>{description}</DialogDescription>
+              <DialogDescription id={`${formId}-desc`} role={descriptionRole}>
+                {description}
+              </DialogDescription>
             ) : null}
           </DialogHeader>
 

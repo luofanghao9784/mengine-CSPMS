@@ -1,0 +1,413 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import App from "@/App"
+import { apiRequest } from "@/lib/api/client"
+import { getProjectAccessCache } from "@/lib/api/project-access-cache"
+import { clearToken, getToken, setToken } from "@/lib/api/token-store"
+import type { MeSuccessBody, ProjectAccessBody } from "@/lib/api/types"
+import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "@/test/motion-env"
+
+const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
+const PID = "demo-pid-001"
+const DISPLAY = "演示管理员（演示）"
+const OLD_PWD = "test-old-654321"
+const NEW_PWD = "test-new-765432"
+
+const companyAdminMe: MeSuccessBody = {
+  user: { id: "测试-用户-01", displayName: DISPLAY, phoneMasked: "000****0001" },
+  tenants: [
+    {
+      tenantId: "测试-租户-01",
+      tenantName: "演示公司（演示）",
+      kind: "staff",
+      role: "company_admin",
+      isOwner: false,
+      permissions: ["company.overview.view", "company.project.view"],
+    },
+  ],
+  projects: [
+    {
+      projectId: PID,
+      tenantId: "测试-租户-01",
+      code: "P-01（演示）",
+      name: "测试-监理项目（演示）",
+      status: "in_progress",
+      via: "member",
+      role: "chief",
+      position: "总监（演示）",
+    },
+  ],
+  landing: { path: "/company/overview" },
+}
+
+const externalMeNullRoles: MeSuccessBody = {
+  user: { id: "测试-外部-01", displayName: "演示外部（演示）", phoneMasked: "000****0002" },
+  tenants: [],
+  projects: [
+    {
+      projectId: PID,
+      tenantId: "测试-租户-01",
+      code: "P-01（演示）",
+      name: "测试-监理项目（演示）",
+      status: "in_progress",
+      via: "member",
+      role: null,
+      position: null,
+    },
+  ],
+  landing: { path: `/projects/${PID}/home` },
+}
+
+const projectAccess: ProjectAccessBody = {
+  projectId: PID,
+  tenantId: "测试-租户-01",
+  via: "member",
+  role: "chief",
+  position: "总监（演示）",
+  permissions: ["project.home.view", "project.record.view"],
+}
+
+let intersection: ReturnType<typeof stubIntersectionObserver>
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  })
+}
+
+function authorizationFromCall(call: unknown[]): string | null {
+  const init = call[1] as RequestInit | undefined
+  if (init === undefined) return null
+  const raw = init.headers
+  if (raw === undefined) return null
+  const headers = raw instanceof Headers ? raw : new Headers(raw as HeadersInit)
+  return headers.get("Authorization")
+}
+
+function callsWithBearer(fetchMock: ReturnType<typeof vi.fn>, token: string): number {
+  return fetchMock.mock.calls.filter((call) => authorizationFromCall(call)?.includes(token)).length
+}
+
+async function openUserMenu(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const slot = document.querySelector('[data-slot="shell-user-menu"]')
+  expect(slot).toBeTruthy()
+  const trigger = slot?.querySelector("button")
+  expect(trigger).toBeTruthy()
+  await user.click(trigger!)
+}
+
+async function mountProjectHome(fetchMock: ReturnType<typeof vi.fn>): Promise<void> {
+  setToken(DEMO_TOKEN, false)
+  window.history.pushState({}, "", `/projects/${PID}/home`)
+  render(<App />)
+  act(() => intersection.intersectAll())
+  await waitFor(() => {
+    expect(screen.queryByRole("heading", { level: 2, name: "登录" })).not.toBeInTheDocument()
+  })
+  await waitFor(() => {
+    expect(getProjectAccessCache(PID)?.status).toBe("ready")
+  })
+  expect(callsWithBearer(fetchMock, DEMO_TOKEN)).toBeGreaterThan(0)
+}
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  clearToken()
+  stubMatchMedia(false)
+  intersection = stubIntersectionObserver()
+  stubCanvas2d()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  clearToken()
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+})
+
+describe("UserMenu 退出登录", () => {
+  it("正向：退出后清缓存与令牌并跳登录，后续请求不带旧 Authorization", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+    const callsBeforeLogout = fetchMock.mock.calls.length
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(getToken()).toBeNull()
+    expect(getProjectAccessCache(PID)).toBeUndefined()
+
+    const afterCalls = fetchMock.mock.calls.slice(callsBeforeLogout)
+    const logoutCall = afterCalls.find((call) => String(call[0]).includes("/auth/logout"))
+    expect(logoutCall).toBeDefined()
+    expect(authorizationFromCall(logoutCall!)).toContain(DEMO_TOKEN)
+
+    const meAttempt = await apiRequest("/auth/me")
+    expect(meAttempt.ok).toBe(false)
+    const afterLogoutIndex = fetchMock.mock.calls.findIndex((call) => String(call[0]).includes("/auth/logout"))
+    const tail = fetchMock.mock.calls.slice(afterLogoutIndex + 1)
+    expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
+  })
+
+  it("反向：未退出时受保护请求仍带 Bearer 令牌", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    await mountProjectHome(fetchMock)
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(callsWithBearer(fetchMock, DEMO_TOKEN)).toBeGreaterThan(0)
+    expect(window.location.pathname).toBe(`/projects/${PID}/home`)
+  })
+})
+
+describe("UserMenu 修改密码", () => {
+  async function fillChangePasswordForm(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    const dialog = await screen.findByRole("dialog", { name: "修改密码" })
+    const passwordInputs = () => dialog.querySelectorAll<HTMLInputElement>('input[type="password"]')
+    await waitFor(() => {
+      expect(passwordInputs().length).toBe(3)
+    })
+    const [oldInput, newInput, confirmInput] = passwordInputs()
+    expect(oldInput).toBeDefined()
+    expect(newInput).toBeDefined()
+    expect(confirmInput).toBeDefined()
+    await user.type(oldInput!, OLD_PWD)
+    await user.type(newInput!, NEW_PWD)
+    await user.type(confirmInput!, NEW_PWD)
+  }
+
+  async function submitChangePasswordForm(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await fillChangePasswordForm(user)
+    const dialog = screen.getByRole("dialog", { name: "修改密码" })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+  }
+
+  it("正向：改密成功写提示、登出并跳登录，后续无旧 Authorization", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await submitChangePasswordForm(user)
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    await waitFor(() => {
+      expect(screen.getByText("密码已修改，请重新登录")).toBeInTheDocument()
+    })
+    expect(getToken()).toBeNull()
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/change_password"))).toBe(true)
+
+    await apiRequest("/auth/me")
+    const logoutIndex = fetchMock.mock.calls.findIndex((call) => String(call[0]).includes("/auth/logout"))
+    const tail = fetchMock.mock.calls.slice(logoutIndex + 1)
+    expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
+  })
+
+  it("正向：改密接口 401 时清会话、带 returnTo 回登录且不循环", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState")
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) {
+        return Promise.resolve(
+          jsonResponse({ code: "UNAUTHORIZED", message: "未授权（演示）", requestId: "req-cp-401" }, 401),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await submitChangePasswordForm(user)
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(window.location.search).toContain(`returnTo=%2Fprojects%2F${PID}%2Fhome`)
+    expect(getToken()).toBeNull()
+
+    const loginReplacements = replaceSpy.mock.calls.filter(
+      (call) => typeof call[2] === "string" && String(call[2]).startsWith("/login"),
+    )
+    expect(loginReplacements.length).toBeLessThanOrEqual(2)
+    const afterChangePassword = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).includes("/auth/change_password"),
+    )
+    const indexAfter = fetchMock.mock.calls.indexOf(afterChangePassword[0]!)
+    const tail = fetchMock.mock.calls.slice(indexAfter + 1)
+    expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
+    replaceSpy.mockRestore()
+  })
+
+  it("反向：改密 401 后不会再次带着旧令牌请求 me", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) {
+        return Promise.resolve(
+          jsonResponse({ code: "UNAUTHORIZED", message: "未授权（演示）", requestId: "req-cp-401b" }, 401),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await submitChangePasswordForm(user)
+    await waitFor(() => expect(window.location.pathname).toBe("/login"))
+
+    const changePasswordIndex = fetchMock.mock.calls.findIndex((call) =>
+      String(call[0]).includes("/auth/change_password"),
+    )
+    const tail = fetchMock.mock.calls.slice(changePasswordIndex + 1)
+    expect(tail.filter((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toHaveLength(0)
+  })
+
+  it("正向：改密失败展示错误且仍保持登录", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) {
+        return Promise.resolve(
+          jsonResponse({ code: "OLD_PASSWORD_INCORRECT", message: "原密码不正确", requestId: "req-cp-400" }, 400),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await submitChangePasswordForm(user)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("原密码不正确")
+    expect(window.location.pathname).toBe(`/projects/${PID}/home`)
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(false)
+  })
+
+  it("反向：改密成功会调用 logout，失败则不会", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) {
+        return Promise.resolve(
+          jsonResponse({ code: "PASSWORD_POLICY", message: "密码不符合策略（演示）", requestId: "req-cp-pol" }, 400),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await submitChangePasswordForm(user)
+    expect(await screen.findByRole("alert")).toHaveTextContent("密码不符合策略（演示）")
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/logout"))).toHaveLength(0)
+  })
+})
+
+describe("/auth/me 字段 null 容错", () => {
+  it("正向：role/position 为 null 时渲染不崩溃并进入落点", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(externalMeNullRoles))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(
+          jsonResponse({
+            ...projectAccess,
+            role: "ext_owner",
+            position: null,
+          }),
+        )
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    setToken(DEMO_TOKEN, false)
+    window.history.pushState({}, "", "/login")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(`/projects/${PID}/home`)
+    })
+    expect(externalMeNullRoles.projects[0]?.role).toBeNull()
+    expect(externalMeNullRoles.projects[0]?.position).toBeNull()
+  })
+
+  it("反向：同响应下 tenants 为空且项目 role 为 null 时不抛未处理异常", async () => {
+    const rejection = vi.fn()
+    window.addEventListener("unhandledrejection", rejection)
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(externalMeNullRoles))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse({ ...projectAccess, role: null, position: null }))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    setToken(DEMO_TOKEN, false)
+    window.history.pushState({}, "", "/")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(`/projects/${PID}/home`)
+    })
+    expect(rejection).not.toHaveBeenCalled()
+    window.removeEventListener("unhandledrejection", rejection)
+  })
+})
