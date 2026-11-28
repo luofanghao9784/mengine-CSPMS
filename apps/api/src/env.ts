@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RANGES } from './auth/constants.ts';
 import { LOG_LEVELS } from './logging.ts';
 
 /**
@@ -12,11 +13,40 @@ import { LOG_LEVELS } from './logging.ts';
 
 const APP_ENVS = ['development', 'test', 'production'] as const;
 
+/** HS256 密钥的字符数下限；UTF-8 编码后每个字符至少 1 字节，因此字符数达标即字节数达标。 */
+const MIN_TOKEN_SECRET_CHARS = 32;
+
 const envSchema = z.object({
   APP_ENV: z.enum(APP_ENVS),
   PORT: z.coerce.number().int().min(1).max(65535),
   HOST: z.string().min(1).default('127.0.0.1'),
   LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
+  // 令牌签名密钥：缺失或过短都拒绝启动。校验失败时文案里只有变量名与原因，不回显密钥。
+  // 全是空白的值长度可能达标但没有任何熵，等同于没配，一并拒绝。
+  TOKEN_SECRET: z
+    .string()
+    .min(MIN_TOKEN_SECRET_CHARS)
+    .refine((value) => value.trim().length > 0, { message: '密钥不能全是空白字符' }),
+  TOKEN_TTL_SECONDS: z.coerce.number().int().min(1).max(MAX_TOKEN_TTL_SECONDS).default(3600),
+  TOKEN_CLOCK_TOLERANCE_SECONDS: z.coerce.number().int().min(0).max(MAX_CLOCK_TOLERANCE_SECONDS).default(0),
+  PASSWORD_HASH_MEMORY_COST_KIB: z.coerce
+    .number()
+    .int()
+    .min(PASSWORD_POLICY_RANGES.memoryCost.min)
+    .max(PASSWORD_POLICY_RANGES.memoryCost.max)
+    .default(19_456),
+  PASSWORD_HASH_TIME_COST: z.coerce
+    .number()
+    .int()
+    .min(PASSWORD_POLICY_RANGES.timeCost.min)
+    .max(PASSWORD_POLICY_RANGES.timeCost.max)
+    .default(2),
+  PASSWORD_HASH_PARALLELISM: z.coerce
+    .number()
+    .int()
+    .min(PASSWORD_POLICY_RANGES.parallelism.min)
+    .max(PASSWORD_POLICY_RANGES.parallelism.max)
+    .default(1),
 });
 
 export type AppEnv = (typeof APP_ENVS)[number];
@@ -26,6 +56,12 @@ export interface ApiEnv {
   readonly PORT: number;
   readonly HOST: string;
   readonly LOG_LEVEL: (typeof LOG_LEVELS)[number];
+  readonly TOKEN_SECRET: string;
+  readonly TOKEN_TTL_SECONDS: number;
+  readonly TOKEN_CLOCK_TOLERANCE_SECONDS: number;
+  readonly PASSWORD_HASH_MEMORY_COST_KIB: number;
+  readonly PASSWORD_HASH_TIME_COST: number;
+  readonly PASSWORD_HASH_PARALLELISM: number;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */
@@ -46,6 +82,8 @@ const REASON_BY_CODE: Record<string, string> = {
   invalid_value: '缺失，或取值不在允许范围内',
   too_small: '小于允许的最小值',
   too_big: '超过允许的最大值',
+  // 来自 refine 的额外校验（例如密钥全是空白）；同样不拼接收到的值。
+  custom: '取值不符合要求',
 };
 
 type EnvIssue = z.ZodError['issues'][number];

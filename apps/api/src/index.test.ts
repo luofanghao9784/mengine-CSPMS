@@ -7,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 // 编造的测试值，带「测试-」标记；只用于验证「错误文案不回显变量值」。
 const FAKE_PORT_VALUE = '测试-假端口值-不可回显';
 const FAKE_ENV_VALUE = '测试-假环境值-不可回显';
+// 合法的假密钥（≥32 字符），只用于本地用例。
+const FAKE_TOKEN_SECRET = '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz';
+// 过短的假密钥，用来验证启动失败时文案不回显密钥。
+const FAKE_SHORT_SECRET = '测试-短密钥-不可回显';
 
 const API_ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -42,7 +46,7 @@ function runEntryExpectingExit(env: Record<string, string>): RunResult {
 
 describe('入口对环境变量的校验', () => {
   it('缺 APP_ENV 与 PORT 时退出码非 0，并点名两个变量', () => {
-    const result = runEntryExpectingExit({});
+    const result = runEntryExpectingExit({ TOKEN_SECRET: FAKE_TOKEN_SECRET });
 
     expect(result.status).not.toBe(0);
     expect(result.status).not.toBeNull();
@@ -51,8 +55,35 @@ describe('入口对环境变量的校验', () => {
     expect(result.output).not.toContain('api started');
   });
 
+  it('缺少 TOKEN_SECRET 时退出码非 0，并点名该变量', () => {
+    const result = runEntryExpectingExit({ APP_ENV: 'test', PORT: '3100' });
+
+    expect(result.status).not.toBe(0);
+    expect(result.status).not.toBeNull();
+    expect(result.output).toContain('TOKEN_SECRET');
+    expect(result.output).not.toContain('api started');
+  });
+
+  it('TOKEN_SECRET 过短时退出码非 0，且错误文案不含密钥值', () => {
+    const result = runEntryExpectingExit({
+      APP_ENV: 'test',
+      PORT: '3100',
+      TOKEN_SECRET: FAKE_SHORT_SECRET,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.status).not.toBeNull();
+    expect(result.output).toContain('TOKEN_SECRET');
+    expect(result.output).not.toContain(FAKE_SHORT_SECRET);
+    expect(result.output).not.toContain('api started');
+  });
+
   it('PORT 取值非法时退出码非 0，错误文案不含该变量的值', () => {
-    const result = runEntryExpectingExit({ APP_ENV: 'test', PORT: FAKE_PORT_VALUE });
+    const result = runEntryExpectingExit({
+      APP_ENV: 'test',
+      PORT: FAKE_PORT_VALUE,
+      TOKEN_SECRET: FAKE_TOKEN_SECRET,
+    });
 
     expect(result.status).not.toBe(0);
     expect(result.status).not.toBeNull();
@@ -61,7 +92,11 @@ describe('入口对环境变量的校验', () => {
   });
 
   it('APP_ENV 取值非法时退出码非 0，错误文案不含该变量的值', () => {
-    const result = runEntryExpectingExit({ APP_ENV: FAKE_ENV_VALUE, PORT: '3100' });
+    const result = runEntryExpectingExit({
+      APP_ENV: FAKE_ENV_VALUE,
+      PORT: '3100',
+      TOKEN_SECRET: FAKE_TOKEN_SECRET,
+    });
 
     expect(result.status).not.toBe(0);
     expect(result.status).not.toBeNull();
@@ -74,7 +109,7 @@ describe('入口对环境变量的校验', () => {
     const port = String(32_000 + Math.floor(Math.random() * 2_000));
     const child = spawn(process.execPath, ENTRY_ARGS, {
       cwd: API_ROOT,
-      env: baseEnv({ APP_ENV: 'test', PORT: port }),
+      env: baseEnv({ APP_ENV: 'test', PORT: port, TOKEN_SECRET: FAKE_TOKEN_SECRET }),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
