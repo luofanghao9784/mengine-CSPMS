@@ -188,3 +188,124 @@ jobs:
         env:
           PR_LABELS: ${{ steps.labels.outputs.labels }}
         run: node scripts/check-rules.mjs --base "origin/${{ github.base_ref }}"
+
+  # F-14：PostgreSQL 16 服务容器上跑迁移重放检查与 api 数据库集成用例。
+  # 口令均为 job 内一次性假值，不写入仓库 secrets。
+  # 服务容器在 job 结束时销毁，状态不跨 job 复用。
+  test-db:
+    name: test-db
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      # 以下口令仅本 job 使用，均为编造的假值。
+      CI_DB_MIGRATOR_PASSWORD: ci-fake-migrator-demo-only
+      CI_DB_APP_PASSWORD: ci-fake-app-demo-only
+      TEST_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      MIGRATION_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      APP_DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+      DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mengine_migrator
+          POSTGRES_PASSWORD: ci-fake-migrator-demo-only
+          POSTGRES_DB: mengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mengine_migrator -d mengine"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - name: 记录开始时间
+        run: echo "TEST_DB_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 初始化角色与测试库
+        env:
+          PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d mengine <<EOSQL
+          CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
+          GRANT CONNECT ON DATABASE mengine TO mengine_app;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
+          EOSQL
+          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d postgres <<EOSQL
+          CREATE DATABASE mengine_test OWNER mengine_migrator;
+          GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
+          EOSQL
+          psql -v ON_ERROR_STOP=1 -U mengine_migrator -d mengine_test <<EOSQL
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          EOSQL
+
+      - name: 运行 db:check（含空库迁移重放）
+        run: |
+          set -eu
+          OUTPUT_FILE=$(mktemp)
+          pnpm db:check 2>&1 | tee "$OUTPUT_FILE"
+          if grep -F '跳过在线重放检查' "$OUTPUT_FILE"; then
+            echo 'db:check 未执行在线重放，test-db job 失败' >&2
+            exit 1
+          fi
+          grep -Fq '迁移可重放，且重复执行幂等' "$OUTPUT_FILE"
+
+      - name: 运行 api 数据库集成测试
+        run: |
+          set -eu
+          OUTPUT_FILE=$(mktemp)
+          pnpm --filter @mengine/api test 2>&1 | tee "$OUTPUT_FILE"
+          if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
+            echo '数据库集成用例被跳过，test-db job 失败' >&2
+            exit 1
+          fi
+          if grep -F '缺少 APP_DATABASE_URL，应用角色权限用例未执行' "$OUTPUT_FILE"; then
+            echo '应用角色权限用例未执行，test-db job 失败' >&2
+            exit 1
+          fi
+          if grep -F '（未启用：没有可用测试库）' "$OUTPUT_FILE"; then
+            echo '数据库集成套件处于未启用占位状态，test-db job 失败' >&2
+            exit 1
+          fi
+
+      - name: 记录 test-db 耗时
+        run: |
+          set -eu
+          END_MS=$(date +%s%3N)
+          DURATION_MS=$((END_MS - TEST_DB_START_MS))
+          echo "test-db 总耗时：${DURATION_MS} ms"
+          {
+            echo "### test-db 耗时"
+            echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
