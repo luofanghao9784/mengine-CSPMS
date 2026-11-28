@@ -24,3 +24,9 @@ export const PASSWORD_POLICY_RANGES = {
 
 /** 口令的字节上限（UTF-8 编码后）。超长输入直接拒绝，避免用超长输入拖慢哈希。 */
 export const MAX_PASSWORD_BYTES = 1024;
+
+/** 登录/改密请求体中电话号字符数上限（zod 层）。 */
+export const MAX_PHONE_CHARS = 32;
+
+/** 登录/改密请求体中口令字段字符数上限（zod 层，另受字节上限约束）。 */
+export const MAX_PASSWORD_CHARS = 256;

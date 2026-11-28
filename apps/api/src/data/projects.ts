@@ -50,6 +50,17 @@ export async function createProject(db: Db, input: CreateProjectInput): Promise<
   return toProjectRecord(row);
 }
 
+/** 仅按项目 ID 查询；用于访问解析（租户从项目行推出，不信任调用方传入租户）。 */
+export async function findProjectByIdGlobal(db: Db, projectId: string): Promise<ProjectRecord | null> {
+  const result = await db.query<ProjectRow>(
+    `SELECT id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at
+     FROM projects WHERE id = $1`,
+    [projectId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toProjectRecord(row);
+}
+
 export async function findProjectById(
   db: Db,
   tenantId: string,

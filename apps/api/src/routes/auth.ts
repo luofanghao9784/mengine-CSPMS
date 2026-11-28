@@ -7,7 +7,8 @@ import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.t
 /** 登录「账号不存在」分支用的固定假哈希，使校验耗时接近真实路径。 */
 const DUMMY_LOGIN_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
-import { MAX_PASSWORD_BYTES } from '../auth/constants.ts';
+import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
 import { createTokenService, type TokenService } from '../auth/token.ts';
@@ -33,14 +34,14 @@ import {
 const MIN_NEW_PASSWORD_CHARS = 8;
 
 const loginBodySchema = z.object({
-  phone: z.string().min(1),
-  password: z.string().min(1),
+  phone: z.string().min(1).max(MAX_PHONE_CHARS),
+  password: z.string().min(1).max(MAX_PASSWORD_CHARS),
 });
 
 const changePasswordBodySchema = z.object({
-  oldPassword: z.string().min(1),
-  newPassword: z.string().min(1),
-  confirmPassword: z.string().min(1),
+  oldPassword: z.string().min(1).max(MAX_PASSWORD_CHARS),
+  newPassword: z.string().min(1).max(MAX_PASSWORD_CHARS),
+  confirmPassword: z.string().min(1).max(MAX_PASSWORD_CHARS),
 });
 
 const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
@@ -101,6 +102,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         logger: deps.logger,
       });
 
+  const handleDbError = (request: FastifyRequest, reply: FastifyReply, error: unknown): boolean => {
+    if (isDbUnavailableError(error)) {
+      deps.logger.warn(
+        { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+        'database query failed',
+      );
+      databaseUnavailable(reply, request.id);
+      return true;
+    }
+    return false;
+  };
+
   app.post('/auth/login', async (request, reply) => {
     const db = await requireDb(request, reply);
     if (db === null) {
@@ -119,13 +132,21 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     const { phone, password } = parsed.data;
     const sourceIp = request.ip;
 
-    const rateGate = await checkLoginRateLimit(
+    let rateGate;
+    try {
+      rateGate = await checkLoginRateLimit(
       db,
       loginRateLimitPolicy,
       phone,
       sourceIp,
-      deps.env.APP_ENV,
-    );
+        deps.env.APP_ENV,
+      );
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
     if (rateGate.blocked) {
       reply
         .code(429)
@@ -137,7 +158,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
-    const credential = await findCredentialByPhone(db, phone);
+    let credential;
+    try {
+      credential = await findCredentialByPhone(db, phone);
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
     const hashToVerify = credential?.passwordHash ?? DUMMY_LOGIN_PASSWORD_HASH;
     let verification;
     try {
@@ -183,14 +212,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     if (verification.needsRehash) {
       try {
         const upgraded = await hashPassword(password, passwordPolicy);
-        await updatePasswordHash(db, credentialBeforeSign.id, upgraded);
+        const updated = await updatePasswordHash(
+          db,
+          credentialBeforeSign.id,
+          credentialBeforeSign.passwordHash,
+          upgraded,
+        );
+        if (!updated) {
+          deps.logger.warn(
+            { requestId: request.id, userId: credentialBeforeSign.id },
+            'login password rehash skipped',
+          );
+        }
       } catch (error) {
         deps.logger.error(
           {
             requestId: request.id,
             userId: credentialBeforeSign.id,
             errorName: error instanceof Error ? error.name : 'unknown',
-            message: error instanceof Error ? error.message : String(error),
           },
           'login password rehash failed',
         );
@@ -303,7 +342,19 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       throw error;
     }
 
-    await changeUserPassword(db, request.session.userId, newHash);
+    const changed = await changeUserPassword(db, {
+      userId: request.session.userId,
+      expectedTokenVersion: credential.tokenVersion,
+      expectedPasswordHash: credential.passwordHash,
+      passwordHash: newHash,
+    });
+    if (changed === null) {
+      reply
+        .code(409)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.passwordChangeConflict, '密码已变更，请重新登录后再试', request.id));
+      return;
+    }
     reply.code(204).send();
   });
 

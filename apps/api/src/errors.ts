@@ -14,6 +14,8 @@ export const ERROR_CODES = {
   passwordConfirmMismatch: 'PASSWORD_CONFIRM_MISMATCH',
   passwordUnchanged: 'PASSWORD_UNCHANGED',
   passwordPolicy: 'PASSWORD_POLICY',
+  passwordChangeConflict: 'PASSWORD_CHANGE_CONFLICT',
+  forbidden: 'FORBIDDEN',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

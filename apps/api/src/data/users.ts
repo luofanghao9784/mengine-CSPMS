@@ -100,7 +100,10 @@ export async function createUser(db: Db, input: CreateUserInput): Promise<UserRe
 
 export async function setUserActive(db: Db, userId: string, isActive: boolean): Promise<UserRecord> {
   const result = await db.query<UserRowPublic>(
-    `UPDATE users SET is_active = $2 WHERE id = $1
+    `UPDATE users
+     SET is_active = $2,
+         token_version = token_version + CASE WHEN $2 = TRUE THEN 1 ELSE 0 END
+     WHERE id = $1
      RETURNING ${USER_PUBLIC_COLUMNS}`,
     [userId, isActive],
   );
@@ -140,32 +143,44 @@ export async function findCredentialById(
   };
 }
 
-/** 登录成功后按当前口径重算哈希；不递增 token_version。 */
-export async function updatePasswordHash(db: Db, userId: string, passwordHash: string): Promise<void> {
-  const result = await db.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userId, passwordHash]);
-  if (result.rowCount !== 1) {
-    throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
-  }
+/** 登录成功后按当前口径重算哈希；不递增 token_version。仅在哈希仍匹配旧值时更新。 */
+export async function updatePasswordHash(
+  db: Db,
+  userId: string,
+  expectedHash: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`,
+    [userId, expectedHash, passwordHash],
+  );
+  return result.rowCount === 1;
 }
 
 /**
  * 改密：更新哈希并递增 token_version（使旧令牌立即失效）。
  */
+export interface ChangeUserPasswordInput {
+  readonly userId: string;
+  readonly expectedTokenVersion: number;
+  readonly expectedPasswordHash: string;
+  readonly passwordHash: string;
+}
+
+/** 条件改密：版本与旧哈希均匹配才更新；0 行表示并发冲突或用户已变。 */
 export async function changeUserPassword(
   db: Db,
-  userId: string,
-  passwordHash: string,
-): Promise<UserRecord> {
+  input: ChangeUserPasswordInput,
+): Promise<UserRecord | null> {
   const result = await db.query<UserRowPublic>(
-    `UPDATE users SET password_hash = $2, token_version = token_version + 1 WHERE id = $1
+    `UPDATE users
+     SET password_hash = $4, token_version = token_version + 1
+     WHERE id = $1 AND token_version = $2 AND password_hash = $3
      RETURNING ${USER_PUBLIC_COLUMNS}`,
-    [userId, passwordHash],
+    [input.userId, input.expectedTokenVersion, input.expectedPasswordHash, input.passwordHash],
   );
   const row = result.rows[0];
-  if (row === undefined) {
-    throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
-  }
-  return toUserRecord(row);
+  return row === undefined ? null : toUserRecord(row);
 }
 
 export async function bumpTokenVersion(db: Db, userId: string): Promise<UserRecord> {

@@ -3,6 +3,7 @@ import process from 'node:process';
 import { buildApp } from './app.ts';
 import { createDb } from './data/db.ts';
 import { EnvError, loadEnv } from './env.ts';
+import { createLogger } from './logging.ts';
 import { installUnhandledRejectionHandler } from './startup.ts';
 
 function describeThrown(error: unknown): string {
@@ -19,7 +20,18 @@ function describeThrown(error: unknown): string {
  */
 async function main(): Promise<void> {
   const env = loadEnv(process.env);
-  const appDb = env.DATABASE_URL !== undefined ? createDb(env.DATABASE_URL) : null;
+  const bootstrapLogger = createLogger(env.LOG_LEVEL, { write: (chunk) => process.stderr.write(chunk) });
+  const appDb =
+    env.DATABASE_URL !== undefined
+      ? createDb(env.DATABASE_URL, {
+        onPoolError: (detail) => {
+          bootstrapLogger.error(
+            { pgCode: detail.code, errorName: 'PoolError' },
+            'database pool error',
+          );
+        },
+      })
+      : null;
   const { app, logger, database, appDb: injectedDb } = buildApp({ env, db: appDb });
 
   // 复用应用自己的 logger 记录未处理的拒绝；进程随后以非 0 退出码结束，不带着未知状态继续服务。
