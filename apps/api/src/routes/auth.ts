@@ -4,7 +4,9 @@ import { z } from 'zod';
 import '../session/session-types.ts';
 
 import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.ts';
-import { DUMMY_LOGIN_PASSWORD_HASH } from '../auth/dummy-credential.ts';
+/** 登录「账号不存在」分支用的固定假哈希，使校验耗时接近真实路径。 */
+const DUMMY_LOGIN_PASSWORD_HASH =
+  '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 import { MAX_PASSWORD_BYTES } from '../auth/constants.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
