@@ -49,9 +49,15 @@ pnpm test
 pnpm build
 ```
 
-以上检查都在仓库根目录执行，并递归跑 `apps/*` 与 `packages/*`。`pnpm test` 在尚无用例时带 `--passWithNoTests`，没有用例也会以退出码 0 结束。`design/` 已在 `pnpm-workspace.yaml` 里显式排除，lint 配置也忽略该目录，根脚本不会扫描它。
+以上检查都在仓库根目录执行，并递归跑 `apps/*` 与 `packages/*`。`packages/shared` 与 `apps/web` 已有用例，会真实执行；`apps/api` 尚无用例，其 `test` 脚本带 `--passWithNoTests`，有用例后应去掉。`design/` 已在 `pnpm-workspace.yaml` 里显式排除，lint 配置也忽略该目录，根脚本不会扫描它。
 
-`pnpm dev` 要等前后端框架接入后才提供。当前 `apps/web`、`apps/api`、`packages/shared` 只是能通过检查的空包，没有业务代码。
+前端开发服务器：
+
+```bash
+pnpm --filter web dev
+```
+
+`apps/web` 目前是 Vite + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui 脚手架，只有显示系统名的占位页；路由方案（hash / browser）与业务页面待层级方案确定后再接入。根目录暂不提供聚合的 `pnpm dev`，后端框架接入后再补。
 
 ## 目录约定（目标）
 
