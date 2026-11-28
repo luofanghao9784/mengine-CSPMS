@@ -100,7 +100,7 @@ async function seedTwoTenants(dbUrl: string): Promise<{
 
   await addProjectMember(db, pScope(tenantA.id, projectA1.id), {
     tenantMemberId: staffMemberA.id,
-    position: 'chief',
+    position: 'chief_supervisor',
   });
 
   await db.close();
@@ -132,7 +132,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         expect(await findProjectById(db, tScope(seed.tenantBId), seed.projectA1Id)).toBeNull();
       } finally {
         await db.close();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
 
@@ -147,7 +147,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         ).toBeNull();
       } finally {
         await db.close();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
 
@@ -168,7 +168,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
       } finally {
         await client.end();
         await db.close();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
 
@@ -186,7 +186,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         expect(crossIds).toHaveLength(0);
       } finally {
         await db.close();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
 
@@ -218,7 +218,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
           expect(adminAScopeOnB).toHaveLength(0);
         } finally {
           await db.close();
-          await dropSchema(config.adminUrl, schema);
+          await dropSchema(config.migrationUrl, schema);
         }
       },
     );
@@ -236,7 +236,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         expect(asNonMember).toHaveLength(0);
       } finally {
         await db.close();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
 
@@ -273,7 +273,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
         ).toThrow();
       } finally {
         await client.end();
-        await dropSchema(config.adminUrl, schema);
+        await dropSchema(config.migrationUrl, schema);
       }
     });
   });
