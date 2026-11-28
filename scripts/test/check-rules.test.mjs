@@ -641,7 +641,47 @@ describe('输入异常', () => {
     expect(result.output).toContain('[通过] 吞异常');
     expect(result.output).toContain('[通过] 共用模块');
     expect(result.output).toContain('[通过] 放宽测试');
+    expect(result.output).toContain('[通过] 仓储范围参数');
     expect(result.output).toContain('结论：规则检查通过。');
+  });
+});
+
+describe('仓储范围参数（F-20b）', () => {
+  const GOOD_FN = [
+    "import type { TenantScope } from '../permissions/scope.ts';",
+    "import type { Db } from './db.ts';",
+    'export async function listWidgets(db: Db, scope: TenantScope): Promise<void> {',
+    '  await db.query(`SELECT id FROM projects WHERE tenant_id = $1`, [scope.tenantId]);',
+    '}',
+    '',
+  ].join('\n');
+
+  const BAD_FN = [
+    "import type { Db } from './db.ts';",
+    'export async function listWidgets(db: Db, tenantId: string): Promise<void> {',
+    '  await db.query(`SELECT id FROM projects WHERE tenant_id = $1`, [tenantId]);',
+    '}',
+    '',
+  ].join('\n');
+
+  it('缺少 Scope 第二参数时失败', () => {
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/widget-bad.ts': BAD_FN },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toContain('data-scope');
+    expect(result.output).toContain('[失败] 仓储范围参数');
+  });
+
+  it('带 TenantScope 第二参数时通过', () => {
+    const result = check({
+      baseFiles: { 'apps/api/src/data/placeholder.ts': 'export {};\n' },
+      changes: { 'apps/api/src/data/widget-good.ts': GOOD_FN },
+    });
+    expect(result.code).toBe(0);
+    expect(rulesOf(result.report)).not.toContain('data-scope');
+    expect(result.output).toContain('[通过] 仓储范围参数');
   });
 });
 

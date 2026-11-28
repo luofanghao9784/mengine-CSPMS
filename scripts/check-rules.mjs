@@ -51,12 +51,40 @@ const TIMEOUT_KEYS = ['testTimeout', 'timeout'];
 const DIFF_METADATA_PATTERN =
   /^(?:index |old mode |new mode |deleted file mode |new file mode |similarity index |dissimilarity index |rename from |rename to |copy from |copy to |Binary files |Subproject commit )/u;
 
-const RULE_ORDER = ['swallowed-exception', 'shared-module', 'test-relaxation'];
+const RULE_ORDER = ['swallowed-exception', 'shared-module', 'test-relaxation', 'data-scope'];
 const RULE_TITLES = {
   'swallowed-exception': '吞异常',
   'shared-module': '共用模块',
   'test-relaxation': '放宽测试',
+  'data-scope': '仓储范围参数',
 };
+
+const DATA_LAYER_DIR = /^apps\/api\/src\/data\//u;
+const DATA_SCOPE_FILE_WHITELIST = new Set([
+  'apps/api/src/data/db.ts',
+  'apps/api/src/data/db-unavailable.ts',
+  'apps/api/src/data/errors.ts',
+  'apps/api/src/data/types.ts',
+  'apps/api/src/data/test-phone.ts',
+  'apps/api/src/data/test-scope.ts',
+  'apps/api/src/data/users-test-helpers.ts',
+  'apps/api/src/data/users.ts',
+  'apps/api/src/data/tenants.ts',
+  'apps/api/src/data/tenant-access.ts',
+  'apps/api/src/data/project-access.ts',
+]);
+const DATA_SCOPE_FN_WHITELIST = new Set([
+  'provisionTenantOwnerMember',
+  'listMembershipsForUser',
+  'listProjectMembershipsForUser',
+  'findRoleIdByCode',
+  'findProjectByIdGlobal',
+]);
+const DATA_BUSINESS_TABLE_PATTERN =
+  /\b(?:FROM|INTO|UPDATE|JOIN)\s+(?:projects|tenant_members|project_members|parties|project_status_events|project_parties)\b/iu;
+const DATA_TENANT_FILTER_PATTERN = /\btenant_id\b/u;
+const EXPORT_FN_PATTERN = /export\s+(?:async\s+)?function\s+(\w+)\s*\(([^)]*)\)/gu;
+const SCOPE_PARAM_PATTERN = /\b\w+Scope\b/u;
 
 const HELP_TEXT = `用法：node scripts/check-rules.mjs [--base <ref>] [--labels <label1,label2>]
 
@@ -66,6 +94,8 @@ const HELP_TEXT = `用法：node scripts/check-rules.mjs [--base <ref>] [--label
      需要 label ${SHARED_MODULE_LABEL}
   3. 放宽测试：新增 skip/only/todo/xit/xdescribe、增大 testTimeout/timeout、
      新增 retry/retries、expect 数量净减少，需要 label ${TEST_CHANGE_LABEL}
+  4. 仓储范围：apps/api/src/data/ 下查询业务表且带 tenant_id 的导出函数，
+     第二参数类型名须以 Scope 结尾（白名单文件/函数除外）
 
 退出码：0 通过；1 有违规；2 输入或解析失败。
 `;
@@ -632,6 +662,67 @@ function checkTestRelaxations({ parsedFiles, changedFiles, getContext, loadBase 
 }
 
 /**
+ * F-20b：`apps/api/src/data/` 导出函数若 SQL 触及业务表且含 tenant_id 过滤约定，
+ * 第二个参数（`db` 之后）须为 *Scope 类型。
+ */
+function checkDataLayerScope(changedFiles, getContext) {
+  const violations = [];
+
+  for (const change of changedFiles) {
+    const filePath = change.path;
+    if (filePath === null || change.status === 'D') continue;
+    if (!DATA_LAYER_DIR.test(filePath)) continue;
+    if (DATA_SCOPE_FILE_WHITELIST.has(filePath)) continue;
+    if (/\.(?:test|spec)\.[cm]?[jt]sx?$/iu.test(filePath)) continue;
+
+    const context = getContext(filePath);
+    if (!context) continue;
+  const text = context.text;
+
+  let match;
+  EXPORT_FN_PATTERN.lastIndex = 0;
+  while ((match = EXPORT_FN_PATTERN.exec(text)) !== null) {
+    const fnName = match[1];
+    const params = match[2];
+    if (DATA_SCOPE_FN_WHITELIST.has(fnName)) continue;
+
+    const bodyStart = match.index;
+    const nextExport = text.indexOf('export ', bodyStart + match[0].length);
+    const body = text.slice(bodyStart, nextExport === -1 ? text.length : nextExport);
+
+    if (!DATA_BUSINESS_TABLE_PATTERN.test(body) || !DATA_TENANT_FILTER_PATTERN.test(body)) {
+      continue;
+    }
+
+    const parts = params
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (parts.length < 2) {
+      violations.push({
+        rule: 'data-scope',
+        file: filePath,
+        line: null,
+        message: `导出函数 ${fnName} 查询业务表但缺少范围参数（db 之后须有 *Scope）`,
+      });
+      continue;
+    }
+    const secondParam = parts[1];
+    if (!SCOPE_PARAM_PATTERN.test(secondParam)) {
+      violations.push({
+        rule: 'data-scope',
+        file: filePath,
+        line: null,
+        message: `导出函数 ${fnName} 第二参数须为 TenantScope/ProjectScope/SelfScope 等，当前为「${secondParam}」`,
+      });
+    }
+  }
+  }
+
+  return violations;
+}
+
+/**
  * 纯函数核心：给定解析好的 diff 与文件读取函数，返回违规列表。
  * loadBase/loadHead 返回文件内容，文件在该版本不存在时返回 null。
  */
@@ -659,6 +750,8 @@ export function analyze({ parsedFiles, changedFiles, labels, loadBase, loadHead 
   } else {
     violations.push(...checkTestRelaxations({ parsedFiles, changedFiles, getContext, loadBase }));
   }
+
+  violations.push(...checkDataLayerScope(changedFiles, getContext));
 
   const order = new Map(RULE_ORDER.map((rule, index) => [rule, index]));
   violations.sort((left, right) => {
