@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RANGES } from './auth/constants.ts';
 import { assertProductionDatabaseUrlWithoutSchema } from './db/target.ts';
+import { parseTrustProxyString, type TrustProxySetting } from './env/trust-proxy.ts';
 import { LOG_LEVELS } from './logging.ts';
 
 /**
@@ -92,6 +93,20 @@ const envSchema = z.object({
     .max(LOGIN_RATE_LIMIT_RANGES.lockSeconds.max)
     .default(900),
 
+  /** 反代信任：默认只信 127.0.0.1；填 false 关闭；禁止 true。 */
+  TRUST_PROXY: z
+    .string()
+    .default('127.0.0.1')
+    .transform((value, ctx) => {
+      try {
+        return parseTrustProxyString(value);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.addIssue({ code: 'custom', message });
+        return z.NEVER;
+      }
+    }),
+
   /**
    * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
    * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
@@ -125,6 +140,7 @@ export interface ApiEnv {
   readonly LOGIN_RATE_LIMIT_IP_MAX_FAILURES: number;
   readonly LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: number;
   readonly LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: number;
+  readonly TRUST_PROXY: TrustProxySetting;
   readonly DATABASE_URL?: string | undefined;
 }
 

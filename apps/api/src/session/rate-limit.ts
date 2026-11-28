@@ -25,12 +25,6 @@ export interface LoginRateLimitAllow {
 
 export type LoginRateLimitGate = LoginRateLimitBlock | LoginRateLimitAllow;
 
-interface AttemptRow {
-  fail_count: number;
-  window_started_at: Date;
-  locked_until: Date | null;
-}
-
 export type NowFn = () => Date;
 
 let testNowOverride: NowFn | null = null;
@@ -62,6 +56,8 @@ function secondsUntil(now: Date, target: Date): number {
   return Math.max(1, Math.ceil(diffMs / 1000));
 }
 
+const PURGE_BATCH_LIMIT = 500;
+
 function maxWindowSeconds(policy: LoginRateLimitPolicy): number {
   return Math.max(
     policy.phoneWindowSeconds + policy.phoneLockSeconds,
@@ -69,7 +65,7 @@ function maxWindowSeconds(policy: LoginRateLimitPolicy): number {
   );
 }
 
-/** 删除超出计数/锁定窗口很久的记录，避免表无限增长。 */
+/** 删除超出计数/锁定窗口很久的记录，避免表无限增长（单次有行数上限，不阻塞登录过久）。 */
 export async function purgeStaleLoginAttempts(
   db: Db,
   policy: LoginRateLimitPolicy,
@@ -79,29 +75,14 @@ export async function purgeStaleLoginAttempts(
   const cutoff = new Date(now.getTime() - horizonSeconds * 1000);
   await db.query(
     `DELETE FROM login_attempts
-     WHERE (locked_until IS NULL OR locked_until < $1)
-       AND window_started_at < $1`,
+     WHERE ctid IN (
+       SELECT ctid FROM login_attempts
+       WHERE (locked_until IS NULL OR locked_until < $1)
+         AND window_started_at < $1
+       LIMIT ${PURGE_BATCH_LIMIT}
+     )`,
     [cutoff],
   );
-}
-
-async function loadAttempt(db: Db, keyType: LoginRateLimitKeyType, keyValue: string): Promise<AttemptRow | null> {
-  const result = await db.query<AttemptRow>(
-    `SELECT fail_count, window_started_at, locked_until
-     FROM login_attempts
-     WHERE key_type = $1 AND key_value = $2
-     FOR UPDATE`,
-    [keyType, keyValue],
-  );
-  const row = result.rows[0];
-  return row === undefined ? null : row;
-}
-
-function isLockedNow(row: AttemptRow | null, now: Date): Date | null {
-  if (row?.locked_until === null || row?.locked_until === undefined) {
-    return null;
-  }
-  return row.locked_until.getTime() > now.getTime() ? row.locked_until : null;
 }
 
 async function checkKeyLocked(
@@ -158,47 +139,42 @@ interface KeyPolicy {
 }
 
 async function recordFailureForKey(db: Db, key: KeyPolicy, now: Date): Promise<void> {
-  await db.transaction(async (tx) => {
-    const existing = await loadAttempt(tx, key.keyType, key.keyValue);
-    const lockDeadline = isLockedNow(existing, now);
-    if (lockDeadline !== null) {
-      return;
-    }
-
-    if (existing === null) {
-      const initialCount = 1;
-      const lockedUntil =
-        initialCount >= key.maxFailures
-          ? new Date(now.getTime() + key.lockSeconds * 1000)
-          : null;
-      await tx.query(
-        `INSERT INTO login_attempts (key_type, key_value, fail_count, window_started_at, locked_until)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [key.keyType, key.keyValue, initialCount, now, lockedUntil],
-      );
-      return;
-    }
-
-    const windowAgeMs = now.getTime() - existing.window_started_at.getTime();
-    const windowExpired = windowAgeMs > key.windowSeconds * 1000;
-
-    let failCount = windowExpired ? 1 : existing.fail_count + 1;
-    const windowStartedAt = windowExpired ? now : existing.window_started_at;
-
-    let lockedUntil: Date | null = null;
-    if (failCount >= key.maxFailures) {
-      lockedUntil = new Date(now.getTime() + key.lockSeconds * 1000);
-    } else if (existing.locked_until !== null && existing.locked_until.getTime() > now.getTime()) {
-      lockedUntil = existing.locked_until;
-    }
-
-    await tx.query(
-      `UPDATE login_attempts
-       SET fail_count = $3, window_started_at = $4, locked_until = $5
-       WHERE key_type = $1 AND key_value = $2`,
-      [key.keyType, key.keyValue, failCount, windowStartedAt, lockedUntil],
-    );
-  });
+  await db.query(
+    `INSERT INTO login_attempts AS la (key_type, key_value, fail_count, window_started_at, locked_until)
+     VALUES (
+       $1, $2, 1, $3::timestamptz,
+       CASE WHEN 1 >= $4 THEN $3::timestamptz + ($5::integer * INTERVAL '1 second') ELSE NULL END
+     )
+     ON CONFLICT (key_type, key_value) DO UPDATE SET
+       fail_count = CASE
+         WHEN la.locked_until IS NOT NULL AND la.locked_until > $3::timestamptz THEN la.fail_count
+         WHEN la.window_started_at <= $3::timestamptz - ($6::integer * INTERVAL '1 second') THEN 1
+         ELSE la.fail_count + 1
+       END,
+       window_started_at = CASE
+         WHEN la.locked_until IS NOT NULL AND la.locked_until > $3::timestamptz THEN la.window_started_at
+         WHEN la.window_started_at <= $3::timestamptz - ($6::integer * INTERVAL '1 second') THEN $3::timestamptz
+         ELSE la.window_started_at
+       END,
+       locked_until = CASE
+         WHEN la.locked_until IS NOT NULL AND la.locked_until > $3::timestamptz THEN la.locked_until
+         WHEN (
+           CASE
+             WHEN la.window_started_at <= $3::timestamptz - ($6::integer * INTERVAL '1 second') THEN 1
+             ELSE la.fail_count + 1
+           END
+         ) >= $4 THEN $3::timestamptz + ($5::integer * INTERVAL '1 second')
+         ELSE NULL
+       END`,
+  [
+    key.keyType,
+    key.keyValue,
+    now,
+    key.maxFailures,
+    key.lockSeconds,
+    key.windowSeconds,
+  ],
+  );
 }
 
 /** 登录失败（401 凭据错误）后递增电话号与来源 IP 计数。 */

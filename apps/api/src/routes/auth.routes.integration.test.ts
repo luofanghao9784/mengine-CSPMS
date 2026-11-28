@@ -50,6 +50,7 @@ const BASE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 20,
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+  TRUST_PROXY: '127.0.0.1',
 };
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {

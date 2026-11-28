@@ -71,6 +71,7 @@ model RolePermission {
   @@map("role_permissions")
 }
 
+// CHECK(key_type IN ('phone','ip')) 与 locked_until 部分索引见迁移 SQL；未在 Prisma 声明以免 migrate diff 漂移。
 model LoginAttempt {
   keyType         String    @map("key_type")
   keyValue        String    @map("key_value")

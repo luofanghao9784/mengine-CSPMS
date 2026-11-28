@@ -41,6 +41,7 @@ const STRICT_RATE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 20,
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+  TRUST_PROXY: '127.0.0.1',
 };
 
 const FAST_RATE_ENV: ApiEnv = {
@@ -133,7 +134,9 @@ describe('F-19 登录限流', () => {
             expect(blocked.statusCode).toBe(429);
             expect(blocked.json<{ code: string }>().code).toBe('LOGIN_RATE_LIMITED');
             expect(blocked.json<{ message: string }>().message).toBe('尝试次数过多，请稍后再试');
-            expect(blocked.headers['retry-after']).toBeDefined();
+            const retryAfter = Number(blocked.headers['retry-after']);
+            expect(retryAfter).toBeGreaterThanOrEqual(1);
+            expect(retryAfter).toBeLessThanOrEqual(STRICT_RATE_ENV.LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS);
           },
         );
       },
@@ -492,6 +495,123 @@ describe('F-19 登录限流', () => {
             });
             expect(allowed.statusCode).toBe(200);
             expect(allowed.json<{ token: string }>().token.length).toBeGreaterThan(10);
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'trustProxy 127.0.0.1：经反代的两路 X-Forwarded-For 独立计数，一路锁不影响另一路',
+      async () => {
+        const clientIpA = '203.0.113.9';
+        const clientIpB = '198.51.100.2';
+
+        await withHarness(
+          'trust_proxy_split',
+          { ...FAST_RATE_ENV, LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 4, TRUST_PROXY: '127.0.0.1' },
+          async () => {},
+          async ({ app }) => {
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+              await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                remoteAddress: '127.0.0.1',
+                headers: { 'x-forwarded-for': clientIpA },
+                payload: { phone: `10000005${attempt}`, password: '测试-错' },
+              });
+            }
+            const blockedA = await app.inject({
+              method: 'POST',
+              url: '/auth/login',
+              remoteAddress: '127.0.0.1',
+              headers: { 'x-forwarded-for': clientIpA },
+              payload: { phone: '10000005999', password: '测试-任意' },
+            });
+            expect(blockedA.statusCode).toBe(429);
+
+            const stillB = await app.inject({
+              method: 'POST',
+              url: '/auth/login',
+              remoteAddress: '127.0.0.1',
+              headers: { 'x-forwarded-for': clientIpB },
+              payload: { phone: '10000005888', password: '测试-错' },
+            });
+            expect(stillB.statusCode).toBe(401);
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '非信任反代套接字伪造 X-Forwarded-For 不改变 IP 计数键',
+      async () => {
+        const socketIp = '203.0.113.50';
+        const forgedClient = '198.51.100.99';
+
+        await withHarness(
+          'trust_proxy_forge',
+          { ...FAST_RATE_ENV, LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 4, TRUST_PROXY: '127.0.0.1' },
+          async () => {},
+          async ({ app, db }) => {
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+              const res = await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                remoteAddress: socketIp,
+                headers: { 'x-forwarded-for': forgedClient },
+                payload: { phone: `10000004${attempt}`, password: '测试-错' },
+              });
+              expect(res.statusCode).toBe(401);
+            }
+            const ipRows = await db.query<{ key_value: string; fail_count: number }>(
+              `SELECT key_value, fail_count FROM login_attempts WHERE key_type = 'ip'`,
+            );
+            expect(ipRows.rows).toHaveLength(1);
+            expect(ipRows.rows[0]?.key_value).toBe(socketIp);
+            expect(ipRows.rows[0]?.fail_count).toBe(4);
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '30 路并发首次失败：无 500，电话号计数恰为 30',
+      async () => {
+        await withHarness(
+          'concurrent_30',
+          STRICT_RATE_ENV,
+          async (dbUrl, phone) => {
+            const db = createDb(dbUrl);
+            try {
+              const hash = await hashPassword(TEST_PASSWORD);
+              await createUser(db, { phone, displayName: '测试-并发（演示）', passwordHash: hash });
+            } finally {
+              await db.close();
+            }
+          },
+          async ({ app, db, phone }) => {
+            const results = await Promise.all(
+              Array.from({ length: 30 }, () =>
+                app.inject({
+                  method: 'POST',
+                  url: '/auth/login',
+                  payload: { phone, password: '测试-并发错口令' },
+                }),
+              ),
+            );
+            for (const res of results) {
+              expect(res.statusCode).toBe(401);
+              expect(res.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+            }
+            const digest = hashPhoneForRateLimit(phone);
+            const row = await db.query<{ fail_count: number }>(
+              `SELECT fail_count FROM login_attempts WHERE key_type = 'phone' AND key_value = $1`,
+              [digest],
+            );
+            expect(row.rows[0]?.fail_count).toBe(30);
           },
         );
       },

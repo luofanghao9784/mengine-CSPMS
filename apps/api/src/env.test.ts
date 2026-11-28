@@ -37,6 +37,7 @@ describe('loadEnv', () => {
       LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 20,
       LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
       LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+      TRUST_PROXY: '127.0.0.1',
     });
   });
 
@@ -89,6 +90,7 @@ describe('loadEnv', () => {
       'TOKEN_CLOCK_TOLERANCE_SECONDS',
       'TOKEN_SECRET',
       'TOKEN_TTL_SECONDS',
+      'TRUST_PROXY',
     ]);
     expect(JSON.stringify(env)).not.toContain(FAKE_SECRET_VALUE);
   });
@@ -199,6 +201,18 @@ describe('loadEnv', () => {
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('HOST');
+  });
+
+  it('TRUST_PROXY 为 true 时拒绝启动', () => {
+    const error = catchError(baseSource({ TRUST_PROXY: 'true' })) as EnvError;
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('TRUST_PROXY');
+    expect(error.message).not.toContain('true');
+  });
+
+  it('TRUST_PROXY 为 false 时关闭反代信任', () => {
+    const env = loadEnv(baseSource({ TRUST_PROXY: 'false' }));
+    expect(env.TRUST_PROXY).toBe(false);
   });
 
   it.each([
