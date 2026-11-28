@@ -69,7 +69,11 @@ describe("匿名访问来源", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/login")
     })
-    expect(replaceSpy.mock.calls.some((call) => call[2] === "/login")).toBe(true)
+    expect(
+      replaceSpy.mock.calls.some(
+        (call) => typeof call[2] === "string" && call[2].startsWith("/login?returnTo="),
+      ),
+    ).toBe(true)
     expect(window.history.length).toBe(depthAtCompany)
     replaceSpy.mockRestore()
   })

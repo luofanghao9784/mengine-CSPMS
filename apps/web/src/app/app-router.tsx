@@ -1,36 +1,51 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
+import { ApiError, NetworkError } from "@/lib/api/errors"
 
 import { anonymousAccessSource, type AccessSource } from "./access-source"
 import { ForbiddenPage, NotFoundPage } from "./error-pages"
+import { formatLoginErrorMessage } from "./login-errors"
+import { buildLoginPathWithReturnTo, readReturnToFromSearch } from "./return-to"
 import { buildProjectNav, COMPANY_NAV_CONFIG } from "./nav"
 import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
+import { consumeLoginNotice } from "./login-notice"
 import { isProtectedRoute, matchRoute, type RouteMatch } from "./routes"
 
 export interface AppRouterProps {
   accessSource?: AccessSource
+  /** 顶栏右侧插槽（如用户菜单）。 */
+  headerActions?: ReactNode
   /** 测试用：指定挂载时的路径（只读一次，与 usePathname 行为一致）。 */
   initialPathname?: string
 }
 
-function anonymousGuardTarget(match: RouteMatch): string | null {
-  if (match.kind === "root") return "/login"
+function readBrowserLocation(): string {
+  if (typeof window === "undefined") return "/"
+  return `${window.location.pathname}${window.location.search}`
+}
+
+function locationMatches(target: string): boolean {
+  return readBrowserLocation() === target
+}
+
+function anonymousGuardTarget(match: RouteMatch, pathname: string): string | null {
+  if (match.kind === "root") return buildLoginPathWithReturnTo("/")
   if (match.kind === "redirect") {
     let current: RouteMatch = matchRoute(match.to)
     while (current.kind === "redirect") {
       current = matchRoute(current.to)
     }
-    if (isProtectedRoute(current)) return "/login"
+    if (isProtectedRoute(current)) return buildLoginPathWithReturnTo(match.to)
     return null
   }
-  if (isProtectedRoute(match)) return "/login"
+  if (isProtectedRoute(match)) return buildLoginPathWithReturnTo(pathname)
   return null
 }
 
@@ -42,8 +57,12 @@ function resolveRedirect(
   const normalized = normalizePath(pathname)
 
   if (accessSource.status === "authenticated" && match.kind === "login") {
+    const returnTo = readReturnToFromSearch(
+      typeof window === "undefined" ? "" : window.location.search,
+    )
     const landing = normalizePath(accessSource.landingPath)
-    return normalized === landing ? null : { to: landing, replace: true }
+    const targetPath = returnTo ?? landing
+    return locationMatches(targetPath) ? null : { to: targetPath, replace: true }
   }
 
   if (accessSource.status === "unknown") {
@@ -51,13 +70,13 @@ function resolveRedirect(
   }
 
   if (accessSource.status === "anonymous") {
-    const login = "/login"
     if (match.kind === "not-found" && pathname.startsWith("/projects/")) {
-      return normalized === login ? null : { to: login, replace: true }
+      const target = buildLoginPathWithReturnTo(pathname)
+      return locationMatches(target) ? null : { to: target, replace: true }
     }
-    const guard = anonymousGuardTarget(match)
+    const guard = anonymousGuardTarget(match, pathname)
     if (guard) {
-      return normalized === guard ? null : { to: guard, replace: true }
+      return locationMatches(guard) ? null : { to: guard, replace: true }
     }
     return null
   }
@@ -92,32 +111,60 @@ function RouteBusySkeleton() {
 
 export function AppRouter({
   accessSource = anonymousAccessSource,
+  headerActions,
   initialPathname,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
   const [loginError, setLoginError] = useState<string | undefined>()
+  const [loginSubmitting, setLoginSubmitting] = useState(false)
+  const loginInFlight = useRef(false)
 
   useEffect(() => {
     const target = resolveRedirect(match, accessSource, pathname)
     if (target) navigateTo(target.to, { replace: target.replace })
   }, [match, accessSource, pathname])
 
+  useEffect(() => {
+    if (match.kind !== "login") return
+    const notice = consumeLoginNotice()
+    if (notice !== undefined) {
+      setLoginError(notice)
+    }
+  }, [match.kind, pathname])
+
   const handleLogin = useCallback(
     async (payload: LoginSubmitPayload) => {
+      if (loginInFlight.current) return
+      loginInFlight.current = true
+      setLoginSubmitting(true)
       setLoginError(undefined)
       try {
         await accessSource.login?.(payload)
       } catch (error) {
-        const message = error instanceof Error ? error.message : "登录失败（演示）"
-        setLoginError(message)
+        if (error instanceof ApiError || error instanceof NetworkError) {
+          setLoginError(formatLoginErrorMessage(error))
+        } else if (error instanceof Error) {
+          setLoginError(error.message)
+        } else {
+          setLoginError("登录失败，请稍后再试")
+        }
+      } finally {
+        loginInFlight.current = false
+        setLoginSubmitting(false)
       }
     },
     [accessSource],
   )
 
   if (match.kind === "login") {
-    return <LoginPage onSubmit={handleLogin} submitError={loginError} />
+    return (
+      <LoginPage
+        onSubmit={handleLogin}
+        submitting={loginSubmitting}
+        submitError={loginError}
+      />
+    )
   }
 
   if (match.kind === "forbidden") {
@@ -144,7 +191,13 @@ export function AppRouter({
 
   if (match.kind === "projects-list") {
     return (
-      <AppShell key="shell-projects-list" nav={{ groups: [] }} canAccess={() => false} title="选择项目（演示）">
+      <AppShell
+        key="shell-projects-list"
+        nav={{ groups: [] }}
+        canAccess={() => false}
+        title="选择项目（演示）"
+        headerActions={headerActions}
+      >
         <ProjectPicker projects={accessSource.projects} />
       </AppShell>
     )
@@ -153,7 +206,7 @@ export function AppRouter({
   if (match.kind === "company") {
     const companyAccess: NavAccessCheck = (req) => accessSource.companyPermissions().has(req)
     return (
-      <AppShell key="shell-company" nav={COMPANY_NAV_CONFIG} canAccess={companyAccess}>
+      <AppShell key="shell-company" nav={COMPANY_NAV_CONFIG} canAccess={companyAccess} headerActions={headerActions}>
         {renderCompanyPage(match.section, accessSource)}
       </AppShell>
     )
@@ -175,6 +228,7 @@ export function AppRouter({
         key={shellKeyForPath(pathname)}
         nav={buildProjectNav(match.pid)}
         canAccess={projectAccess}
+        headerActions={headerActions}
       >
         {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle)}
       </AppShell>

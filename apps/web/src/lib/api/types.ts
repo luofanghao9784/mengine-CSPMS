@@ -34,7 +34,8 @@ export interface TenantSummary {
   readonly tenantId: string
   readonly tenantName: string
   readonly kind: string
-  readonly role: string
+  /** 外部联系人等公司成员可能为 null（F-18b）。 */
+  readonly role: string | null
   readonly isOwner: boolean
   readonly permissions: readonly string[]
 }
@@ -46,8 +47,9 @@ export interface ProjectSummary {
   readonly name: string
   readonly status: string
   readonly via: string
-  readonly role: string
-  readonly position: string
+  /** 非项目成员的公司管理员只读进入时可为 null（F-18b）。 */
+  readonly role: string | null
+  readonly position: string | null
 }
 
 export interface ProjectAccessBody {

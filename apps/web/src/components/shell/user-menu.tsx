@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react"
+import { ChevronDown, KeyRound, LogOut } from "lucide-react"
+import { cn } from "cn"
+
+import { FormDialog } from "@/components/form-dialog"
+import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog/types"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Button } from "@/components/ui/button"
+import { cssTransition } from "@/components/motion"
+import { apiRequest } from "@/lib/api/client"
+import { ApiError } from "@/lib/api/errors"
+
+export interface UserMenuProps {
+  readonly displayName: string
+  readonly onLogout: () => void | Promise<void>
+  readonly onPasswordChanged: () => void | Promise<void>
+}
+
+const CHANGE_PASSWORD_GROUPS: FormDialogGroup[] = [{ id: "password", title: "修改密码（演示）" }]
+
+const CHANGE_PASSWORD_FIELDS: FormDialogField[] = [
+  { id: "oldPassword", groupId: "password", label: "当前密码", required: true, type: "password" },
+  { id: "newPassword", groupId: "password", label: "新密码", required: true, type: "password" },
+  { id: "confirmPassword", groupId: "password", label: "确认新密码", required: true, type: "password" },
+]
+
+function initialsFromDisplayName(name: string): string {
+  const trimmed = name.trim()
+  if (trimmed.length === 0) return "测"
+  return trimmed.slice(0, 1)
+}
+
+export function UserMenu({ displayName, onLogout, onPasswordChanged }: UserMenuProps) {
+  const menuId = useId()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [changeOpen, setChangeOpen] = useState(false)
+  const [values, setValues] = useState<FormDialogValues>({
+    oldPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  })
+  const [dirty, setDirty] = useState(false)
+  const [submitError, setSubmitError] = useState<string | undefined>()
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (!rootRef.current?.contains(target)) {
+        setOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown)
+    document.addEventListener("keydown", onKeyDown)
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown)
+      document.removeEventListener("keydown", onKeyDown)
+    }
+  }, [open])
+
+  const resetChangeForm = useCallback(() => {
+    setValues({ oldPassword: "", newPassword: "", confirmPassword: "" })
+    setDirty(false)
+    setSubmitError(undefined)
+  }, [])
+
+  const handleSavePassword = useCallback(
+    async (nextValues: FormDialogValues): Promise<boolean> => {
+      if (submitting) return false
+      setSubmitting(true)
+      setSubmitError(undefined)
+      const result = await apiRequest<undefined>("/auth/change_password", {
+        method: "POST",
+        body: {
+          oldPassword: nextValues.oldPassword,
+          newPassword: nextValues.newPassword,
+          confirmPassword: nextValues.confirmPassword,
+        },
+      })
+      setSubmitting(false)
+      if (!result.ok) {
+        const message =
+          result.error instanceof ApiError && result.error.message.length > 0
+            ? result.error.message
+            : "修改密码失败，请稍后再试"
+        setSubmitError(message)
+        return false
+      }
+      resetChangeForm()
+      await onPasswordChanged()
+      return true
+    },
+    [onPasswordChanged, resetChangeForm, submitting],
+  )
+
+  return (
+    <>
+      <UserMenuDropdown
+        rootRef={rootRef}
+        menuId={menuId}
+        displayName={displayName}
+        open={open}
+        onToggle={() => setOpen((previous) => !previous)}
+        onChangePassword={() => {
+          setOpen(false)
+          resetChangeForm()
+          setChangeOpen(true)
+        }}
+        onLogout={() => {
+          setOpen(false)
+          void onLogout()
+        }}
+      />
+
+      <FormDialog
+        open={changeOpen}
+        onOpenChange={(next) => {
+          if (submitting) return
+          setChangeOpen(next)
+          if (!next) resetChangeForm()
+        }}
+        title="修改密码"
+        description={submitError ?? "修改成功后需要重新登录。"}
+        descriptionRole={submitError ? "alert" : undefined}
+        groups={CHANGE_PASSWORD_GROUPS}
+        fields={CHANGE_PASSWORD_FIELDS}
+        values={values}
+        dirty={dirty}
+        onFieldChange={(fieldId, value) => {
+          setValues((previous) => ({ ...previous, [fieldId]: value }))
+          setDirty(true)
+          setSubmitError(undefined)
+        }}
+        onCancel={resetChangeForm}
+        onDraft={() => {
+          /* 改密弹窗不使用暂存 */
+        }}
+        onSave={(nextValues) => handleSavePassword(nextValues)}
+      />
+    </>
+  )
+}
+
+interface UserMenuDropdownProps {
+  readonly rootRef: RefObject<HTMLDivElement | null>
+  readonly menuId: string
+  readonly displayName: string
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly onChangePassword: () => void
+  readonly onLogout: () => void
+}
+
+function UserMenuDropdown({
+  rootRef,
+  menuId,
+  displayName,
+  open,
+  onToggle,
+  onChangePassword,
+  onLogout,
+}: UserMenuDropdownProps) {
+  return (
+    <div ref={rootRef} className="relative flex items-center gap-2" data-slot="shell-user-menu">
+      <button
+        type="button"
+        id={`${menuId}-trigger`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={`${menuId}-menu`}
+        className="flex items-center gap-2 rounded-md py-1 pr-1 pl-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+        onClick={onToggle}
+      >
+        <Avatar size="sm">
+          <AvatarFallback>{initialsFromDisplayName(displayName)}</AvatarFallback>
+        </Avatar>
+        <span className="hidden max-w-[8rem] truncate text-xs text-muted-foreground sm:inline">{displayName}</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={cn("size-3.5 text-muted-foreground", open ? "rotate-180" : "")}
+          style={{ transition: cssTransition("transform", "fast") }}
+        />
+      </button>
+      {open ? (
+        <div
+          id={`${menuId}-menu`}
+          role="menu"
+          aria-labelledby={`${menuId}-trigger`}
+          className="absolute top-full right-0 z-50 mt-1 min-w-[10rem] rounded-md border bg-popover p-1 shadow-md"
+        >
+          <Button
+            type="button"
+            role="menuitem"
+            variant="ghost"
+            className="h-8 w-full justify-start gap-2 px-2 text-xs font-normal"
+            onClick={onChangePassword}
+          >
+            <KeyRound aria-hidden="true" className="size-3.5" />
+            修改密码
+          </Button>
+          <Button
+            type="button"
+            role="menuitem"
+            variant="ghost"
+            className="h-8 w-full justify-start gap-2 px-2 text-xs font-normal"
+            onClick={() => void onLogout()}
+          >
+            <LogOut aria-hidden="true" className="size-3.5" />
+            退出登录
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  )
+}

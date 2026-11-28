@@ -26,6 +26,8 @@ export type FormDialogProps = {
   onOpenChange: (open: boolean) => void
   title: string
   description?: string
+  /** 为描述文案设置 ARIA role（如改密失败时用 alert）。 */
+  descriptionRole?: "alert"
   groups: FormDialogGroup[]
   fields: FormDialogField[]
   values: FormDialogValues
@@ -33,7 +35,7 @@ export type FormDialogProps = {
   dirty: boolean
   onCancel: () => void
   onDraft: (values: FormDialogValues) => void
-  onSave: (values: FormDialogValues) => void
+  onSave: (values: FormDialogValues) => void | boolean | Promise<void | boolean>
   className?: string
 }
 
@@ -66,6 +68,7 @@ function FormDialog({
   onOpenChange,
   title,
   description,
+  descriptionRole,
   groups,
   fields,
   values,
@@ -110,11 +113,14 @@ function FormDialog({
   }
 
   const handleSave = () => {
-    const nextErrors = validateFormDialogFields(fields, values)
-    setErrors(nextErrors)
-    if (formDialogHasErrors(nextErrors)) return
-    onSave(values)
-    onOpenChange(false)
+    void (async () => {
+      const nextErrors = validateFormDialogFields(fields, values)
+      setErrors(nextErrors)
+      if (formDialogHasErrors(nextErrors)) return
+      const keepOpen = await onSave(values)
+      if (keepOpen === false) return
+      onOpenChange(false)
+    })()
   }
 
   const handleDraft = () => {
@@ -139,7 +145,9 @@ function FormDialog({
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description ? (
-              <DialogDescription id={`${formId}-desc`}>{description}</DialogDescription>
+              <DialogDescription id={`${formId}-desc`} role={descriptionRole}>
+                {description}
+              </DialogDescription>
             ) : null}
           </DialogHeader>
 
@@ -176,8 +184,10 @@ function FormDialog({
                       ) : (
                         <Input
                           id={fieldId}
+                          type={field.type === "password" ? "password" : "text"}
                           value={values[field.id] ?? ""}
                           placeholder={field.placeholder}
+                          autoComplete={field.type === "password" ? "new-password" : undefined}
                           aria-invalid={Boolean(error)}
                           aria-describedby={error ? `${fieldId}-error` : undefined}
                           onChange={(event) => onFieldChange(field.id, event.target.value)}
