@@ -54,6 +54,7 @@ import { StatusTag } from "@/components/business/status-tag"
 import { APPROVAL_STATUSES, PROJECT_STATUSES } from "@/lib/status-tones"
 import { LoginGallerySection } from "./login-gallery-section"
 import { MotionGallerySection } from "./motion-gallery-section"
+import { ShellGallerySection } from "./shell-gallery-section"
 
 /* 色阶用字面量类名列出：Tailwind 只扫描源码里的完整类名，拼接出来的类名不会生成样式。 */
 const brandSwatches = [
@@ -415,6 +416,9 @@ export function ComponentsGallery() {
 
         {/* F-07 动效组件区块：id="motion"，可用 /components#motion 直接定位 */}
         <MotionGallerySection />
+
+        {/* F-08 应用外壳区块：id="shell"，可用 /components#shell 直接定位 */}
+        <ShellGallerySection />
 
         {/* F-10 登录页区块：id="login"，可用 /components#login 直接定位 */}
         <LoginGallerySection />

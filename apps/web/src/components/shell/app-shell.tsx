@@ -1,0 +1,350 @@
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from "react"
+import { Dialog as Drawer } from "@base-ui/react/dialog"
+import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
+import { cn } from "cn"
+
+import { EmptyState } from "@/components/business/empty-state"
+import { PageTransition, motionVars, useReducedMotion } from "@/components/motion"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import {
+  findActiveItem,
+  resolveNavIcon,
+  visibleNavGroups,
+  type NavAccessCheck,
+  type NavConfig,
+  type NavGroup,
+  type NavItem,
+} from "./nav-config"
+import { defaultCollapsedStorage, navigateTo, useCollapsedState, usePathname } from "./shell-state"
+import "./shell.css"
+
+/** 展开 / 折叠两种宽度（取自设计稿），本 PR 只在这里定义一次。 */
+export const SIDEBAR_WIDTH_PX = { expanded: 248, collapsed: 64 } as const
+
+const RAIL_ID = "shell-sidebar"
+
+interface SidebarNavProps {
+  groups: readonly NavGroup[]
+  activeId: string | null
+  collapsed: boolean
+  onNavigate?: () => void
+}
+
+/**
+ * 侧栏导航：分组 + 项 + 滑动选中指示器。
+ *
+ * 指示器的纵向位置在布局阶段量一次（选中项、折叠状态、分组变化时重算），
+ * 位置变化交给 CSS 过渡；开启「减少动态效果」时不挂过渡类。
+ * 折叠态没有文字，鼠标悬停与键盘聚焦时用 tooltip 补上名称。
+ */
+function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps) {
+  const reduced = useReducedMotion()
+  const indicatorRef = useRef<HTMLSpanElement>(null)
+  const itemRefs = useRef(new Map<string, HTMLAnchorElement>())
+  const [tooltip, setTooltip] = useState<{ id: string; label: string; top: number; left: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const indicator = indicatorRef.current
+      const active = activeId === null ? undefined : itemRefs.current.get(activeId)
+      if (!indicator) return
+      indicator.style.transform = `translate3d(0, ${active?.offsetTop ?? 0}px, 0)`
+      indicator.style.height = `${active?.offsetHeight ?? 0}px`
+    }
+
+    place()
+    window.addEventListener("resize", place)
+    return () => window.removeEventListener("resize", place)
+  }, [activeId, collapsed, groups])
+
+  // 展开后文字已经可见，残留的 tooltip 反而挡视线。
+  useLayoutEffect(() => setTooltip(null), [collapsed])
+
+  const showTooltip = (item: NavItem, element: HTMLElement) => {
+    if (!collapsed) return
+    const rect = element.getBoundingClientRect()
+    setTooltip({ id: item.id, label: item.label, top: rect.top + rect.height / 2, left: rect.right + 8 })
+  }
+
+  /**
+   * 只拦截普通左键点击，其余交给浏览器默认行为：
+   * Ctrl/Cmd/Shift/Alt 点击、中键点击（`button !== 0`）、带 `target` 的链接都由浏览器决定
+   * 是开新标签、开新窗口还是下载，不能一律变成当前页内导航。
+   */
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>, item: NavItem) => {
+    if (event.button !== 0) return
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
+    event.preventDefault()
+    navigateTo(item.path)
+    onNavigate?.()
+  }
+
+  if (groups.length === 0) {
+    return (
+      <EmptyState
+        className="py-10"
+        title="暂无导航项"
+        description="当前没有可见的导航项（演示），请检查传入的导航配置。"
+      />
+    )
+  }
+
+  return (
+    <div className="relative" data-slot="shell-nav">
+      {activeId !== null && (
+        <span
+          ref={indicatorRef}
+          aria-hidden="true"
+          data-slot="shell-nav-indicator"
+          data-active-id={activeId}
+          data-motion-state={reduced ? "static" : "animated"}
+          className={cn(
+            "pointer-events-none absolute top-0 left-0 w-[3px] rounded-r-full bg-sidebar-primary",
+            reduced ? "" : "shell-nav-indicator",
+          )}
+          style={motionVars("normal") as CSSProperties}
+        />
+      )}
+
+      <div className="space-y-4">
+        {groups.map((group) => (
+          <div key={group.id} data-slot="shell-nav-group">
+            <div
+              className={cn(
+                "flex h-6 items-center text-[11px] font-medium text-sidebar-foreground/50",
+                collapsed ? "justify-center" : "px-2.5",
+              )}
+            >
+              {collapsed ? (
+                <span aria-hidden="true" className="h-px w-4 bg-sidebar-foreground/20" />
+              ) : (
+                (group.label ?? "")
+              )}
+            </div>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = resolveNavIcon(item.icon)
+                const active = item.id === activeId
+                return (
+                  <a
+                    key={item.id}
+                    ref={(element) => {
+                      if (element) itemRefs.current.set(item.id, element)
+                      else itemRefs.current.delete(item.id)
+                    }}
+                    href={item.path}
+                    data-slot="shell-nav-item"
+                    data-item-id={item.id}
+                    data-active={active ? "true" : "false"}
+                    aria-current={active ? "page" : undefined}
+                    aria-describedby={tooltip?.id === item.id ? `shell-nav-tooltip-${item.id}` : undefined}
+                    onClick={(event) => handleClick(event, item)}
+                    onPointerEnter={(event) => showTooltip(item, event.currentTarget)}
+                    onPointerLeave={() => setTooltip(null)}
+                    onFocus={(event) => showTooltip(item, event.currentTarget)}
+                    onBlur={() => setTooltip(null)}
+                    className={cn(
+                      "relative flex h-8 w-full items-center gap-2.5 rounded-md text-[13px]",
+                      collapsed ? "justify-center" : "px-2.5",
+                      active
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+                    )}
+                  >
+                    <Icon aria-hidden="true" className={cn("size-4 shrink-0", active && "text-sidebar-primary")} />
+                    {collapsed ? (
+                      <span className="sr-only">{item.label}</span>
+                    ) : (
+                      <span className="truncate">{item.label}</span>
+                    )}
+                  </a>
+                )
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {tooltip !== null && (
+        <span
+          role="tooltip"
+          id={`shell-nav-tooltip-${tooltip.id}`}
+          data-slot="shell-nav-tooltip"
+          className="fixed z-50 -translate-y-1/2 rounded-md bg-ink-950 px-2 py-1 text-xs whitespace-nowrap text-ink-50 shadow-md"
+          style={{ top: tooltip.top, left: tooltip.left }}
+        >
+          {tooltip.label}
+        </span>
+      )}
+    </div>
+  )
+}
+
+export interface AppShellProps {
+  /** 导航配置由外部注入；外壳不写死任何业务菜单 */
+  nav: NavConfig
+  /** `requires` 的判定函数；不传时带 `requires` 的项按不可见处理 */
+  canAccess?: NavAccessCheck
+  /** 顶栏标题；侧栏与抽屉顶部也用它，避免两个名字各写一份 */
+  title?: string
+  /**
+   * 当前路径的起始值；不传则读 `window.location.pathname`。
+   * 它只在挂载时读一次，之后随前进后退与外壳内导航更新；**父组件后续改这个 prop 不会同步**，
+   * 需要受控路径请在调用方自己持有状态并重挂外壳。
+   */
+  pathname?: string
+  /** 外层容器的额外类名；嵌在固定高度的容器里时用 `h-full min-h-0` 覆盖默认的整屏高度 */
+  className?: string
+  children: ReactNode
+}
+
+/**
+ * 应用外壳（F-08）：可折叠侧栏 + 顶栏 + 内容区。
+ *
+ * 边界：导航数据一律由 `nav` 注入；`requires` 只做显隐，不接真实角色判定；
+ * 不含公司/项目切换器与整站路由层级；窄屏下侧栏变成可关闭的抽屉。
+ */
+export function AppShell({
+  nav,
+  canAccess,
+  title = "梦擎监理管理系统",
+  pathname,
+  className,
+  children,
+}: AppShellProps) {
+  const reduced = useReducedMotion()
+  const path = usePathname(pathname)
+  // 分组与选中项只在配置、判定函数或路径变化时重算，避免每次渲染都换新数组。
+  const groups = useMemo(() => visibleNavGroups(nav, canAccess), [nav, canAccess])
+  const activeId = useMemo(() => findActiveItem(groups, path)?.id ?? null, [groups, path])
+
+  // 存储句柄只取一次：默认是 localStorage，取不到时为 null（按展开处理）。
+  const [storage] = useState(() => defaultCollapsedStorage())
+  const { collapsed, toggle } = useCollapsedState(storage)
+
+  // 抽屉开合交给 Base UI 的 Dialog：Esc、点遮罩、焦点陷阱与关闭后回焦都由它负责。
+  const [drawerOpen, setDrawerOpen] = useState(false)
+
+  const railStyle = {
+    ...motionVars("slow"),
+    width: `${collapsed ? SIDEBAR_WIDTH_PX.collapsed : SIDEBAR_WIDTH_PX.expanded}px`,
+  } as CSSProperties
+
+  return (
+    <div className={cn("flex min-h-dvh bg-background", className)}>
+      <aside
+        id={RAIL_ID}
+        aria-label="侧边导航"
+        data-slot="shell-sidebar"
+        data-collapsed={collapsed ? "true" : "false"}
+        className={cn(
+          "hidden shrink-0 flex-col overflow-x-hidden bg-sidebar text-sidebar-foreground lg:flex",
+          reduced ? "" : "shell-rail",
+        )}
+        style={railStyle}
+      >
+        <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
+            梦
+          </span>
+          {!collapsed && <span className="truncate text-[13px] font-semibold">{title}</span>}
+        </div>
+        <nav aria-label="主导航" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
+          <SidebarNav groups={groups} activeId={activeId} collapsed={collapsed} />
+        </nav>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-4">
+          <button
+            type="button"
+            aria-label="打开导航"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted lg:hidden"
+          >
+            <Menu aria-hidden="true" className="size-4" />
+          </button>
+          <button
+            type="button"
+            aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
+            aria-expanded={!collapsed}
+            aria-controls={RAIL_ID}
+            onClick={toggle}
+            className="hidden size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted lg:inline-flex"
+          >
+            {collapsed ? (
+              <PanelLeftOpen aria-hidden="true" className="size-4" />
+            ) : (
+              <PanelLeftClose aria-hidden="true" className="size-4" />
+            )}
+          </button>
+          <h1 className="truncate text-sm font-medium">{title}</h1>
+          <div
+            data-slot="shell-user-placeholder"
+            aria-label="用户菜单占位"
+            className="ml-auto flex items-center gap-2 rounded-md py-1 pr-1 pl-2"
+          >
+            <Avatar size="sm">
+              <AvatarFallback>测</AvatarFallback>
+            </Avatar>
+            <span className="hidden text-xs text-muted-foreground sm:inline">测试-用户（演示）</span>
+            <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+          </div>
+        </header>
+
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          <PageTransition key={path} className="p-6">
+            {children}
+          </PageTransition>
+        </main>
+      </div>
+
+      <Drawer.Root open={drawerOpen} onOpenChange={setDrawerOpen}>
+        <Drawer.Portal>
+          <Drawer.Backdrop
+            data-slot="shell-drawer-mask"
+            className={cn("fixed inset-0 z-40 bg-ink-950/50 lg:hidden", reduced ? "" : "shell-drawer-mask")}
+            style={motionVars("normal") as CSSProperties}
+          />
+          <Drawer.Popup
+            aria-label="侧边导航"
+            data-slot="shell-drawer"
+            className={cn(
+              "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar text-sidebar-foreground outline-none lg:hidden",
+              reduced ? "" : "shell-drawer-panel",
+            )}
+            style={{ ...motionVars("slow"), width: `${SIDEBAR_WIDTH_PX.expanded}px` } as CSSProperties}
+          >
+            <div className="flex h-14 shrink-0 items-center justify-between px-4">
+              <span className="truncate text-[13px] font-semibold">{title}</span>
+              <Drawer.Close
+                aria-label="关闭导航抽屉"
+                className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
+              >
+                <X aria-hidden="true" className="size-4" />
+              </Drawer.Close>
+            </div>
+            <nav aria-label="主导航（抽屉）" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+              <SidebarNav
+                groups={groups}
+                activeId={activeId}
+                collapsed={false}
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </nav>
+          </Drawer.Popup>
+        </Drawer.Portal>
+      </Drawer.Root>
+    </div>
+  )
+}
