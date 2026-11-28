@@ -21,6 +21,7 @@
     "fastify": "5.12.8",
     "jose": "6.2.18",
     "pg": "8.23.1",
+    "prisma": "7.10.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -28,7 +29,6 @@
     "oxlint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
-    "prisma": "7.10.1",
     "@types/pg": "8.23.1"
   }
 }

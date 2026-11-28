@@ -75,8 +75,31 @@ case "$probe" in
       "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET,DATABASE_URL,MIGRATION_DATABASE_URL}" | tr ',' '\n'
     ;;
   dirs)
-    echo "base=${STUB_DIR_BASE:-missing}"
-    echo "data=${STUB_DIR_DATA:-missing}"
+    if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+      echo "base=${STUB_DIR_BASE:-missing}"
+      echo "data=${STUB_DIR_DATA:-missing}"
+      exit 0
+    fi
+    probe_root="${STUB_SERVER_ROOT}/opt/jianli"
+    for label in base data incoming releases backups deploy_logs shared_lib shared_scripts; do
+      case "$label" in
+        base) target="$probe_root" ;;
+        data) target="$probe_root/data" ;;
+        incoming) target="$probe_root/incoming" ;;
+        releases) target="$probe_root/releases" ;;
+        backups) target="$probe_root/backups" ;;
+        deploy_logs) target="$probe_root/deploy-logs" ;;
+        shared_lib) target="$probe_root/shared/lib" ;;
+        shared_scripts) target="$probe_root/shared/scripts" ;;
+      esac
+      if [ -d "$target" ]; then
+        echo "${label}=dir"
+      elif [ -e "$target" ]; then
+        echo "${label}=other"
+      else
+        echo "${label}=missing"
+      fi
+    done
     ;;
   ports)
     if [ -n "${STUB_PORTS:-}" ]; then

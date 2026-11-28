@@ -19,8 +19,11 @@ fi
 
 if [[ "$line" == *"install --prod"* ]] || [[ "$line" == *"install"* && "$line" == *"--prod"* ]]; then
   root=$(pwd)
-  mkdir -p "$root/node_modules/.prisma/client"
-  touch "$root/node_modules/.stub-prod-ready"
+  mkdir -p "$root/node_modules/.prisma/client" "$root/apps/api/node_modules/prisma/build"
+  touch "$root/node_modules/.stub-prod-ready" "$root/apps/api/node_modules/prisma/build/index.js"
+  if [ "${STUB_OMIT_PRISMA_PROD:-0}" = "1" ]; then
+    rm -f "$root/apps/api/node_modules/prisma/build/index.js"
+  fi
   echo '桩 pnpm install --prod'
   exit 0
 fi

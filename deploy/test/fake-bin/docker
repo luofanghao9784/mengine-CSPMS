@@ -54,6 +54,10 @@ case "$cmd" in
         mkdir -p "$ROOT/opt/jianli/backups"
         ;;
       psql)
+        if [ "${STUB_PSQL_FAIL:-0}" = "1" ]; then
+          echo '桩 psql 失败（演示）' >&2
+          exit 1
+        fi
         echo '桩 psql 执行完成'
         ;;
       *)

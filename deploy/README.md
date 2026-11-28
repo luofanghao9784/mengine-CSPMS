@@ -15,18 +15,34 @@
 | `deploy-test.sh` | 本地部署入口：`--dry-run` 或正式发布。 |
 | `remote-deploy.sh` | 服务器上发布执行体（位于 `shared/scripts/<commit>/`）。 |
 | `rollback-test.sh` | 本地触发远端回滚。 |
-| `lib/` | 共用函数（路径校验、current 原子切换、Prisma 迁移 CLI、冒烟、锁）。 |
+| `lib/` | 共用函数（路径校验、current 原子切换、Prisma 迁移、冒烟、锁）。 |
 | `env-keys.txt` | 服务器 `shared/.env` 必需键（只列键名）。 |
 | `server/` | F-27 初始化：systemd、nginx、compose（见 `server/README.md`）。 |
-| `test/` | 桩环境与 `run-deploy-tests.sh`。 |
+| `test/` | 桩环境与 `run-deploy-tests.sh`（桩文件**不得**上传到服务器）。 |
 
-## 参数
+## 环境变量（与 `deploy-test.sh --help` 一致）
 
-与 F-25 相同，见 `deploy-test.sh --help`。发布额外支持：
+| 变量 | 默认 | 含义 |
+| --- | --- | --- |
+| `DEPLOY_HOST` | `mengine-test` | ssh 主机别名 |
+| `DEPLOY_BASE` | `/opt/jianli` | 部署根目录 |
+| `DEPLOY_DATA` | `$DEPLOY_BASE/data` | 数据目录 |
+| `DEPLOY_ENV_FILE` | `$DEPLOY_BASE/shared/.env` | 共享 env（仅键名预检） |
+| `DEPLOY_API_PORT` | `4100` | API 端口 |
+| `DEPLOY_PROXY_PORT` | `8090` | 代理端口 |
+| `DEPLOY_DB_PORT` | `15433` | Postgres 端口 |
+| `DEPLOY_DB_CONTAINER` | `jianli-postgres` | 数据库容器 |
+| `DEPLOY_PG_USER` | `jianli_demo` | PG 用户 |
+| `DEPLOY_PG_DB` | `jianli_demo_db` | PG 库名 |
+| `DEPLOY_SSH_TIMEOUT` | `10` | ssh 超时（秒） |
+| `DEPLOY_POLL_ATTEMPTS` | `240` | 远端发布轮询次数 |
+| `DEPLOY_POLL_INTERVAL` | `2` | 轮询间隔（秒） |
+
+发布额外 CLI 参数：
 
 | 参数 | 作用 |
 | --- | --- |
-| `--force` | **不**把迁移查询失败当作「无迁移」；仅影响其它可跳过项 |
+| `--force` | **不**把迁移查询失败当作「无迁移」 |
 | `--seed` | 执行种子；无迁移时也会先 `pg_dump` 备份 |
 
 数据库备份与恢复仅允许 **`jianli-postgres`** / 用户 **`jianli_demo`** / 库 **`jianli_demo_db`**（见 `lib/db-constants.sh`）。
@@ -38,32 +54,32 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 | 路径 | 用途 |
 | --- | --- |
 | `/opt/jianli/incoming/` | 上传的 `.tar.gz` 与 `.sha256` |
-| `/opt/jianli/releases/<UTC>-<commit>/` | 解压后的 release 根（含 `apps/*/dist`） |
-| `/opt/jianli/current` | **软链**指向当前 release（init 不建目录；首次发布会把遗留目录迁走） |
-| `/opt/jianli/backups/` | `pg_dump` SQL（文件名含 commit 前缀） |
+| `/opt/jianli/releases/<UTC>-<commit>/` | 解压后的 release 根（含 `apps/*/dist`、`deploy-meta.env`） |
+| `/opt/jianli/current` | **软链**指向当前 release（init 可留空目录；首次发布会改名为 `current.dir-backup-*`） |
+| `/opt/jianli/backups/` | `pg_dump` SQL |
 | `/opt/jianli/deploy-logs/` | 发布日志与 `systemd-run` 单元 `.log` / `.exit` |
 | `/opt/jianli/shared/scripts/<commit>/` | 当次上传的 `remote-deploy.sh` 与 `lib/*` |
-| `/opt/jianli/shared/migrate-tools/prisma` | 迁移 CLI（Prisma 为 devDependency，生产 `node_modules` 不含） |
-| `/opt/jianli/runtime/bin` | Node（加入远端 `PATH`） |
+| `/opt/jianli/runtime/bin` | Node 22（远端 `PATH` 首位） |
 
 ## 判断是否有待执行迁移
 
-在 release 根目录（已对齐 F-27，无 `source/` 子目录）：
+在 release 根（`pnpm install --prod` 之后）：
 
 ```bash
-cd /opt/jianli/releases/<最新>
-DATABASE_URL="$MIGRATION_DATABASE_URL" /opt/jianli/shared/migrate-tools/prisma migrate status
+/opt/jianli/runtime/bin/node apps/api/node_modules/prisma/build/index.js migrate status
 ```
 
-- 输出含待应用迁移 → 先 `pg_dump`，再 `prisma migrate deploy`；**任一步失败且已尝试迁移**则按备份恢复（`ON_ERROR_STOP=1`）。
+（工作目录为 release 根，`DATABASE_URL` / `MIGRATION_DATABASE_URL` 来自 `shared/.env`。）
+
+- 有待执行迁移 → 先 `pg_dump`，再 `migrate deploy`；失败且已动库则按备份恢复（`ON_ERROR_STOP=1`）。
 - 查询失败 → 中止发布（`--force` 也不当作无迁移）。
 
 ## 正式发布流程（摘要）
 
-1. 预检（`incoming`、`releases`、`shared/lib`、`migrate-tools` 等目录存在；端口/容器）。
-2. 打包并 `scp` 到 `incoming/`；脚本上传到 `shared/scripts/<commit>/`；`migrate-tools/prisma` 同步到 `shared/migrate-tools/`。
-3. `systemd-run --unit=jianli-deploy-*`（无 `--scope`）在远端执行 `remote-deploy.sh`，`PATH` 含 `/opt/jianli/runtime/bin`；本机轮询 `.exit`，超时报「状态未知」并给出 unit 与日志路径。
-4. 校验 sha256 → 解压 → 生产依赖 → 迁移 → 原子切 `current` → 启停 → 冒烟。
+1. 预检（`incoming`、`releases`、`backups`、`shared/scripts` 等；**不**要求预上传的 migrate-tools）。
+2. 打包并 `scp` 到 `incoming/`；脚本上传到 `shared/scripts/<commit>/`。
+3. `systemd-run --unit=jianli-deploy-*`（无 `--scope`）执行 `remote-deploy.sh`；`systemd-run` 立即失败则本地立刻报错；失败时可 ssh `tail` 远端日志。
+4. 校验 Node 22 与 sha256 → 解压 → `pnpm install --prod` → 迁移 → 写 `deploy-meta.env` → 原子切 `current` → 启停 → 冒烟。
 
 ## 冒烟（无账号密码）
 
@@ -84,4 +100,4 @@ bash deploy/test/run-deploy-tests.sh
 
 ## 测试机初始化（F-27）
 
-`deploy/server/init-server.sh`（默认只打印计划，`--apply` 才写入）。**不**创建 `current` 目录。详见 `deploy/server/README.md`。
+`deploy/server/init-server.sh`（默认只打印计划，`--apply` 才写入）。**不**创建 `current` 软链；`shared/.env` 仅补缺失键、不覆盖已有值。详见 `deploy/server/README.md`。

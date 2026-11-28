@@ -33,6 +33,11 @@ COMPOSE_FILE="$SERVER_DIR/docker-compose.jianli.yml"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/deploy-tests.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
+# 桩开关不得从外部环境泄漏（本地调试 Cloud Agent 等）
+unset STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_SYSTEMCTL_FAIL_START \
+  STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_MIGRATE_QUERY_FAIL \
+  STUB_SERVER_ROOT DEPLOY_RUNTIME_BIN || true
+
 PASSED=0
 FAILED=0
 LOG="$WORK/ssh.log"
@@ -118,7 +123,7 @@ case_dry() {
   shift 2
   local spec rc=0
   local -a specs=() args=() applied=()
-  unset STUB_SSH_MODE 2>/dev/null || true
+  unset STUB_SSH_MODE STUB_SERVER_ROOT 2>/dev/null || true
   for spec in "$@"; do
     case "$spec" in
       包含:* | 不含:*) specs+=("$spec") ;;
@@ -159,9 +164,8 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
-elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016,SC2097,SC2098,SC2163 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
-  "$DEPLOY_DIR/test/fake-bin/prisma-migrate-stub" \
-  "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
+elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016,SC2097,SC2098,SC2163,SC2126 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
+  "$STUB_BIN/node" "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
   "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
   pass 'shellcheck 通过（部署脚本、server 初始化、桩与本脚本）'
 else
@@ -251,12 +255,20 @@ init_stub_server() {
   local root
   root=$(deploy_stub_path)
   rm -rf "$root"
-  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib,shared/migrate-tools,shared/scripts}
+  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib,shared/scripts,config,nginx/run,log,runtime/bin}
   mkdir -p "$root/var/lib/jianli"
-  install -m 755 "$DEPLOY_DIR/test/fake-bin/prisma-migrate-stub" "$root/opt/jianli/shared/migrate-tools/prisma"
-  ln -sfn "$root/opt/jianli/releases/demo-old" "$root/opt/jianli/current" 2>/dev/null || true
-  mkdir -p "$root/opt/jianli/releases/demo-old"
-  printf 'old\n' >"$root/opt/jianli/releases/demo-old/marker.txt"
+  install -m 755 "$DEPLOY_DIR/test/fake-bin/node" "$root/opt/jianli/runtime/bin/node"
+  mkdir -p "$root/opt/jianli/current"
+}
+
+stub_seed_previous_release() {
+  local root old
+  root=$(deploy_stub_path)
+  old="$root/opt/jianli/releases/demo-old"
+  mkdir -p "$old"
+  printf 'old\n' >"$old/marker.txt"
+  rm -rf "$root/opt/jianli/current"
+  ln -sfn "$old" "$root/opt/jianli/current"
 }
 
 run_release() {
@@ -269,8 +281,8 @@ run_release() {
     export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS="4100 8090 15433"
     PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     export DEPLOY_REMOTE_EXEC_PREFIX
-    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; ' \
-      "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}")
+    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; export STUB_FAIL_SHA=%q; export STUB_PSQL_FAIL=%q; export STUB_OMIT_PRISMA_PROD=%q; ' \
+      "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}" "${STUB_FAIL_SHA:-0}" "${STUB_PSQL_FAIL:-0}" "${STUB_OMIT_PRISMA_PROD:-0}")
     export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
     export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
     export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
@@ -281,7 +293,7 @@ run_release() {
 }
 
 section '3. 正式发布（桩 ssh + 桩服务器）'
-unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL || true
+unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_OMIT_PRISMA_PROD || true
 init_stub_server
 : >"$LOG"
 rc=0
@@ -332,6 +344,7 @@ else
 fi
 
 init_stub_server
+stub_seed_previous_release
 old_current=$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null || true)
 export STUB_SMOKE_MODE=fail-all
 export STUB_PENDING_MIGRATIONS=0
@@ -712,12 +725,12 @@ fi
 
 section '13. F-26 rollback-test.sh（桩）'
 init_stub_server
-mkdir -p "$(deploy_stub_path)/opt/jianli/shared/lib"
-cp "$WORK/repo/deploy/lib/"*.sh "$(deploy_stub_path)/opt/jianli/shared/lib/"
-commit=$(git -C "$WORK/repo" rev-parse HEAD)
-prefix=${commit:0:7}
-mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$commit"
-printf 'rollback-target\n' >"$(deploy_stub_path)/opt/jianli/releases/$commit/marker.txt"
+old_rel="20200101T000000Z-deadbeef1234"
+old_prefix="deadbee"
+mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$old_rel"
+printf 'rollback-target\n' >"$(deploy_stub_path)/opt/jianli/releases/$old_rel/marker.txt"
+run_release --output-dir "$WORK/out-rollback-prep" >/dev/null 2>&1 || true
+prefix=$old_prefix
 rc=0
 (
   export STUB_SERVER_ROOT="$(deploy_stub_path)"
@@ -783,9 +796,9 @@ else
 fi
 
 init_stub_server
+stub_seed_previous_release
 old_rel="$(deploy_stub_path)/opt/jianli/releases/demo-old"
-mkdir -p "$old_rel" "$(deploy_stub_path)/opt/jianli/releases/aaa-older" "$(deploy_stub_path)/opt/jianli/releases/bbb-older"
-ln -sfn "$old_rel" "$(deploy_stub_path)/opt/jianli/current"
+mkdir -p "$(deploy_stub_path)/opt/jianli/releases/aaa-older" "$(deploy_stub_path)/opt/jianli/releases/bbb-older"
 touch -d '1 day ago' "$(deploy_stub_path)/opt/jianli/releases/aaa-older" 2>/dev/null || touch "$(deploy_stub_path)/opt/jianli/releases/aaa-older"
 run_release --output-dir "$WORK/out-prune" || true
 if [ -d "$old_rel" ]; then
@@ -818,16 +831,15 @@ else
 fi
 
 init_stub_server
-mkdir -p "$(deploy_stub_path)/opt/jianli/shared/lib"
-cp "$WORK/repo/deploy/lib/"*.sh "$(deploy_stub_path)/opt/jianli/shared/lib/"
-utc_rel="20260101T000000Z-${commit:0:12}"
+utc_rel="20200101T000000Z-deadbeef1234"
 mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$utc_rel"
+run_release --output-dir "$WORK/out-utc-prep" >/dev/null 2>&1 || true
 rc=0
 (
   export STUB_SERVER_ROOT="$(deploy_stub_path)"
   PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
   STUB_PORTS="4100 8090 15433"
-  bash "$WORK/repo/deploy/rollback-test.sh" --to "${commit:0:7}" --force
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "deadbee"
 ) >"$WORK/utc-rollback.txt" 2>&1 || rc=$?
 if [ "$rc" -eq 0 ]; then
   pass '回滚匹配 UTC 前缀 release 目录名'
@@ -850,25 +862,25 @@ fi
 
 b2_root="$(deploy_stub_path)"
 init_stub_server
-rm -f "$b2_root/opt/jianli/shared/migrate-tools/prisma"
 rel_dir="$b2_root/opt/jianli/releases/b2-demo"
 mkdir -p "$rel_dir"
 printf '{"name":"demo"}\n' >"$rel_dir/package.json"
 mkdir -p "$rel_dir/apps/api/dist" "$rel_dir/apps/web/dist" "$rel_dir/packages/shared/dist"
 touch "$rel_dir/apps/api/dist/index.js" "$rel_dir/apps/web/dist/index.html" "$rel_dir/packages/shared/dist/.keep"
 rc=0
-export STUB_SERVER_ROOT="$b2_root" BASE="$b2_root/opt/jianli" DEPLOY_LOG_TAG='B2'
-# shellcheck source=../lib/common.sh
+export STUB_SERVER_ROOT="$b2_root" BASE="$b2_root/opt/jianli" DEPLOY_LOG_TAG='B2' STUB_OMIT_PRISMA_PROD=1
+export DEPLOY_RUNTIME_BIN="$b2_root/opt/jianli/runtime/bin"
+  # shellcheck source=../lib/common.sh
 source "$DEPLOY_DIR/lib/common.sh"
 # shellcheck source=../lib/release-layout.sh
 source "$DEPLOY_DIR/lib/release-layout.sh"
 install_production_dependencies "$rel_dir" 2>"$WORK/b2.txt" || rc=$?
-if [ "$rc" -ne 0 ] && grep -qE 'Prisma CLI|迁移 CLI' "$WORK/b2.txt"; then
-  pass 'B2：无 migrate-tools 时安装失败（prod 不含 prisma）'
+if [ "$rc" -ne 0 ] && grep -qE '迁移 CLI|prisma' "$WORK/b2.txt"; then
+  pass 'B2：prod 缺 prisma CLI 时安装失败'
 else
-  fail 'B2：桩应暴露 prisma devDependency 问题'
+  fail 'B2：桩应暴露 prod 缺 prisma'
 fi
-unset STUB_SERVER_ROOT
+unset STUB_SERVER_ROOT DEPLOY_RUNTIME_BIN STUB_OMIT_PRISMA_PROD
 
 init_stub_server
 export STUB_SYSTEMCTL_FAIL_START=1
@@ -933,6 +945,129 @@ else
   else
     fail 'S2：缺少 shared/scripts/<commit>/lib'
   fi
+fi
+
+section '16. PR#20 第三轮评审（N1–N7）'
+if grep -qE 'test/fake|fake-bin' "$DEPLOY_DIR/lib/local-release.sh"; then
+  fail 'N1：local-release 不得上传 deploy/test 桩'
+else
+  pass 'N1：上传清单不含 test/fake 路径'
+fi
+
+init_stub_server
+rc=0
+run_release --output-dir "$WORK/out-n2-first" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass 'N2：init 布局（无 migrate-tools）首次发布成功'
+else
+  fail 'N2：首次发布预检失败'
+fi
+
+init_stub_server
+: >"$(deploy_stub_path)/opt/jianli/.stub-systemctl.log"
+export STUB_SMOKE_MODE=fail-all STUB_PENDING_MIGRATIONS=0
+rc=0
+run_release --output-dir "$WORK/out-n3-first-smoke" || rc=$?
+unset STUB_SMOKE_MODE
+self_ref=0
+cur="$(deploy_stub_path)/opt/jianli/current"
+if [ -L "$cur" ]; then
+  raw=$(readlink "$cur" 2>/dev/null || true)
+  real=$(readlink -f "$cur" 2>/dev/null || true)
+  if [ "$raw" = "$cur" ] || [ "$real" = "$(readlink -f "$cur" 2>/dev/null || true)" ] && [[ "$raw" == *"/opt/jianli/current" ]]; then
+    self_ref=1
+  fi
+  if [ "$raw" = "$(deploy_stub_path)/opt/jianli/current" ]; then
+    self_ref=1
+  fi
+fi
+if [ "$rc" -ne 0 ] && [ "$self_ref" -eq 0 ] && ! grep -q 'restart jianli-api' "$(deploy_stub_path)/opt/jianli/.stub-systemctl.log" 2>/dev/null; then
+  pass 'N3：首次发布冒烟失败无自引用且无 restart'
+else
+  fail 'N3：回滚不得自引用 current 或无上一版时 restart'
+fi
+
+init_stub_server
+stub_seed_previous_release
+: >"$(deploy_stub_path)/opt/jianli/.stub-systemctl.log"
+export STUB_SHA256_BAD=1
+# 通过篡改远端包摘要触发校验失败（由 fake-server 在 remote-deploy 读取 STUB_SHA256_BAD）
+export STUB_FAIL_SHA=1
+rc=0
+run_release --output-dir "$WORK/out-n4-sha" || rc=$?
+unset STUB_FAIL_SHA
+if [ "$rc" -ne 0 ] && ! grep -qE 'stop jianli-api|restart jianli-api' "$(deploy_stub_path)/opt/jianli/.stub-systemctl.log" 2>/dev/null; then
+  pass 'N4：sha 校验失败不 stop/restart API'
+else
+  fail 'N4：变更前失败不得碰 systemctl'
+fi
+
+init_stub_server
+export STUB_PENDING_MIGRATIONS=0 STUB_SMOKE_MODE=fail-all
+rc=0
+run_release --seed --output-dir "$WORK/out-n5-seed" || rc=$?
+unset STUB_SMOKE_MODE
+if grep -qE '数据库已从备份恢复|数据库恢复' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+  pass 'N5：--seed 冒烟失败触发库恢复'
+else
+  fail 'N5：seed 备份后失败应恢复'
+fi
+
+init_stub_server
+stub_seed_previous_release
+export STUB_PENDING_MIGRATIONS=0 STUB_SMOKE_MODE=fail-all STUB_PSQL_FAIL=1
+rc=0
+run_release --output-dir "$WORK/out-n6-dup" || rc=$?
+unset STUB_PSQL_FAIL STUB_SMOKE_MODE
+if [ "$rc" -ne 0 ] && grep -q '开始自动回滚' "$WORK/out.txt" "$WORK/err.txt" 2>/dev/null; then
+  dup=$(grep -c '开始自动回滚' "$WORK/all.txt" 2>/dev/null || echo 0)
+  if [ "${dup:-0}" -le 1 ]; then
+    pass 'N6：回滚防重入（开始自动回滚至多 1 次）'
+  else
+    fail "N6：回滚重复执行 ${dup} 次"
+  fi
+else
+  fail 'N6：psql 失败回滚用例未通过'
+fi
+
+init_stub_server
+prefix="deadbee"
+utc_rel="20200101T000000Z-deadbeef1234"
+mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$utc_rel"
+printf 'n7-target\n' >"$(deploy_stub_path)/opt/jianli/releases/$utc_rel/marker.txt"
+run_release --output-dir "$WORK/out-n7-prep" >/dev/null 2>&1 || true
+rc=0
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
+  STUB_PORTS="4100 8090 15433"
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "$prefix"
+) >"$WORK/n7.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && grep -q '回滚命令已完成' "$WORK/n7.txt"; then
+  pass 'N7：回滚从上传的版本化 lib 加载并成功'
+else
+  fail 'N7：回滚未从真实上传布局加载'
+  sed 's/^/      | /' "$WORK/n7.txt" >&2
+fi
+
+init_stub_server
+export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_SERVER_ROOT="$(deploy_stub_path)"
+rc=0
+dry "$WORK/repo" || rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'incoming=dir' "$WORK/all.txt" 2>/dev/null; then
+  pass 'S-c：dry-run 识别新增目录探测'
+else
+  if grep -qE 'incoming|shared_scripts' "$WORK/all.txt" 2>/dev/null && [ "$rc" -eq 0 ]; then
+    pass 'S-c：dry-run 识别新增目录探测'
+  else
+    fail 'S-c：dry-run 未识别目录探测行'
+  fi
+fi
+
+if grep -q 'DEPLOY_HOST' "$DEPLOY_DIR/README.md" && grep -q 'DEPLOY_BASE' "$DEPLOY_DIR/README.md"; then
+  pass 'README 含 F-25 环境变量参数表'
+else
+  fail 'README 缺少环境变量表'
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"

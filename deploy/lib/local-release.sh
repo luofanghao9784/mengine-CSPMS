@@ -49,10 +49,9 @@ prepare_remote_script_dirs() {
   local qdir qlib qtools
   qdir=$(printf '%q' "$ver_dir")
   qlib=$(printf '%q' "$ver_dir/lib")
-  qtools=$(printf '%q' "$BASE/shared/migrate-tools")
   ssh -o BatchMode=yes -o ConnectTimeout="$SSH_TIMEOUT" -o StrictHostKeyChecking=yes "$HOST" \
     "$(deploy_remote_marker)
-mkdir -p $qlib $qtools" || return 1
+mkdir -p $qlib" || return 1
 }
 
 upload_release_files() {
@@ -78,11 +77,6 @@ upload_release_files() {
   retry_network scp "$SCRIPT_DIR/lib/current-link.sh" "$HOST:$remote_lib/current-link.sh"
   retry_network scp "$SCRIPT_DIR/lib/prisma-migrate.sh" "$HOST:$remote_lib/prisma-migrate.sh"
   retry_network scp "$SCRIPT_DIR/lib/db-constants.sh" "$HOST:$remote_lib/db-constants.sh"
-  if [ -f "$SCRIPT_DIR/test/fake-bin/prisma-migrate-stub" ]; then
-    retry_network scp "$SCRIPT_DIR/test/fake-bin/prisma-migrate-stub" "$HOST:$BASE/shared/migrate-tools/prisma"
-  elif [ -x "$REPO_ROOT/node_modules/.bin/prisma" ]; then
-    retry_network scp "$REPO_ROOT/node_modules/.bin/prisma" "$HOST:$BASE/shared/migrate-tools/prisma"
-  fi
 }
 
 check_remote_dirs_release() {
@@ -108,8 +102,8 @@ check_remote_dirs_release() {
       deploy_logs=missing | deploy_logs=other) record_failure "发布需要 $BASE/deploy-logs" ;;
       shared_lib=dir) note "shared/lib 目录已存在" ;;
       shared_lib=missing | shared_lib=other) record_failure "发布需要 $BASE/shared/lib" ;;
-      migrate_tools=dir | migrate_tools=file) note "migrate-tools 已就位" ;;
-      migrate_tools=missing | migrate_tools=other) record_failure "发布需要 $BASE/shared/migrate-tools/prisma" ;;
+      shared_scripts=dir) note "shared/scripts 目录已存在" ;;
+      shared_scripts=missing | shared_scripts=other) record_failure "发布需要 $BASE/shared/scripts" ;;
       *) : ;;
     esac
   done <<<"$output"
@@ -165,12 +159,20 @@ invoke_remote_via_systemd() {
   qf=$(printf '%q' "$status_file")
   payload=$(remote_deploy_payload "$artifact_path" "$sha" "$DO_SEED" "$DO_FORCE" "$status_file")
   set +e
+  local qlf qpid
+  qlf=$(printf '%q' "$log_file")
   ssh -o BatchMode=yes -o ConnectTimeout="$SSH_TIMEOUT" -o StrictHostKeyChecking=yes "$HOST" \
     "$(deploy_remote_marker)
+set +e
 systemd-run --unit=$(printf '%q' "$unit") --quiet --no-block \
-  --property=StandardOutput=append:$(printf '%q' "$log_file") \
-  --property=StandardError=append:$(printf '%q' "$log_file") \
-  bash -c $(printf '%q' "$payload") &
+  --property=StandardOutput=append:${qlf} \
+  --property=StandardError=append:${qlf} \
+  bash -c $(printf '%q' "$payload")
+sr=\$?
+if [ \"\$sr\" -ne 0 ]; then
+  echo \"systemd-run 启动失败，退出码 \$sr\" >&2
+  exit \"\$sr\"
+fi
 for i in \$(seq 1 ${DEPLOY_POLL_ATTEMPTS}); do
   if [ -f ${qf} ] && [ -s ${qf} ]; then
     IFS= read -r ec <${qf} || ec=
@@ -187,12 +189,28 @@ exit 125"
   if [ "$poll_rc" -eq 0 ]; then
     return 0
   fi
+  tail_remote_log_snippet "$log_file" || true
   if [ "$poll_rc" -eq 125 ] || [ "$poll_rc" -eq 255 ]; then
     deploy_err "远端发布状态未知：单元 ${unit}，日志 ${log_file}，退出文件 ${status_file}"
   else
     deploy_err "远端发布退出码 $poll_rc（单元 ${unit}，日志 ${log_file}）"
   fi
   return 1
+}
+
+tail_remote_log_snippet() {
+  local log_file=$1
+  local tail_out
+  if ! tail_out=$(ssh -o BatchMode=yes -o ConnectTimeout="$SSH_TIMEOUT" -o StrictHostKeyChecking=yes "$HOST" \
+    "$(deploy_remote_marker)
+if [ -f $(printf '%q' "$log_file") ]; then tail -n 40 $(printf '%q' "$log_file"); else echo '(日志文件不存在)'; fi" 2>/dev/null); then
+    return 1
+  fi
+  deploy_err '远端日志尾部：'
+  while IFS= read -r line || [ -n "$line" ]; do
+  deploy_err "  | $line"
+  done <<<"$tail_out"
+  return 0
 }
 
 run_deploy_release() {

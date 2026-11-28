@@ -28,7 +28,7 @@ usage_rollback() {
   cat <<'USAGE'
 用法：deploy/rollback-test.sh --to <提交前7位> [--force]
 
-将 current 切回匹配的 release，按需恢复与目标版本匹配的备份（传 --force 执行恢复）。
+将 current 切回匹配的 release；--force 时按 deploy-meta 恢复目标版本之后那次发布前的备份。
 与 deploy-test.sh 使用相同的 HOST / BASE 变量。
 USAGE
 }
@@ -99,77 +99,123 @@ API_PORT=$API_PORT
 PROXY_PORT=$PROXY_PORT
 ENV_FILE=$(printf '%q' "$ENV_FILE")
 CURRENT_LINK="\$BASE/current"
-# shellcheck source=lib/common.sh
-source "\$BASE/shared/lib/common.sh"
-for lib in current-link db-constants; do
-  if [ -f "\$BASE/shared/scripts/lib/\$lib.sh" ]; then
-    # shellcheck disable=SC1090
-    source "\$BASE/shared/scripts/lib/\$lib.sh"
+DEPLOY_IN_ROLLBACK=0
+
+resolve_script_lib() {
+  local lib_dir=""
+  local cur_rel commit12 d
+  if [ -L "\$CURRENT_LINK" ]; then
+    cur_rel=\$(readlink -f "\$CURRENT_LINK" 2>/dev/null || readlink "\$CURRENT_LINK")
+    if [ -f "\$cur_rel/deploy-meta.env" ]; then
+      commit12=\$(grep -E '^commit=' "\$cur_rel/deploy-meta.env" | head -1 | cut -d= -f2- | cut -c1-12)
+    fi
+    if [ -z "\$commit12" ]; then
+      commit12=\$(basename -- "\$cur_rel")
+      commit12=\${commit12##*-}
+      commit12=\${commit12:0:12}
+    fi
+    lib_dir="\$BASE/shared/scripts/\$commit12/lib"
+  else
+    for d in \$(ls -1dt "\$BASE/shared/scripts"/*/lib 2>/dev/null); do
+      lib_dir="\$d"
+      break
+    done
   fi
-done
-shopt -s nullglob
-if [ -f "\$BASE/shared/lib/current-link.sh" ]; then
-  # shellcheck source=lib/current-link.sh
-  source "\$BASE/shared/lib/current-link.sh"
-fi
-if [ -f "\$BASE/shared/migrate-tools/prisma" ]; then
-  :
-fi
-ver_lib=""
-for d in "\$BASE/shared/scripts"/*; do
-  [ -f "\$d/lib/current-link.sh" ] && ver_lib="\$d/lib" && break
-done
-if [ -n "\$ver_lib" ]; then
-  # shellcheck source=/dev/null
-  source "\$ver_lib/current-link.sh"
-fi
+  if [ ! -f "\$lib_dir/common.sh" ]; then
+    echo "[回滚] 缺少依赖库：\$lib_dir/common.sh" >&2
+    exit 1
+  fi
+  for f in common.sh flock.sh smoke.sh current-link.sh db-constants.sh; do
+    if [ ! -f "\$lib_dir/\$f" ]; then
+      echo "[回滚] 缺少依赖库：\$lib_dir/\$f" >&2
+      exit 1
+    fi
+  done
+  # shellcheck disable=SC1090
+  source "\$lib_dir/common.sh"
+  # shellcheck disable=SC1090
+  source "\$lib_dir/flock.sh"
+  # shellcheck disable=SC1090
+  source "\$lib_dir/smoke.sh"
+  # shellcheck disable=SC1090
+  source "\$lib_dir/current-link.sh"
+  # shellcheck disable=SC1090
+  source "\$lib_dir/db-constants.sh"
+}
+
+resolve_script_lib
+
 match=""
+best_utc=""
 for d in "\$BASE/releases"/*; do
   [ -d "\$d" ] || continue
   name=\$(basename -- "\$d")
-  if [ "\${name:0:7}" = "\$PREFIX" ] || [[ "\$name" == *"-\$PREFIX"* ]]; then
+  commit_part=\${name##*-}
+  if [ "\${commit_part,,}" != "\${commit_part}" ]; then
+    :
+  fi
+  commit_part=\$(printf '%s' "\$commit_part" | tr '[:upper:]' '[:lower:]')
+  pref=\$(printf '%s' "\$PREFIX" | tr '[:upper:]' '[:lower:]')
+  if [ "\${commit_part:0:7}" != "\$pref" ]; then
+    continue
+  fi
+  utc_part=\${name%%-*}
+  if [ -n "\$best_utc" ] && [[ "\$utc_part" < "\$best_utc" ]]; then
+    continue
+  fi
+  if [ -z "\$best_utc" ] || [[ "\$utc_part" > "\$best_utc" ]]; then
+    best_utc="\$utc_part"
     match="\$d"
-    break
   fi
 done
 if [ -z "\$match" ]; then
-  deploy_err "找不到前缀为 \$PREFIX 的 release"
+  deploy_err "找不到前缀为 \$PREFIX 的 release（按 UTC 取最新）"
   exit 1
 fi
+
 export DEPLOY_LOCK_FILE="\${DEPLOY_LOCK_FILE:-/var/lib/jianli/deploy.lock}"
-if [ -f "\$BASE/shared/lib/flock.sh" ]; then
-  # shellcheck source=lib/flock.sh
-  source "\$BASE/shared/lib/flock.sh"
-  acquire_deploy_lock || exit 1
-fi
+acquire_deploy_lock || exit 1
+
+target_real=\$(deploy_realpath "\$match")
 backup=""
-for f in "\$BASE/backups"/*"\$PREFIX"*.sql; do
-  [ -f "\$f" ] || continue
-  backup="\$f"
-  break
+best_deploy=""
+for meta in "\$BASE/releases"/*/deploy-meta.env; do
+  [ -f "\$meta" ] || continue
+  prev=\$(grep -E '^previous_release=' "\$meta" | head -1 | cut -d= -f2-)
+  [ -n "\$prev" ] || continue
+  prev_real=\$(deploy_realpath "\$prev" 2>/dev/null || printf '%s' "\$prev")
+  if [ "\$prev_real" != "\$target_real" ]; then
+    continue
+  fi
+  at=\$(grep -E '^deployed_at=' "\$meta" | head -1 | cut -d= -f2-)
+  bac=\$(grep -E '^pre_deploy_backup=' "\$meta" | head -1 | cut -d= -f2-)
+  if [ -z "\$bac" ] || [ ! -f "\$bac" ]; then
+    continue
+  fi
+  if [[ -z "\$best_deploy" || "\$at" > "\$best_deploy" ]]; then
+    best_deploy="\$at"
+    backup="\$bac"
+  fi
 done
+
 PG_USER=$(printf '%q' "$PG_USER")
 PG_DB=$(printf '%q' "$PG_DB")
 export API_PORT PROXY_PORT
 systemctl stop "\${SERVICE_PREFIX}-api"
-if [ -n "\$backup" ] && [ "\$FORCE" = "1" ]; then
+if [ "\$FORCE" = "1" ]; then
+  if [ -z "\$backup" ]; then
+    deploy_err '未找到目标版本之后那次发布前的备份（deploy-meta）'
+    exit 1
+  fi
   if ! docker exec -i "\$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U $PG_USER -d $PG_DB <"\$backup"; then
     deploy_err "备份恢复失败"
     exit 1
   fi
 fi
-if declare -f switch_current_atomic >/dev/null 2>&1; then
-  switch_current_atomic "\$match" "\$CURRENT_LINK"
-else
-  ln -sfn "\$match" "\$CURRENT_LINK"
-fi
+switch_current_atomic "\$match" "\$CURRENT_LINK"
 systemctl restart "\${SERVICE_PREFIX}-api"
 systemctl reload "\${SERVICE_PREFIX}-proxy"
-if [ -f "\$BASE/shared/lib/smoke.sh" ]; then
-  # shellcheck source=lib/smoke.sh
-  source "\$BASE/shared/lib/smoke.sh"
-  run_smoke_checks || { deploy_err "回滚后冒烟失败"; exit 1; }
-fi
+run_smoke_checks || { deploy_err "回滚后冒烟失败"; exit 1; }
 deploy_note "回滚完成 -> \$match"
 EOF
 }

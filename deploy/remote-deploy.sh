@@ -62,6 +62,8 @@ DO_FORCE=0
 LAST_BACKUP=""
 MIGRATE_RAN=0
 MIGRATE_ATTEMPTED=0
+DB_MUTATED=0
+DEPLOY_MUTATING=0
 ROLLBACK_CURRENT=""
 RELEASE_DIR_NAME=""
 RELEASE_DIR=""
@@ -122,6 +124,10 @@ verify_sha256() {
     actual=$(sha256sum "$file" | awk '{print $1}')
   else
     actual=$(shasum -a 256 "$file" | awk '{print $1}')
+  fi
+  if [ -n "${STUB_SERVER_ROOT:-}" ] && [ "${STUB_FAIL_SHA:-0}" = "1" ]; then
+    deploy_err 'sha256 校验失败（桩模拟）'
+    return 1
   fi
   if [ "$actual" != "$expected" ]; then
     deploy_err "sha256 校验失败：期望 $expected，实际 $actual"
@@ -258,6 +264,7 @@ run_migrate() {
   local release_dir=$1
   release_dir=$(release_workdir "$release_dir")
   local migrator_url=${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}
+  DB_MUTATED=1
   MIGRATE_ATTEMPTED=1
   if [ -z "$migrator_url" ]; then
     deploy_err '执行迁移缺少 MIGRATION_DATABASE_URL / DATABASE_URL'
@@ -289,6 +296,7 @@ restore_pg_backup() {
 run_seed() {
   local release_dir=$1
   release_dir=$(release_workdir "$release_dir")
+  DB_MUTATED=1
   if ! (cd "$release_dir" && pnpm --filter @mengine/api db:seed); then
     deploy_err "db:seed 失败"
     return 1
@@ -301,8 +309,21 @@ switch_current() {
   switch_current_atomic "$release_dir" "$CURRENT_LINK"
 }
 
+write_deploy_meta() {
+  local release_dir=$1
+  local meta="$release_dir/deploy-meta.env"
+  assert_deploy_path_allowed "$meta" 'deploy-meta' || return 1
+  {
+    printf 'commit=%s\n' "$COMMIT"
+    printf 'deployed_at=%s\n' "$(date -u +%Y%m%dT%H%M%SZ)"
+    printf 'previous_release=%s\n' "${ROLLBACK_CURRENT:-}"
+    printf 'pre_deploy_backup=%s\n' "${LAST_BACKUP:-}"
+  } >"$meta"
+  deploy_note "已写入 deploy-meta"
+}
+
 extract_release() {
-  local utc dest
+  local utc dest suffix=""
   utc=$(date -u +%Y%m%dT%H%M%SZ)
   RELEASE_DIR_NAME="${utc}-${COMMIT:0:12}"
   if [ -z "$RELEASE_DIR_NAME" ]; then
@@ -310,6 +331,11 @@ extract_release() {
     return 1
   fi
   dest="$RELEASES_DIR/$RELEASE_DIR_NAME"
+  while [ -e "$dest" ]; do
+    suffix=$(printf '%04x' "${RANDOM:-0}")
+    RELEASE_DIR_NAME="${utc}-${suffix}-${COMMIT:0:12}"
+    dest="$RELEASES_DIR/$RELEASE_DIR_NAME"
+  done
   assert_deploy_path_allowed "$dest" '发布目录' || return 1
   mkdir -p "$dest"
   if ! tar -xzf "$ARTIFACT" -C "$dest"; then
@@ -387,29 +413,52 @@ write_deploy_log() {
 }
 
 rollback_deploy() {
+  if [ "${DEPLOY_IN_ROLLBACK:-0}" -eq 1 ]; then
+    return 0
+  fi
   DEPLOY_IN_ROLLBACK=1
   deploy_warn '开始自动回滚…'
-  stop_api || true
-  if [ -n "$LAST_BACKUP" ] && [ "$MIGRATE_ATTEMPTED" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
+  if [ -n "$LAST_BACKUP" ] && [ "${DB_MUTATED:-0}" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
+    stop_api || true
     if ! restore_pg_backup "$LAST_BACKUP"; then
       deploy_err '数据库恢复失败，不启动 API'
       return 1
     fi
+  elif [ "${DB_MUTATED:-0}" -eq 1 ]; then
+    stop_api || true
+    deploy_note '库已变更但无可恢复备份'
   else
-    deploy_note '无迁移尝试或无可恢复快照，跳过库回滚'
+    deploy_note '无库变更，跳过库恢复'
   fi
   if [ -n "$ROLLBACK_CURRENT" ] && [ -e "$ROLLBACK_CURRENT" ]; then
     switch_current "$ROLLBACK_CURRENT" || true
+    restart_api_and_reload_proxy || true
+    if declare -f run_smoke_checks >/dev/null 2>&1; then
+      run_smoke_checks || deploy_warn '回滚后冒烟未全部通过'
+    fi
+  else
+    deploy_note '无上一版 release：保持 API 停止，不 restart'
+    if [ -L "$CURRENT_LINK" ]; then
+      rm -f "$CURRENT_LINK"
+      deploy_note '已移除失败发布的 current 软链'
+    fi
+    stop_api || true
   fi
-  restart_api_and_reload_proxy || true
-  if declare -f run_smoke_checks >/dev/null 2>&1; then
-    run_smoke_checks || deploy_warn '回滚后冒烟未全部通过'
-  fi
+  return 0
 }
 
 on_err() {
   local line=$1
   deploy_err "发布在约第 $line 行失败"
+  if [ "${DEPLOY_MUTATING:-0}" -eq 0 ]; then
+    if [ -n "${RELEASE_DIR:-}" ] && [ -d "$RELEASE_DIR" ]; then
+      rm -rf "$RELEASE_DIR"
+      deploy_note '已清理解压目录（变更前失败）'
+    fi
+    write_deploy_log failed
+    release_deploy_lock
+    exit 1
+  fi
   rollback_deploy || deploy_err '自动回滚未完全成功'
   write_deploy_log failed
   release_deploy_lock
@@ -431,11 +480,17 @@ main_remote() {
 
   assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || exit 1
 
-  if [ -L "$CURRENT_LINK" ] || [ -d "$CURRENT_LINK" ]; then
+  ROLLBACK_CURRENT=""
+  if [ -L "$CURRENT_LINK" ]; then
     ROLLBACK_CURRENT=$(deploy_realpath "$CURRENT_LINK" 2>/dev/null || true)
+    deploy_note "上一版 release：$ROLLBACK_CURRENT"
+  elif [ -d "$CURRENT_LINK" ]; then
+    deploy_note 'current 为 init 目录，无上一版 release'
   fi
 
-  verify_sha256 "$ARTIFACT" "$EXPECTED_SHA"
+  if ! verify_sha256 "$ARTIFACT" "$EXPECTED_SHA"; then
+    exit 1
+  fi
   load_shared_env
   if ! extract_release; then
     exit 1
@@ -454,11 +509,13 @@ main_remote() {
   case "$migrate_state" in
     0)
       pg_backup
+      DEPLOY_MUTATING=1
       stop_api
       run_migrate "$release_dir"
       ;;
     1)
       deploy_note '跳过迁移与库备份'
+      DEPLOY_MUTATING=1
       stop_api
       ;;
     *)
@@ -474,13 +531,15 @@ main_remote() {
     run_seed "$release_dir"
   fi
 
+  write_deploy_meta "$release_dir" || exit 1
+
   switch_current "$release_dir"
   assert_f27_paths "$(deploy_realpath "$CURRENT_LINK")"
   start_services
 
   if ! run_smoke_checks; then
     deploy_err '冒烟失败，触发回滚'
-    rollback_deploy
+    rollback_deploy || deploy_err '自动回滚未完全成功'
     write_deploy_log failed
     exit 1
   fi

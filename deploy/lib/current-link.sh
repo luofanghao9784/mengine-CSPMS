@@ -38,7 +38,14 @@ prepare_current_link_target() {
 switch_current_atomic() {
   local release_dir=$1
   local link_path=${2:-${CURRENT_LINK:-}}
+  local release_real link_target
   assert_deploy_path_allowed "$release_dir" '发布目录' || return 1
+  release_real=$(deploy_realpath "$release_dir")
+  link_target=$(deploy_realpath "$link_path" 2>/dev/null || printf '%s' "$link_path")
+  if [ -n "$release_real" ] && [ -n "$link_target" ] && [ "$release_real" = "$link_target" ]; then
+    deploy_note 'current 已指向该 release，跳过切换'
+    return 0
+  fi
   prepare_current_link_target "$link_path" || return 1
   local tmp_parent tmp_link
   tmp_parent=$(dirname -- "$link_path")

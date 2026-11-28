@@ -262,15 +262,11 @@ probe_dirs() {
     "backups=$BASE/backups" \
     "deploy_logs=$BASE/deploy-logs" \
     "shared_lib=$BASE/shared/lib" \
-    "migrate_tools=$BASE/shared/migrate-tools/prisma"; do
+    "shared_scripts=$BASE/shared/scripts"; do
     label=${spec%%=*}
     target=${spec#*=}
     q=$(printf '%q' "$target")
-    if [ "$label" = "migrate_tools" ]; then
-      body+="if [ -f $q ]; then echo '${label}=file'; elif [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
-    else
-      body+="if [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
-    fi
+    body+="if [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
   done
   run_remote dirs "$body"
 }
@@ -388,6 +384,15 @@ check_remote_dirs() {
       data=dir) note "数据目录 $DATA 已存在" ;;
       data=missing) note "数据目录 $DATA 尚不存在（初始化时创建）" ;;
       data=other) record_failure "$DATA 已存在但不是目录，拒绝继续" ;;
+      incoming=dir | releases=dir | backups=dir | deploy_logs=dir | shared_lib=dir | shared_scripts=dir)
+        note "目录 $line（发布/初始化时创建或已存在）"
+        ;;
+      incoming=missing | releases=missing | backups=missing | deploy_logs=missing | shared_lib=missing | shared_scripts=missing)
+        note "目录 $line 尚不存在（init-server 或首次发布会创建）"
+        ;;
+      incoming=other | releases=other | backups=other | deploy_logs=other | shared_lib=other | shared_scripts=other)
+        record_failure "目录状态异常：$line"
+        ;;
       "") : ;;
       *) record_failure "无法识别的目录检查输出：$line" ;;
     esac

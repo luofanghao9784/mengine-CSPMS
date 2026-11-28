@@ -34,18 +34,22 @@ install_production_dependencies() {
     deploy_err "release 根缺少 package.json"
     return 1
   fi
+  if ! assert_runtime_node_and_pnpm; then
+    return 1
+  fi
   if [ -n "${STUB_SERVER_ROOT:-}" ]; then
     export STUB_PROD_INSTALL=1
-    mkdir -p "$root/node_modules" "$root/node_modules/.prisma/client"
+    mkdir -p "$root/node_modules" "$root/apps/api/node_modules/prisma/build"
     touch "$root/node_modules/.stub-prod-ready"
-    if [ ! -x "$root/node_modules/.bin/prisma" ] && [ -x "${BASE}/shared/migrate-tools/prisma" ]; then
-      install_migrate_tools_from_shared "$root" || true
+    if [ "${STUB_OMIT_PRISMA_PROD:-0}" = "1" ]; then
+      rm -f "$root/apps/api/node_modules/prisma/build/index.js"
+    else
+      touch "$root/apps/api/node_modules/prisma/build/index.js"
     fi
-    if [ "${STUB_REQUIRE_PRISMA_CLI:-1}" = "1" ] && ! find_prisma_cli "$root" >/dev/null; then
-      deploy_err '桩：production 安装后缺少 Prisma CLI（模拟 devDependency 未随 --prod 安装）'
+    if [ "${STUB_REQUIRE_PRISMA_CLI:-1}" = "1" ] && ! assert_migrate_cli_ready "$root"; then
       return 1
     fi
-    deploy_note '桩：模拟 production 依赖（不含 devDependency prisma）'
+    deploy_note '桩：模拟 production 依赖（prisma 在 dependencies）'
     return 0
   fi
   export PATH="${runtime_bin}:$PATH"
@@ -59,7 +63,7 @@ install_production_dependencies() {
   if ! assert_migrate_cli_ready "$root"; then
     return 1
   fi
-  deploy_note '生产依赖已安装（Prisma CLI 来自 shared/migrate-tools 或预置 node_modules）'
+  deploy_note '生产依赖已安装（含 prisma production 依赖）'
 }
 
 assert_f27_paths() {
