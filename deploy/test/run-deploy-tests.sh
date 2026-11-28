@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# F-25 部署脚本的检查与用例。
+#
+# 覆盖任务验收表：
+#   1. shellcheck 通过（本脚本、deploy-test.sh、ssh 桩）
+#   2. --dry-run 在 ssh 桩下：连通失败 -> 非 0 且报错清晰；env 缺键 -> 列出缺失键名且非 0
+#   3. 非 --dry-run 的调用被拒绝
+#   4. 静态检查：脚本里没有对「不碰」清单路径/服务/容器/端口的写操作
+#   5. 打包产物带 sha256，同一提交重复打包结果一致
+#   双向权限用例（主机权限）：hostname 不是预期主机 -> 拒绝；是预期主机 -> 通过
+#
+# 所有用例都在临时目录里跑，用 deploy/test/fake-ssh/ssh 顶替真实 ssh，不会连任何主机。
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DEPLOY_DIR=$(cd "$HERE/.." && pwd)
+REPO_ROOT=$(cd "$DEPLOY_DIR/.." && pwd)
+DEPLOY_SH="$DEPLOY_DIR/deploy-test.sh"
+STUB_DIR="$HERE/fake-ssh"
+STUB_SSH="$STUB_DIR/ssh"
+SELF="$HERE/run-deploy-tests.sh"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/deploy-tests.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+PASSED=0
+FAILED=0
+LOG="$WORK/ssh.log"
+export STUB_SSH_LOG="$LOG"
+
+pass() {
+  PASSED=$((PASSED + 1))
+  printf '  [通过] %s\n' "$*"
+}
+
+fail() {
+  FAILED=$((FAILED + 1))
+  printf '  [失败] %s\n' "$*" >&2
+}
+
+section() {
+  printf '\n== %s ==\n' "$*"
+}
+
+# expect <输出文件> <期望文字> <说明>：包含则该通过，否则失败并回显输出。
+expect() {
+  if grep -qF -- "$2" "$1"; then
+    pass "$3"
+  else
+    fail "$3（输出里没有「$2」）"
+    sed 's/^/      | /' "$1" >&2
+  fi
+}
+
+refute() {
+  if grep -qF -- "$2" "$1"; then
+    fail "$3（输出里不该出现「$2」）"
+  else
+    pass "$3"
+  fi
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+# 临时仓库副本：工作树 + 假构建产物 + 一次提交，让版本检查与 git archive 跑在真仓库上。
+prepare_repo() {
+  local dir=$1
+  mkdir -p "$dir"
+  tar -C "$REPO_ROOT" -cf - --exclude=.git --exclude=node_modules --exclude=dist --exclude=coverage . |
+    tar -x -C "$dir"
+  mkdir -p "$dir/packages/shared/dist" "$dir/apps/api/dist" "$dir/apps/web/dist"
+  printf 'export const demo = 1;\n' >"$dir/packages/shared/dist/index.js"
+  printf 'console.log("api 演示产物");\n' >"$dir/apps/api/dist/index.js"
+  printf '<!doctype html><title>演示</title>\n' >"$dir/apps/web/dist/index.html"
+  git -C "$dir" init --quiet --initial-branch=main
+  git -C "$dir" config user.name '测试-部署脚本'
+  git -C "$dir" config user.email 'deploy-test@example.invalid'
+  git -C "$dir" config commit.gpgsign 'false'
+  git -C "$dir" add --all --force
+  git -C "$dir" commit --quiet --message '测试-部署脚本夹具'
+}
+
+# dry <仓库> [参数...]：跑一次 --dry-run，输出留在 $WORK/all.txt，返回脚本退出码。
+dry() {
+  local repo=$1
+  shift
+  local rc=0
+  (cd "$repo" && PATH="$STUB_DIR:$PATH" bash "$repo/deploy/deploy-test.sh" --dry-run "$@") \
+    >"$WORK/out.txt" 2>"$WORK/err.txt" || rc=$?
+  cat "$WORK/out.txt" "$WORK/err.txt" >"$WORK/all.txt"
+  return "$rc"
+}
+
+# 一次用例：先断言退出码方向，再逐条断言输出。
+# 用法：case_dry <名称> <ok|fail> <断言或参数...>
+#   「包含:文字」「不含:文字」是输出断言；
+#   「env:KEY=VALUE」只在本用例内生效的环境变量；
+#   其余参数原样透传给 deploy-test.sh。
+case_dry() {
+  local name=$1
+  local want=$2
+  shift 2
+  local spec rc=0
+  local -a specs=() args=() applied=()
+  for spec in "$@"; do
+    case "$spec" in
+      包含:* | 不含:*) specs+=("$spec") ;;
+      env:*)
+        spec=${spec#env:}
+        export "${spec?env: 缺少 KEY=VALUE}"
+        applied+=("${spec%%=*}")
+        ;;
+      *) args+=("$spec") ;;
+    esac
+  done
+
+  dry "$WORK/repo" ${args[@]+"${args[@]}"} >/dev/null 2>&1 || rc=$?
+  for spec in ${applied[@]+"${applied[@]}"}; do
+    unset "$spec"
+  done
+
+  if [ "$want" = ok ] && [ "$rc" -eq 0 ]; then
+    pass "$name：退出码 0"
+  elif [ "$want" = fail ] && [ "$rc" -ne 0 ]; then
+    pass "$name：非 0 退出（$rc）"
+  else
+    fail "$name：预期 $want，实际退出码 $rc"
+  fi
+  for spec in ${specs[@]+"${specs[@]}"}; do
+    case "$spec" in
+      包含:*) expect "$WORK/all.txt" "${spec#包含:}" "$name 输出含「${spec#包含:}」" ;;
+      不含:*) refute "$WORK/all.txt" "${spec#不含:}" "$name 输出不含「${spec#不含:}」" ;;
+    esac
+  done
+}
+
+section '1. shellcheck'
+if ! command -v shellcheck >/dev/null 2>&1; then
+  fail '没有 shellcheck，无法执行静态检查'
+elif shellcheck -x "$DEPLOY_SH" "$STUB_SSH" "$SELF" >"$WORK/sc.txt" 2>&1; then
+  pass 'shellcheck 通过（deploy-test.sh、ssh 桩、本脚本）'
+else
+  fail 'shellcheck 未通过'
+  sed 's/^/      | /' "$WORK/sc.txt" >&2
+fi
+
+section '2. 静态检查：不碰清单'
+# 只查脚本本体；README 里要写清单本身，不参与本组检查。
+for pattern in '/opt/mengine' 'mengine-rental' 'mengine-api' 'mengine-engine' 'mengine-web' \
+  'mengine-postgres' 'mengine-redis' 'postgresql@18-mengine' 'systemctl' 'docker compose'; do
+  refute "$DEPLOY_SH" "$pattern" "deploy-test.sh 不含「$pattern」"
+done
+if grep -qE 'docker[[:space:]]+(run|rm|stop|restart|exec|create|start|kill)' "$DEPLOY_SH"; then
+  fail 'deploy-test.sh 含 docker 写操作'
+else
+  pass 'deploy-test.sh 只做 docker inspect 之类的只读查询'
+fi
+if grep -nE '(^|[^0-9])(80|8080|3000|4000|15432|16379|18[0-9]{3})([^0-9]|$)' "$DEPLOY_SH" >"$WORK/ports.txt"; then
+  fail 'deploy-test.sh 出现了不碰清单里的端口'
+  sed 's/^/      | /' "$WORK/ports.txt" >&2
+else
+  pass 'deploy-test.sh 不含不碰清单里的端口'
+fi
+ssh_commands=$(grep -cE '^[[:space:]]*ssh[[:space:]]' "$DEPLOY_SH" || true)
+if [ "$ssh_commands" -eq 1 ]; then
+  pass '只保留 run_remote 里的一处 ssh 命令'
+else
+  fail "ssh 命令出现 $ssh_commands 次，应只有一处"
+fi
+if grep -qE '(^|[^a-z])scp[[:space:]]|rsync[[:space:]]' "$DEPLOY_SH"; then
+  fail '出现了 scp / rsync，本 PR 不允许往服务器传文件'
+else
+  pass '没有 scp / rsync'
+fi
+# env-keys.txt 与 apps/api/.env.example 双向对齐：
+#   正向：清单里每个键都要在 .env.example 里有条目（不能凭空要求一个不存在的键）；
+#   反向：.env.example 里标「必填」的键都要在清单里（新增必填键不能漏要求）。
+ENV_KEYS_FILE="$DEPLOY_DIR/env-keys.txt"
+while IFS= read -r key; do
+  key=${key%$'\r'}
+  case "$key" in "" | "#"*) continue ;; esac
+  if grep -qE "^[[:space:]]*${key}=" "$REPO_ROOT/apps/api/.env.example"; then
+    pass "env-keys.txt 的键 $key 在 .env.example 里有条目"
+  else
+    fail "env-keys.txt 的键 $key 在 .env.example 里找不到"
+  fi
+done <"$ENV_KEYS_FILE"
+
+# 「必填」标记写在键前面的注释里，取每个「# 必填」注释之后最近的一个 KEY= 行。
+awk '
+  /^[[:space:]]*#.*必填/ { want = 1; next }
+  /^[[:space:]]*#/ { next }
+  /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=/ {
+    if (want) { line = $0; sub(/=.*/, "", line); gsub(/[[:space:]]/, "", line); print line; want = 0 }
+  }
+' "$REPO_ROOT/apps/api/.env.example" >"$WORK/required-keys.txt"
+if [ -s "$WORK/required-keys.txt" ]; then
+  pass ".env.example 里识别出 $(wc -l <"$WORK/required-keys.txt") 个必填键"
+else
+  fail '.env.example 里没识别出任何必填键，反查逻辑失效'
+fi
+while IFS= read -r key; do
+  if grep -qx -- "$key" "$ENV_KEYS_FILE"; then
+    pass ".env.example 的必填键 $key 已在 env-keys.txt 里"
+  else
+    fail ".env.example 的必填键 $key 没写进 env-keys.txt"
+  fi
+done <"$WORK/required-keys.txt"
+
+prepare_repo "$WORK/repo"
+
+section '3. 非 --dry-run 被拒绝'
+: >"$LOG"
+rc=0
+(cd "$WORK/repo" && PATH="$STUB_DIR:$PATH" bash "$WORK/repo/deploy/deploy-test.sh") >"$WORK/all.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 3 ]; then
+  pass '不带 --dry-run 时退出码为 3'
+else
+  fail "不带 --dry-run 时退出码应为 3，实际为 $rc"
+fi
+expect "$WORK/all.txt" '未实现' '明确报「未实现」'
+if [ -s "$LOG" ]; then
+  fail '被拒绝的调用不应发起任何 ssh'
+else
+  pass '被拒绝的调用没有发起任何 ssh'
+fi
+for extra in --apply --deploy; do
+  rc=0
+  (cd "$WORK/repo" && PATH="$STUB_DIR:$PATH" bash "$WORK/repo/deploy/deploy-test.sh" "$extra") >"$WORK/all.txt" 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; then
+    pass "未知参数 $extra 被拒绝（退出码 $rc）"
+  else
+    fail "未知参数 $extra 应被拒绝，实际退出码 $rc"
+  fi
+done
+
+section '4. ssh 连通失败'
+: >"$LOG"
+case_dry 'ssh 连通失败' fail 'env:STUB_SSH_MODE=fail' \
+  '包含:ssh 连接失败' '包含:预检未通过' --output-dir "$WORK/out-fail"
+if find "$WORK/out-fail" -name '*.tar.gz' -print -quit 2>/dev/null | grep -q .; then
+  fail '预检失败时不应产出打包文件'
+else
+  pass '预检失败时没有产出打包文件'
+fi
+
+section '5. 主机权限（双向）'
+case_dry 'hostname 不是预期主机' fail 'env:STUB_HOSTNAME=test-wrong-host' \
+  '包含:不是预期主机' '包含:test-wrong-host'
+if grep -q 'MENGINE_PROBE=env-keys' "$LOG"; then
+  fail 'hostname 不符后仍在继续探测 env 键名'
+else
+  pass 'hostname 不符后立即停止，没有再探测 env'
+fi
+case_dry 'hostname 是预期主机' ok 'env:STUB_HOSTNAME=mengine-test' '包含:主机校验通过'
+
+section '6. env 缺键'
+case_dry 'env 文件缺键' fail 'env:STUB_ENV_KEYS=APP_ENV,PORT' \
+  '包含:缺少必需键' '包含:HOST' '包含:未读取任何值'
+case_dry 'env 文件不存在' fail 'env:STUB_ENV_FILE_MISSING=1' \
+  '包含:不存在 env 文件' '包含:APP_ENV'
+if grep -qF 'cat ' "$LOG"; then
+  fail '远端命令里出现了 cat，可能读到 env 的值'
+else
+  pass '远端命令没有 cat'
+fi
+expect "$LOG" 'sed -nE' '远端 env 检查用 sed 只打印行首键名'
+
+section '7. 端口占用'
+case_dry 'API 端口已被占用' fail 'env:STUB_PORTS=4100' '包含:API 端口 4100 已被占用'
+case_dry '别的系统占用端口' ok 'env:STUB_PORTS=8080 3000 15432 16379 18200' '包含:API 端口 4100 空闲'
+
+section '8. 目标版本、目录与容器'
+case_dry 'BASE 落在别的前缀下' fail 'env:DEPLOY_BASE=/opt/mengine-demo' '包含:BASE 必须位于 /opt/jianli 之下'
+case_dry 'DATA 不是 BASE 的子目录' fail 'env:DEPLOY_DATA=/opt/jianli-other/data' '包含:DATA 必须是 BASE 下的子目录'
+case_dry '端口配置重复' fail 'env:DEPLOY_API_PORT=8090' '包含:不允许重复'
+case_dry 'BASE 已是普通文件' fail 'env:STUB_DIR_BASE=other' '包含:已存在但不是目录'
+case_dry '数据库容器未运行' fail 'env:STUB_CONTAINER=stopped' '包含:存在但未运行'
+case_dry '目标版本不存在' fail --version 'test-不存在的版本' '包含:目标版本不存在'
+
+# 缺构建产物时不允许悄悄打个空包。
+mv "$WORK/repo/apps/web/dist" "$WORK/repo/apps/web/dist.bak"
+case_dry '缺少构建产物' fail '包含:缺少构建产物' '包含:apps/web/dist'
+mv "$WORK/repo/apps/web/dist.bak" "$WORK/repo/apps/web/dist"
+
+# --help 只打说明、不连主机。
+rc=0
+(cd "$WORK/repo" && PATH="$STUB_DIR:$PATH" bash "$WORK/repo/deploy/deploy-test.sh" --help) >"$WORK/all.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass '--help 退出码 0'
+else
+  fail "--help 退出码应为 0，实际 $rc"
+fi
+expect "$WORK/all.txt" '用法：deploy/deploy-test.sh --dry-run' '--help 打印用法'
+
+section '9. dry-run 通过 + 打包可复现'
+: >"$LOG"
+case_dry 'dry-run 通过' ok '包含:主机校验通过' '包含:env 键名齐全' '包含:dry-run 完成' --output-dir "$WORK/out-ok"
+BUNDLE=$(find "$WORK/out-ok" -maxdepth 1 -name '*.tar.gz' -print -quit)
+if [ -n "$BUNDLE" ] && [ -f "$BUNDLE.sha256" ]; then
+  pass "打包产物与 .sha256 已生成：$(basename -- "$BUNDLE")"
+else
+  fail '没有生成打包产物或缺少 .sha256'
+fi
+SHA=$(awk '{print $1}' "$BUNDLE.sha256" 2>/dev/null || true)
+if printf '%s' "$SHA" | grep -qE '^[0-9a-f]{64}$'; then
+  pass 'sha256 是 64 位十六进制'
+else
+  fail "sha256 格式不对：$SHA"
+fi
+if [ "$(sha256_of "$BUNDLE")" = "$SHA" ]; then
+  pass 'sha256 与产物实际摘要一致'
+else
+  fail 'sha256 与产物实际摘要不一致'
+fi
+
+# 第二次打包前，把构建产物的 mtime 改掉：真实场景里两次构建的时间必然不同，
+# 只有归一化过 mtime 的打包才能得到同样的摘要。
+touch -t 202001010000 "$WORK/repo/apps/api/dist/index.js" \
+  "$WORK/repo/packages/shared/dist/index.js" "$WORK/repo/apps/web/dist/index.html"
+case_dry '重复打包同一提交' ok --output-dir "$WORK/out-ok2"
+BUNDLE2=$(find "$WORK/out-ok2" -maxdepth 1 -name '*.tar.gz' -print -quit)
+if [ "$(basename -- "$BUNDLE2")" = "$(basename -- "$BUNDLE")" ]; then
+  pass '两次打包产物文件名一致'
+else
+  fail '两次打包产物文件名不一致'
+fi
+if [ "$(sha256_of "$BUNDLE2")" = "$SHA" ]; then
+  pass '两次打包摘要一致（可复现）'
+else
+  fail '两次打包摘要不一致'
+fi
+mkdir -p "$WORK/u1" "$WORK/u2"
+tar -xzf "$BUNDLE" -C "$WORK/u1"
+tar -xzf "$BUNDLE2" -C "$WORK/u2"
+if diff -r "$WORK/u1" "$WORK/u2" >"$WORK/diff.txt" 2>&1; then
+  pass '两次打包解开后的内容完全一致'
+else
+  fail '两次打包解开后的内容不同'
+  sed 's/^/      | /' "$WORK/diff.txt" >&2
+fi
+for path in source/deploy/deploy-test.sh artifacts/apps/api/dist/index.js deploy-manifest.txt; do
+  if [ -f "$WORK/u1/$path" ]; then
+    pass "归档里有 $path"
+  else
+    fail "归档里缺少 $path"
+  fi
+done
+refute "$WORK/all.txt" '疑似写操作' '预检全过程没有触发桩的写操作拦截'
+
+printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
+[ "$FAILED" -eq 0 ]

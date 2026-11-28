@@ -53,6 +53,17 @@ jobs:
       - name: 运行 lint
         run: pnpm lint
 
+      # F-25 部署脚本检查：shellcheck + 预检场景用例（ssh 走桩，不连任何主机）。
+      # 只新增本步骤，不改动上面任何步骤的行为。
+      - name: 检查部署脚本
+        run: |
+          set -eu
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y shellcheck
+          fi
+          bash deploy/test/run-deploy-tests.sh
+
   typecheck:
     name: typecheck
     runs-on: ubuntu-latest
