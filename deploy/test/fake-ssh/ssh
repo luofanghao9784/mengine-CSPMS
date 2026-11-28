@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# 部署脚本测试用的 ssh 桩（F-25）。
+#
+# 只在测试里通过 PATH 前置生效，绝不进入正常使用路径。行为由环境变量控制：
+#   STUB_SSH_MODE=fail       模拟连接失败（退出码 255）
+#   STUB_SSH_MODE=ok         模拟连通：按远端脚本首行的探测标识返回固定输出
+#   STUB_HOSTNAME            远端 hostname 探针的返回值，默认 mengine-test
+#   STUB_ENV_FILE_MISSING=1  env 文件不存在
+#   STUB_ENV_KEYS            远端 env 文件里的键名，逗号分隔，默认 APP_ENV,PORT,HOST,TOKEN_SECRET
+#                            （与 deploy/env-keys.txt 的必需键一致）
+#   STUB_PORTS               远端已监听端口，空格分隔，默认空
+#   STUB_CONTAINER           running / stopped / missing / no-docker，默认 missing
+#   STUB_DIR_BASE            远端 BASE 目录状态：dir / other / missing，默认 missing
+#   STUB_DIR_DATA            远端 DATA 目录状态：dir / other / missing，默认 missing
+#   STUB_SSH_LOG             记录每次调用与远端命令的文件
+#
+# 除返回固定输出外，桩还会拒绝任何看起来会改动服务器的远端命令，
+# 让「预检只读」这件事由运行时用例兜住，而不是只靠人工看代码。
+
+set -euo pipefail
+
+if [ -n "${STUB_SSH_LOG:-}" ]; then
+  printf 'ssh %s\n' "$*" >>"$STUB_SSH_LOG"
+fi
+
+if [ "${STUB_SSH_MODE:-ok}" = "fail" ]; then
+  echo "ssh: connect to host ${STUB_HOSTNAME:-mengine-test} port 22: Connection refused" >&2
+  exit 255
+fi
+
+payload=${*: -1}
+probe=""
+if [[ $payload =~ MENGINE_PROBE=([A-Za-z0-9_-]+) ]]; then
+  probe=${BASH_REMATCH[1]}
+fi
+
+if [ -z "$probe" ]; then
+  echo "桩：无法从远端命令里识别探测标识，拒绝执行" >&2
+  exit 96
+fi
+
+# 先去掉只指向 /dev/null 或 stderr 的重定向（预检里用它静默探测），
+# 剩下的 > 才是写文件；再检查有没有写操作或危险动词。
+scrubbed=$payload
+for redirect in '2>&1' '>&2' '2>/dev/null' '>/dev/null'; do
+  scrubbed=${scrubbed//"$redirect"/}
+done
+for forbidden in 'rm ' 'mkdir' 'rmdir' 'chmod' 'chown' 'mv ' 'cp ' 'tee ' 'truncate' 'touch ' \
+  'install ' 'sed -i' 'systemctl' 'service ' 'docker run' 'docker rm' 'docker stop' 'docker restart' \
+  'git clone' 'apt ' 'apt-get ' 'yum ' 'dnf ' '>' 'kill ' 'shutdown'; do
+  if [[ $scrubbed == *"$forbidden"* ]]; then
+    echo "桩：远端命令含有疑似写操作「$forbidden」，预检必须是只读的：$payload" >&2
+    exit 97
+  fi
+done
+
+case "$probe" in
+  hostname)
+    echo "${STUB_HOSTNAME:-mengine-test}"
+    ;;
+  env-keys)
+    if [ "${STUB_ENV_FILE_MISSING:-0}" = "1" ]; then
+      echo '__ENV_FILE_MISSING__'
+      exit 0
+    fi
+    printf '%s\n' "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET}" | tr ',' '\n'
+    ;;
+  dirs)
+    echo "base=${STUB_DIR_BASE:-missing}"
+    echo "data=${STUB_DIR_DATA:-missing}"
+    ;;
+  ports)
+    if [ -n "${STUB_PORTS:-}" ]; then
+      for port in ${STUB_PORTS}; do
+        printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n' "$port"
+      done
+    fi
+    ;;
+  container)
+    printf 'container=%s\n' "${STUB_CONTAINER:-missing}"
+    ;;
+  *)
+    echo "桩：未知的探测标识 $probe" >&2
+    exit 95
+    ;;
+esac
