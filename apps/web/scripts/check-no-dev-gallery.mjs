@@ -10,8 +10,17 @@ import { join, resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
-/** 示例页独有的标记：标题文案、模块路径、无障碍标签都算。 */
-export const GALLERY_MARKERS = ["组件示例（开发用，演示）", "components-gallery", "/components 示例页"]
+/**
+ * 示例页独有的标记：标题文案、模块路径、无障碍标签都算。
+ * F-07 的动效区块挂在同一套机制下，它的模块路径与标题也一并纳入检查。
+ */
+export const GALLERY_MARKERS = [
+  "组件示例（开发用，演示）",
+  "components-gallery",
+  "/components 示例页",
+  "motion-gallery-section",
+  "动效组件（F-07）",
+]
 
 /** 返回命中的标记列表；空数组表示干净。 */
 export function scanBundle(code) {

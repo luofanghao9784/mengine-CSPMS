@@ -52,6 +52,7 @@ import { Pagination } from "@/components/business/pagination"
 import { TableSkeleton } from "@/components/business/skeletons"
 import { StatusTag } from "@/components/business/status-tag"
 import { APPROVAL_STATUSES, PROJECT_STATUSES } from "@/lib/status-tones"
+import { MotionGallerySection } from "./motion-gallery-section"
 
 /* 色阶用字面量类名列出：Tailwind 只扫描源码里的完整类名，拼接出来的类名不会生成样式。 */
 const brandSwatches = [
@@ -410,6 +411,9 @@ export function ComponentsGallery() {
             </DialogContent>
           </Dialog>
         </Section>
+
+        {/* F-07 动效组件区块：id="motion"，可用 /components#motion 直接定位 */}
+        <MotionGallerySection />
       </main>
     </div>
   )

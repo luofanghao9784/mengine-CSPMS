@@ -12,7 +12,8 @@
  * - 石板灰中性色阶 ink-50…950，用作背景、边框与次要文字。
  * - 状态语义色六组：amber / violet / emerald / sky / gray / rose，每组 bg / fg / dot 三档。
  * 色值经 OKLCH 等间距生成后用 WCAG 公式复核，复核逻辑见 src/lib/theme-tokens.test.ts。
- * 动效只用 150 / 200 / 300ms，缓动统一 cubic-bezier(0.2, 0.8, 0.2, 1)。
+ * 动效的时长与缓动不在这里定义：唯一出处是 src/components/motion/tokens.ts，
+ * 由 src/components/motion/tokens.test.ts 校验本文件里没有第二份字面量。
  */
 
 @theme inline {
@@ -192,11 +193,6 @@
   --sidebar-accent-foreground: var(--ink-50);
   --sidebar-border: var(--ink-800);
   --sidebar-ring: var(--brand-400);
-
-  --duration-fast: 150ms;
-  --duration-normal: 200ms;
-  --duration-slow: 300ms;
-  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .dark {

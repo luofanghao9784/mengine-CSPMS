@@ -1,0 +1,90 @@
+/*
+ * 动效组件库样式。
+ *
+ * 时长与缓动一律来自 `tokens.ts`：组件把令牌写进元素上的 --motion-duration /
+ * --motion-ease，这里只负责引用，不写毫秒数和 cubic-bezier 字面量。
+ */
+
+@keyframes motion-blur-text {
+  from {
+    opacity: 0;
+    filter: blur(var(--blur-text-blur, 0));
+    transform: translate3d(0, var(--blur-text-shift, 0), 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.motion-blur-text {
+  animation-name: motion-blur-text;
+  animation-duration: var(--motion-duration);
+  animation-timing-function: var(--motion-ease);
+  animation-fill-mode: both;
+}
+
+@keyframes motion-shiny-text {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+/*
+ * 扫光只播一遍（不无限循环），避免常驻动画；渐变首尾同色，平铺时不会出现缺口。
+ */
+.motion-shiny-text {
+  background-size: 200% 100%;
+  background-repeat: repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation-name: motion-shiny-text;
+  animation-duration: var(--motion-duration);
+  animation-timing-function: var(--motion-ease);
+  animation-iteration-count: 1;
+  animation-fill-mode: both;
+}
+
+@keyframes motion-page-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.motion-page-enter {
+  animation: motion-page-enter var(--motion-duration) var(--motion-ease) both;
+}
+
+.motion-sliding-indicator {
+  transition:
+    transform var(--motion-duration) var(--motion-ease),
+    width var(--motion-duration) var(--motion-ease),
+    opacity var(--motion-duration) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-blur-text,
+  .motion-shiny-text,
+  .motion-page-enter {
+    animation: none;
+  }
+
+  .motion-shiny-text {
+    -webkit-text-fill-color: currentColor;
+    background-image: none;
+  }
+
+  .motion-sliding-indicator {
+    transition: none;
+  }
+}
