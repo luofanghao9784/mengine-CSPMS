@@ -200,6 +200,42 @@ describe('loadEnv', () => {
   });
 });
 
+describe('loadEnv 的 DATABASE_URL（F-13）', () => {
+  const FAKE_DATABASE_URL = 'postgresql://测试-用户:测试-假口令@127.0.0.1:55432/mengine_test';
+
+  it('不提供时字段缺席，进程仍可启动', () => {
+    const env = loadEnv({ APP_ENV: 'test', PORT: '3100' });
+
+    expect(Object.hasOwn(env, 'DATABASE_URL')).toBe(false);
+  });
+
+  it('提供合法的 postgresql 连接串时原样保留', () => {
+    const env = loadEnv({ APP_ENV: 'test', PORT: '3100', DATABASE_URL: FAKE_DATABASE_URL });
+
+    expect(env.DATABASE_URL).toBe(FAKE_DATABASE_URL);
+  });
+
+  it('协议不是 postgresql 时报错，且错误文案不含连接串内容', () => {
+    const error = catchError({
+      APP_ENV: 'test',
+      PORT: '3100',
+      DATABASE_URL: 'mysql://测试-用户:测试-假口令@127.0.0.1:3306/mengine',
+    }) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('DATABASE_URL');
+    expect(error.message).not.toContain('测试-假口令');
+    expect(error.message).not.toContain('mysql://');
+  });
+
+  it('空串时报错', () => {
+    const error = catchError({ APP_ENV: 'test', PORT: '3100', DATABASE_URL: '' }) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('DATABASE_URL');
+  });
+});
+
 function catchError(source: Record<string, string | undefined>): unknown {
   try {
     loadEnv(source);
