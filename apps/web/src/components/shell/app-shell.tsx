@@ -74,7 +74,15 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
     setTooltip({ id: item.id, label: item.label, top: rect.top + rect.height / 2, left: rect.right + 8 })
   }
 
+  /**
+   * 只拦截普通左键点击，其余交给浏览器默认行为：
+   * Ctrl/Cmd/Shift/Alt 点击、中键点击（`button !== 0`）、带 `target` 的链接都由浏览器决定
+   * 是开新标签、开新窗口还是下载，不能一律变成当前页内导航。
+   */
   const handleClick = (event: MouseEvent<HTMLAnchorElement>, item: NavItem) => {
+    if (event.button !== 0) return
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
     event.preventDefault()
     navigateTo(item.path)
     onNavigate?.()
@@ -188,7 +196,11 @@ export interface AppShellProps {
   canAccess?: NavAccessCheck
   /** 顶栏标题；侧栏与抽屉顶部也用它，避免两个名字各写一份 */
   title?: string
-  /** 当前路径的起始值；不传则读 `window.location.pathname`，之后随前进后退与外壳内导航更新 */
+  /**
+   * 当前路径的起始值；不传则读 `window.location.pathname`。
+   * 它只在挂载时读一次，之后随前进后退与外壳内导航更新；**父组件后续改这个 prop 不会同步**，
+   * 需要受控路径请在调用方自己持有状态并重挂外壳。
+   */
   pathname?: string
   /** 外层容器的额外类名；嵌在固定高度的容器里时用 `h-full min-h-0` 覆盖默认的整屏高度 */
   className?: string

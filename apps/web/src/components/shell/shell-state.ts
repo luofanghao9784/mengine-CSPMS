@@ -37,7 +37,13 @@ export function navigateTo(path: string): void {
   window.dispatchEvent(new Event(NAVIGATE_EVENT))
 }
 
-/** 当前路径，随浏览器前进后退与外壳内导航更新；传入 initial 时用它作为起始值。 */
+/**
+ * 当前路径，随浏览器前进后退与外壳内导航更新。
+ *
+ * 注意：`initial` 只作为初始值读取一次（用于测试或嵌入预览时指定起点）。
+ * 之后状态完全由 `popstate` 与外壳内导航事件驱动 —— 父组件再改这个入参**不会**同步过来，
+ * 调用方不要把它当成受控的值用；需要受控路径请在调用方自己持有状态并重挂外壳。
+ */
 export function usePathname(initial?: string): string {
   const [pathname, setPathname] = useState(() => (initial === undefined ? readPathname() : normalizePath(initial)))
 

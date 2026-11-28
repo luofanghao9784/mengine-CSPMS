@@ -160,6 +160,63 @@ describe("验收 2：键盘操作、选中高亮与滑动指示器", () => {
     )
   })
 
+  it("正向：普通左键点击才走页内导航，并压入一条历史记录", async () => {
+    const user = userEvent.setup()
+    renderShell({ pathname: "/test-overview" })
+    const lengthBefore = window.history.length
+
+    await user.click(within(rail()).getByRole("link", { name: "测试-记录（演示）" }))
+
+    expect(window.location.pathname).toBe("/test-records")
+    expect(window.history.length).toBe(lengthBefore + 1)
+  })
+
+  it("反向：Ctrl / Cmd / Shift / Alt 点击都不被拦截，交给浏览器原生打开", () => {
+    window.history.pushState({}, "", "/test-overview")
+    renderShell()
+    const link = within(rail()).getByRole("link", { name: "测试-记录（演示）" })
+
+    // jsdom 不会真的开新标签；这里看的是「有没有被 preventDefault」——
+    // 被拦截后事件不可取消，dispatchEvent 返回 false。原生行为保真才返回 true。
+    const modifierClicks = [
+      { label: "Ctrl", init: { button: 0, ctrlKey: true } },
+      { label: "Cmd", init: { button: 0, metaKey: true } },
+      { label: "Shift", init: { button: 0, shiftKey: true } },
+      { label: "Alt", init: { button: 0, altKey: true } },
+    ]
+
+    for (const { label, init } of modifierClicks) {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init })
+      const notPrevented = link.dispatchEvent(event)
+
+      expect(event.defaultPrevented, label).toBe(false)
+      expect(notPrevented, label).toBe(true)
+      // 未被拦截，就不该被改成页内导航的目标路径
+      expect(window.location.pathname, label).toBe("/test-overview")
+      expect(link, label).not.toHaveAttribute("aria-current", "page")
+    }
+  })
+
+  it("反向：中键点击不触发页内导航（真实浏览器只派发 auxclick，不派发 click）", () => {
+    window.history.pushState({}, "", "/test-overview")
+    renderShell()
+    const link = within(rail()).getByRole("link", { name: "测试-记录（演示）" })
+
+    // 真实浏览器里中键不派发 click 事件，所以外壳的 onClick 根本不会被调用；
+    // 这里按真实行为派发 auxclick，并确认没有任何监听把它的默认行为拦掉。
+    const auxClick = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 })
+    const notPrevented = link.dispatchEvent(auxClick)
+
+    expect(auxClick.defaultPrevented).toBe(false)
+    expect(notPrevented).toBe(true)
+    // 兜底：即便某些环境下中键也派发了 click，button 守卫也会放行。
+    const clickWithMiddleButton = new MouseEvent("click", { bubbles: true, cancelable: true, button: 1 })
+    expect(link.dispatchEvent(clickWithMiddleButton)).toBe(true)
+    expect(clickWithMiddleButton.defaultPrevented).toBe(false)
+
+    expect(window.location.pathname).toBe("/test-overview")
+  })
+
   it("正向：浏览器前进后退时选中项跟着回退", async () => {
     const user = userEvent.setup()
     window.history.pushState({}, "", "/test-overview")
