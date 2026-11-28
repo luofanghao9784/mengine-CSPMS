@@ -1,0 +1,114 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
+
+import type { TokenService } from '../auth/token.ts';
+import { TokenError } from '../auth/errors.ts';
+import type { Db } from '../data/db.ts';
+import { findUserById } from '../data/users.ts';
+import { ERROR_CODES, buildErrorBody } from '../errors.ts';
+import type { AppLogger } from '../logging.ts';
+
+export interface AuthenticateDeps {
+  readonly tokenService: TokenService;
+  readonly db: Db;
+  readonly logger: AppLogger;
+}
+
+function parseBearerToken(authorization: string | undefined): string | null {
+  if (authorization === undefined) {
+    return null;
+  }
+  const match = /^Bearer\s+(\S+)$/u.exec(authorization);
+  if (match === null) {
+    return null;
+  }
+  const token = match[1];
+  return token === undefined || token.length === 0 ? null : token;
+}
+
+function authFailureCode(error: unknown, userMissing: boolean, inactive: boolean, versionMismatch: boolean): string {
+  if (userMissing) {
+    return 'USER_NOT_FOUND';
+  }
+  if (inactive) {
+    return 'USER_INACTIVE';
+  }
+  if (versionMismatch) {
+    return 'TOKEN_VERSION_MISMATCH';
+  }
+  if (error instanceof TokenError) {
+    return error.code;
+  }
+  return 'AUTH_UNKNOWN';
+}
+
+/**
+ * 从 `Authorization: Bearer` 解析并校验令牌，查库核对 `token_version` 与账号状态。
+ * 失败对外统一 401 `UNAUTHENTICATED`，内部原因写入日志字段 `authFailureCode`（不含令牌）。
+ */
+export async function authenticateRequest(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: AuthenticateDeps,
+): Promise<boolean> {
+  const token = parseBearerToken(request.headers.authorization);
+  if (token === null) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'NO_BEARER' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  let payload;
+  try {
+    payload = await deps.tokenService.verify(token);
+  } catch (error) {
+    deps.logger.warn(
+      { requestId: request.id, authFailureCode: authFailureCode(error, false, false, false) },
+      'authentication failed',
+    );
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  const user = await findUserById(deps.db, payload.sub);
+  if (user === null) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'USER_NOT_FOUND' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  if (!user.isActive) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'USER_INACTIVE' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  if (user.tokenVersion !== payload.tv) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'TOKEN_VERSION_MISMATCH' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  request.session = { userId: user.id, tokenVersion: user.tokenVersion };
+  return true;
+}
+
+export function createAuthenticatePreHandler(deps: AuthenticateDeps) {
+  return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    await authenticateRequest(request, reply, deps);
+  };
+}

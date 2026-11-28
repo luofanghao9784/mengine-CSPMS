@@ -1,0 +1,595 @@
+/**
+ * F-18a 登录、改密与请求认证集成用例。
+ */
+
+import { SignJWT } from 'jose';
+import { describe, expect, it } from 'vitest';
+
+import { buildApp } from '../app.ts';
+import {
+  CURRENT_TOKEN_PAYLOAD_VERSION,
+  createTokenService,
+  type TokenService,
+} from '../auth/token.ts';
+import { tokenServiceConfigFrom } from '../auth/config.ts';
+import { hashPassword } from '../auth/password.ts';
+import { dropSchema, withSchema } from '../db/test-database.ts';
+import {
+  DATABASE_INTEGRATION_TIMEOUT_MS,
+  type DatabaseSuite,
+  registerDatabaseSuite,
+  runCli,
+} from '../db/test-support.ts';
+import { createDb } from '../data/db.ts';
+import { createUser, deactivateUser, findCredentialByPhone } from '../data/users.ts';
+import type { ApiEnv } from '../env.ts';
+
+const TEST_PASSWORD = '测试-口令-仅用例';
+const TEST_PASSWORD_NEW = '测试-新口令-仅用例';
+const LOW_COST_POLICY = {
+  memoryCost: 8_192,
+  timeCost: 1,
+  parallelism: 1,
+  outputLen: 32,
+} as const;
+
+const BASE_ENV: ApiEnv = {
+  APP_ENV: 'test',
+  PORT: 3100,
+  HOST: '127.0.0.1',
+  LOG_LEVEL: 'trace',
+  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_TTL_SECONDS: 3600,
+  TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+  PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+  PASSWORD_HASH_TIME_COST: 2,
+  PASSWORD_HASH_PARALLELISM: 1,
+};
+
+async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
+  const url = withSchema(migrationUrl, schema);
+  expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+  return url;
+}
+
+function stripRequestId(body: Record<string, unknown>): Record<string, unknown> {
+  const { requestId: _ignored, ...rest } = body;
+  return rest;
+}
+
+describe('F-18a 鉴权路由', () => {
+  registerDatabaseSuite('登录与改密', (database: DatabaseSuite) => {
+    const { config } = database;
+
+    async function withUserHarness(
+      schemaSuffix: string,
+      setup: (dbUrl: string, phone: string) => Promise<void>,
+      run: (ctx: {
+        app: ReturnType<typeof buildApp>['app'];
+        db: ReturnType<typeof createDb>;
+        phone: string;
+        tokenService: TokenService;
+        logs: () => string;
+      }) => Promise<void>,
+    ): Promise<void> {
+      const schema = `${config.schema}_${schemaSuffix}`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const phone = `1000000${Math.floor(10000 + Math.random() * 89999)}`;
+      let logBuffer = '';
+      const handle = buildApp({
+        env: BASE_ENV,
+        db,
+        sink: { write: (chunk) => { logBuffer += chunk; } },
+      });
+      await handle.app.ready();
+      try {
+        await setup(url, phone);
+        await run({
+          app: handle.app,
+          db,
+          phone,
+          tokenService: createTokenService(tokenServiceConfigFrom(BASE_ENV)),
+          logs: () => logBuffer,
+        });
+      } finally {
+        await handle.app.close();
+        await handle.database.close();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }
+
+    it(
+      '正确凭据 → 200，token 含 tv 且等于用户版本',
+      async () => {
+        await withUserHarness('login_ok', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-登录（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, tokenService }) => {
+          const response = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(response.statusCode).toBe(200);
+          const body = response.json<{
+            token: string;
+            expiresAt: string;
+            user: { id: string; displayName: string };
+          }>();
+          expect(body.user.displayName).toBe('测试-登录（演示）');
+          expect(body.token.length).toBeGreaterThan(20);
+          expect(JSON.stringify(body)).not.toMatch(/password_hash|argon2/u);
+          const payload = await tokenService.verify(body.token);
+          expect(payload.tv).toBe(0);
+          expect(payload.ver).toBe(CURRENT_TOKEN_PAYLOAD_VERSION);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '错误密码与不存在账号 → 401，响应体除 requestId 外相同',
+      async () => {
+        let knownPhone = '';
+        await withUserHarness('login_401', async (dbUrl, phone) => {
+          knownPhone = phone;
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-对比', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const wrongPassword = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: '测试-错误口令' },
+          });
+          const unknownUser = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: '10000009999', password: '测试-错误口令' },
+          });
+          expect(wrongPassword.statusCode).toBe(401);
+          expect(unknownUser.statusCode).toBe(401);
+          expect(wrongPassword.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+          expect(unknownUser.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+          expect(stripRequestId(wrongPassword.json())).toEqual(stripRequestId(unknownUser.json()));
+          expect(knownPhone).toBe(phone);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '停用账号：正确密码 403，错误密码 401',
+      async () => {
+        await withUserHarness('disabled', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, { phone, displayName: '测试-停用', passwordHash: hash });
+            await deactivateUser(db, user.id);
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const disabledOk = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const disabledBad = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: '测试-错误' },
+          });
+          expect(disabledOk.statusCode).toBe(403);
+          expect(disabledOk.json<{ code: string }>().code).toBe('ACCOUNT_DISABLED');
+          expect(disabledBad.statusCode).toBe(401);
+          expect(disabledBad.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '无令牌 / Bearer 格式错 / 过期 / 篡改 / 错密钥 / alg none / ver=1 → 401 UNAUTHENTICATED',
+      async () => {
+        await withUserHarness('auth_401', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-认证', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const goodToken = login.json<{ token: string }>().token;
+
+          const noAuth = await app.inject({ method: 'POST', url: '/auth/logout' });
+          expect(noAuth.statusCode).toBe(401);
+          expect(noAuth.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const badBearer = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: '测试-非Bearer' },
+          });
+          expect(badBearer.statusCode).toBe(401);
+          expect(badBearer.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const expiredService = createTokenService({
+            ...tokenServiceConfigFrom(BASE_ENV),
+            ttlSeconds: 1,
+            now: () => Date.now() - 10_000,
+          });
+          const expiredSigned = await expiredService.sign('00000000-0000-4000-8000-000000000001', {
+            tokenVersion: 0,
+          });
+          const expired = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${expiredSigned.token}` },
+          });
+          expect(expired.statusCode).toBe(401);
+
+          const parts = goodToken.split('.');
+          const tampered = `${parts[0]}.${Buffer.from('{"sub":"x","ver":2,"tv":0,"iat":1,"exp":9999999999}', 'utf8').toString('base64url')}.${parts[2]}`;
+          const tamperedRes = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${tampered}` },
+          });
+          expect(tamperedRes.statusCode).toBe(401);
+          expect(tamperedRes.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const wrongSecret = createTokenService({
+            secret: '测试-另一个假密钥-zyxwvutsrqponmlkjihgfedcba9876543210',
+            ttlSeconds: 3600,
+          });
+          const wrongKeyToken = (await wrongSecret.sign('00000000-0000-4000-8000-000000000001', { tokenVersion: 0 }))
+            .token;
+          const wrongKey = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${wrongKeyToken}` },
+          });
+          expect(wrongKey.statusCode).toBe(401);
+
+          const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' }), 'utf8').toString('base64url');
+          const payload = Buffer.from(
+            JSON.stringify({ sub: 'x', ver: 2, tv: 0, iat: 1, exp: 9_999_999_999 }),
+            'utf8',
+          ).toString('base64url');
+          const noneToken = `${header}.${payload}.`;
+          const noneRes = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${noneToken}` },
+          });
+          expect(noneRes.statusCode).toBe(401);
+
+          const oldVer = await new SignJWT({ ver: 1, tv: 0 })
+            .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+            .setSubject('00000000-0000-4000-8000-000000000001')
+            .setIssuedAt(Math.floor(Date.now() / 1000))
+            .setExpirationTime(Math.floor(Date.now() / 1000) + 3600)
+            .sign(new TextEncoder().encode(BASE_ENV.TOKEN_SECRET));
+          const ver1 = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${oldVer}` },
+          });
+          expect(ver1.statusCode).toBe(401);
+          expect(ver1.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '改密成功：旧令牌 401，新密码可登录，旧密码 401',
+      async () => {
+        await withUserHarness('change_ok', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-改密', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const oldToken = login.json<{ token: string }>().token;
+          const change = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${oldToken}` },
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(change.statusCode).toBe(204);
+          const oldUse = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${oldToken}` },
+          });
+          expect(oldUse.statusCode).toBe(401);
+          const oldLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(oldLogin.statusCode).toBe(401);
+          const newLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD_NEW },
+          });
+          expect(newLogin.statusCode).toBe(200);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '改密四种 400 与新旧相同',
+      async () => {
+        await withUserHarness('change_400', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-改密校验', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const auth = { authorization: `Bearer ${token}` };
+          const wrongOld = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: { oldPassword: '测试-错', newPassword: TEST_PASSWORD_NEW, confirmPassword: TEST_PASSWORD_NEW },
+          });
+          expect(wrongOld.statusCode).toBe(400);
+          expect(wrongOld.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+          const mismatch = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: { oldPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD_NEW, confirmPassword: '测试-不一致' },
+          });
+          expect(mismatch.json<{ code: string }>().code).toBe('PASSWORD_CONFIRM_MISMATCH');
+          const unchanged = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: { oldPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD, confirmPassword: TEST_PASSWORD },
+          });
+          expect(unchanged.json<{ code: string }>().code).toBe('PASSWORD_UNCHANGED');
+          const short = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: { oldPassword: TEST_PASSWORD, newPassword: '测试-短', confirmPassword: '测试-短' },
+          });
+          expect(short.json<{ code: string }>().code).toBe('PASSWORD_POLICY');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'deactivateUser 后既有令牌 401',
+      async () => {
+        let userId = '';
+        await withUserHarness('deact_token', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, { phone, displayName: '测试-停用令牌', passwordHash: hash });
+            userId = user.id;
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          await deactivateUser(db, userId);
+          const res = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(res.statusCode).toBe(401);
+          expect(res.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '查询参数 token 不被识别 → 401',
+      async () => {
+        await withUserHarness('query_token', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-查询', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const res = await app.inject({
+            method: 'POST',
+            url: `/auth/logout?token=${encodeURIComponent(token)}`,
+          });
+          expect(res.statusCode).toBe(401);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '登录与改密日志不含口令与令牌原文',
+      async () => {
+        await withUserHarness('log_redact', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-日志', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, logs }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          const text = logs();
+          expect(text).not.toContain(TEST_PASSWORD);
+          expect(text).not.toContain(TEST_PASSWORD_NEW);
+          expect(text).not.toContain(token);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'needsRehash：低参数哈希登录后升级为当前口径',
+      async () => {
+        await withUserHarness('rehash', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const lowHash = await hashPassword(TEST_PASSWORD, LOW_COST_POLICY);
+            await createUser(db, { phone, displayName: '测试-重哈希', passwordHash: lowHash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const before = await findCredentialByPhone(db, phone);
+          expect(before?.passwordHash).toContain('m=8192');
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(login.statusCode).toBe(200);
+          const after = await findCredentialByPhone(db, phone);
+          expect(after?.passwordHash).toContain('m=19456');
+          expect(after?.passwordHash).not.toBe(before?.passwordHash);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '双向权限：有效令牌可调 change_password / 无效令牌 401',
+      async () => {
+        await withUserHarness('bidir', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-双向', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const allowed = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: '测试-另一新口令-仅用例',
+              confirmPassword: '测试-另一新口令-仅用例',
+            },
+          });
+          expect(allowed.statusCode).toBe(204);
+          const denied = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            payload: { oldPassword: 'x', newPassword: '测试-另一新口令-2', confirmPassword: '测试-另一新口令-2' },
+          });
+          expect(denied.statusCode).toBe(401);
+          expect(denied.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+  });
+});
+
+describe('未配置数据库时鉴权接口', () => {
+  it('POST /auth/login 返回 503', async () => {
+    const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    await handle.app.ready();
+    try {
+      const response = await handle.app.inject({
+        method: 'POST',
+        url: '/auth/login',
+        payload: { phone: '10000001111', password: '测试-x' },
+      });
+      expect(response.statusCode).toBe(503);
+      expect(response.json<{ code: string }>().code).toBe('DATABASE_UNAVAILABLE');
+    } finally {
+      await handle.app.close();
+      await handle.database.close();
+    }
+  });
+});

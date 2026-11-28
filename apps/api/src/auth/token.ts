@@ -6,10 +6,10 @@ import { TokenError } from './errors.ts';
 /**
  * 访问令牌：HS256 签名，密钥由调用方从环境变量取来传入，本模块不读环境变量、不读库。
  *
- * 载荷只放 `sub`、`iat`、`exp`、`ver` 四项：
+ * 载荷只放 `sub`、`iat`、`exp`、`ver`、`tv` 五项：
  * - 不放角色、权限、手机号等业务字段。JWT 载荷只是 base64url 编码，不是加密，
  *   拿到令牌的人都能解开看；权限必须在服务端按库查，不能信令牌里的声明。
- * - `ver` 用于将来换密钥或改载荷口径时区分新旧令牌，与用户口令无关。
+ * - `ver` 为载荷格式版本；`tv` 对应 `users.token_version`，改密/停用后旧令牌失效。
  *
  * 失败一律抛 `TokenError`，`code` 区分「格式不对 / 过期 / 签名不对 / 算法被改 / 缺字段」，
  * 不返回 `null`，也不把底层库的 message 透出去（它可能带上令牌片段）。
@@ -19,7 +19,10 @@ import { TokenError } from './errors.ts';
 export const TOKEN_ALGORITHM = 'HS256';
 
 /** 载荷字段白名单；签发只写这些键，校验时也按这份列表判断缺字段。 */
-export const TOKEN_CLAIM_KEYS = ['sub', 'iat', 'exp', 'ver'] as const;
+export const TOKEN_CLAIM_KEYS = ['sub', 'iat', 'exp', 'ver', 'tv'] as const;
+
+/** 当前载荷格式版本；`ver` 低于此值的令牌一律拒绝。 */
+export const CURRENT_TOKEN_PAYLOAD_VERSION = 2;
 
 const MAX_SUBJECT_LENGTH = 256;
 const MIN_TTL_SECONDS = 1;
@@ -31,8 +34,15 @@ export interface AccessTokenPayload {
   readonly iat: number;
   /** 过期时间，Unix 秒。 */
   readonly exp: number;
-  /** 载荷版本，当前为 1。 */
+  /** 载荷格式版本，当前为 2。 */
   readonly ver: number;
+  /** 用户 `users.token_version`，改密或停用后旧令牌失效。 */
+  readonly tv: number;
+}
+
+export interface SignTokenOptions {
+  /** 写入 `tv` 的用户令牌版本号。 */
+  readonly tokenVersion: number;
 }
 
 export interface TokenServiceConfig {
@@ -42,7 +52,7 @@ export interface TokenServiceConfig {
   readonly ttlSeconds: number;
   /** 时钟漂移容忍，秒；默认 0，即不额外放宽。 */
   readonly clockToleranceSeconds?: number;
-  /** 写进 `ver` 的载荷版本，默认 1。 */
+  /** 写进 `ver` 的载荷格式版本，默认 {@link CURRENT_TOKEN_PAYLOAD_VERSION}。 */
   readonly version?: number;
   /** 取当前时间的函数（毫秒），默认 `Date.now`；只为测试注入，业务代码不要传。 */
   readonly now?: () => number;
@@ -55,7 +65,7 @@ export interface SignedToken {
 
 export interface TokenService {
   /** 签发访问令牌。 */
-  sign(subject: string): Promise<SignedToken>;
+  sign(subject: string, options: SignTokenOptions): Promise<SignedToken>;
   /** 校验访问令牌；不合法时抛 `TokenError`。 */
   verify(token: string): Promise<AccessTokenPayload>;
   readonly ttlSeconds: number;
@@ -135,6 +145,7 @@ function toAccessTokenPayload(payload: unknown): AccessTokenPayload {
     iat: readIntegerClaim(payload, 'iat'),
     exp: readIntegerClaim(payload, 'exp'),
     ver: readIntegerClaim(payload, 'ver'),
+    tv: readIntegerClaim(payload, 'tv'),
   };
 }
 
@@ -168,7 +179,7 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
   assertIntegerInRange('ttlSeconds', config.ttlSeconds, MIN_TTL_SECONDS, MAX_TOKEN_TTL_SECONDS);
   const clockToleranceSeconds = config.clockToleranceSeconds ?? 0;
   assertIntegerInRange('clockToleranceSeconds', clockToleranceSeconds, 0, MAX_CLOCK_TOLERANCE_SECONDS);
-  const version = config.version ?? 1;
+  const version = config.version ?? CURRENT_TOKEN_PAYLOAD_VERSION;
   assertIntegerInRange('version', version, 1, Number.MAX_SAFE_INTEGER);
   const now = config.now ?? Date.now;
 
@@ -177,13 +188,14 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
     clockToleranceSeconds,
     version,
 
-    async sign(subject: string): Promise<SignedToken> {
+    async sign(subject: string, options: SignTokenOptions): Promise<SignedToken> {
       assertSubject(subject);
+      assertIntegerInRange('tokenVersion', options.tokenVersion, 0, Number.MAX_SAFE_INTEGER);
       const issuedAt = Math.floor(now() / 1000);
       const expiresAt = issuedAt + config.ttlSeconds;
       let token: string;
       try {
-        token = await new SignJWT({ ver: version })
+        token = await new SignJWT({ ver: version, tv: options.tokenVersion })
           .setProtectedHeader({ alg: TOKEN_ALGORITHM, typ: 'JWT' })
           .setSubject(subject)
           .setIssuedAt(issuedAt)
@@ -192,7 +204,10 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
       } catch (error) {
         throw new TokenError('TOKEN_SIGN_FAILED', '令牌签发失败', { cause: error });
       }
-      return { token, payload: { sub: subject, iat: issuedAt, exp: expiresAt, ver: version } };
+      return {
+        token,
+        payload: { sub: subject, iat: issuedAt, exp: expiresAt, ver: version, tv: options.tokenVersion },
+      };
     },
 
     async verify(token: string): Promise<AccessTokenPayload> {
@@ -219,7 +234,11 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
       } catch (error) {
         throw mapJoseError(error);
       }
-      return toAccessTokenPayload(payload);
+      const parsed = toAccessTokenPayload(payload);
+      if (parsed.ver !== version) {
+        throw new TokenError('TOKEN_CLAIM_INVALID', '令牌载荷格式版本不匹配');
+      }
+      return parsed;
     },
   };
 }

@@ -111,6 +111,63 @@ export async function setUserActive(db: Db, userId: string, isActive: boolean): 
   return toUserRecord(row);
 }
 
+export async function findCredentialById(
+  db: Db,
+  userId: string,
+): Promise<(UserCredential & { readonly displayName: string }) | null> {
+  const result = await db.query<{
+    id: string;
+    phone: string;
+    password_hash: string;
+    is_active: boolean;
+    token_version: number;
+    display_name: string;
+  }>(
+    `SELECT id, phone, password_hash, is_active, token_version, display_name FROM users WHERE id = $1`,
+    [userId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    id: row.id,
+    phone: row.phone,
+    passwordHash: row.password_hash,
+    isActive: row.is_active,
+    tokenVersion: row.token_version,
+    displayName: row.display_name,
+  };
+}
+
+/** 登录成功后按当前口径重算哈希；不递增 token_version。 */
+export async function updatePasswordHash(db: Db, userId: string, passwordHash: string): Promise<void> {
+  const result = await db.query(`UPDATE users SET password_hash = $2 WHERE id = $1`, [userId, passwordHash]);
+  if (result.rowCount !== 1) {
+    throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
+  }
+}
+
+/**
+ * 改密：更新哈希并递增 token_version（使旧令牌立即失效）。
+ */
+export async function changeUserPassword(
+  db: Db,
+  userId: string,
+  passwordHash: string,
+): Promise<UserRecord> {
+  const result = await db.query<UserRowPublic>(
+    `UPDATE users SET password_hash = $2, token_version = token_version + 1 WHERE id = $1
+     RETURNING ${USER_PUBLIC_COLUMNS}`,
+    [userId, passwordHash],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
+  }
+  return toUserRecord(row);
+}
+
 export async function bumpTokenVersion(db: Db, userId: string): Promise<UserRecord> {
   const result = await db.query<UserRowPublic>(
     `UPDATE users SET token_version = token_version + 1 WHERE id = $1

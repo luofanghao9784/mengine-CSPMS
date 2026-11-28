@@ -5,7 +5,9 @@ import Fastify, { type FastifyInstance } from 'fastify';
 
 import type { ApiEnv } from './env.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
+import type { Db } from './data/db.ts';
 import { ERROR_CODES, buildErrorBody } from './errors.ts';
+import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import {
   type AppLogger,
   type LogSink,
@@ -25,6 +27,8 @@ export interface BuildAppOptions {
    * 测试里可以注入假探针，不必连库。
    */
   readonly database?: DatabaseProbe;
+  /** 应用数据库访问；不传表示未接库（鉴权接口返回 503）。 */
+  readonly db?: Db | null;
 }
 
 export interface AppHandle {
@@ -32,6 +36,8 @@ export interface AppHandle {
   readonly logger: AppLogger;
   /** 数据库探针；入口在关闭应用时一并释放连接池。 */
   readonly database: DatabaseProbe;
+  /** 业务数据库；与探针可共用同一连接串。 */
+  readonly appDb: Db | null;
 }
 
 const STDOUT_SINK: LogSink = {
@@ -61,6 +67,8 @@ function isClientErrorStatus(statusCode: unknown): statusCode is number {
 export function buildApp(options: BuildAppOptions): AppHandle {
   const logger = createLogger(options.env.LOG_LEVEL, options.sink ?? STDOUT_SINK);
   const database = options.database ?? createDatabaseProbe(options.env.DATABASE_URL);
+  const appDb = options.db ?? null;
+  const tokenService = createTokenServiceFromEnv(options.env);
 
   const app: FastifyInstance = Fastify({
     // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。
@@ -188,5 +196,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     });
   });
 
-  return { app, logger, database };
+  registerAuthRoutes(app, { env: options.env, db: appDb, logger, tokenService });
+
+  return { app, logger, database, appDb };
 }

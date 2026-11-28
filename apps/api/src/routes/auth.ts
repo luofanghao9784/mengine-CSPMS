@@ -1,0 +1,275 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+
+import '../session/session-types.ts';
+
+import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.ts';
+import { DUMMY_LOGIN_PASSWORD_HASH } from '../auth/dummy-credential.ts';
+import { MAX_PASSWORD_BYTES } from '../auth/constants.ts';
+import { hashPassword, verifyPassword } from '../auth/password.ts';
+import { PasswordError } from '../auth/errors.ts';
+import { createTokenService, type TokenService } from '../auth/token.ts';
+import type { Db } from '../data/db.ts';
+import {
+  changeUserPassword,
+  findCredentialById,
+  findCredentialByPhone,
+  findUserById,
+  updatePasswordHash,
+} from '../data/users.ts';
+import { ERROR_CODES, buildErrorBody } from '../errors.ts';
+import type { AppLogger } from '../logging.ts';
+import type { ApiEnv } from '../env.ts';
+import { createAuthenticatePreHandler } from '../session/authenticate.ts';
+
+const MIN_NEW_PASSWORD_CHARS = 8;
+
+const loginBodySchema = z.object({
+  phone: z.string().min(1),
+  password: z.string().min(1),
+});
+
+const changePasswordBodySchema = z.object({
+  oldPassword: z.string().min(1),
+  newPassword: z.string().min(1),
+  confirmPassword: z.string().min(1),
+});
+
+const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
+
+export interface AuthRoutesDeps {
+  readonly env: ApiEnv;
+  readonly db: Db | null;
+  readonly logger: AppLogger;
+  readonly tokenService: TokenService;
+}
+
+function databaseUnavailable(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(503)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
+}
+
+function parseBody<T>(schema: z.ZodType<T>, body: unknown): { ok: true; data: T } | { ok: false } {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return { ok: false };
+  }
+  return { ok: true, data: parsed.data };
+}
+
+function assertNewPasswordPolicy(password: string): string | null {
+  if (password.length < MIN_NEW_PASSWORD_CHARS) {
+    return '新密码长度不得少于 8 位';
+  }
+  if (Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES) {
+    return `新密码过长：UTF-8 编码后不得超过 ${MAX_PASSWORD_BYTES} 字节`;
+  }
+  return null;
+}
+
+export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
+  const passwordPolicy = passwordHashPolicyFrom(deps.env);
+
+  const requireDb = async (request: FastifyRequest, reply: FastifyReply): Promise<Db | null> => {
+    if (deps.db === null) {
+      databaseUnavailable(reply, request.id);
+      return null;
+    }
+    return deps.db;
+  };
+
+  const authPre =
+    deps.db === null
+      ? async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+          databaseUnavailable(reply, request.id);
+        }
+      : createAuthenticatePreHandler({
+        tokenService: deps.tokenService,
+        db: deps.db,
+        logger: deps.logger,
+      });
+
+  app.post('/auth/login', async (request, reply) => {
+    const db = await requireDb(request, reply);
+    if (db === null) {
+      return;
+    }
+
+    const parsed = parseBody(loginBodySchema, request.body);
+    if (!parsed.ok) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+      return;
+    }
+
+    const { phone, password } = parsed.data;
+    const credential = await findCredentialByPhone(db, phone);
+    const hashToVerify = credential?.passwordHash ?? DUMMY_LOGIN_PASSWORD_HASH;
+    let verification;
+    try {
+      verification = await verifyPassword(hashToVerify, password, passwordPolicy);
+    } catch (error) {
+      deps.logger.error(
+        { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+        'login password verify failed',
+      );
+      reply
+        .code(500)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.internalError, '服务器内部错误', request.id));
+      return;
+    }
+
+    if (!verification.ok || credential === null) {
+      reply
+        .code(401)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
+      return;
+    }
+
+    if (!credential.isActive) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.accountDisabled, '账号已停用，请联系公司管理员', request.id));
+      return;
+    }
+
+    if (verification.needsRehash) {
+      try {
+        const upgraded = await hashPassword(password, passwordPolicy);
+        await updatePasswordHash(db, credential.id, upgraded);
+      } catch (error) {
+        deps.logger.error(
+          {
+            requestId: request.id,
+            userId: credential.id,
+            errorName: error instanceof Error ? error.name : 'unknown',
+            message: error instanceof Error ? error.message : String(error),
+          },
+          'login password rehash failed',
+        );
+      }
+    }
+
+    const user = await findUserById(db, credential.id);
+    if (user === null) {
+      reply
+        .code(401)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
+      return;
+    }
+
+    const signed = await deps.tokenService.sign(user.id, { tokenVersion: user.tokenVersion });
+    const expiresAt = new Date(signed.payload.exp * 1000).toISOString();
+
+    reply.type('application/json; charset=utf-8').send({
+      token: signed.token,
+      expiresAt,
+      user: { id: user.id, displayName: user.displayName },
+    });
+  });
+
+  app.post('/auth/change_password', { preHandler: authPre }, async (request, reply) => {
+    const db = await requireDb(request, reply);
+    if (db === null || request.session === undefined) {
+      return;
+    }
+
+    const parsed = parseBody(changePasswordBodySchema, request.body);
+    if (!parsed.ok) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+      return;
+    }
+
+    const { oldPassword, newPassword, confirmPassword } = parsed.data;
+
+    if (newPassword !== confirmPassword) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.passwordConfirmMismatch, '两次输入的新密码不一致', request.id));
+      return;
+    }
+
+    if (oldPassword === newPassword) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.passwordUnchanged, '新密码不能与当前密码相同', request.id));
+      return;
+    }
+
+    const policyMessage = assertNewPasswordPolicy(newPassword);
+    if (policyMessage !== null) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.passwordPolicy, policyMessage, request.id));
+      return;
+    }
+
+    const credential = await findCredentialById(db, request.session.userId);
+    if (credential === null || !credential.isActive) {
+      reply
+        .code(401)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+      return;
+    }
+
+    let oldCheck;
+    try {
+      oldCheck = await verifyPassword(credential.passwordHash, oldPassword, passwordPolicy);
+    } catch (error) {
+      deps.logger.error({ requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' }, 'change password verify failed');
+      reply
+        .code(500)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.internalError, '服务器内部错误', request.id));
+      return;
+    }
+
+    if (!oldCheck.ok) {
+      reply
+        .code(400)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.oldPasswordIncorrect, '原密码不正确', request.id));
+      return;
+    }
+
+    let newHash: string;
+    try {
+      newHash = await hashPassword(newPassword, passwordPolicy);
+    } catch (error) {
+      if (error instanceof PasswordError && (error.code === 'PASSWORD_TOO_LONG' || error.code === 'PASSWORD_EMPTY')) {
+        reply
+          .code(400)
+          .type('application/json; charset=utf-8')
+          .send(buildErrorBody(ERROR_CODES.passwordPolicy, error.message, request.id));
+        return;
+      }
+      throw error;
+    }
+
+    await changeUserPassword(db, request.session.userId, newHash);
+    reply.code(204).send();
+  });
+
+  app.post('/auth/logout', { preHandler: authPre }, async (_request, reply) => {
+    reply.code(204).send();
+  });
+}
+
+export function createTokenServiceFromEnv(env: ApiEnv): TokenService {
+  return createTokenService(tokenServiceConfigFrom(env));
+}

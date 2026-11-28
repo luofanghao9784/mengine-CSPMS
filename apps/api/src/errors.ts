@@ -6,6 +6,13 @@ export const ERROR_CODES = {
   internalError: 'INTERNAL_ERROR',
   /** 就绪检查失败：数据库连不上或未配置。 */
   databaseUnavailable: 'DATABASE_UNAVAILABLE',
+  unauthenticated: 'UNAUTHENTICATED',
+  invalidCredentials: 'INVALID_CREDENTIALS',
+  accountDisabled: 'ACCOUNT_DISABLED',
+  oldPasswordIncorrect: 'OLD_PASSWORD_INCORRECT',
+  passwordConfirmMismatch: 'PASSWORD_CONFIRM_MISMATCH',
+  passwordUnchanged: 'PASSWORD_UNCHANGED',
+  passwordPolicy: 'PASSWORD_POLICY',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

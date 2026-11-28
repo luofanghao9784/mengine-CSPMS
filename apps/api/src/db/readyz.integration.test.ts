@@ -35,6 +35,7 @@ afterEach(async () => {
   if (current !== null) {
     await current.app.close();
     await current.database.close();
+    await current.appDb?.close();
     current = null;
   }
 });
