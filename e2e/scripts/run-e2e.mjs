@@ -161,10 +161,11 @@ async function main() {
         return;
       }
 
+      // db:migrate 入口只读 DATABASE_URL；DDL 必须用迁移角色，不能用应用角色。
       const migrate = await run(
         "pnpm",
         ["--filter", "@mengine/api", "db:migrate"],
-        { MIGRATION_DATABASE_URL: migrationUrl, DATABASE_URL: databaseUrl },
+        { MIGRATION_DATABASE_URL: migrationUrl, DATABASE_URL: migrationUrl },
       );
       if (migrate !== 0) {
         process.exitCode = migrate;
