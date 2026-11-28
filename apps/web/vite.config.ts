@@ -31,7 +31,6 @@ export default defineConfig({
     alias: {
       "@": resolve(import.meta.dirname, "./src"),
     },
-    conditions: ["development", "import", "module", "browser", "default"],
   },
   server: {
     proxy: {

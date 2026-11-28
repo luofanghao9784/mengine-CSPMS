@@ -7,11 +7,18 @@ import {
   setUnauthorizedHandler,
 } from "./client"
 import { ApiError, NetworkError } from "./errors"
-import { clearToken, setToken } from "./token-store"
+import { clearToken, getToken, setToken } from "./token-store"
 import { REQUEST_ID_HEADER } from "./types"
 
 const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
 const DEMO_PHONE = "00000000001"
+
+function response401() {
+  return new Response(
+    JSON.stringify({ code: "SESSION_EXPIRED", message: "未授权（演示）", requestId: "req-401" }),
+    { status: 401, headers: { "content-type": "application/json" } },
+  )
+}
 
 describe("apiRequest：请求头与认证", () => {
   beforeEach(() => {
@@ -46,6 +53,7 @@ describe("apiRequest：请求头与认证", () => {
   })
 
   it("正向：传 tenantId 时带 X-Tenant-Id", async () => {
+    setToken(DEMO_TOKEN, false)
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
     )
@@ -57,16 +65,16 @@ describe("apiRequest：请求头与认证", () => {
     expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-tenant-01")
   })
 
-  it("反向：无令牌时不带 Authorization", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
-    )
+  it("反向：无令牌受保护请求不发 fetch", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
 
-    await apiRequest("/auth/me")
-
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(new Headers(init.headers).has("Authorization")).toBe(false)
+    const result = await apiRequest("/auth/me")
+    expect(result.ok).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(onLogin).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -83,6 +91,7 @@ describe("apiRequest：错误类型区分", () => {
   })
 
   it("业务错误：403 FORBIDDEN 映射为 ApiError", async () => {
+    setToken(DEMO_TOKEN, false)
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
         JSON.stringify({ code: "FORBIDDEN", message: "无权限（演示）", requestId: "req-demo-403" }),
@@ -103,6 +112,7 @@ describe("apiRequest：错误类型区分", () => {
   })
 
   it("网络错误：fetch 抛错映射为 NetworkError offline", async () => {
+    setToken(DEMO_TOKEN, false)
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")))
 
     const result = await apiRequest("/auth/me")
@@ -115,6 +125,7 @@ describe("apiRequest：错误类型区分", () => {
   })
 
   it("超时映射为 NetworkError timeout", async () => {
+    setToken(DEMO_TOKEN, false)
     vi.stubGlobal(
       "fetch",
       vi.fn((_url: string, init?: RequestInit) => {
@@ -138,6 +149,7 @@ describe("apiRequest：错误类型区分", () => {
   })
 
   it("主动取消映射为 NetworkError aborted", async () => {
+    setToken(DEMO_TOKEN, false)
     const controller = new AbortController()
     controller.abort()
     vi.stubGlobal("fetch", vi.fn())
@@ -173,6 +185,20 @@ describe("apiRequest：错误类型区分", () => {
     expect(error.code).toBe("LOGIN_RATE_LIMITED")
     expect(error.retryAfterSeconds).toBe(12)
   })
+
+  it("禁止绝对地址请求", async () => {
+    setToken(DEMO_TOKEN, false)
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await apiRequest("https://test-evil.invalid/auth/me")
+    expect(result.ok).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    if (result.ok) return
+    expect(result.error).toBeInstanceOf(ApiError)
+    if (!(result.error instanceof ApiError)) return
+    expect(result.error.code).toBe("INVALID_REQUEST_URL")
+  })
 })
 
 describe("apiRequest：401 与令牌脱敏", () => {
@@ -187,33 +213,69 @@ describe("apiRequest：401 与令牌脱敏", () => {
     vi.restoreAllMocks()
   })
 
-  it("401 清令牌并只触发一次回到登录回调", async () => {
+  it("同一代令牌跨 tick 并发 401 只触发一次回到登录回调", async () => {
     const onLogin = vi.fn()
     setUnauthorizedHandler(onLogin)
 
-    const fetchMock = vi.fn(() =>
-      new Response(
-        JSON.stringify({ code: "INVALID_CREDENTIALS", message: "未授权（演示）", requestId: "req-401" }),
-        { status: 401, headers: { "content-type": "application/json" } },
-      ),
-    )
+    let callIndex = 0
+    const fetchMock = vi.fn(() => {
+      const index = callIndex
+      callIndex += 1
+      return new Promise<Response>((resolve) => {
+        setTimeout(() => resolve(response401()), index * 3)
+      })
+    })
     vi.stubGlobal("fetch", fetchMock)
 
-    const results = await Promise.all([
+    await Promise.all([
       apiRequest("/auth/me"),
       apiRequest("/auth/me"),
       apiRequest("/auth/me"),
       apiRequest("/auth/me"),
       apiRequest("/auth/me"),
     ])
+    await new Promise((resolve) => setTimeout(resolve, 30))
 
-    for (const result of results) {
-      expect(result.ok).toBe(false)
-      if (result.ok) continue
-      expect(result.error).toBeInstanceOf(ApiError)
-      expect((result.error as ApiError).status).toBe(401)
-    }
     expect(onLogin).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBeNull()
+  })
+
+  it("removeItem 抛异常时 401 全局回调仍触发", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError")
+    })
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(response401())))
+
+    await apiRequest("/auth/me")
+
+    expect(onLogin).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBeNull()
+  })
+
+  it("登录 POST /auth/login 的 401 不触发全局回调", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({ code: "INVALID_CREDENTIALS", message: "凭据错误（演示）", requestId: "req-login-401" }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      ),
+    )
+
+    await apiRequest("/auth/login", {
+      method: "POST",
+      body: { phone: DEMO_PHONE, password: "test-1234" },
+      skipAuth: true,
+    })
+
+    expect(onLogin).not.toHaveBeenCalled()
   })
 
   it("令牌不出现在 URL、控制台与错误 message", async () => {
@@ -235,7 +297,7 @@ describe("apiRequest：401 与令牌脱敏", () => {
     }
   })
 
-  it("双向：有令牌受保护请求带头；无令牌不带", async () => {
+  it("双向：有令牌受保护请求带头；无令牌不发请求", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
     )
@@ -248,8 +310,8 @@ describe("apiRequest：401 与令牌脱敏", () => {
 
     fetchMock.mockClear()
     clearToken()
+    resetUnauthorizedNotificationForTests()
     await apiRequest("/auth/me")
-    headers = new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers)
-    expect(headers.has("Authorization")).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

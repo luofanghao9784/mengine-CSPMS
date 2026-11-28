@@ -1,7 +1,7 @@
 import { redactForLog } from "@mengine/shared"
 
 import { ApiError, NetworkError } from "./errors"
-import { clearToken, getToken } from "./token-store"
+import { clearToken, getToken, getTokenGeneration } from "./token-store"
 import { REQUEST_ID_HEADER, type ApiFailureBody } from "./types"
 
 export type ApiSuccess<T> = { readonly ok: true; readonly data: T }
@@ -29,25 +29,41 @@ const DEFAULT_BASE =
 const DEFAULT_TIMEOUT_MS = 15_000
 
 let unauthorizedHandler: (() => void) | null = null
-let unauthorizedNotifying = false
+let unauthorizedNotifiedGeneration: number | null = null
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler
 }
 
-function notifyUnauthorizedOnce(): void {
-  if (unauthorizedNotifying) return
-  unauthorizedNotifying = true
-  clearToken()
-  unauthorizedHandler?.()
-  queueMicrotask(() => {
-    unauthorizedNotifying = false
-  })
+function isLoginRequest(path: string, init: ApiRequestInit): boolean {
+  const normalized = path.split("?")[0] ?? path
+  return normalized === "/auth/login" && (init.method ?? "GET").toUpperCase() === "POST"
 }
 
-/** 测试用：重置 401 合并状态。 */
+function handleUnauthorizedForGeneration(tokenGenerationAtRequest: number): void {
+  if (unauthorizedNotifiedGeneration === tokenGenerationAtRequest) {
+    return
+  }
+  unauthorizedNotifiedGeneration = tokenGenerationAtRequest
+  clearToken()
+  unauthorizedHandler?.()
+}
+
+function rejectMissingToken(requestId: string, tokenGenerationAtRequest: number): ApiResult<never> {
+  handleUnauthorizedForGeneration(tokenGenerationAtRequest)
+  return {
+    ok: false,
+    error: new ApiError("未登录", {
+      code: "UNAUTHORIZED",
+      status: 401,
+      requestId,
+    }),
+  }
+}
+
+/** 测试用：重置 401 去重状态。 */
 export function resetUnauthorizedNotificationForTests(): void {
-  unauthorizedNotifying = false
+  unauthorizedNotifiedGeneration = null
 }
 
 function createRequestId(): string {
@@ -55,6 +71,18 @@ function createRequestId(): string {
     return crypto.randomUUID()
   }
   return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function buildRelativeUrl(baseUrl: string, path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    throw new ApiError("禁止使用绝对地址请求 API", {
+      code: "INVALID_REQUEST_URL",
+      status: 0,
+      requestId: createRequestId(),
+    })
+  }
+  const suffix = path.startsWith("/") ? path : `/${path}`
+  return `${baseUrl.replace(/\/$/, "")}${suffix}`
 }
 
 function mergeAbortSignals(signals: readonly AbortSignal[]): AbortSignal {
@@ -99,15 +127,28 @@ export function createApiClient(options: ApiClientOptions = {}) {
     const method = init.method ?? "GET"
     const timeoutMs = init.timeoutMs ?? defaultTimeoutMs
     const requestId = createRequestId()
+    const tokenGenerationAtRequest = getTokenGeneration()
 
-    const url = path.startsWith("http") ? path : `${baseUrl.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`
+    const token = getToken()
+    if (!init.skipAuth && token === null) {
+      return rejectMissingToken(requestId, tokenGenerationAtRequest) as ApiResult<T>
+    }
+
+    let url: string
+    try {
+      url = buildRelativeUrl(baseUrl, path)
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        return { ok: false, error }
+      }
+      throw error
+    }
 
     const headers = new Headers({
       Accept: "application/json",
       [REQUEST_ID_HEADER]: requestId,
     })
 
-    const token = getToken()
     if (!init.skipAuth && token !== null) {
       headers.set("Authorization", `Bearer ${token}`)
     }
@@ -163,8 +204,8 @@ export function createApiClient(options: ApiClientOptions = {}) {
           retryAfterSeconds,
         })
 
-        if (response.status === 401) {
-          notifyUnauthorizedOnce()
+        if (response.status === 401 && !isLoginRequest(path, init)) {
+          handleUnauthorizedForGeneration(tokenGenerationAtRequest)
         }
 
         return { ok: false, error: apiError }

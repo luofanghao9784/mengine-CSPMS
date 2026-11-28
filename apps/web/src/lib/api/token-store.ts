@@ -1,34 +1,43 @@
 /** 仅供测试断言存储位置，生产逻辑通过本模块 API 访问令牌。 */
-export const SESSION_TOKEN_STORAGE_KEY = "mengine-auth-token（演示）"
+export const SESSION_TOKEN_STORAGE_KEY = "mengine-auth-token"
 
 const SESSION_TOKEN_KEY = SESSION_TOKEN_STORAGE_KEY
 
 let memoryToken: string | null = null
+/** 每次 setToken / clearToken / 从 session 恢复时递增，用于 401 回调去重。 */
+let tokenGeneration = 0
 
-function canUseSessionStorage(): boolean {
-  try {
-    const probe = "__mengine_session_probe__"
-    sessionStorage.setItem(probe, "1")
-    sessionStorage.removeItem(probe)
-    return true
-  } catch {
-    return false
-  }
+export function getTokenGeneration(): number {
+  return tokenGeneration
+}
+
+function advanceTokenGeneration(): void {
+  tokenGeneration += 1
 }
 
 function readSessionToken(): string | null {
-  if (!canUseSessionStorage()) return null
-  return sessionStorage.getItem(SESSION_TOKEN_KEY)
+  try {
+    return sessionStorage.getItem(SESSION_TOKEN_KEY)
+  } catch (error: unknown) {
+    void error
+    return null
+  }
 }
 
 function writeSessionToken(token: string): void {
-  if (!canUseSessionStorage()) return
-  sessionStorage.setItem(SESSION_TOKEN_KEY, token)
+  try {
+    sessionStorage.setItem(SESSION_TOKEN_KEY, token)
+  } catch (error: unknown) {
+    void error
+  }
 }
 
 function removeSessionToken(): void {
-  if (!canUseSessionStorage()) return
-  sessionStorage.removeItem(SESSION_TOKEN_KEY)
+  try {
+    sessionStorage.removeItem(SESSION_TOKEN_KEY)
+  } catch (error: unknown) {
+    void error
+  }
 }
 
 /** 模块加载时从 sessionStorage 恢复「记住我」写入的令牌。 */
@@ -36,6 +45,7 @@ export function bootstrapTokenFromSession(): void {
   const stored = readSessionToken()
   if (stored !== null) {
     memoryToken = stored
+    advanceTokenGeneration()
   }
 }
 
@@ -48,6 +58,7 @@ export function getToken(): string | null {
  */
 export function setToken(token: string, remember: boolean): void {
   memoryToken = token
+  advanceTokenGeneration()
   if (remember) {
     writeSessionToken(token)
   } else {
@@ -57,6 +68,7 @@ export function setToken(token: string, remember: boolean): void {
 
 export function clearToken(): void {
   memoryToken = null
+  advanceTokenGeneration()
   removeSessionToken()
 }
 

@@ -59,4 +59,21 @@ describe("project-access-cache", () => {
     expect(getProjectAccessCache(PID_A)).toBeUndefined()
     expect(getProjectAccessCache(PID_B)).toEqual({ status: "ready", data: bodyB })
   })
+
+  it("清空后旧请求结果不得回写缓存", async () => {
+    const staleBody: ProjectAccessBody = { ...bodyA, role: "stale" }
+    let resolveSlow!: (value: ProjectAccessBody) => void
+    const slow = new Promise<ProjectAccessBody>((resolve) => {
+      resolveSlow = resolve
+    })
+    const fetcher = vi.fn().mockReturnValueOnce(slow)
+    bindProjectAccessFetcher(fetcher)
+
+    const pending = ensureProjectAccessLoaded(PID_A)
+    clearProjectCache(PID_A)
+    resolveSlow(staleBody)
+    await pending
+
+    expect(getProjectAccessCache(PID_A)).toBeUndefined()
+  })
 })

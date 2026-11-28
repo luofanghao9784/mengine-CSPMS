@@ -22,9 +22,10 @@ describe("token-store：记住我与存储位置", () => {
     clearToken()
     sessionStorage.clear()
     localStorage.clear()
+    vi.restoreAllMocks()
   })
 
-  it("记住我关：仅内存，刷新模块前可读，clear 后丢失", () => {
+  it("记住我关：仅内存，refresh 后 clear 丢失", () => {
     setToken(DEMO_TOKEN, false)
     expect(getToken()).toBe(DEMO_TOKEN)
     expect(hasSessionStoredToken()).toBe(false)
@@ -53,5 +54,26 @@ describe("token-store：记住我与存储位置", () => {
     expect(reloaded.getToken()).toBe(DEMO_TOKEN)
     vi.resetModules()
     await import("./token-store")
+  })
+
+  it("removeItem 抛异常时 clearToken 仍清空内存", () => {
+    setToken(DEMO_TOKEN, true)
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError")
+    })
+    clearToken()
+    expect(getToken()).toBeNull()
+  })
+
+  it("存储写满时 setItem 失败，登出仍清空内存", () => {
+    setToken(DEMO_TOKEN, true)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError")
+    })
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      sessionStorage.removeItem(SESSION_TOKEN_STORAGE_KEY)
+    })
+    clearToken()
+    expect(getToken()).toBeNull()
   })
 })

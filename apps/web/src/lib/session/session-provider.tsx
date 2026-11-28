@@ -13,20 +13,23 @@ import {
   apiRequest,
   setUnauthorizedHandler,
 } from "../api/client"
-import type { ApiError, NetworkError } from "../api/errors"
-import {
-  bindProjectAccessFetcher,
-  clearProjectCache,
-} from "../api/project-access-cache"
+import { ApiError, NetworkError } from "../api/errors"
+import { clearProjectCache } from "../api/project-access-cache"
 import { clearToken, getToken, setToken } from "../api/token-store"
-import type { LoginSuccessBody, MeSuccessBody, ProjectAccessBody, TenantSummary } from "../api/types"
+import type { LoginSuccessBody, MeSuccessBody, TenantSummary } from "../api/types"
 import type { SessionContextValue, SessionState } from "./types"
+
+import "./project-access-fetch"
 
 const SessionContext = createContext<SessionContextValue | null>(null)
 
 function pickDefaultTenant(tenants: readonly TenantSummary[]): TenantSummary | null {
   if (tenants.length === 0) return null
   return tenants[0] ?? null
+}
+
+function shouldBecomeAnonymous(error: ApiError | NetworkError): boolean {
+  return error instanceof ApiError && error.status === 401
 }
 
 export interface SessionProviderProps {
@@ -57,22 +60,14 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   const refreshMe = useCallback(async () => {
     const result = await apiRequest<MeSuccessBody>("/auth/me")
     if (!result.ok) {
-      setState({ status: "anonymous" })
-      setCurrentTenant(null)
+      if (shouldBecomeAnonymous(result.error)) {
+        setState({ status: "anonymous" })
+        setCurrentTenant(null)
+      }
       return
     }
     applyMe(result.data)
   }, [applyMe])
-
-  useEffect(() => {
-    bindProjectAccessFetcher(async (projectId: string) => {
-      const result = await apiRequest<ProjectAccessBody>(`/projects/${projectId}/access`)
-      if (!result.ok) {
-        throw result.error
-      }
-      return result.data
-    })
-  }, [])
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -117,8 +112,10 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       const meResult = await apiRequest<MeSuccessBody>("/auth/me")
       if (!meResult.ok) {
         clearToken()
-        setState({ status: "anonymous" })
-        setCurrentTenant(null)
+        if (shouldBecomeAnonymous(meResult.error)) {
+          setState({ status: "anonymous" })
+          setCurrentTenant(null)
+        }
         return meResult.error
       }
       applyMe(meResult.data)
@@ -128,7 +125,8 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   )
 
   const logout = useCallback(async () => {
-    await apiRequest<undefined>("/auth/logout", { method: "POST" })
+    const result = await apiRequest<undefined>("/auth/logout", { method: "POST" })
+    void result
     clearToken()
     clearProjectCache()
     setState({ status: "anonymous" })
