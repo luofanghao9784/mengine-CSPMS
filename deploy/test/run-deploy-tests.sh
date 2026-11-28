@@ -20,6 +20,10 @@ DEPLOY_SH="$DEPLOY_DIR/deploy-test.sh"
 STUB_DIR="$HERE/fake-ssh"
 STUB_SSH="$STUB_DIR/ssh"
 SELF="$HERE/run-deploy-tests.sh"
+SERVER_DIR="$DEPLOY_DIR/server"
+INIT_SH="$SERVER_DIR/init-server.sh"
+NGINX_CONF="$SERVER_DIR/nginx-jianli.conf"
+COMPOSE_FILE="$SERVER_DIR/docker-compose.jianli.yml"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/deploy-tests.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
@@ -144,8 +148,8 @@ case_dry() {
 section '1. shellcheck'
 if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
-elif shellcheck -x "$DEPLOY_SH" "$STUB_SSH" "$SELF" >"$WORK/sc.txt" 2>&1; then
-  pass 'shellcheck 通过（deploy-test.sh、ssh 桩、本脚本）'
+elif shellcheck -x "$DEPLOY_SH" "$STUB_SSH" "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
+  pass 'shellcheck 通过（deploy-test.sh、ssh 桩、init-server.sh、本脚本）'
 else
   fail 'shellcheck 未通过'
   sed 's/^/      | /' "$WORK/sc.txt" >&2
@@ -354,6 +358,178 @@ for path in source/deploy/deploy-test.sh artifacts/apps/api/dist/index.js deploy
   fi
 done
 refute "$WORK/all.txt" '疑似写操作' '预检全过程没有触发桩的写操作拦截'
+
+section '10. F-27 deploy/server 初始化文件'
+if [ -f "$INIT_SH" ]; then
+  pass 'init-server.sh 存在'
+else
+  fail '缺少 deploy/server/init-server.sh'
+fi
+for unit in jianli-api.service jianli-proxy.service nginx-jianli.conf docker-compose.jianli.yml; do
+  if [ -f "$SERVER_DIR/$unit" ]; then
+    pass "存在 $unit"
+  else
+    fail "缺少 deploy/server/$unit"
+  fi
+done
+
+for pattern in '/opt/mengine' 'mengine-rental' 'postgresql@18-mengine' 'sites-enabled/default'; do
+  for f in "$INIT_SH" "$NGINX_CONF" "$COMPOSE_FILE" "$SERVER_DIR/jianli-api.service" \
+    "$SERVER_DIR/jianli-proxy.service"; do
+    refute "$f" "$pattern" "$(basename -- "$f") 不含「$pattern」"
+  done
+done
+if grep -nE '(^|[^0-9])(80|8080|3000|4000|15432|16379|18[0-9]{3})([^0-9]|$)' \
+  "$NGINX_CONF" "$COMPOSE_FILE" "$SERVER_DIR/jianli-api.service" "$SERVER_DIR/jianli-proxy.service" \
+  >"$WORK/server-forbidden-ports.txt" 2>/dev/null; then
+  fail 'server 配置出现了不碰清单里的端口'
+  sed 's/^/      | /' "$WORK/server-forbidden-ports.txt" >&2
+else
+  pass 'server 配置文件不含禁区端口'
+fi
+
+port4100_ok=1
+for f in "$DEPLOY_SH" "$INIT_SH" "$NGINX_CONF" "$SERVER_DIR/jianli-api.service"; do
+  if ! grep -q '4100' "$f"; then
+    port4100_ok=0
+  fi
+done
+if [ "$port4100_ok" -eq 1 ]; then
+  pass '端口 4100 与 F-25 一致'
+else
+  fail '缺少 API 端口 4100'
+fi
+if grep -q '8090' "$NGINX_CONF" "$INIT_SH"; then
+  pass '端口 8090 与 F-25 一致'
+else
+  fail '缺少代理端口 8090'
+fi
+if grep -q '127.0.0.1:15433' "$COMPOSE_FILE"; then
+  pass 'Postgres 绑定 127.0.0.1:15433'
+else
+  fail 'Compose 未绑定 127.0.0.1:15433'
+fi
+refute "$COMPOSE_FILE" '0.0.0.0:15433' 'Compose 不含 0.0.0.0 数据库暴露'
+
+# shellcheck disable=SC2016
+spa_fallback='try_files $uri $uri/ /index.html'
+if grep -Fq "$spa_fallback" "$NGINX_CONF"; then
+  pass 'Nginx 配置 SPA 回退'
+else
+  fail '缺少 SPA try_files'
+fi
+if grep -qE 'location \^~ /api/' "$NGINX_CONF"; then
+  pass 'Nginx 配置 /api/ 位置'
+else
+  fail '缺少 /api/ location'
+fi
+if grep -q '127.0.0.1:4100' "$NGINX_CONF"; then
+  pass '/api/ 反代目标为本机 4100'
+else
+  fail '反代未指向 127.0.0.1:4100'
+fi
+
+mkdir -p "$WORK/nginx-prefix/run" "$WORK/nginx-prefix/log" "$WORK/webdist" "$WORK/nginx-mime" \
+  "$WORK/nginx-prefix/client-body" "$WORK/nginx-prefix/proxy" "$WORK/nginx-prefix/fastcgi" \
+  "$WORK/nginx-prefix/uwsgi" "$WORK/nginx-prefix/scgi"
+printf 'types { text/html html; text/css css; application/javascript js; }\n' >"$WORK/nginx-mime/mime.types"
+printf '<!doctype html><title>演示</title>\n' >"$WORK/webdist/index.html"
+sed -e "s#/opt/jianli/nginx#$WORK/nginx-prefix#g" \
+    -e "s#/opt/jianli/log#$WORK/nginx-prefix/log#g" \
+    -e "s#/opt/jianli/current/apps/web/dist#$WORK/webdist#g" \
+    -e "s#include /etc/nginx/mime.types;#include $WORK/nginx-mime/mime.types;#g" \
+    -e "s#^http {#http {\n    client_body_temp_path $WORK/nginx-prefix/client-body;\n    proxy_temp_path $WORK/nginx-prefix/proxy;\n    fastcgi_temp_path $WORK/nginx-prefix/fastcgi;\n    uwsgi_temp_path $WORK/nginx-prefix/uwsgi;\n    scgi_temp_path $WORK/nginx-prefix/scgi;#" \
+  "$NGINX_CONF" >"$WORK/nginx-ci.conf"
+
+if command -v systemd-analyze >/dev/null 2>&1; then
+  printf '#!/bin/sh\n' >"$WORK/stub-node"
+  printf '#!/bin/sh\n' >"$WORK/stub-nginx"
+  chmod +x "$WORK/stub-node" "$WORK/stub-nginx"
+  sed -e "s#/opt/jianli/runtime/bin/node#$WORK/stub-node#g" \
+    -e "s#/usr/sbin/nginx#$WORK/stub-nginx#g" \
+    -e "s#/opt/jianli/config/nginx-jianli.conf#$WORK/nginx-ci.conf#g" \
+    -e "s#/opt/jianli/nginx#$WORK/nginx-prefix#g" \
+    "$SERVER_DIR/jianli-api.service" >"$WORK/jianli-api.verify.service"
+  sed -e "s#/usr/sbin/nginx#$WORK/stub-nginx#g" \
+    -e "s#/opt/jianli/config/nginx-jianli.conf#$WORK/nginx-ci.conf#g" \
+    -e "s#/opt/jianli/nginx#$WORK/nginx-prefix#g" \
+    "$SERVER_DIR/jianli-proxy.service" >"$WORK/jianli-proxy.verify.service"
+  if systemd-analyze verify "$WORK/jianli-api.verify.service" "$WORK/jianli-proxy.verify.service" \
+    >"$WORK/sd-verify.txt" 2>&1; then
+    pass 'systemd-analyze verify 通过（jianli-api / jianli-proxy）'
+  else
+    fail 'systemd-analyze verify 未通过'
+    sed 's/^/      | /' "$WORK/sd-verify.txt" >&2
+  fi
+else
+  printf '  [跳过] 无 systemd-analyze，跳过单元 verify\n'
+fi
+
+if command -v nginx >/dev/null 2>&1; then
+  if nginx -t -c "$WORK/nginx-ci.conf" -p "$WORK/nginx-prefix" >"$WORK/nginx-t.txt" 2>&1; then
+    pass 'nginx -t 对改写后的 jianli 配置通过'
+  else
+    fail 'nginx -t 未通过'
+    sed 's/^/      | /' "$WORK/nginx-t.txt" >&2
+  fi
+else
+  printf '  [跳过] 无 nginx 二进制，仅依赖静态规则检查\n'
+fi
+
+rc=0
+bash "$INIT_SH" >"$WORK/init-plan.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass 'init-server.sh（无 --apply）退出码 0'
+else
+  fail "init-server.sh（无 --apply）退出码应为 0，实际 $rc"
+fi
+expect "$WORK/init-plan.txt" '计划' 'init-server 默认输出计划'
+refute "$WORK/init-plan.txt" '执行：创建' '无 --apply 时不应出现「执行：创建」'
+refute "$WORK/init-plan.txt" '执行：安装' '无 --apply 时不应出现「执行：安装」'
+if grep -qE '/opt/jianli|/var/lib/jianli|/etc/systemd/system/jianli' "$INIT_SH"; then
+  pass 'init-server 写入路径限定在允许清单内'
+else
+  fail 'init-server 未声明 /opt/jianli 等允许路径'
+fi
+if grep -qE "/opt/'mengine'|/opt/mengine" "$INIT_SH"; then
+  fail 'init-server 出现了禁写的目录前缀字面量'
+else
+  pass 'init-server 未硬编码禁写目录前缀字面量'
+fi
+# shellcheck disable=SC2016
+chown_var_lib_re='chown -R[[:space:]]+.*\$VAR_LIB|chown -R[[:space:]]+.*/var/lib/jianli'
+if grep -qE "$chown_var_lib_re" "$INIT_SH"; then
+  fail 'init-server 不得对 /var/lib/jianli 递归 chown'
+else
+  pass 'init-server 不对 /var/lib/jianli 递归 chown'
+fi
+if grep -q 'SHASUMS256.txt' "$INIT_SH" && grep -q 'uname -m' "$INIT_SH"; then
+  pass 'init-server 含 Node 校验与架构检测'
+else
+  fail 'init-server 缺少 SHASUMS256 或 uname -m 架构检测'
+fi
+if grep -qx 'DATABASE_URL' "$DEPLOY_DIR/env-keys.txt"; then
+  pass 'env-keys.txt 含 DATABASE_URL'
+else
+  fail 'env-keys.txt 缺少 DATABASE_URL'
+fi
+if grep -qF -- '--env-file /opt/jianli/shared/.env' "$SERVER_DIR/README.md" &&
+  grep -qF -- '--env-file /opt/jianli/shared/.env' "$COMPOSE_FILE"; then
+  pass 'README 与 compose 头注释要求 --env-file /opt/jianli/shared/.env'
+else
+  fail 'README 或 compose 未写明 compose --env-file 完整路径'
+fi
+if grep -qF -- '--env-file' "$INIT_SH" && grep -q 'shared/.env' "$INIT_SH"; then
+  pass 'init-server.sh 的 compose 命令带 --env-file 指向 shared/.env'
+else
+  fail 'init-server.sh 未写明 compose --env-file'
+fi
+expect "$WORK/init-plan.txt" '--env-file' 'init 计划输出含 compose --env-file'
+if grep -qE 'proxy_pass[[:space:]]+http://jianli_api/;' "$NGINX_CONF"; then
+  pass 'Nginx /api/ 反代配置会去掉前缀'
+else
+  fail 'Nginx 未使用带尾斜杠的 proxy_pass（无法去掉 /api/ 前缀）'
+fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

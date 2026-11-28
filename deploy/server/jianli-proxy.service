@@ -1,0 +1,28 @@
+# 梦擎监理管理系统（演示）独立 Nginx 反向代理 — systemd 单元
+# 安装路径：/etc/systemd/system/jianli-proxy.service
+#
+# 与主机上系统自带的主站点配置无关：使用独立配置文件
+# /opt/jianli/config/nginx-jianli.conf 与独立 pid/log 目录，监听 8090。
+
+[Unit]
+Description=梦擎监理管理系统（演示）独立 Nginx 代理
+Documentation=file:///opt/jianli/README.md
+After=network-online.target jianli-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jianli
+Group=jianli
+# 启动前校验配置；失败则不拉起进程
+ExecStartPre=/usr/sbin/nginx -t -c /opt/jianli/config/nginx-jianli.conf -p /opt/jianli/nginx
+ExecStart=/usr/sbin/nginx -c /opt/jianli/config/nginx-jianli.conf -p /opt/jianli/nginx -g 'daemon off;'
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+KillMode=mixed
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

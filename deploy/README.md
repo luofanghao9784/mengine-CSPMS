@@ -94,8 +94,13 @@ bash deploy/test/run-deploy-tests.sh      # shellcheck + 预检场景用例 + �
 
 CI 在 `lint` job 里新增一个步骤执行同一个脚本（只新增这一个步骤，不改现有步骤行为）。
 
+## 测试机初始化文件（F-27）
+
+`deploy/server/` 提供 systemd、独立 Nginx、Docker Compose 与 `init-server.sh`
+（默认只打印计划，`--apply` 才写入）。说明见 `deploy/server/README.md`。
+
 ## 后续（本 PR 不做）
 
-- 初始化：建目录、建系统用户、建数据库容器、装 systemd 单元。
+- 初始化：`deploy/server/init-server.sh --apply`（经授权后在测试机执行）；发布与回滚脚本仍待 F-26 等任务。
 - 发布：上传包、校验 sha256、切换软链、重启服务、冒烟检查、失败回滚。
 - 这些动作落地前，需要先在测试机上复核本文的参数建议值，并单独评审。
