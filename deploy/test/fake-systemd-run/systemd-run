@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 测试桩：systemd-run 同步执行传入命令（便于集成测试断言）。
+
+set -euo pipefail
+
+if [ -n "${STUB_SYSTEMD_LOG:-}" ]; then
+  printf 'systemd-run %s\n' "$*" >>"$STUB_SYSTEMD_LOG"
+fi
+
+unit=""
+cmd=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --unit=*)
+      unit=${1#--unit=}
+      shift
+      ;;
+    --unit)
+      unit=$2
+      shift 2
+      ;;
+    --scope | --collect | --quiet)
+      shift
+      ;;
+    --)
+      shift
+      cmd=("$@")
+      break
+      ;;
+    *)
+      cmd=("$@")
+      break
+      ;;
+  esac
+done
+
+if [ "${#cmd[@]}" -eq 0 ]; then
+  echo '桩：systemd-run 缺少命令' >&2
+  exit 2
+fi
+
+export STUB_SYSTEMD_UNIT="${unit:-jianli-deploy-stub}"
+printf '桩 systemd-run 单元 %s 执行：%s\n' "$STUB_SYSTEMD_UNIT" "${cmd[*]}" >&2
+exec "${cmd[@]}"

@@ -6,8 +6,8 @@
 #      不读取也不打印值）、目录与端口占用、数据库容器状态、目标版本是否存在；
 #   2. 本地打包：git archive + 构建产物，归一化元信息后压成可复现的 tar.gz，并输出 sha256。
 #
-# 不传 --dry-run 的调用一律报「未实现」并以非 0 退出。本脚本里没有任何会改服务器的动作：
-# 所有远端命令都是只读探测（hostname / 读文件键名 / ss 或 netstat / docker inspect / test）。
+# 不带 --dry-run 时走正式发布分支（F-26）：上传、校验、远端 systemd-run 执行 remote-deploy.sh。
+# --dry-run 仍只做只读预检与打包，远端命令只有 hostname / 键名 / ss / docker inspect 等探测。
 #
 # 同主机上属于别的系统、绝不能碰的路径、服务、容器、端口和数据库实例，清单见 deploy/README.md。
 
@@ -43,6 +43,8 @@ ENV_KEYS_FILE="$SCRIPT_DIR/env-keys.txt"
 
 DRY_RUN=0
 DO_BUILD=0
+DO_FORCE=0
+DO_SEED=0
 SHOW_HELP=0
 VERSION="HEAD"
 OUTPUT_DIR=""
@@ -74,19 +76,20 @@ record_failure() {
 
 usage() {
   cat <<'USAGE'
-用法：deploy/deploy-test.sh --dry-run [选项]
+用法：deploy/deploy-test.sh [--dry-run] [选项]
 
-当前只实现 --dry-run：只读预检 + 本地打包，不改动服务器。
-不带 --dry-run 的调用会被拒绝（初始化、发布、回滚都还没实现）。
+  --dry-run              只读预检 + 本地打包，不改动服务器
+  （不带 --dry-run）      正式发布：预检、打包、上传、远端发布与冒烟
 
 选项：
-  --dry-run              预检并打包，不改服务器（当前唯一支持的用法）
   --version <ref>        目标版本（git 提交、分支或标签），默认 HEAD
   --build                打包前先在仓库根目录执行 pnpm build
   --output-dir <dir>     打包产物输出目录，默认 ${TMPDIR:-/tmp}/mengine-cspms-deploy
+  --force                传给远端：跳过部分非关键校验
+  --seed                 发布后执行 db:seed（演示数据）
   -h, --help             显示本说明
 
-退出码：0 预检通过并已打包；1 预检或打包失败；2 参数错误；3 非 --dry-run 被拒绝。
+退出码：0 成功；1 失败；2 参数错误
 USAGE
 }
 
@@ -122,6 +125,14 @@ parse_args() {
         ;;
       --output-dir=*)
         OUTPUT_DIR=${1#--output-dir=}
+        ;;
+      --force)
+        DO_FORCE=1
+        export DO_FORCE
+        ;;
+      --seed)
+        DO_SEED=1
+        export DO_SEED
         ;;
       -h | --help)
         SHOW_HELP=1
@@ -480,9 +491,19 @@ main() {
   fi
 
   if [ "$DRY_RUN" -ne 1 ]; then
-    err "未实现：本脚本目前只支持 --dry-run，初始化、发布、回滚都还没实现。"
-    err "已中止，未对服务器做任何改动。"
-    exit 3
+    if [ -z "$OUTPUT_DIR" ]; then
+      OUTPUT_DIR="${TMPDIR:-/tmp}/mengine-cspms-deploy"
+    fi
+    mkdir -p "$OUTPUT_DIR"
+    OUTPUT_DIR=$(cd "$OUTPUT_DIR" && pwd)
+    # shellcheck source=lib/local-release.sh
+    source "$SCRIPT_DIR/lib/local-release.sh"
+    if run_deploy_release; then
+      note "发布流程结束"
+      exit 0
+    fi
+    err "发布流程失败"
+    exit 1
   fi
 
   if [ -z "$OUTPUT_DIR" ]; then

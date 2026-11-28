@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# 在桩服务器根目录上执行远端 bash 脚本（供 fake-ssh 调用）。
+
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DEPLOY_TEST_DIR=$(cd "$HERE/.." && pwd)
+FAKE_BIN="$DEPLOY_TEST_DIR/fake-bin"
+FAKE_SYSTEMD="$DEPLOY_TEST_DIR/fake-systemd-run"
+
+ROOT="${STUB_SERVER_ROOT:?}"
+export STUB_SERVER_ROOT="$ROOT"
+export DEPLOY_BASE="${DEPLOY_BASE:-$ROOT/opt/jianli}"
+export DEPLOY_DATA="$DEPLOY_BASE/data"
+export DEPLOY_ENV_FILE="$DEPLOY_BASE/shared/.env"
+export PATH="$FAKE_BIN:$FAKE_SYSTEMD:$PATH"
+export SMOKE_CURL="$FAKE_BIN/curl"
+export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
+export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
+export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
+export STUB_CONTAINER="${STUB_CONTAINER:-running}"
+
+SCRIPT=$1
+shift || true
+SCRIPT=${SCRIPT//\/opt\/jianli/$DEPLOY_BASE}
+path_prefix="export PATH=$(printf '%q' "$PATH");"
+stub_exports="export STUB_PENDING_MIGRATIONS=$(printf '%q' "${STUB_PENDING_MIGRATIONS:-0}");"
+stub_exports+="export STUB_SMOKE_MODE=$(printf '%q' "${STUB_SMOKE_MODE:-ok}");"
+stub_exports+="export STUB_MIGRATE_FAIL=$(printf '%q' "${STUB_MIGRATE_FAIL:-0}");"
+stub_exports+="export STUB_CONTAINER=$(printf '%q' "${STUB_CONTAINER:-running}");"
+stub_exports+="export STUB_SERVER_ROOT=$(printf '%q' "$STUB_SERVER_ROOT");"
+stub_exports+="export DEPLOY_BASE=$(printf '%q' "$DEPLOY_BASE");"
+stub_exports+="export DEPLOY_ENV_FILE=$(printf '%q' "$DEPLOY_ENV_FILE");"
+stub_exports+="export SMOKE_CURL=$(printf '%q' "$SMOKE_CURL");"
+SCRIPT="${path_prefix}${stub_exports}${SCRIPT}"
+
+mkdir -p "$DEPLOY_BASE"/{incoming,shared,releases,backups,deploy-logs,data}
+if [ ! -f "$DEPLOY_ENV_FILE" ]; then
+  cat >"$DEPLOY_ENV_FILE" <<'ENV'
+APP_ENV=test
+PORT=4100
+HOST=127.0.0.1
+TOKEN_SECRET=test-only-演示密钥-xxxxxxxxxxxxxxxxxxxxxxxx
+DATABASE_URL=postgresql://jianli_demo:test-only-jianli-demo@127.0.0.1:15433/jianli_demo_db
+MIGRATION_DATABASE_URL=postgresql://jianli_demo:test-only-jianli-demo@127.0.0.1:15433/jianli_demo_db
+ENV
+fi
+
+# shellcheck disable=SC1090
+bash -c "$SCRIPT"
+exit_code=$?
+exit "$exit_code"

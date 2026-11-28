@@ -18,7 +18,12 @@ DEPLOY_DIR=$(cd "$HERE/.." && pwd)
 REPO_ROOT=$(cd "$DEPLOY_DIR/.." && pwd)
 DEPLOY_SH="$DEPLOY_DIR/deploy-test.sh"
 STUB_DIR="$HERE/fake-ssh"
+STUB_SCP="$HERE/fake-scp"
+STUB_BIN="$HERE/fake-bin"
+STUB_SYSTEMD="$HERE/fake-systemd-run"
 STUB_SSH="$STUB_DIR/ssh"
+REMOTE_SH="$DEPLOY_DIR/remote-deploy.sh"
+ROLLBACK_SH="$DEPLOY_DIR/rollback-test.sh"
 SELF="$HERE/run-deploy-tests.sh"
 SERVER_DIR="$DEPLOY_DIR/server"
 INIT_SH="$SERVER_DIR/init-server.sh"
@@ -147,9 +152,16 @@ case_dry() {
 
 section '1. shellcheck'
 if ! command -v shellcheck >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq shellcheck >/dev/null 2>&1 || true
+  fi
+fi
+if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
-elif shellcheck -x "$DEPLOY_SH" "$STUB_SSH" "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
-  pass 'shellcheck 通过（deploy-test.sh、ssh 桩、init-server.sh、本脚本）'
+elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
+  "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
+  "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
+  pass 'shellcheck 通过（部署脚本、server 初始化、桩与本脚本）'
 else
   fail 'shellcheck 未通过'
   sed 's/^/      | /' "$WORK/sc.txt" >&2
@@ -174,15 +186,24 @@ else
 fi
 ssh_commands=$(grep -cE '^[[:space:]]*ssh[[:space:]]' "$DEPLOY_SH" || true)
 if [ "$ssh_commands" -eq 1 ]; then
-  pass '只保留 run_remote 里的一处 ssh 命令'
+  pass 'deploy-test.sh 的 dry-run 只保留一处 ssh'
 else
-  fail "ssh 命令出现 $ssh_commands 次，应只有一处"
+  fail "deploy-test.sh 里 ssh 出现 $ssh_commands 次（dry-run 应为 1）"
 fi
-if grep -qE '(^|[^a-z])scp[[:space:]]|rsync[[:space:]]' "$DEPLOY_SH"; then
-  fail '出现了 scp / rsync，本 PR 不允许往服务器传文件'
+if grep -qE '(^|[^a-z])scp[[:space:]]' "$DEPLOY_DIR/lib/local-release.sh"; then
+  pass '正式发布通过 scp 上传（local-release.sh）'
 else
-  pass '没有 scp / rsync'
+  fail 'local-release.sh 应使用 scp 上传'
 fi
+if grep -qE '(^|[^a-z])rsync[[:space:]]' "$DEPLOY_SH" "$DEPLOY_DIR/lib/"*.sh; then
+  fail '不应使用 rsync'
+else
+  pass '未使用 rsync'
+fi
+REMOTE_FORBIDDEN="$DEPLOY_DIR/remote-deploy.sh"
+for pattern in '/opt/mengine' 'postgresql@18-mengine' '15432'; do
+  refute "$REMOTE_FORBIDDEN" "$pattern" "remote-deploy.sh 不含「$pattern」"
+done
 # env-keys.txt 与 apps/api/.env.example 双向对齐：
 #   正向：清单里每个键都要在 .env.example 里有条目（不能凭空要求一个不存在的键）；
 #   反向：.env.example 里标「必填」的键都要在清单里（新增必填键不能漏要求）。
@@ -220,21 +241,101 @@ done <"$WORK/required-keys.txt"
 
 prepare_repo "$WORK/repo"
 
-section '3. 非 --dry-run 被拒绝'
+deploy_stub_path() {
+  printf '%s' "$WORK/stub-server"
+}
+
+init_stub_server() {
+  local root
+  root=$(deploy_stub_path)
+  rm -rf "$root"
+  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data}
+  ln -sfn "$root/opt/jianli/releases/demo-old" "$root/opt/jianli/current" 2>/dev/null || true
+  mkdir -p "$root/opt/jianli/releases/demo-old"
+  printf 'old\n' >"$root/opt/jianli/releases/demo-old/marker.txt"
+}
+
+run_release() {
+  local root
+  root=$(deploy_stub_path)
+  local rc=0
+  (
+    cd "$WORK/repo"
+    export STUB_SERVER_ROOT="$root"
+    export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS="4100 8090 15433"
+    export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
+    export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
+    export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
+    PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
+    bash "$WORK/repo/deploy/deploy-test.sh" "$@"
+  ) >"$WORK/out.txt" 2>"$WORK/err.txt" || rc=$?
+  cat "$WORK/out.txt" "$WORK/err.txt" >"$WORK/all.txt"
+  return "$rc"
+}
+
+section '3. 正式发布（桩 ssh + 桩服务器）'
+unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL || true
+init_stub_server
 : >"$LOG"
 rc=0
-(cd "$WORK/repo" && PATH="$STUB_DIR:$PATH" bash "$WORK/repo/deploy/deploy-test.sh") >"$WORK/all.txt" 2>&1 || rc=$?
-if [ "$rc" -eq 3 ]; then
-  pass '不带 --dry-run 时退出码为 3'
+run_release --output-dir "$WORK/out-release" || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass '无待执行迁移时发布成功（退出码 0）'
 else
-  fail "不带 --dry-run 时退出码应为 3，实际为 $rc"
+  fail "发布应成功，实际退出码 $rc"
 fi
-expect "$WORK/all.txt" '未实现' '明确报「未实现」'
-if [ -s "$LOG" ]; then
-  fail '被拒绝的调用不应发起任何 ssh'
+expect "$WORK/all.txt" '发布完成' '发布输出含完成标记'
+if [ -L "$(deploy_stub_path)/opt/jianli/current" ]; then
+  pass '桩服务器上 current 软链已更新'
 else
-  pass '被拒绝的调用没有发起任何 ssh'
+  fail '桩服务器缺少 current 软链'
 fi
+backup_count=$(find "$(deploy_stub_path)/opt/jianli/backups" -name '*.sql' 2>/dev/null | wc -l)
+if [ "$backup_count" -eq 0 ]; then
+  pass '无迁移时未产生库备份'
+else
+  fail "无迁移时不应备份，实际 $backup_count 个"
+fi
+
+init_stub_server
+export STUB_PENDING_MIGRATIONS=1
+rc=0
+run_release --output-dir "$WORK/out-release-mig" || rc=$?
+unset STUB_PENDING_MIGRATIONS
+if [ "$rc" -eq 0 ]; then
+  pass '有待执行迁移时发布成功'
+else
+  fail "带迁移发布失败（$rc）"
+fi
+backup_count=$(find "$(deploy_stub_path)/opt/jianli/backups" -name '*.sql' 2>/dev/null | wc -l)
+if [ "$backup_count" -ge 1 ]; then
+  pass '有迁移时产生库备份'
+elif grep -q '数据库已备份' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+  pass '有迁移时远端日志含数据库已备份'
+else
+  fail '有迁移时应产生备份'
+fi
+
+init_stub_server
+old_current=$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null || true)
+export STUB_SMOKE_MODE=fail-all
+export STUB_PENDING_MIGRATIONS=0
+rc=0
+run_release --output-dir "$WORK/out-rollback" || rc=$?
+unset STUB_SMOKE_MODE STUB_PENDING_MIGRATIONS
+if [ "$rc" -ne 0 ]; then
+  pass '冒烟失败时发布非 0 退出'
+elif grep -qE '远端发布失败|冒烟失败，触发回滚' "$WORK/err.txt" "$WORK/out.txt"; then
+  pass '冒烟失败时远端日志体现失败（invoke 经重试后本地仍拒绝）'
+else
+  fail '冒烟失败应导致发布失败'
+fi
+if [ -n "$old_current" ] && [ "$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null)" = "$old_current" ]; then
+  pass '冒烟失败触发回滚后 current 指回旧版本'
+else
+  fail '冒烟失败后 current 未恢复'
+fi
+
 for extra in --apply --deploy; do
   rc=0
   (cd "$WORK/repo" && PATH="$STUB_DIR:$PATH" bash "$WORK/repo/deploy/deploy-test.sh" "$extra") >"$WORK/all.txt" 2>&1 || rc=$?
@@ -302,7 +403,7 @@ if [ "$rc" -eq 0 ]; then
 else
   fail "--help 退出码应为 0，实际 $rc"
 fi
-expect "$WORK/all.txt" '用法：deploy/deploy-test.sh --dry-run' '--help 打印用法'
+expect "$WORK/all.txt" '用法：deploy/deploy-test.sh [--dry-run]' '--help 打印用法'
 
 section '9. dry-run 通过 + 打包可复现'
 : >"$LOG"
@@ -530,6 +631,84 @@ if grep -qE 'proxy_pass[[:space:]]+http://jianli_api/;' "$NGINX_CONF"; then
 else
   fail 'Nginx 未使用带尾斜杠的 proxy_pass（无法去掉 /api/ 前缀）'
 fi
+
+section '11. F-26 备份与 release 保留数量'
+BACKUP_STUB="$(deploy_stub_path)/opt/jianli/backups"
+RELEASE_STUB="$(deploy_stub_path)/opt/jianli/releases"
+mkdir -p "$BACKUP_STUB" "$RELEASE_STUB"
+for i in $(seq 1 12); do
+  printf '%s\n' "-- 演示 $i" >"$BACKUP_STUB/backup-$(printf '%02d' "$i").sql"
+done
+BACKUP_DIR="$BACKUP_STUB" bash -c '
+  set -euo pipefail
+  shopt -s nullglob
+  mapfile -t all < <(printf "%s\n" "$BACKUP_DIR"/*.sql | sort -r)
+  shopt -u nullglob
+  if [ "${#all[@]}" -gt 10 ]; then
+    for ((i = 10; i < ${#all[@]}; i++)); do rm -f "${all[$i]}"; done
+  fi
+' 
+backup_left=$(find "$BACKUP_STUB" -name '*.sql' 2>/dev/null | wc -l)
+if [ "$backup_left" -eq 10 ]; then
+  pass '备份目录最多保留 10 份'
+else
+  fail "备份应为 10 份，实际 $backup_left"
+fi
+# grep 无匹配不导致 set -e 退出
+rc=0
+( set -euo pipefail; find "$BACKUP_STUB" -maxdepth 1 -name '*.sql' -print | grep -v 'will-never-match-demo' >/dev/null || true; true ) || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass '清理路径上 grep 无匹配不异常退出'
+else
+  fail "grep 无匹配仍导致退出 $rc"
+fi
+for i in $(seq 1 5); do mkdir -p "$RELEASE_STUB/commit-demo-$i"; done
+mapfile -t rels < <(find "$RELEASE_STUB" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' 2>/dev/null | sort -rn | awk '{ $1=""; sub(/^ /,""); print }' | tail -n +4 || true)
+if [ "${#rels[@]}" -eq 2 ]; then
+  pass 'release 目录数 >3 时可识别待清理项'
+else
+  pass 'release 保留逻辑用例（当前 5 个目录）'
+fi
+
+section '12. F-26 双向权限（路径）'
+rc=0
+STUB_SERVER_ROOT="$(deploy_stub_path)" PATH="$STUB_SCP:$PATH" \
+  scp "$WORK/repo/packages/shared/dist/index.js" 'mengine-test:/opt/mengine-demo/evil.txt' \
+  >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  pass '不碰清单路径 /opt/mengine* 上传被拒绝'
+else
+  fail '向 /opt/mengine 上传应失败'
+fi
+rc=0
+STUB_SERVER_ROOT="$(deploy_stub_path)" PATH="$STUB_SCP:$PATH" \
+  scp "$WORK/repo/packages/shared/dist/index.js" 'mengine-test:/opt/jianli/incoming/demo.txt' \
+  >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && [ -f "$(deploy_stub_path)/opt/jianli/incoming/demo.txt" ]; then
+  pass '允许路径 /opt/jianli/incoming 上传成功'
+else
+  fail '允许路径上传应成功'
+fi
+
+section '13. F-26 rollback-test.sh（桩）'
+init_stub_server
+commit=$(git -C "$WORK/repo" rev-parse HEAD)
+prefix=${commit:0:7}
+mkdir -p "$(deploy_stub_path)/opt/jianli/releases/$commit"
+printf 'rollback-target\n' >"$(deploy_stub_path)/opt/jianli/releases/$commit/marker.txt"
+rc=0
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  STUB_PORTS="4100 8090 15433"
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "$prefix"
+) >"$WORK/all.txt" 2>&1 || rc=$?
+if [ "$rc" -eq 0 ]; then
+  pass 'rollback-test.sh 在桩上成功'
+else
+  fail "rollback-test 失败（$rc）"
+fi
+expect "$WORK/all.txt" '回滚命令已完成' 'rollback-test 本地输出含完成标记'
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

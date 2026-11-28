@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# 测试桩：模拟 scp 上传到桩服务器目录（不写真实主机）。
+
+set -euo pipefail
+
+if [ -n "${STUB_SCP_LOG:-}" ]; then
+  printf 'scp %s\n' "$*" >>"$STUB_SCP_LOG"
+fi
+
+if [ "${STUB_SCP_MODE:-ok}" = "fail" ]; then
+  echo 'scp: Connection refused' >&2
+  exit 255
+fi
+
+ROOT="${STUB_SERVER_ROOT:-}"
+if [ -z "$ROOT" ]; then
+  echo '桩：未设置 STUB_SERVER_ROOT' >&2
+  exit 1
+fi
+
+# 支持 scp <local> <alias:path>；以及 scp -r <dir> <alias:path>（整目录拷贝到桩）。
+src=""
+dest=""
+recursive=0
+if [ "${1:-}" = "-r" ]; then
+  recursive=1
+  shift
+fi
+case "$#" in
+  2)
+    src=$1
+    dest=$2
+    ;;
+  *)
+    echo '桩：仅支持 scp <本地文件> <别名:远端路径> 或 scp -r <目录> <别名:目录>' >&2
+    exit 2
+    ;;
+esac
+
+remote_path=${dest#*:}
+case "$remote_path" in
+  /opt/mengine*)
+    echo '桩：拒绝写入不碰清单路径' >&2
+    exit 98
+    ;;
+esac
+
+if [ "$recursive" -eq 1 ]; then
+  mkdir -p "$ROOT$remote_path"
+  cp -a "$src/." "$ROOT$remote_path/"
+else
+  mkdir -p "$(dirname -- "$ROOT$remote_path")"
+  cp -f "$src" "$ROOT$remote_path"
+fi
+printf '桩 scp 完成：%s -> %s\n' "$src" "$remote_path" >&2

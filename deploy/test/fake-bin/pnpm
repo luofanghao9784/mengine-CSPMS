@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# 测试桩：迁移/种子命令；由 STUB_PENDING_MIGRATIONS / STUB_MIGRATE_FAIL 控制。
+
+set -euo pipefail
+
+line=$*
+if [[ "$line" == *"migrate status"* ]]; then
+  if [ "${STUB_PENDING_MIGRATIONS:-0}" = "1" ]; then
+    echo 'Following migration have not yet been applied'
+    exit 0
+  fi
+  echo 'Database schema is up to date!'
+  exit 0
+fi
+
+if [[ "$line" == *"db:migrate"* ]] || [[ "$line" == *"migrate deploy"* ]]; then
+  if [ "${STUB_MIGRATE_FAIL:-0}" = "1" ]; then
+    echo '迁移失败（演示）' >&2
+    exit 1
+  fi
+  echo '迁移成功（演示）'
+  exit 0
+fi
+
+if [[ "$line" == *"db:seed"* ]]; then
+  echo '种子（演示）'
+  exit 0
+fi
+
+echo "桩 pnpm：$*"
+exit 0

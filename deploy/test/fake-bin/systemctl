@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# 测试桩：记录 jianli-* 服务启停。
+
+set -euo pipefail
+
+ROOT="${STUB_SERVER_ROOT:?}"
+LOG="$ROOT/opt/jianli/.stub-systemctl.log"
+mkdir -p "$(dirname -- "$LOG")"
+
+action=$1
+unit=$2
+
+case "$unit" in
+  jianli-* ) ;;
+  *)
+    echo '桩：不允许操作该 unit' >&2
+    exit 1
+    ;;
+esac
+
+printf '%s %s\n' "$action" "$unit" >>"$LOG"
+case "$action" in
+  start | stop | restart) ;;
+  *)
+    echo '桩：仅支持 start/stop/restart' >&2
+    exit 1
+    ;;
+esac
