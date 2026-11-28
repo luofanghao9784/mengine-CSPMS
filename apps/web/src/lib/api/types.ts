@@ -1,0 +1,60 @@
+/** 与后端约定的请求 ID 头名（对齐 `apps/api/src/request-id.ts`）。 */
+export const REQUEST_ID_HEADER = "x-request-id" as const
+
+/** 统一失败响应体。 */
+export interface ApiFailureBody {
+  readonly code: string
+  readonly message: string
+  readonly requestId: string
+}
+
+export interface LoginSuccessBody {
+  readonly token: string
+  readonly expiresAt: string
+  readonly user: {
+    readonly id: string
+    readonly displayName: string
+  }
+}
+
+export interface MeSuccessBody {
+  readonly user: {
+    readonly id: string
+    readonly displayName: string
+    readonly phoneMasked: string
+  }
+  readonly tenants: readonly TenantSummary[]
+  readonly projects: readonly ProjectSummary[]
+  readonly landing: {
+    readonly path: string
+  }
+}
+
+export interface TenantSummary {
+  readonly tenantId: string
+  readonly tenantName: string
+  readonly kind: string
+  readonly role: string
+  readonly isOwner: boolean
+  readonly permissions: readonly string[]
+}
+
+export interface ProjectSummary {
+  readonly projectId: string
+  readonly tenantId: string
+  readonly code: string
+  readonly name: string
+  readonly status: string
+  readonly via: string
+  readonly role: string
+  readonly position: string
+}
+
+export interface ProjectAccessBody {
+  readonly projectId: string
+  readonly tenantId: string
+  readonly via: string
+  readonly role: string
+  readonly position: string
+  readonly permissions: readonly string[]
+}
