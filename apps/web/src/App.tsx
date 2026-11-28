@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react"
 
-import { AppRouter, LOGIN_NOTICE_STORAGE_KEY } from "./app/app-router"
+import { AppRouter } from "./app/app-router"
+import { persistLoginNotice } from "./app/login-notice"
 import { useSessionAccessSource } from "./app/create-session-access-source"
 import { buildLoginPathWithReturnTo, readReturnToFromSearch } from "./app/return-to"
 import { UserMenu } from "./components/shell/user-menu"
@@ -34,13 +35,7 @@ function AuthenticatedAppRouter() {
   }, [session])
 
   const handlePasswordChanged = useCallback(async () => {
-    try {
-      window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
-    } catch (storageError: unknown) {
-      if (import.meta.env.DEV) {
-        console.warn("[app] sessionStorage 不可用，改密提示未写入", storageError)
-      }
-    }
+    persistLoginNotice("密码已修改，请重新登录")
     await session.logout()
     navigateTo("/login", { replace: true })
   }, [session])

@@ -15,9 +15,8 @@ import { buildProjectNav, COMPANY_NAV_CONFIG } from "./nav"
 import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
+import { consumeLoginNotice } from "./login-notice"
 import { isProtectedRoute, matchRoute, type RouteMatch } from "./routes"
-
-export const LOGIN_NOTICE_STORAGE_KEY = "mengine:login-notice"
 
 export interface AppRouterProps {
   accessSource?: AccessSource
@@ -110,21 +109,6 @@ function RouteBusySkeleton() {
   )
 }
 
-function readLoginNotice(): string | undefined {
-  if (typeof window === "undefined") return undefined
-  try {
-    const value = window.sessionStorage.getItem(LOGIN_NOTICE_STORAGE_KEY)
-    if (value === null || value.length === 0) return undefined
-    window.sessionStorage.removeItem(LOGIN_NOTICE_STORAGE_KEY)
-    return value
-  } catch (readError: unknown) {
-    if (import.meta.env.DEV) {
-      console.warn("[app-router] sessionStorage 读取失败", readError)
-    }
-    return undefined
-  }
-}
-
 export function AppRouter({
   accessSource = anonymousAccessSource,
   headerActions,
@@ -132,7 +116,7 @@ export function AppRouter({
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
-  const [loginError, setLoginError] = useState<string | undefined>(() => readLoginNotice())
+  const [loginError, setLoginError] = useState<string | undefined>(() => consumeLoginNotice())
   const [loginSubmitting, setLoginSubmitting] = useState(false)
   const loginInFlight = useRef(false)
 
