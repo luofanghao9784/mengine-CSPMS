@@ -53,7 +53,17 @@ describe("生产入口（匿名访问来源）", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/login")
     })
-    expect(screen.getByRole("heading", { level: 1, name: "梦擎监理管理系统" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+  })
+
+  it("短 pid 项目深链落到登录而非 404", async () => {
+    window.history.pushState({}, "", "/projects/x/home")
+    render(<App />)
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.queryByRole("heading", { level: 2, name: "页面不存在" })).not.toBeInTheDocument()
   })
 
   it("提交登录时展示接入中提示", async () => {

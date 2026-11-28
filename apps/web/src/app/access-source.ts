@@ -16,6 +16,15 @@ export interface AccessSource {
   login?(payload: LoginSubmitPayload): void | Promise<void>
 }
 
+/** 会话恢复中占位：受保护路径只显示骨架，不判 403。 */
+export const unknownAccessSource: AccessSource = {
+  status: "unknown",
+  landingPath: "/login",
+  companyPermissions: () => new Set(),
+  projects: [],
+  projectPermissions: () => "loading",
+}
+
 /** 生产默认：未登录一律去登录页，提交时提示接入中。 */
 export const anonymousAccessSource: AccessSource = {
   status: "anonymous",

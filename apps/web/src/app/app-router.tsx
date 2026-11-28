@@ -20,22 +20,58 @@ export interface AppRouterProps {
   initialPathname?: string
 }
 
+function anonymousGuardTarget(match: RouteMatch): string | null {
+  if (match.kind === "root") return "/login"
+  if (match.kind === "redirect") {
+    let current: RouteMatch = matchRoute(match.to)
+    while (current.kind === "redirect") {
+      current = matchRoute(current.to)
+    }
+    if (isProtectedRoute(current)) return "/login"
+    return null
+  }
+  if (isProtectedRoute(match)) return "/login"
+  return null
+}
+
 function resolveRedirect(
   match: RouteMatch,
   accessSource: AccessSource,
   pathname: string,
-): string | null {
+): { to: string; replace: boolean } | null {
+  const normalized = normalizePath(pathname)
+
+  if (accessSource.status === "authenticated" && match.kind === "login") {
+    const landing = normalizePath(accessSource.landingPath)
+    return normalized === landing ? null : { to: landing, replace: true }
+  }
+
+  if (accessSource.status === "unknown") {
+    return null
+  }
+
+  if (accessSource.status === "anonymous") {
+    const login = "/login"
+    if (match.kind === "not-found" && pathname.startsWith("/projects/")) {
+      return normalized === login ? null : { to: login, replace: true }
+    }
+    const guard = anonymousGuardTarget(match)
+    if (guard) {
+      return normalized === guard ? null : { to: guard, replace: true }
+    }
+    return null
+  }
+
   if (match.kind === "root") {
-    const target =
-      accessSource.status === "anonymous" ? "/login" : normalizePath(accessSource.landingPath)
-    return pathname === target ? null : target
+    const landing = normalizePath(accessSource.landingPath)
+    return normalized === landing ? null : { to: landing, replace: true }
   }
+
   if (match.kind === "redirect") {
-    return pathname === normalizePath(match.to) ? null : match.to
+    const to = normalizePath(match.to)
+    return normalized === to ? null : { to: match.to, replace: true }
   }
-  if (accessSource.status === "anonymous" && isProtectedRoute(match)) {
-    return pathname === "/login" ? null : "/login"
-  }
+
   return null
 }
 
@@ -64,7 +100,7 @@ export function AppRouter({
 
   useEffect(() => {
     const target = resolveRedirect(match, accessSource, pathname)
-    if (target) navigateTo(target)
+    if (target) navigateTo(target.to, { replace: target.replace })
   }, [match, accessSource, pathname])
 
   const handleLogin = useCallback(
@@ -90,6 +126,12 @@ export function AppRouter({
 
   if (match.kind === "not-found") {
     return <NotFoundPage />
+  }
+
+  if (accessSource.status === "unknown") {
+    if (match.kind === "root" || match.kind === "redirect" || isProtectedRoute(match)) {
+      return <RouteBusySkeleton />
+    }
   }
 
   if (match.kind === "root" || match.kind === "redirect") {
@@ -127,14 +169,14 @@ export function AppRouter({
     }
     const projectAccess: NavAccessCheck = (req) => permState.has(req)
     const project = accessSource.projects.find((p) => p.id === match.pid)
-    const subtitle = project ? `测试-项目：${project.name}` : undefined
+    const subtitle = project?.name
     return (
       <AppShell
         key={shellKeyForPath(pathname)}
         nav={buildProjectNav(match.pid)}
         canAccess={projectAccess}
       >
-        {renderProjectWorkspacePage(match.section, permState, subtitle)}
+        {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle)}
       </AppShell>
     )
   }
@@ -155,12 +197,13 @@ function renderCompanyPage(section: string, accessSource: AccessSource): ReactNo
 function renderProjectWorkspacePage(
   section: string,
   permissions: Set<string>,
+  pid: string,
   subtitle?: string,
 ): ReactNode {
   const page = PROJECT_PAGES[section]
   if (!page) return <NotFoundPage />
   if (!permissions.has(page.requires)) {
-    return <ForbiddenPage />
+    return <ForbiddenPage backPath={`/projects/${pid}/home`} />
   }
   return <PlaceholderPage title={page.title} subtitle={subtitle} />
 }
