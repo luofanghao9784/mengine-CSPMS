@@ -8,6 +8,8 @@ import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
 import { ERROR_CODES, buildErrorBody } from './errors.ts';
+import { registerPermissionGuard } from './permissions/guard.ts';
+import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import {
@@ -31,6 +33,11 @@ export interface BuildAppOptions {
   readonly database?: DatabaseProbe;
   /** 应用数据库访问；不传表示未接库（鉴权接口返回 503）。 */
   readonly db?: Db | null;
+  /**
+   * 是否注册全局权限守卫并在 `ready` 时校验路由声明。
+   * 仅少量不挂业务声明的单元测试场景设为 `false`。
+   */
+  readonly accessGuardEnabled?: boolean;
 }
 
 export interface AppHandle {
@@ -71,6 +78,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   const database = options.database ?? createDatabaseProbe(options.env.DATABASE_URL);
   const appDb = options.db ?? null;
   const tokenService = createTokenServiceFromEnv(options.env);
+  const accessGuardEnabled = options.accessGuardEnabled ?? true;
 
   const app: FastifyInstance = Fastify({
     // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。
@@ -161,7 +169,17 @@ export function buildApp(options: BuildAppOptions): AppHandle {
       .send(buildErrorBody(ERROR_CODES.internalError, '服务器内部错误', request.id));
   });
 
-  app.get('/healthz', async (request, reply) => {
+  if (accessGuardEnabled) {
+    registerPermissionGuard(app, {
+      db: appDb,
+      tokenService,
+      logger,
+    });
+  }
+
+  app.get('/healthz', {
+    config: { access: { public: true } },
+  }, async (request, reply) => {
     reply.type('application/json; charset=utf-8').send({
       status: 'ok',
       checks: { process: 'up' },
@@ -171,7 +189,9 @@ export function buildApp(options: BuildAppOptions): AppHandle {
 
   // 数据库连通检查（F-13）：连得上才 200；连不上或未配置时 503，
   // 响应沿用统一错误格式，且只报枚举原因，不回显连接串/驱动错误原文。
-  app.get('/readyz', async (request, reply) => {
+  app.get('/readyz', {
+    config: { access: { public: true } },
+  }, async (request, reply) => {
     const result = await database.ping();
     if (!result.ok) {
       logger.warn(
