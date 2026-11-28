@@ -254,11 +254,23 @@ sed -nE 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' $env_file_q"
 probe_dirs() {
   local body=""
   local spec label target q
-  for spec in "base=$BASE" "data=$DATA"; do
+  for spec in \
+    "base=$BASE" \
+    "data=$DATA" \
+    "incoming=$BASE/incoming" \
+    "releases=$BASE/releases" \
+    "backups=$BASE/backups" \
+    "deploy_logs=$BASE/deploy-logs" \
+    "shared_lib=$BASE/shared/lib" \
+    "migrate_tools=$BASE/shared/migrate-tools/prisma"; do
     label=${spec%%=*}
     target=${spec#*=}
     q=$(printf '%q' "$target")
-    body+="if [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
+    if [ "$label" = "migrate_tools" ]; then
+      body+="if [ -f $q ]; then echo '${label}=file'; elif [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
+    else
+      body+="if [ -d $q ]; then echo '${label}=dir'; elif [ -e $q ]; then echo '${label}=other'; else echo '${label}=missing'; fi"$'\n'
+    fi
   done
   run_remote dirs "$body"
 }

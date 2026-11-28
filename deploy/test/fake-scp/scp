@@ -45,11 +45,18 @@ case "$remote_path" in
     ;;
 esac
 
+parent=$(dirname -- "$ROOT$remote_path")
+if [ ! -d "$parent" ]; then
+  echo "桩：目标父目录不存在，拒绝自动创建：$parent" >&2
+  exit 99
+fi
 if [ "$recursive" -eq 1 ]; then
-  mkdir -p "$ROOT$remote_path"
+  if [ ! -d "$ROOT$remote_path" ]; then
+    echo "桩：递归 scp 目标目录不存在：$remote_path" >&2
+    exit 99
+  fi
   cp -a "$src/." "$ROOT$remote_path/"
 else
-  mkdir -p "$(dirname -- "$ROOT$remote_path")"
   cp -f "$src" "$ROOT$remote_path"
 fi
 printf '桩 scp 完成：%s -> %s\n' "$src" "$remote_path" >&2

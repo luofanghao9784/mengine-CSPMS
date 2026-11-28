@@ -2,7 +2,7 @@
 # F-26：服务器端发布执行体（由 systemd-run 启动，脱离 ssh 会话）。
 # 上传包已在 $BASE/incoming/；本脚本解压、备份、迁移、切链、启停、冒烟、清理。
 
-set -euo pipefail
+set -Eeuo pipefail
 
 BASE="${DEPLOY_BASE:-/opt/jianli}"
 SERVICE_PREFIX="${DEPLOY_SERVICE_PREFIX:-jianli}"
@@ -10,6 +10,10 @@ API_PORT="${DEPLOY_API_PORT:-4100}"
 PROXY_PORT="${DEPLOY_PROXY_PORT:-8090}"
 DB_CONTAINER="${DEPLOY_DB_CONTAINER:-jianli-postgres}"
 export API_PORT PROXY_PORT
+DEPLOY_RUNTIME_BIN="${DEPLOY_RUNTIME_BIN:-$BASE/runtime/bin}"
+if [ -x "${DEPLOY_RUNTIME_BIN}/node" ] || [ -d "$DEPLOY_RUNTIME_BIN" ]; then
+  export PATH="${DEPLOY_RUNTIME_BIN}:$PATH"
+fi
 PG_USER="${DEPLOY_PG_USER:-jianli_demo}"
 PG_DB="${DEPLOY_PG_DB:-jianli_demo_db}"
 ENV_FILE="${DEPLOY_ENV_FILE:-$BASE/shared/.env}"
@@ -43,6 +47,12 @@ source "$_lib_dir/smoke.sh"
 source "$_lib_dir/flock.sh"
 # shellcheck source=lib/release-layout.sh
 source "$_lib_dir/release-layout.sh"
+# shellcheck source=lib/current-link.sh
+source "$_lib_dir/current-link.sh"
+# shellcheck source=lib/prisma-migrate.sh
+source "$_lib_dir/prisma-migrate.sh"
+# shellcheck source=lib/db-constants.sh
+source "$_lib_dir/db-constants.sh"
 
 ARTIFACT=""
 COMMIT=""
@@ -51,8 +61,11 @@ DO_SEED=0
 DO_FORCE=0
 LAST_BACKUP=""
 MIGRATE_RAN=0
+MIGRATE_ATTEMPTED=0
 ROLLBACK_CURRENT=""
 RELEASE_DIR_NAME=""
+RELEASE_DIR=""
+DEPLOY_IN_ROLLBACK=0
 
 usage_remote() {
   cat <<'USAGE'
@@ -150,8 +163,12 @@ has_pending_migrations() {
     return 2
   fi
   local out rc
-  rc=0
-  out=$(cd "$release_dir" && DATABASE_URL="$migrator_url" pnpm --filter @mengine/api exec prisma migrate status 2>&1) || rc=$?
+  out=$(run_prisma_migrate_status "$release_dir" "$migrator_url") || rc=$?
+  rc=${rc:-0}
+  if [ "$rc" -eq 2 ]; then
+    deploy_err '迁移 CLI 不可用，无法查询待执行迁移'
+    return 2
+  fi
   if grep -qiE 'not yet been applied|following migration' <<<"$out"; then
     deploy_note "检测到待执行迁移"
     return 0
@@ -161,11 +178,7 @@ has_pending_migrations() {
     return 1
   fi
   if [ "$rc" -ne 0 ]; then
-    deploy_err "prisma migrate status 查询失败（非迁移已是最新）"
-    if [ "$DO_FORCE" -eq 1 ]; then
-      deploy_warn '--force 已开启，按无待执行迁移继续'
-      return 1
-    fi
+    deploy_err "prisma migrate status 查询失败"
     return 2
   fi
   deploy_note "没有待执行的迁移"
@@ -173,6 +186,7 @@ has_pending_migrations() {
 }
 
 pg_backup() {
+  assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || return 1
   local stamp
   local dest
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -244,16 +258,32 @@ run_migrate() {
   local release_dir=$1
   release_dir=$(release_workdir "$release_dir")
   local migrator_url=${MIGRATION_DATABASE_URL:-${DATABASE_URL:-}}
+  MIGRATE_ATTEMPTED=1
   if [ -z "$migrator_url" ]; then
     deploy_err '执行迁移缺少 MIGRATION_DATABASE_URL / DATABASE_URL'
     return 1
   fi
-  if ! (cd "$release_dir" && DATABASE_URL="$migrator_url" pnpm --filter @mengine/api db:migrate); then
+  if ! run_prisma_migrate_deploy "$release_dir" "$migrator_url"; then
     deploy_err "db:migrate 失败"
     return 1
   fi
   MIGRATE_RAN=1
   deploy_note "迁移完成"
+}
+
+restore_pg_backup() {
+  local backup_file=$1
+  assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || return 1
+  if [ ! -f "$backup_file" ]; then
+    deploy_err "备份文件不存在：$backup_file"
+    return 1
+  fi
+  if ! docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" <"$backup_file"; then
+    deploy_err '数据库恢复失败（ON_ERROR_STOP）'
+    return 1
+  fi
+  deploy_note '数据库已从备份恢复'
+  return 0
 }
 
 run_seed() {
@@ -268,22 +298,29 @@ run_seed() {
 
 switch_current() {
   local release_dir=$1
-  assert_deploy_path_allowed "$release_dir" '发布目录' || return 1
-  assert_deploy_path_allowed "$CURRENT_LINK" 'current 软链' || return 1
-  ln -sfn "$release_dir" "$CURRENT_LINK"
-  deploy_note "current -> $release_dir"
+  switch_current_atomic "$release_dir" "$CURRENT_LINK"
 }
 
 extract_release() {
   local utc dest
   utc=$(date -u +%Y%m%dT%H%M%SZ)
   RELEASE_DIR_NAME="${utc}-${COMMIT:0:12}"
+  if [ -z "$RELEASE_DIR_NAME" ]; then
+    deploy_err 'release 名为空'
+    return 1
+  fi
   dest="$RELEASES_DIR/$RELEASE_DIR_NAME"
   assert_deploy_path_allowed "$dest" '发布目录' || return 1
   mkdir -p "$dest"
-  tar -xzf "$ARTIFACT" -C "$dest"
+  if ! tar -xzf "$ARTIFACT" -C "$dest"; then
+    deploy_err '解压发布包失败'
+    rm -rf "$dest"
+    RELEASE_DIR_NAME=""
+    return 1
+  fi
   deploy_note "已解压到 $dest"
-  printf '%s' "$dest"
+  RELEASE_DIR="$dest"
+  return 0
 }
 
 prune_releases() {
@@ -302,8 +339,8 @@ prune_releases() {
     return 0
   fi
   local current_target previous_target
-  current_target=$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)
-  previous_target=$(readlink -f "$ROLLBACK_CURRENT" 2>/dev/null || true)
+  current_target=$(deploy_realpath "$CURRENT_LINK" 2>/dev/null || true)
+  previous_target=$(deploy_realpath "$ROLLBACK_CURRENT" 2>/dev/null || true)
   local -A retain protect
   if [ -n "$current_target" ]; then
     protect["$current_target"]=1
@@ -350,16 +387,16 @@ write_deploy_log() {
 }
 
 rollback_deploy() {
+  DEPLOY_IN_ROLLBACK=1
   deploy_warn '开始自动回滚…'
   stop_api || true
-  if [ -n "$LAST_BACKUP" ] && [ "$MIGRATE_RAN" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
-    if docker exec -i "$DB_CONTAINER" psql -U "$PG_USER" -d "$PG_DB" <"$LAST_BACKUP"; then
-      deploy_note '数据库已从备份恢复'
-    else
-      deploy_err '数据库恢复失败'
+  if [ -n "$LAST_BACKUP" ] && [ "$MIGRATE_ATTEMPTED" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
+    if ! restore_pg_backup "$LAST_BACKUP"; then
+      deploy_err '数据库恢复失败，不启动 API'
+      return 1
     fi
   else
-    deploy_note '无迁移或无可恢复快照，跳过库回滚'
+    deploy_note '无迁移尝试或无可恢复快照，跳过库回滚'
   fi
   if [ -n "$ROLLBACK_CURRENT" ] && [ -e "$ROLLBACK_CURRENT" ]; then
     switch_current "$ROLLBACK_CURRENT" || true
@@ -373,7 +410,7 @@ rollback_deploy() {
 on_err() {
   local line=$1
   deploy_err "发布在约第 $line 行失败"
-  rollback_deploy
+  rollback_deploy || deploy_err '自动回滚未完全成功'
   write_deploy_log failed
   release_deploy_lock
   exit 1
@@ -392,13 +429,22 @@ main_remote() {
   fi
   trap 'release_deploy_lock' EXIT
 
+  assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || exit 1
+
   if [ -L "$CURRENT_LINK" ] || [ -d "$CURRENT_LINK" ]; then
-    ROLLBACK_CURRENT=$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)
+    ROLLBACK_CURRENT=$(deploy_realpath "$CURRENT_LINK" 2>/dev/null || true)
   fi
 
   verify_sha256 "$ARTIFACT" "$EXPECTED_SHA"
   load_shared_env
-  release_dir=$(extract_release)
+  if ! extract_release; then
+    exit 1
+  fi
+  if [ -z "$RELEASE_DIR_NAME" ] || [ -z "$RELEASE_DIR" ]; then
+    deploy_err 'release 名为空，中止'
+    exit 1
+  fi
+  release_dir="$RELEASE_DIR"
   assemble_release_tree "$release_dir"
   install_production_dependencies "$release_dir"
   assert_f27_paths "$release_dir"
@@ -422,11 +468,14 @@ main_remote() {
   esac
 
   if [ "$DO_SEED" -eq 1 ]; then
+    if [ -z "$LAST_BACKUP" ]; then
+      pg_backup
+    fi
     run_seed "$release_dir"
   fi
 
   switch_current "$release_dir"
-  assert_f27_paths "$(readlink -f "$CURRENT_LINK")"
+  assert_f27_paths "$(deploy_realpath "$CURRENT_LINK")"
   start_services
 
   if ! run_smoke_checks; then

@@ -32,6 +32,7 @@ stub_exports+="export STUB_SMOKE_MODE=$(printf '%q' "${STUB_SMOKE_MODE:-ok}");"
 stub_exports+="export STUB_MIGRATE_FAIL=$(printf '%q' "${STUB_MIGRATE_FAIL:-0}");"
 stub_exports+="export STUB_MIGRATE_QUERY_FAIL=$(printf '%q' "${STUB_MIGRATE_QUERY_FAIL:-0}");"
 stub_exports+="export STUB_DEPLOY_LOCK_HELD=$(printf '%q' "${STUB_DEPLOY_LOCK_HELD:-0}");"
+stub_exports+="export STUB_SYSTEMCTL_FAIL_START=$(printf '%q' "${STUB_SYSTEMCTL_FAIL_START:-0}");"
 stub_exports+="export STUB_CONTAINER=$(printf '%q' "${STUB_CONTAINER:-running}");"
 stub_exports+="export DEPLOY_LOCK_FILE=$(printf '%q' "${DEPLOY_LOCK_FILE}");"
 stub_exports+="export STUB_SERVER_ROOT=$(printf '%q' "$STUB_SERVER_ROOT");"
@@ -40,8 +41,7 @@ stub_exports+="export DEPLOY_ENV_FILE=$(printf '%q' "$DEPLOY_ENV_FILE");"
 stub_exports+="export SMOKE_CURL=$(printf '%q' "$SMOKE_CURL");"
 SCRIPT="${path_prefix}${stub_exports}${SCRIPT}"
 
-mkdir -p "$DEPLOY_BASE"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib}
-mkdir -p "$(dirname -- "$DEPLOY_LOCK_FILE")"
+# 目录必须由 init_stub_server / init-server 预先创建（桩不自动补全发布目录树）
 if [ ! -f "$DEPLOY_ENV_FILE" ]; then
   cat >"$DEPLOY_ENV_FILE" <<'ENV'
 APP_ENV=test

@@ -317,9 +317,12 @@ main() {
   plan_or_create_user
 
   for dir in "$BASE" "$DATA" "$CONFIG_DIR" "$NGINX_PREFIX/run" "$BASE/log" \
-    "$BASE/shared" "$BASE/current" "$VAR_LIB" "$POSTGRES_DATA" "$RUNTIME_DIR"; do
+    "$BASE/shared" "$BASE/shared/lib" "$BASE/shared/migrate-tools" \
+    "$BASE/incoming" "$BASE/releases" "$BASE/backups" "$BASE/deploy-logs" \
+    "$VAR_LIB" "$POSTGRES_DATA" "$RUNTIME_DIR"; do
     plan_or_mkdir "$dir"
   done
+  note "current 软链由首次发布创建（init 不创建 current 目录，避免 ln 无法覆盖）"
 
   plan_chown_tree
 

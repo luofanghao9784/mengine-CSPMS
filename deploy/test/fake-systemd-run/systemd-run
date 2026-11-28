@@ -23,6 +23,26 @@ while [ "$#" -gt 0 ]; do
     --scope | --collect | --quiet)
       shift
       ;;
+    --setenv=*)
+      env_kv=${1#--setenv=}
+      if [ -n "$env_kv" ]; then
+        export "$env_kv"
+      fi
+      shift
+      ;;
+    --setenv)
+      shift
+      if [ -n "${1:-}" ]; then
+        export "$1"
+        shift
+      fi
+      ;;
+    --property=*)
+      shift
+      ;;
+    --property)
+      shift 2
+      ;;
     --no-block)
       no_block=1
       shift

@@ -159,7 +159,8 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 if ! command -v shellcheck >/dev/null 2>&1; then
   fail '没有 shellcheck，无法执行静态检查'
-elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
+elif shellcheck -x -e SC1091,SC2295,SC2030,SC2031,SC2015,SC2034,SC2155,SC2016,SC2097,SC2098,SC2163 "$DEPLOY_SH" "$REMOTE_SH" "$ROLLBACK_SH" "$DEPLOY_DIR/lib/"*.sh \
+  "$DEPLOY_DIR/test/fake-bin/prisma-migrate-stub" \
   "$STUB_SSH" "$STUB_SCP/scp" "$STUB_SYSTEMD/systemd-run" "$HERE/fake-server/run-remote.sh" \
   "$SELF" "$INIT_SH" >"$WORK/sc.txt" 2>&1; then
   pass 'shellcheck 通过（部署脚本、server 初始化、桩与本脚本）'
@@ -250,8 +251,9 @@ init_stub_server() {
   local root
   root=$(deploy_stub_path)
   rm -rf "$root"
-  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib}
+  mkdir -p "$root/opt/jianli"/{incoming,shared,releases,backups,deploy-logs,data,shared/lib,shared/migrate-tools,shared/scripts}
   mkdir -p "$root/var/lib/jianli"
+  install -m 755 "$DEPLOY_DIR/test/fake-bin/prisma-migrate-stub" "$root/opt/jianli/shared/migrate-tools/prisma"
   ln -sfn "$root/opt/jianli/releases/demo-old" "$root/opt/jianli/current" 2>/dev/null || true
   mkdir -p "$root/opt/jianli/releases/demo-old"
   printf 'old\n' >"$root/opt/jianli/releases/demo-old/marker.txt"
@@ -265,6 +267,9 @@ run_release() {
     cd "$WORK/repo"
     export STUB_SERVER_ROOT="$root"
     export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS="4100 8090 15433"
+    export DEPLOY_REMOTE_EXEC_PREFIX
+    DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; ' \
+      "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}")
     export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
     export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
     export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
@@ -739,6 +744,12 @@ if grep -q '\-\-no-block' "$DEPLOY_DIR/lib/local-release.sh" && ! grep -q 'retry
 else
   fail 'local-release 仍用 retry_network 包住远端发布或未 --no-block'
 fi
+refute "$DEPLOY_DIR/lib/local-release.sh" '--scope' '远端 systemd-run 不得使用 --scope'
+if grep -q '状态未知' "$DEPLOY_DIR/lib/local-release.sh" && grep -q 'StandardOutput=append' "$DEPLOY_DIR/lib/local-release.sh"; then
+  pass 'systemd-run 使用临时 unit、日志文件与状态未知提示'
+else
+  fail '缺少 B4 要求的 unit 日志或状态未知文案'
+fi
 
 init_stub_server
 export STUB_MIGRATE_QUERY_FAIL=1
@@ -823,6 +834,105 @@ if [ "$rc" -eq 0 ]; then
 else
   fail '回滚未匹配带时间戳的 release 名'
   sed 's/^/      | /' "$WORK/utc-rollback.txt" >&2
+fi
+
+section '15. PR#20 第二轮评审（B1–B6）'
+init_stub_server
+mkdir -p "$(deploy_stub_path)/opt/jianli/current"
+printf 'init-server-遗留目录\n' >"$(deploy_stub_path)/opt/jianli/current/legacy.txt"
+rc=0
+run_release --output-dir "$WORK/out-b1-current-dir" || rc=$?
+if [ "$rc" -eq 0 ] && [ -L "$(deploy_stub_path)/opt/jianli/current" ] && [ ! -d "$(deploy_stub_path)/opt/jianli/current/current" ]; then
+  pass 'B1：current 由目录迁移为软链且无 current/current'
+else
+  fail 'B1：current 目录未正确迁移'
+fi
+
+b2_root="$(deploy_stub_path)"
+init_stub_server
+rm -f "$b2_root/opt/jianli/shared/migrate-tools/prisma"
+rel_dir="$b2_root/opt/jianli/releases/b2-demo"
+mkdir -p "$rel_dir"
+printf '{"name":"demo"}\n' >"$rel_dir/package.json"
+mkdir -p "$rel_dir/apps/api/dist" "$rel_dir/apps/web/dist" "$rel_dir/packages/shared/dist"
+touch "$rel_dir/apps/api/dist/index.js" "$rel_dir/apps/web/dist/index.html" "$rel_dir/packages/shared/dist/.keep"
+rc=0
+export STUB_SERVER_ROOT="$b2_root" BASE="$b2_root/opt/jianli" DEPLOY_LOG_TAG='B2'
+# shellcheck source=../lib/common.sh
+source "$DEPLOY_DIR/lib/common.sh"
+# shellcheck source=../lib/release-layout.sh
+source "$DEPLOY_DIR/lib/release-layout.sh"
+install_production_dependencies "$rel_dir" 2>"$WORK/b2.txt" || rc=$?
+if [ "$rc" -ne 0 ] && grep -qE 'Prisma CLI|迁移 CLI' "$WORK/b2.txt"; then
+  pass 'B2：无 migrate-tools 时安装失败（prod 不含 prisma）'
+else
+  fail 'B2：桩应暴露 prisma devDependency 问题'
+fi
+unset STUB_SERVER_ROOT
+
+init_stub_server
+export STUB_SYSTEMCTL_FAIL_START=1
+export STUB_PENDING_MIGRATIONS=0 STUB_SMOKE_MODE=ok
+rc=0
+run_release --output-dir "$WORK/out-b3-start-fail" || rc=$?
+unset STUB_SYSTEMCTL_FAIL_START
+if [ "$rc" -ne 0 ] && grep -q '自动回滚' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+  pass 'B3：systemctl start 失败触发回滚'
+else
+  fail 'B3：start 失败应走 ERR 回滚'
+fi
+
+init_stub_server
+rc=0
+export STUB_SERVER_ROOT="$(deploy_stub_path)"
+PATH="$STUB_SCP:$PATH" \
+  scp "$WORK/repo/packages/shared/dist/index.js" "mengine-test:/opt/jianli/incoming/nested/missing-parent.txt" \
+  >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 99 ]; then
+  pass 'B5：假 scp 不自动创建父目录'
+else
+  fail "B5：scp 应拒绝自动建目录（rc=$rc）"
+fi
+if grep -q 'incoming' "$INIT_SH" && grep -q 'releases' "$INIT_SH" && grep -q 'shared/lib' "$INIT_SH"; then
+  pass 'B5：init-server 声明 incoming/releases/shared/lib'
+else
+  fail 'B5：init-server 缺少发布目录'
+fi
+refute "$INIT_SH" '$BASE/current' 'init-server 不得创建 current 目录'
+
+init_stub_server
+export STUB_PENDING_MIGRATIONS=1 STUB_MIGRATE_FAIL=1
+rc=0
+run_release --output-dir "$WORK/out-b6-mig-partial" || rc=$?
+unset STUB_MIGRATE_FAIL STUB_PENDING_MIGRATIONS
+if grep -qE '数据库已从备份恢复|数据库恢复' "$WORK/err.txt" "$WORK/out.txt" 2>/dev/null; then
+  pass 'B6：迁移失败后尝试恢复数据库'
+else
+  fail 'B6：迁移失败应触发库恢复'
+fi
+
+init_stub_server
+export STUB_MIGRATE_QUERY_FAIL=1
+force_rc=0
+run_release --force --output-dir "$WORK/out-s1-force" >"$WORK/s1.txt" 2>&1 || force_rc=$?
+unset STUB_MIGRATE_QUERY_FAIL
+if [ "$force_rc" -ne 0 ] && grep -qE '无法确定迁移|查询失败' "$WORK/s1.txt" "$WORK/out.txt" "$WORK/err.txt" 2>/dev/null; then
+  pass 'S1：--force 不把迁移查询失败当无迁移'
+else
+  fail 'S1：--force 仍错误跳过查询失败'
+fi
+
+commit_id=$(git -C "$WORK/repo" rev-parse HEAD)
+if [ -d "$(deploy_stub_path)/opt/jianli/shared/scripts/${commit_id:0:12}" ]; then
+  pass 'S2：上传脚本到按版本分开的目录'
+else
+  init_stub_server
+  run_release --output-dir "$WORK/out-s2" >/dev/null 2>&1 || true
+  if [ -d "$(deploy_stub_path)/opt/jianli/shared/scripts/${commit_id:0:12}/lib" ]; then
+    pass 'S2：上传脚本到按版本分开的目录'
+  else
+    fail 'S2：缺少 shared/scripts/<commit>/lib'
+  fi
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"

@@ -3,11 +3,20 @@
 
 # 依赖 deploy-test.sh 已定义的变量：HOST、BASE、COMMIT、OUTPUT_DIR、FAILURES 等。
 
-DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-90}"
+DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-240}"
 DEPLOY_POLL_INTERVAL="${DEPLOY_POLL_INTERVAL:-2}"
+DEPLOY_REMOTE_PATH="${DEPLOY_REMOTE_PATH:-/opt/jianli/runtime/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 
 deploy_remote_marker() {
   printf ': "MENGINE_REMOTE=exec"\n'
+}
+
+remote_script_version_dir() {
+  printf '%s/shared/scripts/%s' "$BASE" "${COMMIT:0:12}"
+}
+
+remote_deploy_sh_path() {
+  printf '%s/remote-deploy.sh' "$(remote_script_version_dir)"
 }
 
 remote_deploy_payload() {
@@ -16,8 +25,8 @@ remote_deploy_payload() {
   local seed_flag=$3
   local force_flag=$4
   local status_file=$5
-  local remote_sh extra
-  remote_sh="$BASE/shared/remote-deploy.sh"
+  local remote_sh extra env_prefix
+  remote_sh=$(remote_deploy_sh_path)
   extra=''
   if [ "$seed_flag" -eq 1 ]; then
     extra+=' --seed'
@@ -25,25 +34,85 @@ remote_deploy_payload() {
   if [ "$force_flag" -eq 1 ]; then
     extra+=' --force'
   fi
-  printf '( bash %q --artifact %q --commit %q --sha256 %q%s ); ec=$?; echo "$ec" > %q; exit "$ec"' \
-    "$remote_sh" "$artifact_path" "$COMMIT" "$sha" "$extra" "$status_file"
+  env_prefix=${DEPLOY_REMOTE_EXEC_PREFIX:-}
+  if [ -z "$env_prefix" ]; then
+    env_prefix=$(printf 'export PATH=%q; export DEPLOY_RUNTIME_BIN=%q; ' \
+      "$DEPLOY_REMOTE_PATH" "$BASE/runtime/bin")
+  fi
+  printf '(%s bash %q --artifact %q --commit %q --sha256 %q%s ); ec=$?; echo "$ec" > %q; exit "$ec"' \
+    "$env_prefix" "$remote_sh" "$artifact_path" "$COMMIT" "$sha" "$extra" "$status_file"
+}
+
+prepare_remote_script_dirs() {
+  local ver_dir
+  ver_dir=$(remote_script_version_dir)
+  local qdir qlib qtools
+  qdir=$(printf '%q' "$ver_dir")
+  qlib=$(printf '%q' "$ver_dir/lib")
+  qtools=$(printf '%q' "$BASE/shared/migrate-tools")
+  ssh -o BatchMode=yes -o ConnectTimeout="$SSH_TIMEOUT" -o StrictHostKeyChecking=yes "$HOST" \
+    "$(deploy_remote_marker)
+mkdir -p $qlib $qtools" || return 1
 }
 
 upload_release_files() {
   local bundle=$1
   local sha_file=$2
   local remote_incoming="$BASE/incoming"
-  local remote_shared="$BASE/shared"
-  local remote_lib="$remote_shared/lib"
+  local ver_dir
+  ver_dir=$(remote_script_version_dir)
+  local remote_lib="$ver_dir/lib"
   assert_deploy_path_allowed "$remote_incoming" || return 1
-  assert_deploy_path_allowed "$remote_shared" || return 1
+  assert_deploy_path_allowed "$ver_dir" || return 1
+  if ! prepare_remote_script_dirs; then
+    deploy_err '无法在服务器上创建版本化脚本目录'
+    return 1
+  fi
   retry_network scp "$bundle" "$HOST:${remote_incoming}/$(basename -- "$bundle")"
   retry_network scp "$sha_file" "$HOST:${remote_incoming}/$(basename -- "$sha_file")"
-  retry_network scp "$SCRIPT_DIR/remote-deploy.sh" "$HOST:$remote_shared/remote-deploy.sh"
+  retry_network scp "$SCRIPT_DIR/remote-deploy.sh" "$HOST:$(remote_deploy_sh_path)"
   retry_network scp "$SCRIPT_DIR/lib/common.sh" "$HOST:$remote_lib/common.sh"
   retry_network scp "$SCRIPT_DIR/lib/smoke.sh" "$HOST:$remote_lib/smoke.sh"
   retry_network scp "$SCRIPT_DIR/lib/flock.sh" "$HOST:$remote_lib/flock.sh"
   retry_network scp "$SCRIPT_DIR/lib/release-layout.sh" "$HOST:$remote_lib/release-layout.sh"
+  retry_network scp "$SCRIPT_DIR/lib/current-link.sh" "$HOST:$remote_lib/current-link.sh"
+  retry_network scp "$SCRIPT_DIR/lib/prisma-migrate.sh" "$HOST:$remote_lib/prisma-migrate.sh"
+  retry_network scp "$SCRIPT_DIR/lib/db-constants.sh" "$HOST:$remote_lib/db-constants.sh"
+  if [ -f "$SCRIPT_DIR/test/fake-bin/prisma-migrate-stub" ]; then
+    retry_network scp "$SCRIPT_DIR/test/fake-bin/prisma-migrate-stub" "$HOST:$BASE/shared/migrate-tools/prisma"
+  elif [ -x "$REPO_ROOT/node_modules/.bin/prisma" ]; then
+    retry_network scp "$REPO_ROOT/node_modules/.bin/prisma" "$HOST:$BASE/shared/migrate-tools/prisma"
+  fi
+}
+
+check_remote_dirs_release() {
+  local output line
+  if ! output=$(probe_dirs); then
+    record_failure "读取服务器目录状态失败"
+    return 0
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in
+      base=dir) note "部署根目录 $BASE 已存在" ;;
+      base=missing | base=other) record_failure "发布需要已初始化的部署根目录 $BASE" ;;
+      data=dir) note "数据目录 $DATA 已存在" ;;
+      data=missing | data=other) record_failure "发布需要数据目录 $DATA" ;;
+      incoming=dir) note "incoming 目录已存在" ;;
+      incoming=missing | incoming=other) record_failure "发布需要 $BASE/incoming（init-server）" ;;
+      releases=dir) note "releases 目录已存在" ;;
+      releases=missing | releases=other) record_failure "发布需要 $BASE/releases" ;;
+      backups=dir) note "backups 目录已存在" ;;
+      backups=missing | backups=other) record_failure "发布需要 $BASE/backups" ;;
+      deploy_logs=dir) note "deploy-logs 目录已存在" ;;
+      deploy_logs=missing | deploy_logs=other) record_failure "发布需要 $BASE/deploy-logs" ;;
+      shared_lib=dir) note "shared/lib 目录已存在" ;;
+      shared_lib=missing | shared_lib=other) record_failure "发布需要 $BASE/shared/lib" ;;
+      migrate_tools=dir | migrate_tools=file) note "migrate-tools 已就位" ;;
+      migrate_tools=missing | migrate_tools=other) record_failure "发布需要 $BASE/shared/migrate-tools/prisma" ;;
+      *) : ;;
+    esac
+  done <<<"$output"
 }
 
 check_remote_ports_release() {
@@ -74,24 +143,6 @@ check_remote_ports_release() {
   fi
 }
 
-check_remote_dirs_release() {
-  local output line
-  if ! output=$(probe_dirs); then
-    record_failure "读取服务器目录状态失败"
-    return 0
-  fi
-  while IFS= read -r line || [ -n "$line" ]; do
-    line=${line%$'\r'}
-    case "$line" in
-      base=dir) note "部署根目录 $BASE 已存在" ;;
-      base=missing | base=other) record_failure "发布需要已初始化的部署根目录 $BASE" ;;
-      data=dir) note "数据目录 $DATA 已存在" ;;
-      data=missing | data=other) record_failure "发布需要数据目录 $DATA" ;;
-      *) : ;;
-    esac
-  done <<<"$output"
-}
-
 check_remote_container_release() {
   local output
   if ! output=$(probe_container); then
@@ -107,15 +158,19 @@ check_remote_container_release() {
 invoke_remote_via_systemd() {
   local artifact_path=$1
   local sha=$2
-  local unit status_file payload qf poll_rc=0
+  local unit status_file payload qf log_file poll_rc=0
   unit="jianli-deploy-$(date +%s)"
   status_file="$BASE/deploy-logs/${unit}.exit"
+  log_file="$BASE/deploy-logs/${unit}.log"
   qf=$(printf '%q' "$status_file")
   payload=$(remote_deploy_payload "$artifact_path" "$sha" "$DO_SEED" "$DO_FORCE" "$status_file")
   set +e
   ssh -o BatchMode=yes -o ConnectTimeout="$SSH_TIMEOUT" -o StrictHostKeyChecking=yes "$HOST" \
     "$(deploy_remote_marker)
-systemd-run --unit=$(printf '%q' "$unit") --scope --quiet --no-block bash -c $(printf '%q' "$payload") &
+systemd-run --unit=$(printf '%q' "$unit") --quiet --no-block \
+  --property=StandardOutput=append:$(printf '%q' "$log_file") \
+  --property=StandardError=append:$(printf '%q' "$log_file") \
+  bash -c $(printf '%q' "$payload") &
 for i in \$(seq 1 ${DEPLOY_POLL_ATTEMPTS}); do
   if [ -f ${qf} ] && [ -s ${qf} ]; then
     IFS= read -r ec <${qf} || ec=
@@ -133,9 +188,9 @@ exit 125"
     return 0
   fi
   if [ "$poll_rc" -eq 125 ] || [ "$poll_rc" -eq 255 ]; then
-    deploy_err '轮询远端发布状态超时'
+    deploy_err "远端发布状态未知：单元 ${unit}，日志 ${log_file}，退出文件 ${status_file}"
   else
-    deploy_err "远端发布退出码 $poll_rc"
+    deploy_err "远端发布退出码 $poll_rc（单元 ${unit}，日志 ${log_file}）"
   fi
   return 1
 }
@@ -144,6 +199,11 @@ run_deploy_release() {
   export DEPLOY_LOG_TAG='发布'
   # shellcheck source=lib/common.sh
   source "$SCRIPT_DIR/lib/common.sh"
+
+  if [ "$DB_CONTAINER" != "jianli-postgres" ]; then
+    err "不允许的数据库容器：$DB_CONTAINER"
+    return 1
+  fi
 
   if ! require_commands; then
     err "缺少必需命令"

@@ -42,6 +42,9 @@ case "$cmd" in
       echo '桩：只允许 jianli-postgres' >&2
       exit 1
     fi
+    while [ "${1:-}" = "-v" ]; do
+      shift 2
+    done
     sub=$1
     shift
     case "$sub" in

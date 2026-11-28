@@ -19,6 +19,10 @@ case "$unit" in
 esac
 
 printf '%s %s\n' "$action" "$unit" >>"$LOG"
+if [ "$action" = "start" ] && [ "${STUB_SYSTEMCTL_FAIL_START:-0}" = "1" ] && [ "$unit" = "jianli-api" ]; then
+  echo '桩：systemctl start jianli-api 失败（演示）' >&2
+  exit 1
+fi
 case "$action" in
   start | stop | restart | reload) ;;
   *)
