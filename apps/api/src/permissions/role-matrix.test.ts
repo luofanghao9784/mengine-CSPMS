@@ -16,6 +16,7 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import type { ApiEnv } from '../env.ts';
+import { setTenantMemberActive } from '../data/tenant-members.ts';
 import { loginToken, seedAccessFixture } from '../routes/access-test-seed.ts';
 import { TENANT_ID_HEADER } from './guard.ts';
 
@@ -92,7 +93,7 @@ const matrix = defineRoleMatrix({
     { name: '特殊用户不能管成员', role: 'company_special', resource: 'tenant:company.member.manage', effect: 'deny' },
     { name: '专监不能立项审批', role: 'prof_supervisor', resource: 'tenant:project.approve', effect: 'deny' },
     { name: '安监不能立项审批', role: 'safety_supervisor', resource: 'tenant:project.approve', effect: 'deny' },
-    { name: '安监不能创建记录', role: 'safety_supervisor', resource: 'project:record.create:member', effect: 'allow' },
+    { name: '安监可创建记录', role: 'safety_supervisor', resource: 'project:record.create:member', effect: 'allow' },
     { name: '主管部门不能创建记录', role: 'ext_authority', resource: 'project:record.create:member', effect: 'deny' },
     { name: '他租户管理员不能管本租户成员', role: 'other_tenant_admin', resource: 'tenant:company.member.manage', effect: 'deny' },
     { name: '匿名不能管成员', role: 'anonymous', resource: 'tenant:company.member.manage', effect: 'deny' },
@@ -101,7 +102,7 @@ const matrix = defineRoleMatrix({
     { name: '安监不能审批决策', role: 'safety_supervisor', resource: 'project:approval.decide:member', effect: 'deny' },
     { name: '主管部门不能审批决策', role: 'ext_authority', resource: 'project:approval.decide:member', effect: 'deny' },
     { name: '建设单位可看归档', role: 'ext_owner', resource: 'project:archive.view:member', effect: 'allow' },
-    { name: '专监不能看归档', role: 'prof_supervisor', resource: 'project:archive.view:member', effect: 'allow' },
+    { name: '专监可看归档', role: 'prof_supervisor', resource: 'project:archive.view:member', effect: 'allow' },
     { name: '特殊用户不能立项审批', role: 'company_special', resource: 'tenant:project.approve', effect: 'deny' },
     { name: '他租户管理员不能非成员读首页', role: 'other_tenant_admin', resource: 'project:home.view:admin_non_member', effect: 'deny' },
     { name: '匿名不能读非成员首页', role: 'anonymous', resource: 'project:home.view:admin_non_member', effect: 'deny' },
@@ -131,9 +132,9 @@ const matrix = defineRoleMatrix({
       resource: 'project:home.view:special_not_on_project_a',
       effect: 'allow',
     },
-    { name: '安监可读非成员首页', role: 'safety_supervisor', resource: 'project:home.view:admin_non_member', effect: 'deny' },
+    { name: '安监不能读非成员首页', role: 'safety_supervisor', resource: 'project:home.view:admin_non_member', effect: 'deny' },
     { name: '安监可读成员归档', role: 'safety_supervisor', resource: 'project:archive.view:member', effect: 'allow' },
-    { name: '总监可读非成员首页', role: 'chief', resource: 'project:home.view:admin_non_member', effect: 'deny' },
+    { name: '总监不能读非成员首页', role: 'chief', resource: 'project:home.view:admin_non_member', effect: 'deny' },
     {
       name: '公司普通非项目成员不能看归档',
       role: 'company_user',
@@ -361,6 +362,26 @@ describe(matrix.table, () => {
             },
           });
           expect(wrongTenant.statusCode).toBe(403);
+          expect(wrongTenant.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const plainToken = await loginToken(handle.app, fixture.users.plainUser.phone);
+          const plainMember = await db.query<{ id: string }>(
+            `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
+            [fixture.tenantA.tenantId, fixture.users.plainUser.id],
+          );
+          const plainMemberId = plainMember.rows[0]?.id;
+          expect(plainMemberId).toBeDefined();
+          await setTenantMemberActive(db, fixture.tenantA.tenantId, plainMemberId!, false);
+          const inactiveMember = await handle.app.inject({
+            method: 'GET',
+            url: '/_perm-test/tenant/members',
+            headers: {
+              authorization: `Bearer ${plainToken}`,
+              [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
+            },
+          });
+          expect(inactiveMember.statusCode).toBe(403);
+          expect(inactiveMember.json<{ code: string }>().code).toBe('FORBIDDEN');
         } finally {
           await handle.app.close();
           await handle.database.close();

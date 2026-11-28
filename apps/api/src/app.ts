@@ -79,6 +79,9 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   const appDb = options.db ?? null;
   const tokenService = createTokenServiceFromEnv(options.env);
   const accessGuardEnabled = options.accessGuardEnabled ?? true;
+  if (accessGuardEnabled === false && options.env.APP_ENV !== 'test') {
+    throw new Error('accessGuardEnabled=false 仅允许在 APP_ENV=test 时使用');
+  }
 
   const app: FastifyInstance = Fastify({
     // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。

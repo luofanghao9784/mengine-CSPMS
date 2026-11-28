@@ -51,7 +51,7 @@ describe('权限守卫启动校验', () => {
     }
     expect(caught).toBeInstanceOf(AccessGuardStartupError);
     const msg = (caught as AccessGuardStartupError).message;
-    expect(msg).toContain('未声明 config.access');
+    expect(msg).toContain('缺失 access 声明');
     expect(msg).toContain('GET /测试-无声明');
   });
 
@@ -83,6 +83,44 @@ describe('权限守卫启动校验', () => {
     };
 
     await expect(handle.app.ready()).rejects.toThrow(/scope=project/u);
+  });
+
+  it('空 access 或缺 scope 导致 ready 失败', async () => {
+    const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    handle.app.get('/测试-空-access', { config: { access: {} } }, async () => ({}));
+    handle.app.get('/测试-缺-scope', {
+      config: { access: { permission: 'company.member.manage' } },
+    }, async () => ({}));
+    closing = async () => {
+      await handle.app.close();
+      await handle.database.close();
+    };
+    await expect(handle.app.ready()).rejects.toThrow(/空的 access|缺少 scope/u);
+  });
+
+  it('多方法 public 含非白名单方法时 ready 失败', async () => {
+    const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    handle.app.route({
+      method: ['POST', 'DELETE'],
+      url: '/测试-双方法公开',
+      config: { access: { public: true } },
+      handler: async () => ({}),
+    });
+    closing = async () => {
+      await handle.app.close();
+      await handle.database.close();
+    };
+    await expect(handle.app.ready()).rejects.toThrow(/DELETE/u);
+  });
+
+  it('非 test 环境禁止关闭 accessGuardEnabled', () => {
+    expect(() =>
+      buildApp({
+        env: { ...BASE_ENV, APP_ENV: 'production' },
+        accessGuardEnabled: false,
+        sink: { write: () => {} },
+      }),
+    ).toThrow(/accessGuardEnabled=false/u);
   });
 
   it('合法声明时 ready 成功', async () => {

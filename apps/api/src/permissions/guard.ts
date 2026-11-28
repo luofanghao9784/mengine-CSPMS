@@ -4,6 +4,7 @@ import './request-access.ts';
 
 import type { TokenService } from '../auth/token.ts';
 import type { Db } from '../data/db.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { authenticateRequest } from '../session/authenticate.ts';
@@ -14,7 +15,7 @@ import {
   isPublicAccess,
   isTenantPermissionAccess,
 } from './access-config.ts';
-import { assertPermissionScopeMatches } from './permission-scope.ts';
+import { classifyAccessDeclaration, isUuidString } from './access-declaration.ts';
 import { resolveProjectAccess, resolveTenantAccess } from './resolve.ts';
 
 export const TENANT_ID_HEADER = 'x-tenant-id';
@@ -28,14 +29,16 @@ const PUBLIC_ROUTE_KEYS = new Set<string>([
   'POST /auth/login',
 ]);
 
-function routeKey(method: string | readonly string[], url: string): string {
-  const m = Array.isArray(method) ? method[0] : method;
-  return `${String(m).toUpperCase()} ${url}`;
+function routeKey(method: string, url: string): string {
+  return `${method.toUpperCase()} ${url}`;
 }
 
-function routeMethod(method: string | readonly string[] | undefined): string {
-  const m = method === undefined ? 'GET' : Array.isArray(method) ? method[0] : method;
-  return String(m).toUpperCase();
+function routeMethods(route: RouteOptions): readonly string[] {
+  const raw = route.method ?? 'GET';
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item).toUpperCase());
+  }
+  return [String(raw).toUpperCase()];
 }
 
 /** Fastify 会为 `GET` 自动注册 `HEAD`；公开白名单以 `GET`/`POST` 为准。 */
@@ -48,11 +51,6 @@ function isAllowedPublicRoute(method: string, url: string): boolean {
     return PUBLIC_ROUTE_KEYS.has(routeKey('GET', url));
   }
   return false;
-}
-
-function getAccessConfig(route: RouteOptions): RouteAccessDeclaration | undefined {
-  const config = route.config as { access?: RouteAccessDeclaration } | undefined;
-  return config?.access;
 }
 
 export class AccessGuardStartupError extends Error {
@@ -85,40 +83,56 @@ function forbidden(reply: FastifyReply, requestId: string): void {
     .send(buildErrorBody(ERROR_CODES.forbidden, FORBIDDEN_MESSAGE, requestId));
 }
 
+function parseTenantIdHeader(header: string | string[] | undefined): string | null {
+  if (header === undefined) {
+    return null;
+  }
+  if (Array.isArray(header)) {
+    return null;
+  }
+  const trimmed = header.trim();
+  if (trimmed.length === 0 || !isUuidString(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
 function validateRoutes(routes: readonly RouteOptions[]): string[] {
   const problems: string[] = [];
   const seenPublic = new Set<string>();
 
   for (const route of routes) {
-    const key = routeKey(route.method ?? 'GET', route.url ?? '');
-    const access = getAccessConfig(route);
-    if (access === undefined) {
-      problems.push(`未声明 config.access：${key}`);
-      continue;
-    }
+    const url = route.url ?? '';
+    const rawAccess = (route.config as { access?: unknown } | undefined)?.access;
+    const classified = classifyAccessDeclaration(rawAccess);
 
-    if (isPublicAccess(access)) {
-      const method = routeMethod(route.method);
-      if (!isAllowedPublicRoute(method, route.url ?? '')) {
-        problems.push(`public 路由不在白名单：${key}`);
-      } else if (PUBLIC_ROUTE_KEYS.has(key)) {
-        seenPublic.add(key);
+    for (const method of routeMethods(route)) {
+      const key = routeKey(method, url);
+      if (classified.kind === 'invalid') {
+        problems.push(`${key}：${classified.reason}`);
+        continue;
       }
-      continue;
-    }
 
-    if (isAuthenticatedAccess(access)) {
-      continue;
-    }
+      const access = classified.access;
 
-    if (isTenantPermissionAccess(access) || isProjectPermissionAccess(access)) {
-      const scopeProblem = assertPermissionScopeMatches(access.permission, access.scope);
-      if (scopeProblem !== null) {
-        problems.push(`${key}：${scopeProblem}`);
+      if (isPublicAccess(access)) {
+        if (!isAllowedPublicRoute(method, url)) {
+          problems.push(`public 路由不在白名单：${key}`);
+        } else if (PUBLIC_ROUTE_KEYS.has(key)) {
+          seenPublic.add(key);
+        }
+        continue;
       }
-      if (isProjectPermissionAccess(access) && access.projectParam.trim().length === 0) {
-        problems.push(`${key}：projectParam 不能为空`);
+
+      if (isAuthenticatedAccess(access)) {
+        continue;
       }
+
+      if (isTenantPermissionAccess(access) || isProjectPermissionAccess(access)) {
+        continue;
+      }
+
+      problems.push(`${key}：无法识别的 access 声明`);
     }
   }
 
@@ -163,14 +177,23 @@ async function enforceAccess(
   }
 
   if (isTenantPermissionAccess(access)) {
-    const rawTenant = request.headers[TENANT_ID_HEADER];
-    const tenantId = typeof rawTenant === 'string' ? rawTenant.trim() : '';
-    if (tenantId.length === 0) {
+    const tenantId = parseTenantIdHeader(request.headers[TENANT_ID_HEADER]);
+    if (tenantId === null) {
       forbidden(reply, request.id);
       return false;
     }
 
-    const resolved = await resolveTenantAccess(deps.db, userId, tenantId);
+    let resolved;
+    try {
+      resolved = await resolveTenantAccess(deps.db, userId, tenantId);
+    } catch (error) {
+      if (isDbUnavailableError(error)) {
+        databaseUnavailable(reply, request.id);
+        return false;
+      }
+      throw error;
+    }
+
     if (resolved === null) {
       forbidden(reply, request.id);
       return false;
@@ -192,13 +215,23 @@ async function enforceAccess(
   if (isProjectPermissionAccess(access)) {
     const params = request.params as Record<string, unknown> | undefined;
     const rawId = params?.[access.projectParam];
-    const projectId = typeof rawId === 'string' ? rawId : '';
-    if (projectId.length === 0) {
+    const projectId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (projectId.length === 0 || !isUuidString(projectId)) {
       forbidden(reply, request.id);
       return false;
     }
 
-    const resolved = await resolveProjectAccess(deps.db, userId, projectId);
+    let resolved;
+    try {
+      resolved = await resolveProjectAccess(deps.db, userId, projectId);
+    } catch (error) {
+      if (isDbUnavailableError(error)) {
+        databaseUnavailable(reply, request.id);
+        return false;
+      }
+      throw error;
+    }
+
     if (resolved === null) {
       forbidden(reply, request.id);
       return false;
@@ -242,11 +275,18 @@ export function registerPermissionGuard(app: FastifyInstance, deps: PermissionGu
 
   app.addHook('preHandler', async (request, reply) => {
     const route = request.routeOptions;
-    const access = getAccessConfig(route as RouteOptions);
-    if (access === undefined) {
+    const rawAccess = (route.config as { access?: unknown } | undefined)?.access;
+    if (rawAccess === undefined) {
       return;
     }
-    await enforceAccess(request, reply, access, deps);
+
+    const classified = classifyAccessDeclaration(rawAccess);
+    if (classified.kind === 'invalid') {
+      forbidden(reply, request.id);
+      return;
+    }
+
+    await enforceAccess(request, reply, classified.access, deps);
   });
 }
 
