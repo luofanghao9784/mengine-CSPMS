@@ -121,10 +121,6 @@ describe('需要真实数据库：迁移与重置', () => {
       }
     });
 
-    it('测试-F-14-故意失败-验收 pipefail（下一提交还原）', () => {
-      expect(true).toBe(false);
-    });
-
     it('两个进程同时迁移同一个 schema 不会互相破坏（锁按 schema 生效）', async () => {
       const schema = `${config.schema}_lock`;
       await createSchema(config.migrationUrl, schema);
