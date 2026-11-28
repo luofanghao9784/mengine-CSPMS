@@ -2,7 +2,7 @@
  * F-15b 数据访问层、成员规则与事务集成用例。
  */
 
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -375,6 +375,49 @@ describe('需要真实数据库：F-15b 数据层', () => {
       }
     });
 
+    it('setTenantMemberActive：可停用普通成员', async () => {
+      const schema = `${config.schema}_member_deact_ok`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seeded = await seedOwnerTenant(url);
+      const db = createDb(url);
+      try {
+        const user = await createUser(db, {
+          phone: '10000006015',
+          displayName: '测试-普通成员停用',
+          passwordHash: FAKE_HASH,
+        });
+        const member = await addTenantMember(db, {
+          tenantId: seeded.tenantId,
+          userId: user.id,
+          kind: 'staff',
+          roleId: seeded.userRoleId,
+        });
+        const updated = await setTenantMemberActive(db, seeded.tenantId, member.id, false);
+        expect(updated.isActive).toBe(false);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('setTenantMemberActive：主管理员成员被拒且数据不变', async () => {
+      const schema = `${config.schema}_member_deact_owner`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seeded = await seedOwnerTenant(url);
+      const db = createDb(url);
+      try {
+        await expect(
+          setTenantMemberActive(db, seeded.tenantId, seeded.ownerMemberId, false),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.cannotDeactivateOwner });
+        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        expect(owner?.isActive).toBe(true);
+        expect(owner?.isOwner).toBe(true);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it('setTenantMemberActive：跨租户修改被拒绝且数据不变', async () => {
       const schema = `${config.schema}_tenant_scope`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
@@ -480,7 +523,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
         const again = await db.query<{ one: number }>('SELECT 1 AS one');
         expect(again.rows[0]?.one).toBe(1);
-        expect(errors.length).toBeGreaterThanOrEqual(0);
+        expect(errors.length).toBeGreaterThanOrEqual(1);
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
@@ -617,6 +660,65 @@ describe('需要真实数据库：F-15b 数据层', () => {
         await dropSchema(config.migrationUrl, schema);
       }
     });
+
+    it('凭据文件已存在时拒绝覆盖且内容不变', async () => {
+      const schema = `${config.schema}_tenant_existing_file`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-exists-'));
+      const credentialsFile = path.join(dir, 'owner-existing.txt');
+      const sentinel = '测试-保留凭据哨兵-已有文件';
+      try {
+        await writeFile(credentialsFile, sentinel, { encoding: 'utf8', mode: 0o600 });
+        const { code } = await runCli(
+          [
+            'tenant:create',
+            '--name',
+            '测试-已有凭据文件',
+            '--owner-phone',
+            '10000007005',
+            '--owner-name',
+            '测试-已有凭据',
+            '--credentials-file',
+            credentialsFile,
+          ],
+          { DATABASE_URL: url, APP_ENV: 'test' },
+        );
+        expect(code).not.toBe(0);
+        expect(await readFile(credentialsFile, 'utf8')).toBe(sentinel);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('数据库不可达时已有凭据文件内容不变', async () => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-db-down-'));
+      const credentialsFile = path.join(dir, 'owner-db-down.txt');
+      const sentinel = '测试-保留凭据哨兵-库不可达';
+      const unreachableUrl =
+        'postgresql://mengine_migrator:local-test-only-migrator@127.0.0.1:9/mengine_test';
+      try {
+        await writeFile(credentialsFile, sentinel, { encoding: 'utf8', mode: 0o600 });
+        const { code } = await runCli(
+          [
+            'tenant:create',
+            '--name',
+            '测试-库不可达',
+            '--owner-phone',
+            '10000007006',
+            '--owner-name',
+            '测试-库不可达',
+            '--credentials-file',
+            credentialsFile,
+          ],
+          { DATABASE_URL: unreachableUrl, APP_ENV: 'test' },
+        );
+        expect(code).not.toBe(0);
+        expect(await readFile(credentialsFile, 'utf8')).toBe(sentinel);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
     it('凭据文件指向仓库内路径被拒', async () => {
       const schema = `${config.schema}_tenant_repo_path`;

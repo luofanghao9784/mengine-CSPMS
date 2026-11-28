@@ -143,6 +143,15 @@ export async function setTenantMemberActive(
   memberId: string,
   isActive: boolean,
 ): Promise<TenantMemberRecord> {
+  if (!isActive) {
+    const current = await findTenantMemberById(db, tenantId, memberId);
+    if (current === null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    if (current.isOwner) {
+      throw new DataError(DATA_ERROR_CODES.cannotDeactivateOwner, '不能停用主管理员成员，须先转移所有权');
+    }
+  }
   const result = await db.query<{ id: string }>(
     `UPDATE tenant_members SET is_active = $3
      WHERE tenant_id = $1 AND id = $2

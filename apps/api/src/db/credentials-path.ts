@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { resolveRepositoryRoot } from './repo-root.ts';
+import { resolveCredentialsForbiddenRoot } from './repo-root.ts';
 
 const API_SRC_DB = path.resolve(import.meta.dirname);
 
@@ -23,7 +23,7 @@ function isPathInsideRepository(repoRoot: string, absolutePath: string): boolean
  */
 export function assertCredentialsFileOutsideRepo(
   credentialsFile: string,
-  repoRoot: string = resolveRepositoryRoot(API_SRC_DB),
+  repoRoot: string = resolveCredentialsForbiddenRoot(API_SRC_DB),
 ): string {
   if (!path.isAbsolute(credentialsFile)) {
     throw new CredentialsPathError('凭据文件必须是绝对路径');

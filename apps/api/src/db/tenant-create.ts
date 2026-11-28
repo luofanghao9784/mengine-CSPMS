@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { open, unlink } from 'node:fs/promises';
+import { access, open, unlink } from 'node:fs/promises';
 
 import { hashPassword } from '../auth/password.ts';
 import { createDb } from '../data/db.ts';
@@ -75,7 +75,8 @@ export function generateInitialPassword(length: number = INITIAL_PASSWORD_LENGTH
   return out;
 }
 
-async function removeCredentialsFileIfPresent(credentialsPath: string): Promise<void> {
+/** 仅删除本命令刚用 `wx` 创建的凭据文件。 */
+async function removeCredentialsFileCreatedByThisRun(credentialsPath: string): Promise<void> {
   try {
     await unlink(credentialsPath);
   } catch (error: unknown) {
@@ -141,9 +142,21 @@ export async function runTenantCreate(
     return { exitCode: 1 };
   }
 
+  try {
+    await access(credentialsPath);
+    io.err('凭据文件已存在，拒绝覆盖');
+    return { exitCode: 1 };
+  } catch (error: unknown) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      const message = error instanceof Error ? error.message : String(error);
+      io.err(message);
+      return { exitCode: 1 };
+    }
+  }
+
   const db = createDb(databaseUrl);
   const initialPassword = generateInitialPassword();
-  const credentials = { handle: null as FileHandle | null };
+  const credentials = { handle: null as FileHandle | null, created: false };
 
   try {
     const outcome = await db.transaction(async (tx): Promise<ProvisionOutcome> => {
@@ -186,12 +199,14 @@ export async function runTenantCreate(
         0o600,
       );
       credentials.handle = handle;
+      credentials.created = true;
       try {
         await writeCredentials(handle, parsed.ownerPhone, initialPassword, wroteNewPassword);
       } catch (writeError) {
         await handle.close();
         credentials.handle = null;
-        await removeCredentialsFileIfPresent(credentialsPath);
+        credentials.created = false;
+        await removeCredentialsFileCreatedByThisRun(credentialsPath);
         throw writeError;
       }
 
@@ -210,7 +225,10 @@ export async function runTenantCreate(
       await credentials.handle.close();
       credentials.handle = null;
     }
-    await removeCredentialsFileIfPresent(credentialsPath);
+    if (credentials.created) {
+      await removeCredentialsFileCreatedByThisRun(credentialsPath);
+      credentials.created = false;
+    }
 
     const name = error instanceof Error ? error.name : typeof error;
     const message = error instanceof Error ? error.message : String(error);
