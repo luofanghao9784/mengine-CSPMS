@@ -1,5 +1,7 @@
 import type { LoginSubmitPayload } from "@/components/auth/login-page"
 
+import type { WorkspaceSwitchData } from "./workspace-data"
+
 export interface DemoProject {
   id: string
   name: string
@@ -13,6 +15,8 @@ export interface AccessSource {
   companyPermissions(): Set<string>
   projects: readonly DemoProject[]
   projectPermissions(pid: string): ProjectPermissionState
+  /** /auth/me 派生的切换器数据；未登录或未注入时为 null。 */
+  readonly workspace?: WorkspaceSwitchData | null
   login?(payload: LoginSubmitPayload): void | Promise<void>
 }
 

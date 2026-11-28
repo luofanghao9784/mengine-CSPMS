@@ -11,6 +11,7 @@ import type { MeSuccessBody, ProjectAccessBody } from "@/lib/api/types"
 import type { SessionContextValue } from "@/lib/session/types"
 
 import { createSessionAccessSource } from "./create-session-access-source"
+import { hasAnyCompanyRole } from "./workspace-data"
 
 const PID = "测试-项目-null"
 
@@ -87,6 +88,47 @@ describe("createSessionAccessSource", () => {
     }
     expect(permissions.has("project.home.view")).toBe(true)
     expect(permissions.has("project.record.view")).toBe(true)
+  })
+
+  it("正向：workspace 字段映射 /auth/me 租户与项目列表", () => {
+    const session: SessionContextValue = {
+      ...authenticatedSession,
+      state: {
+        status: "authenticated",
+        me: {
+          user: { id: "u-02", displayName: "演示（演示）", phoneMasked: "000****0002" },
+          tenants: [
+            {
+              tenantId: "t-02",
+              tenantName: "公司（演示）",
+              kind: "staff",
+              role: "company_admin",
+              isOwner: false,
+              permissions: ["company.overview.view"],
+            },
+          ],
+          projects: authenticatedSession.state.status === "authenticated"
+            ? authenticatedSession.state.me.projects
+            : [],
+          landing: { path: "/company/overview" },
+        },
+      },
+      currentTenant:
+        authenticatedSession.state.status === "authenticated"
+          ? {
+              tenantId: "t-02",
+              tenantName: "公司（演示）",
+              kind: "staff",
+              role: "company_admin",
+              isOwner: false,
+              permissions: ["company.overview.view"],
+            }
+          : null,
+    }
+    const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
+    expect(source.workspace?.currentTenantId).toBe("t-02")
+    expect(source.workspace?.hasCompanyRole).toBe(hasAnyCompanyRole(session.state.status === "authenticated" ? session.state.me.tenants : []))
+    expect(source.workspace?.projects).toHaveLength(1)
   })
 
   it("反向：FORBIDDEN 与 UNAUTHENTICATED 均不得暴露权限集合", async () => {
