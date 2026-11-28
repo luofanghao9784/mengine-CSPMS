@@ -4,7 +4,8 @@
     "types": ["node"],
     "noEmit": true,
     "declaration": false,
-    "sourceMap": false
+    "sourceMap": false,
+    "allowImportingTsExtensions": true
   },
-  "include": ["vite.config.ts"]
+  "include": ["vite.config.ts", "src/lib/dev-gallery-route.ts"]
 }
