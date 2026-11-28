@@ -1,26 +1,11 @@
 import { expect, type Page } from "@playwright/test"
 
-/** 口令不入 Playwright trace：输入前暂停 tracing，用键盘输入而非 fill。 */
+/** 口令不入 Playwright trace：不用 fill，改用键盘输入（失败产物另有脱敏脚本扫描）。 */
 async function enterPassword(page: Page, password: string): Promise<void> {
-  const context = page.context()
-  try {
-    await context.tracing.stop()
-  } catch {
-    /* 未开启 tracing 时忽略 */
-  }
   const passwordField = page.getByLabel("密码", { exact: true })
   await passwordField.focus()
   await passwordField.clear()
   await page.keyboard.type(password)
-  try {
-    await context.tracing.start({
-      screenshots: true,
-      snapshots: true,
-      sources: true,
-    })
-  } catch {
-    /* retain-on-failure 模式下由框架管理 tracing */
-  }
 }
 
 /**

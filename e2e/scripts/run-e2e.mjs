@@ -49,13 +49,43 @@ function run(command, args, env = {}, inherit = true) {
   });
 }
 
+function isHttpProbeRetryableError(error) {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === "AbortError" || error.name === "TimeoutError") {
+    return true;
+  }
+  const cause = error.cause;
+  if (cause instanceof Error) {
+    const code =
+      "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
+    if (
+      code === "ECONNREFUSED" ||
+      code === "ECONNRESET" ||
+      code === "ENOTFOUND" ||
+      code === "ETIMEDOUT" ||
+      code === "EHOSTUNREACH"
+    ) {
+      return true;
+    }
+  }
+  const message = error.message.toLowerCase();
+  if (message.includes("fetch failed") || message.includes("network")) {
+    return true;
+  }
+  return false;
+}
+
 async function waitForHttp(url, label, attempts = 60) {
   for (let index = 0; index < attempts; index += 1) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (response.ok) return;
-    } catch {
-      // 继续重试
+    } catch (error) {
+      if (!isHttpProbeRetryableError(error)) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }

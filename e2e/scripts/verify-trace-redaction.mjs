@@ -49,13 +49,17 @@ async function fileContainsNeedle(filePath, needle) {
 }
 
 async function main() {
+  const files = collectFiles(RESULTS_DIR)
+  if (files.length === 0) {
+    process.stdout.write("trace 脱敏检查跳过：e2e/test-results 无产物\n")
+    return
+  }
   if (!CREDENTIALS_FILE) {
-    process.stderr.write("缺少 SEED_CREDENTIALS_FILE，无法做 trace 脱敏检查\n")
+    process.stderr.write("存在 Playwright 产物但缺少 SEED_CREDENTIALS_FILE，无法做 trace 脱敏检查\n")
     process.exitCode = 1
     return
   }
   const passwords = collectPasswords(CREDENTIALS_FILE)
-  const files = collectFiles(RESULTS_DIR)
   const hits = []
   for (const file of files) {
     for (const password of passwords) {

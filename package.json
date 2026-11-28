@@ -26,7 +26,7 @@
     "e2e:playwright": "playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.52.0",
+    "@playwright/test": "1.65.1",
     "oxlint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
