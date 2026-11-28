@@ -267,13 +267,13 @@ run_release() {
     cd "$WORK/repo"
     export STUB_SERVER_ROOT="$root"
     export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS="4100 8090 15433"
+    PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     export DEPLOY_REMOTE_EXEC_PREFIX
     DEPLOY_REMOTE_EXEC_PREFIX=$(printf 'export PATH=%q; export STUB_SERVER_ROOT=%q; export STUB_SYSTEMCTL_FAIL_START=%q; export STUB_PENDING_MIGRATIONS=%q; export STUB_SMOKE_MODE=%q; export STUB_MIGRATE_FAIL=%q; export STUB_MIGRATE_QUERY_FAIL=%q; ' \
       "$PATH" "$root" "${STUB_SYSTEMCTL_FAIL_START:-0}" "${STUB_PENDING_MIGRATIONS:-0}" "${STUB_SMOKE_MODE:-ok}" "${STUB_MIGRATE_FAIL:-0}" "${STUB_MIGRATE_QUERY_FAIL:-0}")
     export STUB_PENDING_MIGRATIONS="${STUB_PENDING_MIGRATIONS:-0}"
     export STUB_SMOKE_MODE="${STUB_SMOKE_MODE:-ok}"
     export STUB_MIGRATE_FAIL="${STUB_MIGRATE_FAIL:-0}"
-    PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     bash "$WORK/repo/deploy/deploy-test.sh" "$@"
   ) >"$WORK/out.txt" 2>"$WORK/err.txt" || rc=$?
   cat "$WORK/out.txt" "$WORK/err.txt" >"$WORK/all.txt"
