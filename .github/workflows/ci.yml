@@ -34,8 +34,6 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v7.0.1
 
-      - name: 暂停以验证并发取消
-        run: sleep 45
 
       - name: 安装 pnpm
         uses: pnpm/action-setup@v6.1.1
