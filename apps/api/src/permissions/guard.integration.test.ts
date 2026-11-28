@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { createDb } from '../data/db.ts';
+import { createGuardFailDb } from './guard-db-test-support.ts';
 import { setTenantMemberActive } from '../data/tenant-members.ts';
 import { changeUserPassword, findCredentialById } from '../data/users.ts';
 import { setUserActive } from '../data/users.ts';
@@ -134,7 +135,7 @@ describe('权限守卫集成', () => {
     );
 
     it(
-      '停用公司成员后公司级守卫路由 → 403 FORBIDDEN',
+      '停用公司成员：先前 200，停用后守卫路由 403 FORBIDDEN',
       async () => {
         const schema = `${config.schema}_guard_inactive_member`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
@@ -144,24 +145,33 @@ describe('权限守卫集成', () => {
         await handle.app.ready();
         try {
           const fixture = await seedAccessFixture(db);
-          const token = await loginToken(handle.app, fixture.users.plainUser.phone);
+          const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
+          const headers = {
+            authorization: `Bearer ${token}`,
+            [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
+          };
+          const before = await handle.app.inject({
+            method: 'GET',
+            url: '/_perm-test/tenant/members',
+            headers,
+          });
+          expect(before.statusCode).toBe(200);
+
           const member = await db.query<{ id: string }>(
             `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
-            [fixture.tenantA.tenantId, fixture.users.plainUser.id],
+            [fixture.tenantA.tenantId, fixture.tenantA.ownerUserId],
           );
           const memberId = member.rows[0]?.id;
           expect(memberId).toBeDefined();
           await setTenantMemberActive(db, fixture.tenantA.tenantId, memberId!, false);
-          const res = await handle.app.inject({
+
+          const after = await handle.app.inject({
             method: 'GET',
             url: '/_perm-test/tenant/members',
-            headers: {
-              authorization: `Bearer ${token}`,
-              [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
-            },
+            headers,
           });
-          expect(res.statusCode).toBe(403);
-          expect(res.json<{ code: string }>().code).toBe('FORBIDDEN');
+          expect(after.statusCode).toBe(403);
+          expect(after.json<{ code: string }>().code).toBe('FORBIDDEN');
         } finally {
           await handle.app.close();
           await handle.database.close();
@@ -259,34 +269,19 @@ describe('权限守卫集成', () => {
     );
 
     it(
-      '登录后数据库查询失败 → 守卫路由 503 DATABASE_UNAVAILABLE（非 500）',
+      '认证后守卫成员查询失败（tenant_members）→ 503 DATABASE_UNAVAILABLE',
       async () => {
-        const schema = `${config.schema}_guard_db_down`;
+        const schema = `${config.schema}_guard_db_down_tenant`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
         const innerDb = createDb(url);
-        let simulateDbDown = false;
-        const wrappedDb: import('../data/db.ts').Db = {
-          query: (...args) => {
-            if (simulateDbDown) {
-              return Promise.reject(Object.assign(new Error('测试-库不可达'), { code: 'ECONNREFUSED' }));
-            }
-            return innerDb.query(...args);
-          },
-          transaction: (fn) => {
-            if (simulateDbDown) {
-              return Promise.reject(Object.assign(new Error('测试-库不可达'), { code: 'ECONNREFUSED' }));
-            }
-            return innerDb.transaction(fn);
-          },
-          close: () => innerDb.close(),
-        };
+        const wrappedDb = createGuardFailDb(innerDb);
         const handle = buildApp({ env: BASE_ENV, db: wrappedDb, sink: { write: () => {} } });
         registerGuardTestRoutes(handle.app);
         await handle.app.ready();
         try {
           const fixture = await seedAccessFixture(innerDb);
           const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
-          simulateDbDown = true;
+          wrappedDb.setGuardDbFailMode('unavailable');
           const res = await handle.app.inject({
             method: 'GET',
             url: '/_perm-test/tenant/members',
@@ -294,6 +289,71 @@ describe('权限守卫集成', () => {
               authorization: `Bearer ${token}`,
               [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
             },
+          });
+          expect(res.statusCode).toBe(503);
+          expect(res.json<{ code: string }>().code).toBe('DATABASE_UNAVAILABLE');
+        } finally {
+          await handle.app.close();
+          await handle.database.close();
+          await innerDb.close();
+          await dropSchema(config.migrationUrl, schema);
+        }
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '认证后守卫成员查询非连接错误 → 500 INTERNAL_ERROR（非 503）',
+      async () => {
+        const schema = `${config.schema}_guard_db_logic_tenant`;
+        const url = await migrateFreshSchema(config.migrationUrl, schema);
+        const innerDb = createDb(url);
+        const wrappedDb = createGuardFailDb(innerDb);
+        const handle = buildApp({ env: BASE_ENV, db: wrappedDb, sink: { write: () => {} } });
+        registerGuardTestRoutes(handle.app);
+        await handle.app.ready();
+        try {
+          const fixture = await seedAccessFixture(innerDb);
+          const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
+          wrappedDb.setGuardDbFailMode('logic');
+          const res = await handle.app.inject({
+            method: 'GET',
+            url: '/_perm-test/tenant/members',
+            headers: {
+              authorization: `Bearer ${token}`,
+              [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
+            },
+          });
+          expect(res.statusCode).toBe(500);
+          expect(res.json<{ code: string }>().code).toBe('INTERNAL_ERROR');
+        } finally {
+          await handle.app.close();
+          await handle.database.close();
+          await innerDb.close();
+          await dropSchema(config.migrationUrl, schema);
+        }
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '认证后守卫成员查询失败（project_members）→ 503',
+      async () => {
+        const schema = `${config.schema}_guard_db_down_project`;
+        const url = await migrateFreshSchema(config.migrationUrl, schema);
+        const innerDb = createDb(url);
+        const wrappedDb = createGuardFailDb(innerDb);
+        const handle = buildApp({ env: BASE_ENV, db: wrappedDb, sink: { write: () => {} } });
+        registerGuardTestRoutes(handle.app);
+        await handle.app.ready();
+        try {
+          const fixture = await seedAccessFixture(innerDb);
+          const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
+          wrappedDb.setGuardDbFailMode('unavailable');
+          const res = await handle.app.inject({
+            method: 'GET',
+            url: `/_perm-test/project/${fixture.tenantA.projectAId}/home`,
+            headers: { authorization: `Bearer ${token}` },
           });
           expect(res.statusCode).toBe(503);
           expect(res.json<{ code: string }>().code).toBe('DATABASE_UNAVAILABLE');

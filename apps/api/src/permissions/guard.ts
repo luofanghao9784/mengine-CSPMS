@@ -261,9 +261,14 @@ async function enforceAccess(
  */
 export function registerPermissionGuard(app: FastifyInstance, deps: PermissionGuardDeps): void {
   const collected: RouteOptions[] = [];
+  const registeredRouteKeys = new Set<string>();
 
   app.addHook('onRoute', (routeOptions) => {
     collected.push(routeOptions);
+    const url = routeOptions.url ?? '';
+    for (const method of routeMethods(routeOptions)) {
+      registeredRouteKeys.add(routeKey(method, url));
+    }
   });
 
   app.addHook('onReady', async () => {
@@ -277,6 +282,11 @@ export function registerPermissionGuard(app: FastifyInstance, deps: PermissionGu
     const route = request.routeOptions;
     const rawAccess = (route.config as { access?: unknown } | undefined)?.access;
     if (rawAccess === undefined) {
+      const currentKey = routeKey(request.method, route.url ?? '');
+      if (registeredRouteKeys.has(currentKey)) {
+        forbidden(reply, request.id);
+        return;
+      }
       return;
     }
 

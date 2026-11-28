@@ -87,9 +87,13 @@ describe('权限守卫启动校验', () => {
 
   it('空 access 或缺 scope 导致 ready 失败', async () => {
     const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
-    handle.app.get('/测试-空-access', { config: { access: {} } }, async () => ({}));
+    handle.app.get('/测试-空-access', {
+      config: { access: {} as unknown as RouteAccessDeclaration },
+    }, async () => ({}));
     handle.app.get('/测试-缺-scope', {
-      config: { access: { permission: 'company.member.manage' } },
+      config: {
+        access: { permission: 'company.member.manage' } as unknown as RouteAccessDeclaration,
+      },
     }, async () => ({}));
     closing = async () => {
       await handle.app.close();
@@ -134,6 +138,18 @@ describe('权限守卫启动校验', () => {
 });
 
 describe('权限守卫运行时（无数据库）', () => {
+  it('未匹配路由仍为 404，不因缺少 access 变成 403', async () => {
+    const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    closing = async () => {
+      await handle.app.close();
+      await handle.database.close();
+    };
+    await handle.app.ready();
+    const res = await handle.app.inject({ method: 'GET', url: '/测试-路由不存在-守卫' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json<{ code: string }>().code).toBe('NOT_FOUND');
+  });
+
   it('受保护路由未登录返回 401 UNAUTHENTICATED', async () => {
     const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
     closing = async () => {

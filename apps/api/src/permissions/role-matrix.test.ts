@@ -16,7 +16,6 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import type { ApiEnv } from '../env.ts';
-import { setTenantMemberActive } from '../data/tenant-members.ts';
 import { loginToken, seedAccessFixture } from '../routes/access-test-seed.ts';
 import { TENANT_ID_HEADER } from './guard.ts';
 
@@ -364,24 +363,6 @@ describe(matrix.table, () => {
           expect(wrongTenant.statusCode).toBe(403);
           expect(wrongTenant.json<{ code: string }>().code).toBe('FORBIDDEN');
 
-          const plainToken = await loginToken(handle.app, fixture.users.plainUser.phone);
-          const plainMember = await db.query<{ id: string }>(
-            `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
-            [fixture.tenantA.tenantId, fixture.users.plainUser.id],
-          );
-          const plainMemberId = plainMember.rows[0]?.id;
-          expect(plainMemberId).toBeDefined();
-          await setTenantMemberActive(db, fixture.tenantA.tenantId, plainMemberId!, false);
-          const inactiveMember = await handle.app.inject({
-            method: 'GET',
-            url: '/_perm-test/tenant/members',
-            headers: {
-              authorization: `Bearer ${plainToken}`,
-              [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
-            },
-          });
-          expect(inactiveMember.statusCode).toBe(403);
-          expect(inactiveMember.json<{ code: string }>().code).toBe('FORBIDDEN');
         } finally {
           await handle.app.close();
           await handle.database.close();
