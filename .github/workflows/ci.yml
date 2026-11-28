@@ -14,6 +14,10 @@ on:
       - opened
       - synchronize
       - reopened
+      # labeled / unlabeled 让加、去豁免 label 之后重新跑一轮：
+      # 否则加 label 之前失败的 rules-check 会一直停在旧结果上。
+      - labeled
+      - unlabeled
   push:
     branches:
       - main
@@ -119,7 +123,8 @@ jobs:
         run: pnpm test
 
   # F-03 规则检查：读取本 PR 相对 main 的 diff，检查吞异常、越界改共用模块、放宽测试。
-  # label 豁免从 GitHub API 读取；读取不到时按「没有 label」处理，宁可拦住也不误放行。
+  # label 豁免从 GitHub API 读取；读取失败时 job 直接失败（set -eu），不会退化成「当作没有 label」静默放行。
+  # label 通过 env 传入脚本，不把表达式拼进 shell 命令，避免 label 名里的引号或 $() 被执行。
   rules-check:
     name: rules-check
     runs-on: ubuntu-latest
@@ -146,6 +151,7 @@ jobs:
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
 
+      # 读取失败即 job 失败（set -eu），这是有意为之：拿不到 label 就无法判断是否豁免。
       - name: 读取 PR label
         id: labels
         if: github.event_name == 'pull_request'
@@ -154,7 +160,10 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -eu
-          labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '[.[].name] | join(",")')
+          if ! labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '[.[].name] | join(",")'); then
+            echo "读取 PR label 失败，无法判断是否带豁免 label，job 失败。" >&2
+            exit 1
+          fi
           echo "labels=${labels}" >> "$GITHUB_OUTPUT"
 
       - name: 运行规则检查脚本的单元测试
@@ -162,6 +171,9 @@ jobs:
 
       # 规则检查针对「本次 PR 相对 main 的 diff」；push 到 main 时没有待审的 diff，
       # 该步骤跳过，只保留上面的单元测试，避免把已合并的提交再判一次。
+      # label 走环境变量 PR_LABELS，脚本内部从 process.env.PR_LABELS 读取。
       - name: 运行规则检查（对比 origin/main）
         if: github.event_name == 'pull_request'
-        run: node scripts/check-rules.mjs --base "origin/${{ github.base_ref }}" --labels "${{ steps.labels.outputs.labels }}"
+        env:
+          PR_LABELS: ${{ steps.labels.outputs.labels }}
+        run: node scripts/check-rules.mjs --base "origin/${{ github.base_ref }}"

@@ -581,6 +581,57 @@ describe('输入异常', () => {
     expect(run.stdout).toContain('[豁免] 带 label shared-module-approved');
   });
 
+  // CI 里 label 走 env: PR_LABELS，不拼进 shell 命令；这里验证脚本确实从环境变量读取，
+  // 并且含引号、$() 的 label 只是普通字符串，不会被当成命令执行。
+  it('label 可通过环境变量 PR_LABELS 传入', () => {
+    const repo = createRepo(
+      { 'packages/shared/src/index.ts': MODULE_BASE },
+      { 'packages/shared/src/index.ts': `${MODULE_BASE}\nexport const added = true;\n` },
+    );
+    cleanups.push(repo.cleanup);
+    const run = spawnSync(process.execPath, [path.join(here, '..', 'check-rules.mjs'), '--base', 'main'], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, PR_LABELS: 'shared-module-approved,test-change-approved' },
+    });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toContain('[豁免] 带 label shared-module-approved');
+    expect(run.stdout).toContain('[豁免] 带 label test-change-approved');
+  });
+
+  it('环境变量里的 label 含引号或 $() 时只当作普通字符串', () => {
+    const repo = createRepo(
+      { 'packages/shared/src/index.ts': MODULE_BASE },
+      { 'packages/shared/src/index.ts': `${MODULE_BASE}\nexport const added = true;\n` },
+    );
+    cleanups.push(repo.cleanup);
+    // 名字里带命令替换与引号，但并不是真正的豁免 label：必须按字面串比较、不等价于 shared-module-approved。
+    const tricky = 'shared-module-approved$(echo 执行了),带"引号"的label';
+    const run = spawnSync(process.execPath, [path.join(here, '..', 'check-rules.mjs'), '--base', 'main'], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, PR_LABELS: tricky },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('[失败] 共用模块');
+    expect(run.stdout).not.toContain('[豁免]');
+  });
+
+  it('环境变量 PR_LABELS 为空时按无 label 处理', () => {
+    const repo = createRepo(
+      { 'packages/shared/src/index.ts': MODULE_BASE },
+      { 'packages/shared/src/index.ts': `${MODULE_BASE}\nexport const added = true;\n` },
+    );
+    cleanups.push(repo.cleanup);
+    const run = spawnSync(process.execPath, [path.join(here, '..', 'check-rules.mjs'), '--base', 'main'], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, PR_LABELS: '' },
+    });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toContain('[失败] 共用模块');
+  });
+
   it('正常改动能给出可读报告', () => {
     const result = check({
       baseFiles: { 'apps/api/src/task.ts': MODULE_BASE },
