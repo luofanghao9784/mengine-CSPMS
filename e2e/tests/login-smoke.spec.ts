@@ -1,15 +1,20 @@
 import { expect, test } from "@playwright/test"
 
+import { demoAccountDisplayName } from "../lib/demo-account-labels"
+import { COMPANY_NAV_LINK_LABELS, EXTERNAL_PROJECT_NAV_LINK_LABELS } from "../lib/expected-nav"
 import { submitLogin } from "../lib/login-actions"
 import { accountByKey, loadSeedCredentials } from "../lib/seed-credentials"
 
 const credentials = loadSeedCredentials()
 
-function mainNavLinkCount(page: import("@playwright/test").Page): Promise<number> {
-  return page
-    .getByRole("navigation", { name: "主导航" })
-    .getByRole("link")
-    .count()
+function companyNav(page: import("@playwright/test").Page) {
+  return page.getByRole("navigation", { name: "主导航" })
+}
+
+async function openUserMenuAndLogout(page: import("@playwright/test").Page, accountKey: string): Promise<void> {
+  const displayName = demoAccountDisplayName(accountKey)
+  await page.getByRole("button", { name: displayName }).click()
+  await page.getByRole("menuitem", { name: "退出登录" }).click()
 }
 
 test.describe("登录通路冒烟", () => {
@@ -19,7 +24,11 @@ test.describe("登录通路冒烟", () => {
 
     await expect(page).toHaveURL(/\/company\/overview$/)
     await expect(page.getByRole("status")).toContainText("项目总览")
-    await expect(await mainNavLinkCount(page)).toBe(6)
+    const nav = companyNav(page)
+    await expect(nav.getByRole("link")).toHaveCount(6)
+    for (const label of COMPANY_NAV_LINK_LABELS) {
+      await expect(nav.getByRole("link", { name: label })).toBeVisible()
+    }
   })
 
   test("外部联系人 a_ext_contractor 登录后落到项目首页且侧栏 1 项", async ({ page }) => {
@@ -28,7 +37,11 @@ test.describe("登录通路冒烟", () => {
 
     await expect(page).toHaveURL(/\/projects\/[^/]+\/home$/)
     await expect(page.getByRole("status")).toContainText("项目首页")
-    await expect(await mainNavLinkCount(page)).toBe(1)
+    const nav = companyNav(page)
+    await expect(nav.getByRole("link")).toHaveCount(1)
+    for (const label of EXTERNAL_PROJECT_NAV_LINK_LABELS) {
+      await expect(nav.getByRole("link", { name: label })).toBeVisible()
+    }
   })
 
   test("错误密码显示「电话号或密码错误」且留在登录页", async ({ page }) => {
@@ -39,25 +52,38 @@ test.describe("登录通路冒烟", () => {
     await expect(page.getByRole("alert")).toHaveText("电话号或密码错误")
   })
 
-  test("退出登录后回到登录页，后退无法进入受保护页", async ({ page }) => {
+  test("退出登录后回到登录页，后退为 about:blank 且再访受保护页须登录", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)
-    await submitLogin(page, owner.phone, owner.password)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
     await expect(page).toHaveURL(/\/company\/overview$/)
 
-    await page.getByRole("button", { name: /（演示）/ }).click()
-    await page.getByRole("menuitem", { name: "退出登录" }).click()
+    await openUserMenuAndLogout(page, "a_owner")
     await expect(page).toHaveURL(/\/login$/)
 
     await page.goBack()
-    await expect(page).not.toHaveURL(/\/company\/overview$/)
-    const afterBack = page.url()
-    if (afterBack.endsWith("/login") || afterBack.includes("/login?")) {
-      await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
-    } else {
-      await page.goto("/company/overview")
-      await expect(page).toHaveURL(/\/login/)
-      await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
-    }
+    await expect(page).toHaveURL("about:blank")
+    await page.goto("/company/overview")
+    await expect(page).toHaveURL(/\/login/)
+    await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
+  })
+
+  test("记住密码后退出，直接访问受保护页须回到登录", async ({ page }) => {
+    const owner = accountByKey("a_owner", credentials)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
+    await expect(page).toHaveURL(/\/company\/overview$/)
+
+    await openUserMenuAndLogout(page, "a_owner")
+    await expect(page).toHaveURL(/\/login$/)
+
+    await page.goto("/company/overview")
+    await expect(page).toHaveURL(/\/login/)
+    await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
+  })
+
+  test("未登录直接访问受保护页进入登录", async ({ page }) => {
+    await page.goto("/company/overview")
+    await expect(page).toHaveURL(/\/login/)
+    await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
   })
 
   test("已登录访问 /login 会跳回落点", async ({ page }) => {

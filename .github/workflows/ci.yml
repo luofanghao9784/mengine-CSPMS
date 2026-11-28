@@ -327,7 +327,8 @@ jobs:
   # F-24a：Playwright 端到端冒烟（登录通路）。非 main 必需检查，失败时上传 trace/截图。
   e2e:
     name: e2e
-    runs-on: ubuntu-latest
+  # e2e 依赖 Chromium 系统库，固定 24.04 避免 runner 漂移。
+    runs-on: ubuntu-24.04
     needs: build
     timeout-minutes: 30
     defaults:
@@ -379,6 +380,14 @@ jobs:
       - name: 安装 Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
 
+      - name: e2e TypeScript 与 oxlint
+        run: |
+          pnpm typecheck:e2e
+          pnpm lint:e2e
+
+      - name: trace 脱敏脚本单测
+        run: pnpm exec vitest run e2e/scripts/trace-redaction.test.mjs
+
       - name: 初始化角色与测试库
         env:
           PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
@@ -426,6 +435,10 @@ jobs:
 
       - name: 运行 e2e 编排与 Playwright
         run: pnpm e2e
+
+      - name: trace 产物脱敏
+        if: always()
+        run: node e2e/scripts/sanitize-trace-artifacts.mjs
 
       - name: trace 脱敏自检（失败产物）
         if: always()

@@ -238,6 +238,7 @@ async function main() {
       playwrightEnv,
     );
 
+    await run("node", ["e2e/scripts/sanitize-trace-artifacts.mjs"], playwrightEnv);
     const redact = await run("node", ["e2e/scripts/verify-trace-redaction.mjs"], playwrightEnv);
     if (testCode !== 0) {
       process.exitCode = testCode;
