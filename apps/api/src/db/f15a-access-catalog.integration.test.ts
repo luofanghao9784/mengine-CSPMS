@@ -180,8 +180,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
       async ({ role, resource, effect }) => {
         const schema = `${config.schema}_matrix_${effect}_${role}`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
-        const client = new pg.Client({ connectionString: url });
-        await client.connect();
+        const client = await connectPg(url);
         try {
           const has = await queryRoleHasPermission(
             client,
