@@ -119,12 +119,14 @@ export function AppRouter({
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
 
-  const workspaceMode: "company" | "project" | "none" =
-    match.kind === "company" || match.kind === "projects-list"
+  const workspaceMode: "company" | "project" | "projects-list" | "none" =
+    match.kind === "company"
       ? "company"
-      : match.kind === "project"
-        ? "project"
-        : "none"
+      : match.kind === "projects-list"
+        ? "projects-list"
+        : match.kind === "project"
+          ? "project"
+          : "none"
   const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(accessSource, workspaceMode)
 
   const mergedHeaderActions = useMemo(() => {

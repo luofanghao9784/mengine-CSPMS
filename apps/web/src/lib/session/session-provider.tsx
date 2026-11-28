@@ -13,6 +13,7 @@ import {
   apiRequest,
   setUnauthorizedHandler,
 } from "../api/client"
+import { setApiActiveTenantId } from "../api/session-tenant"
 import { ApiError, NetworkError } from "../api/errors"
 import { clearProjectCache } from "../api/project-access-cache"
 import {
@@ -28,8 +29,8 @@ import type { SessionContextValue, SessionState } from "./types"
 const SessionContext = createContext<SessionContextValue | null>(null)
 
 function pickDefaultTenant(tenants: readonly TenantSummary[]): TenantSummary | null {
-  if (tenants.length === 0) return null
-  return tenants[0] ?? null
+  const staff = tenants.find((tenant) => tenant.role !== null && tenant.role !== undefined)
+  return staff ?? null
 }
 
 function shouldBecomeAnonymous(error: ApiError | NetworkError): boolean {
@@ -62,12 +63,17 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     })
   }, [])
 
+  useEffect(() => {
+    setApiActiveTenantId(currentTenant?.tenantId ?? null)
+  }, [currentTenant])
+
   const refreshMe = useCallback(async () => {
     const result = await apiRequest<MeSuccessBody>("/auth/me")
     if (!result.ok) {
       if (shouldBecomeAnonymous(result.error)) {
         setState({ status: "anonymous" })
         setCurrentTenant(null)
+        setApiActiveTenantId(null)
       }
       return
     }
@@ -78,6 +84,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     setUnauthorizedHandler(() => {
       setState({ status: "anonymous" })
       setCurrentTenant(null)
+      setApiActiveTenantId(null)
       clearProjectCache()
       onRequireLoginRef.current?.()
     })
@@ -98,7 +105,10 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     (tenantId: string) => {
       if (state.status !== "authenticated") return
       const match = state.me.tenants.find((tenant) => tenant.tenantId === tenantId)
-      if (match) setCurrentTenant(match)
+      if (match?.role !== null && match?.role !== undefined) {
+        setCurrentTenant(match)
+        setApiActiveTenantId(match.tenantId)
+      }
     },
     [state],
   )
@@ -121,6 +131,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
         if (shouldBecomeAnonymous(meResult.error)) {
           setState({ status: "anonymous" })
           setCurrentTenant(null)
+          setApiActiveTenantId(null)
         }
         return meResult.error
       }
@@ -137,6 +148,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     clearProjectCache()
     setState({ status: "anonymous" })
     setCurrentTenant(null)
+    setApiActiveTenantId(null)
   }, [])
 
   const dismissRememberHint = useCallback(() => {

@@ -6,10 +6,14 @@ import { usePathname } from "@/components/shell/shell-state"
 import type { AccessSource } from "./access-source"
 import type { WorkspaceSwitchData } from "./workspace-data"
 import { WorkspaceSidebarActions } from "./workspace-sidebar-actions"
-import { WorkspaceSwitcher, type WorkspaceSwitcherLayer } from "./workspace-switcher"
+import {
+  WorkspaceSwitcher,
+  type WorkspaceSurfaceMode,
+  type WorkspaceSwitcherLayer,
+} from "./workspace-switcher"
 import { navigateToCompanyOverview } from "./project-navigation"
 
-export type WorkspaceChromeMode = "company" | "project" | "none"
+export type WorkspaceChromeMode = WorkspaceSurfaceMode | "none"
 
 type OpenRequestState = {
   layer: WorkspaceSwitcherLayer
@@ -18,10 +22,14 @@ type OpenRequestState = {
 
 function WorkspaceSwitcherInShell({
   data,
+  surfaceMode,
   openRequest,
+  onOpenRequestConsumed,
 }: {
   readonly data: WorkspaceSwitchData
+  readonly surfaceMode: WorkspaceSurfaceMode
   readonly openRequest: OpenRequestState
+  readonly onOpenRequestConsumed: () => void
 }) {
   const pathname = usePathname()
   const collapsed = useShellSidebarCollapsed()
@@ -30,7 +38,9 @@ function WorkspaceSwitcherInShell({
       data={data}
       pathname={pathname}
       collapsed={collapsed}
+      surfaceMode={surfaceMode}
       openRequest={openRequest}
+      onOpenRequestConsumed={onOpenRequestConsumed}
     />
   )
 }
@@ -45,6 +55,18 @@ function WorkspaceSidebarActionsInShell({
   readonly setOpenRequest: Dispatch<SetStateAction<OpenRequestState>>
 }) {
   const collapsed = useShellSidebarCollapsed()
+
+  if (mode === "none" || mode === "projects-list") {
+    return null
+  }
+
+  const returnToCompany = () => {
+    if (data.primaryStaffTenantId !== null) {
+      data.setCurrentTenantId?.(data.primaryStaffTenantId)
+    }
+    navigateToCompanyOverview()
+  }
+
   return (
     <WorkspaceSidebarActions
       mode={mode === "project" ? "project" : "company"}
@@ -53,7 +75,7 @@ function WorkspaceSidebarActionsInShell({
       onEnterProjects={() => {
         setOpenRequest({ layer: "project", nonce: Date.now() })
       }}
-      onReturnCompany={navigateToCompanyOverview}
+      onReturnCompany={returnToCompany}
     />
   )
 }
@@ -66,13 +88,25 @@ export function useWorkspaceChromeParts(
   const workspace = accessSource.workspace
   const [openRequest, setOpenRequest] = useState<OpenRequestState>(null)
 
+  const surfaceMode: WorkspaceSurfaceMode | null =
+    mode === "company" || mode === "project" || mode === "projects-list" ? mode : null
+
   return useMemo(() => {
-    if (workspace === null || workspace === undefined || mode === "none") {
+    if (workspace === null || workspace === undefined || surfaceMode === null) {
       return {}
     }
 
+    const consumeOpenRequest = () => {
+      setOpenRequest(null)
+    }
+
     const sidebarHeader = (
-      <WorkspaceSwitcherInShell data={workspace} openRequest={openRequest} />
+      <WorkspaceSwitcherInShell
+        data={workspace}
+        surfaceMode={surfaceMode}
+        openRequest={openRequest}
+        onOpenRequestConsumed={consumeOpenRequest}
+      />
     )
 
     const sidebarFooter = (
@@ -84,5 +118,5 @@ export function useWorkspaceChromeParts(
     )
 
     return { sidebarHeader, sidebarFooter }
-  }, [mode, openRequest, workspace])
+  }, [mode, openRequest, surfaceMode, workspace])
 }

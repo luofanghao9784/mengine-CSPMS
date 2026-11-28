@@ -44,16 +44,25 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
   const handleSelect = useCallback(
     async (item: CommandPaletteItem) => {
       setOpen(false)
-      if (item.id === WORKSPACE_RETURN_COMPANY_ITEM_ID) {
-        navigateToCompanyOverview()
-        return
-      }
-      if (isWorkspaceSwitchItemId(item.id)) {
-        const projectId = projectIdFromWorkspaceSwitchItem(item.id)
-        await navigateToProjectHome(projectId, pathname)
+      try {
+        if (item.id === WORKSPACE_RETURN_COMPANY_ITEM_ID) {
+          if (workspace?.primaryStaffTenantId !== null && workspace?.primaryStaffTenantId !== undefined) {
+            workspace.setCurrentTenantId?.(workspace.primaryStaffTenantId)
+          }
+          navigateToCompanyOverview()
+          return
+        }
+        if (isWorkspaceSwitchItemId(item.id)) {
+          const projectId = projectIdFromWorkspaceSwitchItem(item.id)
+          await navigateToProjectHome(projectId, pathname)
+        }
+      } catch (cause: unknown) {
+        const error = cause instanceof Error ? cause : new Error("命令切换失败", { cause })
+        console.error(error)
+        throw error
       }
     },
-    [pathname],
+    [pathname, workspace],
   )
 
   if (!hotkeyEnabled) {
@@ -77,9 +86,13 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         open={open}
         onOpenChange={setOpen}
         groups={groups}
-        onSelect={(item) => void handleSelect(item)}
+        onSelect={(item) => {
+          handleSelect(item).catch((cause: unknown) => {
+            const error = cause instanceof Error ? cause : new Error("命令切换失败", { cause })
+            console.error(error)
+          })
+        }}
         placeholder="切换到项目…"
-        footerNote="工作区切换（演示）"
       />
     </>
   )

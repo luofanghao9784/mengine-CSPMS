@@ -19,7 +19,11 @@ import {
   unknownAccessSource,
 } from "./access-source"
 import { matchRoute } from "./routes"
-import { hasAnyCompanyRole, type WorkspaceSwitchData } from "./workspace-data"
+import {
+  hasAnyCompanyRole,
+  pickPrimaryStaffTenantId,
+  type WorkspaceSwitchData,
+} from "./workspace-data"
 
 export interface SessionAccessCallbacks {
   readonly onLoginSuccess: (landingPath: string) => void
@@ -92,6 +96,7 @@ export function createSessionAccessSource(
       tenants: session.state.me.tenants,
       projects: session.state.me.projects,
       currentTenantId: session.currentTenant?.tenantId ?? null,
+      primaryStaffTenantId: pickPrimaryStaffTenantId(session.state.me.tenants),
       hasCompanyRole: hasAnyCompanyRole(session.state.me.tenants),
       setCurrentTenantId: session.setCurrentTenantId,
     }

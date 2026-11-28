@@ -4,12 +4,31 @@ export interface WorkspaceSwitchData {
   readonly tenants: readonly TenantSummary[]
   readonly projects: readonly ProjectSummary[]
   readonly currentTenantId: string | null
+  readonly primaryStaffTenantId: string | null
   readonly hasCompanyRole: boolean
   readonly setCurrentTenantId?: (tenantId: string) => void
 }
 
+export function isStaffTenant(tenant: TenantSummary): boolean {
+  return tenant.role !== null && tenant.role !== undefined
+}
+
+export function staffTenants(tenants: readonly TenantSummary[]): readonly TenantSummary[] {
+  return tenants.filter(isStaffTenant)
+}
+
 export function hasAnyCompanyRole(tenants: readonly TenantSummary[]): boolean {
-  return tenants.some((tenant) => tenant.role !== null && tenant.role !== undefined)
+  return staffTenants(tenants).length > 0
+}
+
+export function pickPrimaryStaffTenantId(tenants: readonly TenantSummary[]): string | null {
+  return staffTenants(tenants)[0]?.tenantId ?? null
+}
+
+export function matchesWorkspaceSearch(query: string, ...parts: readonly string[]): boolean {
+  const normalized = query.trim().toLowerCase()
+  if (normalized.length === 0) return true
+  return parts.some((part) => part.toLowerCase().includes(normalized))
 }
 
 export function projectsForTenant(
@@ -22,6 +41,18 @@ export function projectsForTenant(
     if (!showClosed && project.status === "closed") return false
     return true
   })
+}
+
+export function listWorkspaceProjects(
+  projects: readonly ProjectSummary[],
+  activeTenantId: string | null,
+  showClosed: boolean,
+  restrictByTenant: boolean,
+): readonly ProjectSummary[] {
+  const scoped = restrictByTenant && activeTenantId !== null
+    ? projectsForTenant(projects, activeTenantId, showClosed)
+    : projects.filter((project) => showClosed || project.status !== "closed")
+  return scoped
 }
 
 export function currentProjectIdFromPath(pathname: string): string | null {

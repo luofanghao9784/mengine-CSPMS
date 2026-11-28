@@ -33,7 +33,7 @@ export function buildWorkspaceCommandGroups(
     .filter((project) => showClosed || project.status !== "closed")
     .map((project) => ({
       id: workspaceSwitchItemId(project.projectId),
-      label: `切换到 ${project.name}（演示）`,
+      label: `切换到 ${project.name}`,
       keywords: [project.code, project.projectId],
       icon: FolderKanban,
     }))

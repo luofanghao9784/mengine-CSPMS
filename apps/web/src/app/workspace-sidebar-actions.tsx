@@ -20,6 +20,9 @@ export function WorkspaceSidebarActions({
   onReturnCompany,
 }: WorkspaceSidebarActionsProps) {
   if (mode === "company") {
+    if (!hasCompanyRole) {
+      return null
+    }
     return (
       <div className={cn("border-t border-sidebar-border/50 p-3", collapsed && "flex justify-center")}>
         <Button

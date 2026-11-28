@@ -9,7 +9,7 @@ import {
   DEMO_COMPANY_USER,
   DEMO_EXT_CONTRACTOR,
   DEMO_EXT_OWNER,
-  getDemoCurrentTenantId,
+  DEMO_MULTI_EXTERNAL_STAFF,
   resetDemoCurrentTenantId,
 } from "./access-source-demo"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "@/test/motion-env"
@@ -166,15 +166,81 @@ describe("验收 6：⌘K 切换项目", () => {
   })
 })
 
-describe("验收 7：多公司切换内存租户", () => {
-  it("正向：切换公司后 currentTenantId 更新", async () => {
+describe("验收 P2：切换后面板关闭", () => {
+  it("正向：跳转项目后工作区 listbox 关闭", async () => {
     const user = userEvent.setup()
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
-    await user.click(within(rail()).getByRole("button", { name: /测试-监理公司/u }))
-    await user.click(screen.getByRole("option", { name: /第二公司/u }))
-    expect(getDemoCurrentTenantId()).toBe("demo-tenant-02")
+    await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    expect(screen.getByRole("listbox", { name: "工作区切换" })).toBeInTheDocument()
+    await user.click(screen.getByRole("option", { name: /测试-监理项目甲/u }))
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
+    })
+    expect(screen.queryByRole("listbox", { name: "工作区切换" })).not.toBeInTheDocument()
+  })
+})
+
+describe("验收 P2：外部联系人与 /projects", () => {
+  it("正向：员工在 /projects 无进入项目按钮，切换器无外部公司层", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_MULTI_EXTERNAL_STAFF)
+    window.history.pushState({}, "", "/projects")
+    render(<AppRouter accessSource={source} initialPathname="/projects" />)
+    expect(within(rail()).queryByRole("button", { name: "进入项目" })).not.toBeInTheDocument()
+    await user.click(within(rail()).getByRole("button", { name: /测试-第二公司/u }))
+    expect(screen.queryByRole("option", { name: /外部挂靠公司/u })).not.toBeInTheDocument()
+  })
+
+  it("反向：纯外部联系人在 /projects 不出现公司往返且不落到 403", () => {
+    const source = createDemoAccessSource(DEMO_EXT_OWNER)
+    window.history.pushState({}, "", "/projects")
+    render(<AppRouter accessSource={source} initialPathname="/projects" />)
+    expect(within(rail()).queryByRole("button", { name: "进入项目" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
+  })
+})
+
+describe("判别力：过滤与搜索变异", () => {
+  it("反向：默认列表不含已结束项目（切换器）", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    expect(screen.queryByRole("option", { name: /已结束项目/u })).not.toBeInTheDocument()
+  })
+
+  it("反向：⌘K 默认不含已结束项目", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    await user.keyboard("{Control>}k{/Control}")
+    const dialog = await screen.findByRole("dialog", { name: "命令面板" })
+    expect(within(dialog).queryByText(/已结束项目/u)).not.toBeInTheDocument()
+  })
+
+  it("反向：公司视角项目层不列出其它租户项目", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    expect(screen.queryByRole("option", { name: /乙公司专属项目/u })).not.toBeInTheDocument()
+  })
+
+  it("反向：无效搜索词无匹配项目选项", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    const search = screen.getByRole("textbox", { name: "搜索工作区" })
+    await user.type(search, "zzzz-无匹配")
+    expect(screen.queryByRole("option", { name: /测试-监理项目/u })).not.toBeInTheDocument()
+    expect(screen.getByText("无匹配项目")).toBeInTheDocument()
   })
 })
 

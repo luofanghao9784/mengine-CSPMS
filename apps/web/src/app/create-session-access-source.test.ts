@@ -127,6 +127,7 @@ describe("createSessionAccessSource", () => {
     }
     const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
     expect(source.workspace?.currentTenantId).toBe("t-02")
+    expect(source.workspace?.primaryStaffTenantId).toBe("t-02")
     expect(source.workspace?.hasCompanyRole).toBe(hasAnyCompanyRole(session.state.status === "authenticated" ? session.state.me.tenants : []))
     expect(source.workspace?.projects).toHaveLength(1)
   })

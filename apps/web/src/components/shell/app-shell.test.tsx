@@ -460,6 +460,19 @@ describe("sidebarHeader / sidebarFooter 插槽（F-30b）", () => {
     expect(document.querySelector('[data-slot="shell-sidebar-footer"]')).not.toBeNull()
   })
 
+  it("正向：窄屏抽屉内可见 sidebarHeader 与 sidebarFooter", async () => {
+    const user = userEvent.setup()
+    renderShell({
+      sidebarHeader: <p data-testid="shell-drawer-header-demo">测试-抽屉切换器（演示）</p>,
+      sidebarFooter: <p data-testid="shell-drawer-footer-demo">测试-抽屉底栏（演示）</p>,
+    })
+    await user.click(screen.getByRole("button", { name: "打开导航" }))
+    const dialog = screen.getByRole("dialog", { name: "侧边导航" })
+    expect(within(dialog).getByTestId("shell-drawer-header-demo")).toBeInTheDocument()
+    expect(within(dialog).getByTestId("shell-drawer-footer-demo")).toBeInTheDocument()
+    expect(dialog.querySelector('[data-slot="shell-sidebar-header"]')).not.toBeNull()
+  })
+
   it("反向：未传入时不渲染 shell-sidebar-header 与 shell-sidebar-footer", () => {
     renderShell()
     expect(document.querySelector('[data-slot="shell-sidebar-header"]')).toBeNull()

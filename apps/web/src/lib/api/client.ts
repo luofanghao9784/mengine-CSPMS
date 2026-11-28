@@ -1,6 +1,7 @@
 import { redactForLog } from "@mengine/shared"
 
 import { ApiError, NetworkError } from "./errors"
+import { resolveCompanyApiTenantId } from "./session-tenant"
 import { clearToken, getToken, getTokenGeneration } from "./token-store"
 import { REQUEST_ID_HEADER, type ApiFailureBody } from "./types"
 
@@ -155,8 +156,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
       headers.set("Authorization", `Bearer ${token}`)
     }
 
-    if (init.tenantId !== undefined) {
-      headers.set("X-Tenant-Id", init.tenantId)
+    const tenantId = resolveCompanyApiTenantId(path, init.tenantId)
+    if (tenantId !== undefined) {
+      headers.set("X-Tenant-Id", tenantId)
     }
 
     let body: BodyInit | undefined
