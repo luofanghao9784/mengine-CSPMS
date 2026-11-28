@@ -18,8 +18,9 @@ import {
   type TenantRoleCode,
 } from '@mengine/shared';
 
-import { connectPgClient, dropSchema, withSchema } from './test-database.ts';
+import { dropSchema, withSchema } from './test-database.ts';
 import {
+  connectPg,
   DATABASE_INTEGRATION_TIMEOUT_MS,
   type DatabaseSuite,
   registerDatabaseSuite,
@@ -104,7 +105,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('permissions / roles / role_permissions 与访问目录逐条相等', async () => {
       const schema = `${config.schema}_catalog`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         const permRows = await client.query<{ code: string; scope: string; description: string }>(
           'SELECT code, scope, description FROM permissions ORDER BY code',
@@ -166,7 +167,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
 
     beforeAll(async () => {
       matrixUrl = await migrateFreshSchema(config.migrationUrl, matrixSchema);
-      matrixClient = await connectPgClient(matrixUrl);
+      matrixClient = await connectPg(matrixUrl);
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
     afterAll(async () => {
@@ -207,7 +208,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('电话号重复插入被唯一约束拒绝', async () => {
       const schema = `${config.schema}_phone_dup`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         await client.query(
           `INSERT INTO users (phone, display_name, password_hash)
@@ -230,7 +231,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('同一租户第二个 is_owner=true 被部分唯一索引拒绝；不同租户各有一个主管理员可以', async () => {
       const schema = `${config.schema}_owner`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         const adminRoleId = await fetchRoleId(client, 'company_admin');
         const tenantA = (
@@ -298,7 +299,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('tenant_members kind 与 role_id / party_id / is_owner 组合约束', async () => {
       const schema = `${config.schema}_member_kind`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         const tenantId = (
           await client.query<{ id: string }>(
@@ -382,7 +383,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('role_permissions 不能把 project 级权限点挂到公司角色（事务回滚）', async () => {
       const schema = `${config.schema}_scope_rp`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         await client.query('BEGIN');
         try {
@@ -414,7 +415,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('已被引用的 roles.scope / permissions.scope 不能 UPDATE', async () => {
       const schema = `${config.schema}_scope_update`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         await expect(
           client.query(`UPDATE roles SET scope = 'project' WHERE code = 'company_admin'`),
@@ -433,7 +434,7 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
     it('updated_at 触发器在 UPDATE 时刷新时间戳', async () => {
       const schema = `${config.schema}_updated_at`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         const inserted = await client.query<{
           created_at: Date;
@@ -456,10 +457,87 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
       }
     });
 
+    it('UPDATE：主管理员改成非 company_admin 角色被触发器拒绝', async () => {
+      const schema = `${config.schema}_owner_update_role`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const client = await connectPg(url);
+      try {
+        const adminRoleId = await fetchRoleId(client, 'company_admin');
+        const userRoleId = await fetchRoleId(client, 'company_user');
+        const tenantId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO tenants (name) VALUES ('测试-UPDATE主管理角色') RETURNING id`,
+          )
+        ).rows[0]?.id;
+        const userId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO users (phone, display_name, password_hash)
+             VALUES ('10000005001', '测试-UPDATE主管理', $1) RETURNING id`,
+            [FAKE_PASSWORD_HASH],
+          )
+        ).rows[0]?.id;
+        const memberId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id, is_owner)
+             VALUES ($1, $2, 'staff', $3, true) RETURNING id`,
+            [tenantId, userId, adminRoleId],
+          )
+        ).rows[0]?.id;
+        expect(memberId).toBeDefined();
+
+        await expect(
+          client.query(`UPDATE tenant_members SET role_id = $1 WHERE id = $2`, [userRoleId, memberId]),
+        ).rejects.toMatchObject({ code: '23514' });
+      } finally {
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('UPDATE：staff 改成 external 但未清空 role_id 被触发器拒绝', async () => {
+      const schema = `${config.schema}_owner_update_kind`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const client = await connectPg(url);
+      try {
+        const userRoleId = await fetchRoleId(client, 'company_user');
+        const tenantId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO tenants (name) VALUES ('测试-UPDATE外部未清角色') RETURNING id`,
+          )
+        ).rows[0]?.id;
+        const userId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO users (phone, display_name, password_hash)
+             VALUES ('10000005002', '测试-UPDATE外部', $1) RETURNING id`,
+            [FAKE_PASSWORD_HASH],
+          )
+        ).rows[0]?.id;
+        const partyId = randomUUID();
+        const memberId = (
+          await client.query<{ id: string }>(
+            `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
+             VALUES ($1, $2, 'staff', $3) RETURNING id`,
+            [tenantId, userId, userRoleId],
+          )
+        ).rows[0]?.id;
+        expect(memberId).toBeDefined();
+
+        await expect(
+          client.query(`UPDATE tenant_members SET kind = 'external', party_id = $1 WHERE id = $2`, [
+            partyId,
+            memberId,
+          ]),
+        ).rejects.toMatchObject({ code: '23514' });
+      } finally {
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it('id_card_last6 写 7 位被拒；password_hash 无默认值', async () => {
       const schema = `${config.schema}_user_cols`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
-      const client = await connectPgClient(url);
+      const client = await connectPg(url);
       try {
         await expect(
           client.query(

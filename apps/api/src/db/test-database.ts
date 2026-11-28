@@ -98,7 +98,7 @@ export function createRunSchemaName(): string {
 /**
  * 把 schema 写进连接串的 `?schema=` 查询参数，供 Prisma Migrate 使用。
  * 已有 `schema` 参数时覆盖它，避免两次运行共用同一个 schema。
- * node-pg 不会据此设置 search_path，直连查询前见 `connectPgClient`。
+ * node-pg 不会据此设置 search_path，直连查询前见 test-support 的 `connectPg`。
  */
 export function withSchema(url: string, schema: string): string {
   if (!/^[a-z0-9_]+$/u.test(schema)) {

@@ -13,7 +13,8 @@
     "db:migrate": "node --env-file-if-exists=.env src/db/cli.ts migrate",
     "db:reset": "node --env-file-if-exists=.env src/db/cli.ts reset",
     "db:seed": "node --env-file-if-exists=.env src/db/cli.ts seed",
-    "db:check": "node --env-file-if-exists=.env src/db/cli.ts check"
+    "db:check": "node --env-file-if-exists=.env src/db/cli.ts check",
+    "tenant:create": "node --env-file-if-exists=.env src/db/cli.ts tenant:create"
   },
   "dependencies": {
     "@mengine/shared": "workspace:*",
