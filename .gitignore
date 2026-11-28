@@ -1,0 +1,48 @@
+# 依赖与构建产物
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# 环境变量与密钥（任何情况下都不入库）
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+*.secret
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.tmp/
+tmp/
+
+# 编辑器与系统
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+Thumbs.db
+
+# 数据库本地文件与备份
+*.sqlite
+*.dump
+*.sql.gz
+backups/
+
+# 测试产物
+playwright-report/
+test-results/
+
+# 参照系统截图、录屏、导出文件（含真实信息，禁止入库）
+screenshots/
+截图/
+*.mp4
+*.mov
+参照系统-*/
