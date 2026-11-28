@@ -6,57 +6,125 @@ import { EnvError, loadEnv } from './env.ts';
 const FAKE_PORT_VALUE = '测试-不是端口';
 const FAKE_ENV_VALUE = '测试-不是合法环境';
 const FAKE_SECRET_VALUE = '测试-不该出现在错误信息里的值';
+// 合法的假密钥：长度足够（≥32 字符），只用于本地用例。
+const FAKE_TOKEN_SECRET = '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz';
+// 过短的假密钥：用来验证「密钥过短拒绝启动」且文案不回显密钥。
+const FAKE_SHORT_SECRET = '测试-短密钥-不可回显';
+
+/** 必填项的最小集合；各用例只在此基础上增删自己要测的键。 */
+function baseSource(extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+  return { APP_ENV: 'test', PORT: '3100', TOKEN_SECRET: FAKE_TOKEN_SECRET, ...extra };
+}
 
 describe('loadEnv', () => {
   it('读取合法环境变量，未提供可选项时使用默认值', () => {
-    const env = loadEnv({ APP_ENV: 'test', PORT: '3100' });
+    const env = loadEnv(baseSource());
 
     expect(env).toEqual({
       APP_ENV: 'test',
       PORT: 3100,
       HOST: '127.0.0.1',
       LOG_LEVEL: 'info',
+      TOKEN_SECRET: FAKE_TOKEN_SECRET,
+      TOKEN_TTL_SECONDS: 3600,
+      TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+      PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+      PASSWORD_HASH_TIME_COST: 2,
+      PASSWORD_HASH_PARALLELISM: 1,
     });
   });
 
   it('显式给出的可选项覆盖默认值', () => {
-    const env = loadEnv({ APP_ENV: 'production', PORT: '8080', HOST: '0.0.0.0', LOG_LEVEL: 'debug' });
+    const env = loadEnv(
+      baseSource({
+        APP_ENV: 'production',
+        PORT: '8080',
+        HOST: '0.0.0.0',
+        LOG_LEVEL: 'debug',
+        TOKEN_TTL_SECONDS: '900',
+        TOKEN_CLOCK_TOLERANCE_SECONDS: '30',
+        PASSWORD_HASH_MEMORY_COST_KIB: '32768',
+        PASSWORD_HASH_TIME_COST: '3',
+        PASSWORD_HASH_PARALLELISM: '2',
+      }),
+    );
 
     expect(env.HOST).toBe('0.0.0.0');
     expect(env.LOG_LEVEL).toBe('debug');
+    expect(env.TOKEN_TTL_SECONDS).toBe(900);
+    expect(env.TOKEN_CLOCK_TOLERANCE_SECONDS).toBe(30);
+    expect(env.PASSWORD_HASH_MEMORY_COST_KIB).toBe(32_768);
+    expect(env.PASSWORD_HASH_TIME_COST).toBe(3);
+    expect(env.PASSWORD_HASH_PARALLELISM).toBe(2);
   });
 
   it('忽略未声明过的变量，也不把它们带到返回值里', () => {
-    const env = loadEnv({
-      APP_ENV: 'test',
-      PORT: '3100',
-      DATABASE_PASSWORD: FAKE_SECRET_VALUE,
-      TOKEN: FAKE_SECRET_VALUE,
-    });
+    const env = loadEnv(
+      baseSource({
+        DATABASE_PASSWORD: FAKE_SECRET_VALUE,
+        UNUSED_TOKEN: FAKE_SECRET_VALUE,
+      }),
+    );
 
-    expect(Object.keys(env).sort()).toEqual(['APP_ENV', 'HOST', 'LOG_LEVEL', 'PORT']);
+    expect(Object.keys(env).sort()).toEqual([
+      'APP_ENV',
+      'HOST',
+      'LOG_LEVEL',
+      'PASSWORD_HASH_MEMORY_COST_KIB',
+      'PASSWORD_HASH_PARALLELISM',
+      'PASSWORD_HASH_TIME_COST',
+      'PORT',
+      'TOKEN_CLOCK_TOLERANCE_SECONDS',
+      'TOKEN_SECRET',
+      'TOKEN_TTL_SECONDS',
+    ]);
     expect(JSON.stringify(env)).not.toContain(FAKE_SECRET_VALUE);
   });
 
   it('缺少 APP_ENV 时抛 EnvError，问题列表点名 APP_ENV', () => {
-    expect(() => loadEnv({ PORT: '3100' })).toThrow(EnvError);
+    const error = catchError({ PORT: '3100', TOKEN_SECRET: FAKE_TOKEN_SECRET }) as EnvError;
 
-    const error = catchError({ PORT: '3100' });
     expect(error).toBeInstanceOf(EnvError);
-    expect((error as EnvError).problems).toHaveLength(1);
-    expect((error as EnvError).problems[0]).toContain('APP_ENV');
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toContain('APP_ENV');
   });
 
   it('缺少 PORT 时抛 EnvError，问题列表点名 PORT', () => {
-    const error = catchError({ APP_ENV: 'test' }) as EnvError;
+    const error = catchError({ APP_ENV: 'test', TOKEN_SECRET: FAKE_TOKEN_SECRET }) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems).toHaveLength(1);
     expect(error.problems[0]).toContain('PORT');
   });
 
+  it('缺少 TOKEN_SECRET 时抛 EnvError，问题列表点名 TOKEN_SECRET', () => {
+    const error = catchError({ APP_ENV: 'test', PORT: '3100' }) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toContain('TOKEN_SECRET');
+  });
+
+  it('TOKEN_SECRET 过短时报错，且错误文案不含密钥值', () => {
+    const error = catchError(baseSource({ TOKEN_SECRET: FAKE_SHORT_SECRET })) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('TOKEN_SECRET');
+    expect(error.message).not.toContain(FAKE_SHORT_SECRET);
+    expect(error.problems.join('\n')).not.toContain(FAKE_SHORT_SECRET);
+  });
+
+  it('TOKEN_SECRET 全是空白字符时也拒绝（长度达标但没有熵）', () => {
+    const blankSecret = ' '.repeat(64);
+    const error = catchError(baseSource({ TOKEN_SECRET: blankSecret })) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('TOKEN_SECRET');
+    expect(error.message).not.toContain(blankSecret);
+  });
+
   it('PORT 不是数字时报错，且错误文案不含变量值', () => {
-    const error = catchError({ APP_ENV: 'test', PORT: FAKE_PORT_VALUE }) as EnvError;
+    const error = catchError(baseSource({ PORT: FAKE_PORT_VALUE })) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('PORT');
@@ -65,7 +133,7 @@ describe('loadEnv', () => {
   });
 
   it('PORT 超出端口范围时报错，且错误文案不含变量值', () => {
-    const error = catchError({ APP_ENV: 'test', PORT: '测试-65536' }) as EnvError;
+    const error = catchError(baseSource({ PORT: '测试-65536' })) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('PORT');
@@ -73,7 +141,7 @@ describe('loadEnv', () => {
   });
 
   it('APP_ENV 不在允许范围时报错，且错误文案不含变量值', () => {
-    const error = catchError({ APP_ENV: FAKE_ENV_VALUE, PORT: '3100' }) as EnvError;
+    const error = catchError(baseSource({ APP_ENV: FAKE_ENV_VALUE })) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('APP_ENV');
@@ -81,18 +149,20 @@ describe('loadEnv', () => {
   });
 
   it('同时有多项问题时一次列出全部问题', () => {
-    const error = catchError({ APP_ENV: FAKE_ENV_VALUE, PORT: FAKE_PORT_VALUE }) as EnvError;
+    const error = catchError({ APP_ENV: FAKE_ENV_VALUE, PORT: FAKE_PORT_VALUE, TOKEN_SECRET: FAKE_SHORT_SECRET }) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
-    expect(error.problems).toHaveLength(2);
+    expect(error.problems).toHaveLength(3);
     expect(error.problems.join('\n')).toContain('APP_ENV');
     expect(error.problems.join('\n')).toContain('PORT');
+    expect(error.problems.join('\n')).toContain('TOKEN_SECRET');
     expect(error.message).not.toContain(FAKE_ENV_VALUE);
     expect(error.message).not.toContain(FAKE_PORT_VALUE);
+    expect(error.message).not.toContain(FAKE_SHORT_SECRET);
   });
 
   it('LOG_LEVEL 不在允许范围时报错', () => {
-    const error = catchError({ APP_ENV: 'test', PORT: '3100', LOG_LEVEL: '测试-verbose' }) as EnvError;
+    const error = catchError(baseSource({ LOG_LEVEL: '测试-verbose' })) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('LOG_LEVEL');
@@ -100,10 +170,33 @@ describe('loadEnv', () => {
   });
 
   it('HOST 为空串时报错', () => {
-    const error = catchError({ APP_ENV: 'test', PORT: '3100', HOST: '' }) as EnvError;
+    const error = catchError(baseSource({ HOST: '' })) as EnvError;
 
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('HOST');
+  });
+
+  it.each([
+    ['TOKEN_TTL_SECONDS 为 0', 'TOKEN_TTL_SECONDS', '0'],
+    ['TOKEN_TTL_SECONDS 超过 7 天', 'TOKEN_TTL_SECONDS', String(7 * 24 * 60 * 60 + 1)],
+    ['TOKEN_CLOCK_TOLERANCE_SECONDS 为负', 'TOKEN_CLOCK_TOLERANCE_SECONDS', '-1'],
+    ['TOKEN_CLOCK_TOLERANCE_SECONDS 超过 5 分钟', 'TOKEN_CLOCK_TOLERANCE_SECONDS', '301'],
+    ['PASSWORD_HASH_MEMORY_COST_KIB 低于下限', 'PASSWORD_HASH_MEMORY_COST_KIB', '1024'],
+    ['PASSWORD_HASH_TIME_COST 为 0', 'PASSWORD_HASH_TIME_COST', '0'],
+    ['PASSWORD_HASH_PARALLELISM 超过上限', 'PASSWORD_HASH_PARALLELISM', '17'],
+  ])('%s 时报错，且文案不含变量值', (_label, key, value) => {
+    const error = catchError(baseSource({ [key]: value })) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toContain(key);
+    expect(error.problems.join('\n')).not.toContain(`: ${value}`);
+  });
+
+  it('合法密钥只出现在返回值里，不出现在错误路径上', () => {
+    const env = loadEnv(baseSource());
+
+    expect(env.TOKEN_SECRET).toBe(FAKE_TOKEN_SECRET);
   });
 });
 

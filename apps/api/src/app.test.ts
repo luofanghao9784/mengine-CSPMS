@@ -13,6 +13,12 @@ const TEST_ENV: ApiEnv = {
   PORT: 3100,
   HOST: '127.0.0.1',
   LOG_LEVEL: 'trace',
+  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_TTL_SECONDS: 3600,
+  TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+  PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+  PASSWORD_HASH_TIME_COST: 2,
+  PASSWORD_HASH_PARALLELISM: 1,
 };
 
 interface Harness {
