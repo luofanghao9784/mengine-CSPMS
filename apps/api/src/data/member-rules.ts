@@ -1,3 +1,4 @@
+import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import {
@@ -30,13 +31,13 @@ function assertMemberActive(member: TenantMemberRecord, what: string): void {
  */
 export async function promoteMemberToCompanyAdmin(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   actorMemberId: string,
   targetMemberId: string,
 ): Promise<TenantMemberRecord> {
   return db.transaction(async (tx) => {
-    const actor = await lockTenantMemberForUpdate(tx, tenantId, actorMemberId);
-    const target = await lockTenantMemberForUpdate(tx, tenantId, targetMemberId);
+    const actor = await lockTenantMemberForUpdate(tx, scope, actorMemberId);
+    const target = await lockTenantMemberForUpdate(tx, scope, targetMemberId);
     if (actor === null || target === null) {
       throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
     }
@@ -44,7 +45,7 @@ export async function promoteMemberToCompanyAdmin(
     assertMemberActive(target, '目标');
     assertCanManageCompanyAdmin(
       { tenantId: actor.tenantId, isOwner: actor.isOwner },
-      { tenantId, roleCode: 'company_admin' },
+      { tenantId: scope.tenantId, roleCode: 'company_admin' },
     );
     if (target.kind !== 'staff') {
       throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '只能晋升员工成员');
@@ -55,12 +56,12 @@ export async function promoteMemberToCompanyAdmin(
       `UPDATE tenant_members SET role_id = $1
        WHERE tenant_id = $2 AND id = $3 AND kind = 'staff'
        RETURNING id`,
-      [adminRoleId, tenantId, targetMemberId],
+      [adminRoleId, scope.tenantId, targetMemberId],
     );
     if (updated.rows[0] === undefined) {
       throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
     }
-    const row = await lockTenantMemberForUpdate(tx, tenantId, targetMemberId);
+    const row = await lockTenantMemberForUpdate(tx, scope, targetMemberId);
     if (row === null) {
       throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
     }
@@ -73,13 +74,13 @@ export async function promoteMemberToCompanyAdmin(
  */
 export async function transferOwnership(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   fromMemberId: string,
   toMemberId: string,
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const from = await lockTenantMemberForUpdate(tx, tenantId, fromMemberId);
-    const to = await lockTenantMemberForUpdate(tx, tenantId, toMemberId);
+    const from = await lockTenantMemberForUpdate(tx, scope, fromMemberId);
+    const to = await lockTenantMemberForUpdate(tx, scope, toMemberId);
     if (from === null || to === null) {
       throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
     }
@@ -96,7 +97,7 @@ export async function transferOwnership(
       `UPDATE tenant_members SET is_owner = FALSE
        WHERE id = $1 AND tenant_id = $2 AND is_owner = TRUE
        RETURNING id`,
-      [fromMemberId, tenantId],
+      [fromMemberId, scope.tenantId],
     );
     if (clear.rows[0] === undefined) {
       throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
@@ -105,7 +106,7 @@ export async function transferOwnership(
       `UPDATE tenant_members SET is_owner = TRUE
        WHERE id = $1 AND tenant_id = $2 AND kind = 'staff' AND is_active = TRUE
        RETURNING id`,
-      [toMemberId, tenantId],
+      [toMemberId, scope.tenantId],
     );
     if (grant.rows[0] === undefined) {
       throw new Error('授予主管理员失败');

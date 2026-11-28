@@ -7,6 +7,8 @@ import {
   type ProjectRoleCode,
 } from '@mengine/shared';
 
+import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
+import { tenantScopeForProvisioning } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findPartyById } from './parties.ts';
@@ -51,8 +53,6 @@ function toProjectMemberRecord(row: ProjectMemberRow): ProjectMemberRecord {
 }
 
 export interface AddProjectMemberInput {
-  readonly tenantId: string;
-  readonly projectId: string;
   readonly tenantMemberId: string;
   readonly position: ProjectPosition;
   readonly roleId?: string;
@@ -65,7 +65,7 @@ async function findRoleCodeById(db: Db, roleId: string): Promise<string | null> 
 
 async function resolveDefaultRoleId(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   position: ProjectPosition,
   partyId: string | null,
 ): Promise<string> {
@@ -76,7 +76,7 @@ async function resolveDefaultRoleId(
         '外部成员缺少公司成员 party_id',
       );
     }
-    const party = await findPartyById(db, tenantId, partyId);
+    const party = await findPartyById(db, scope, partyId);
     if (party === null) {
       throw new Error('参建单位不存在');
     }
@@ -88,8 +88,13 @@ async function resolveDefaultRoleId(
   return findRoleIdByCode(db, roleCode);
 }
 
-export async function addProjectMember(db: Db, input: AddProjectMemberInput): Promise<ProjectMemberRecord> {
-  const tenantMember = await findTenantMemberById(db, input.tenantId, input.tenantMemberId);
+export async function addProjectMember(
+  db: Db,
+  scope: ProjectScope,
+  input: AddProjectMemberInput,
+): Promise<ProjectMemberRecord> {
+  const tenantScope = tenantScopeForProvisioning(scope.tenantId);
+  const tenantMember = await findTenantMemberById(db, tenantScope, input.tenantMemberId);
   if (tenantMember === null) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
   }
@@ -123,7 +128,7 @@ export async function addProjectMember(db: Db, input: AddProjectMemberInput): Pr
 
   const partyId = tenantMember.kind === 'external' ? tenantMember.partyId : null;
   const roleId =
-    input.roleId ?? (await resolveDefaultRoleId(db, input.tenantId, input.position, partyId));
+    input.roleId ?? (await resolveDefaultRoleId(db, tenantScope, input.position, partyId));
 
   const roleCode = await findRoleCodeById(db, roleId);
   if (roleCode === null) {
@@ -142,15 +147,15 @@ export async function addProjectMember(db: Db, input: AddProjectMemberInput): Pr
      ) VALUES ($1, $2, $3, $4, $5, $6)
      RETURNING id, tenant_id, project_id, tenant_member_id, position, role_id,
                NULL::text AS role_code, party_id, is_active, created_at, updated_at`,
-    [input.tenantId, input.projectId, input.tenantMemberId, input.position, roleId, partyId],
+    [scope.tenantId, scope.projectId, input.tenantMemberId, input.position, roleId, partyId],
   );
   const row = result.rows[0];
   if (row === undefined) {
     throw new Error('添加项目成员失败：没有返回行');
   }
   const enriched = await db.query<ProjectMemberRow>(
-    `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.id = $2`,
-    [input.tenantId, row.id],
+    `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.project_id = $2 AND pm.id = $3`,
+    [scope.tenantId, scope.projectId, row.id],
   );
   const full = enriched.rows[0];
   if (full === undefined) {
@@ -161,7 +166,7 @@ export async function addProjectMember(db: Db, input: AddProjectMemberInput): Pr
 
 export async function setProjectMemberActive(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   projectMemberId: string,
   isActive: boolean,
 ): Promise<ProjectMemberRecord> {
@@ -169,20 +174,34 @@ export async function setProjectMemberActive(
     `UPDATE project_members SET is_active = $3
      WHERE tenant_id = $1 AND id = $2
      RETURNING id`,
-    [tenantId, projectMemberId, isActive],
+    [scope.tenantId, projectMemberId, isActive],
   );
   if (result.rows[0] === undefined) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '项目成员不存在');
   }
   const enriched = await db.query<ProjectMemberRow>(
     `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.id = $2`,
-    [tenantId, projectMemberId],
+    [scope.tenantId, projectMemberId],
   );
   const full = enriched.rows[0];
   if (full === undefined) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '项目成员不存在');
   }
   return toProjectMemberRecord(full);
+}
+
+/** 列出本项目内的全部项目成员（强制 `tenant_id` + `project_id` 范围）。 */
+export async function listProjectMembers(
+  db: Db,
+  scope: ProjectScope,
+): Promise<readonly ProjectMemberRecord[]> {
+  const result = await db.query<ProjectMemberRow>(
+    `${MEMBER_SELECT}
+     WHERE pm.tenant_id = $1 AND pm.project_id = $2
+     ORDER BY pm.created_at`,
+    [scope.tenantId, scope.projectId],
+  );
+  return result.rows.map(toProjectMemberRecord);
 }
 
 export async function listProjectMembershipsForUser(

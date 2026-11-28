@@ -1,13 +1,11 @@
 import { redactPhone } from '@mengine/shared';
 
 import type { Db } from '../data/db.ts';
-import {
-  listActiveProjectMembershipsForUser,
-  listProjectsVisibleAsCompanyAdmin,
-} from '../data/project-access.ts';
+import { listActiveProjectMembershipsForUser } from '../data/project-access.ts';
 import { listActiveTenantMembershipsForUser } from '../data/tenant-access.ts';
 import { findUserById } from '../data/users.ts';
 import { computeLanding } from './compute-landing.ts';
+import { listVisibleProjects, tenantScopeForProvisioning } from './scope.ts';
 import { tenantPermissionsForMember } from './tenant-permissions.ts';
 
 export interface MeUser {
@@ -75,13 +73,14 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
     });
   }
 
-  const adminTenantIds = memberships
-    .filter((m) => m.kind === 'staff' && m.roleCode === 'company_admin')
-    .map((m) => m.tenantId);
-
-  for (const tenantId of adminTenantIds) {
-    const adminProjects = await listProjectsVisibleAsCompanyAdmin(db, userId, tenantId);
-    for (const project of adminProjects) {
+  for (const membership of memberships) {
+    const scope = tenantScopeForProvisioning(membership.tenantId);
+    const visible = await listVisibleProjects(db, scope, {
+      userId,
+      kind: membership.kind,
+      roleCode: membership.roleCode,
+    });
+    for (const project of visible) {
       if (projectById.has(project.id)) {
         continue;
       }

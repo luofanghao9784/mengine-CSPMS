@@ -207,6 +207,7 @@ async function enforceAccess(
     request.access = {
       userId,
       tenantId: resolved.tenantId,
+      memberId: resolved.memberId,
       permissions: resolved.permissions,
     };
     return true;
@@ -246,6 +247,7 @@ async function enforceAccess(
       userId,
       tenantId: resolved.tenantId,
       projectId: resolved.projectId,
+      memberId: resolved.tenantMemberId,
       permissions: resolved.permissions,
       via: resolved.via,
     };

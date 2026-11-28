@@ -22,6 +22,7 @@ export type ProjectAccessVia = 'member' | 'company_admin';
 export interface ProjectAccess {
   readonly projectId: string;
   readonly tenantId: string;
+  readonly tenantMemberId: string;
   readonly via: ProjectAccessVia;
   readonly role: string | null;
   readonly position: string | null;
@@ -102,6 +103,7 @@ export async function resolveProjectAccess(
   return {
     projectId: project.id,
     tenantId: project.tenantId,
+    tenantMemberId: tenantMember.id,
     via,
     role: projectMember?.roleCode ?? null,
     position: projectMember?.position ?? null,

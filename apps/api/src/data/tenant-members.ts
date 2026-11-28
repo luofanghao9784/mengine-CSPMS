@@ -1,3 +1,5 @@
+import type { TenantScope } from '../permissions/scope.ts';
+import { tenantScopeForProvisioning } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import type { TenantMemberRecord } from './types.ts';
@@ -63,7 +65,6 @@ async function findRoleCodeById(db: Db, roleId: string): Promise<string | null> 
 }
 
 export interface AddTenantMemberInput {
-  readonly tenantId: string;
   readonly userId: string;
   readonly kind: 'staff' | 'external';
   readonly roleId?: string | null;
@@ -72,7 +73,11 @@ export interface AddTenantMemberInput {
 }
 
 /** 添加普通成员；不得直接创建 `company_admin`（开租户走 `provisionTenantOwnerMember`）。 */
-export async function addTenantMember(db: Db, input: AddTenantMemberInput): Promise<TenantMemberRecord> {
+export async function addTenantMember(
+  db: Db,
+  scope: TenantScope,
+  input: AddTenantMemberInput,
+): Promise<TenantMemberRecord> {
   if (input.isOwner === true) {
     throw new DataError(
       DATA_ERROR_CODES.cannotAssignCompanyAdminDirectly,
@@ -94,13 +99,13 @@ export async function addTenantMember(db: Db, input: AddTenantMemberInput): Prom
      VALUES ($1, $2, $3, $4, FALSE, $5)
      RETURNING id, tenant_id, user_id, kind, role_id, NULL::text AS role_code,
                is_owner, party_id, is_active, created_at, updated_at`,
-    [input.tenantId, input.userId, input.kind, input.roleId ?? null, input.partyId ?? null],
+    [scope.tenantId, input.userId, input.kind, input.roleId ?? null, input.partyId ?? null],
   );
   const row = result.rows[0];
   if (row === undefined) {
     throw new Error('添加成员失败：没有返回行');
   }
-  const record = await findTenantMemberById(db, input.tenantId, row.id);
+  const record = await findTenantMemberById(db, scope, row.id);
   if (record === null) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
   }
@@ -126,9 +131,10 @@ export async function provisionTenantOwnerMember(
   if (row === undefined) {
     throw new Error('添加主管理员失败：没有返回行');
   }
+  const scope = tenantScopeForProvisioning(input.tenantId);
   const enriched = await db.query<MemberRow>(
     `${MEMBER_SELECT} WHERE m.tenant_id = $1 AND m.id = $2`,
-    [input.tenantId, row.id],
+    [scope.tenantId, row.id],
   );
   const full = enriched.rows[0];
   if (full === undefined) {
@@ -139,13 +145,13 @@ export async function provisionTenantOwnerMember(
 
 export async function setTenantMemberActive(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   memberId: string,
   isActive: boolean,
 ): Promise<TenantMemberRecord> {
   return db.transaction(async (tx) => {
     if (!isActive) {
-      const current = await findTenantMemberById(tx, tenantId, memberId);
+      const current = await findTenantMemberById(tx, scope, memberId);
       if (current === null) {
         throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
       }
@@ -157,7 +163,7 @@ export async function setTenantMemberActive(
       `UPDATE tenant_members SET is_active = $3
        WHERE tenant_id = $1 AND id = $2
        RETURNING id`,
-      [tenantId, memberId, isActive],
+      [scope.tenantId, memberId, isActive],
     );
     if (result.rows[0] === undefined) {
       throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
@@ -166,12 +172,12 @@ export async function setTenantMemberActive(
       await tx.query(
         `UPDATE project_members SET is_active = FALSE
          WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
-        [tenantId, memberId],
+        [scope.tenantId, memberId],
       );
     }
     const enriched = await tx.query<MemberRow>(
       `${MEMBER_SELECT} WHERE m.tenant_id = $1 AND m.id = $2`,
-      [tenantId, memberId],
+      [scope.tenantId, memberId],
     );
     const full = enriched.rows[0];
     if (full === undefined) {
@@ -183,12 +189,12 @@ export async function setTenantMemberActive(
 
 export async function findTenantMemberById(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   memberId: string,
 ): Promise<TenantMemberRecord | null> {
   const result = await db.query<MemberRow>(
     `${MEMBER_SELECT} WHERE m.tenant_id = $1 AND m.id = $2`,
-    [tenantId, memberId],
+    [scope.tenantId, memberId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toMemberRecord(row);
@@ -197,12 +203,12 @@ export async function findTenantMemberById(
 /** 事务内锁定成员行。不属于本租户时返回 null（不泄露跨租户存在性）。 */
 export async function lockTenantMemberForUpdate(
   db: Db,
-  tenantId: string,
+  scope: TenantScope,
   memberId: string,
 ): Promise<TenantMemberRecord | null> {
   const result = await db.query<MemberRow>(
     `${MEMBER_SELECT} WHERE m.tenant_id = $1 AND m.id = $2 FOR UPDATE OF m`,
-    [tenantId, memberId],
+    [scope.tenantId, memberId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toMemberRecord(row);

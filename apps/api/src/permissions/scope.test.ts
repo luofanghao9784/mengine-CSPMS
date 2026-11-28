@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+
+import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import {
+  assertOwnRecord,
+  scopeFromAccess,
+  scopeSelfFromAccess,
+  selfScopeForProvisioning,
+} from './scope.ts';
+
+describe('scopeFromAccess', () => {
+  it('有 projectId 时得到项目范围', () => {
+    const scope = scopeFromAccess({
+      userId: 'u1',
+      tenantId: 't1',
+      projectId: 'p1',
+      permissions: [],
+    });
+    expect(scope.kind).toBe('project');
+    if (scope.kind === 'project') {
+      expect(scope.tenantId).toBe('t1');
+      expect(scope.projectId).toBe('p1');
+    }
+  });
+
+  it('仅有 tenantId 时得到租户范围', () => {
+    const scope = scopeFromAccess({
+      userId: 'u1',
+      tenantId: 't1',
+      permissions: [],
+    });
+    expect(scope.kind).toBe('tenant');
+    expect(scope.tenantId).toBe('t1');
+  });
+
+  it('缺少 tenantId 与 projectId 时抛错', () => {
+    expect(() =>
+      scopeFromAccess({
+        userId: 'u1',
+        permissions: [],
+      }),
+    ).toThrow(/缺少 tenantId/u);
+  });
+});
+
+describe('scopeSelfFromAccess', () => {
+  it('构造本人范围', () => {
+    const scope = scopeSelfFromAccess(
+      { userId: 'u1', tenantId: 't1', permissions: [] },
+      'm1',
+    );
+    expect(scope.kind).toBe('self');
+    expect(scope.memberId).toBe('m1');
+    expect(scope.tenantId).toBe('t1');
+  });
+});
+
+describe('assertOwnRecord', () => {
+  it('本人记录通过', () => {
+    const scope = selfScopeForProvisioning('t1', 'm1');
+    expect(() => assertOwnRecord(scope, { createdByMemberId: 'm1' })).not.toThrow();
+  });
+
+  it('他人记录被拒', () => {
+    const scope = selfScopeForProvisioning('t1', 'm1');
+    try {
+      assertOwnRecord(scope, { createdByMemberId: 'm-other' });
+      expect.fail('应抛出 DataError');
+    } catch (error) {
+      expect(error).toBeInstanceOf(DataError);
+      expect((error as DataError).code).toBe(DATA_ERROR_CODES.permissionDenied);
+    }
+  });
+});
