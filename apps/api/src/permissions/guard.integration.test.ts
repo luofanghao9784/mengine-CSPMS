@@ -135,7 +135,7 @@ describe('权限守卫集成', () => {
     );
 
     it(
-      '停用公司成员：先前 200，停用后守卫路由 403 FORBIDDEN',
+      '停用租户成员：项目守卫先前 200，停用 tenant_members 后 403 FORBIDDEN',
       async () => {
         const schema = `${config.schema}_guard_inactive_member`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
@@ -145,21 +145,22 @@ describe('权限守卫集成', () => {
         await handle.app.ready();
         try {
           const fixture = await seedAccessFixture(db);
-          const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
+          const token = await loginToken(handle.app, fixture.users.plainUser.phone);
           const headers = {
             authorization: `Bearer ${token}`,
             [TENANT_ID_HEADER]: fixture.tenantA.tenantId,
           };
+          const projectUrl = `/_perm-test/project/${fixture.tenantA.projectAId}/home`;
           const before = await handle.app.inject({
             method: 'GET',
-            url: '/_perm-test/tenant/members',
+            url: projectUrl,
             headers,
           });
           expect(before.statusCode).toBe(200);
 
           const member = await db.query<{ id: string }>(
             `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
-            [fixture.tenantA.tenantId, fixture.tenantA.ownerUserId],
+            [fixture.tenantA.tenantId, fixture.users.plainUser.id],
           );
           const memberId = member.rows[0]?.id;
           expect(memberId).toBeDefined();
@@ -167,7 +168,7 @@ describe('权限守卫集成', () => {
 
           const after = await handle.app.inject({
             method: 'GET',
-            url: '/_perm-test/tenant/members',
+            url: projectUrl,
             headers,
           });
           expect(after.statusCode).toBe(403);
