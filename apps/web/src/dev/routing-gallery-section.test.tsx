@@ -11,10 +11,10 @@ beforeEach(() => {
   stubCanvas2d()
 })
 
-describe("F-30a 示例区块", () => {
+describe("F-30a / F-30b 示例区块", () => {
   it("渲染标题与身份切换按钮", () => {
     render(<RoutingGallerySection />)
-    expect(screen.getByRole("heading", { level: 2, name: "工作区与路由（F-30a）" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "工作区与路由（F-30a / F-30b）" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "公司管理员（演示）" })).toBeInTheDocument()
   })
 })

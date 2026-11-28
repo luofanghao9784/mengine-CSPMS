@@ -448,6 +448,38 @@ describe("验收 5：窄屏抽屉", () => {
   })
 })
 
+describe("sidebarHeader / sidebarFooter 插槽（F-30b）", () => {
+  it("正向：传入 sidebarHeader 与 sidebarFooter 时在侧栏可见", () => {
+    renderShell({
+      sidebarHeader: <p data-testid="shell-sidebar-header-demo">测试-顶栏切换器（演示）</p>,
+      sidebarFooter: <p data-testid="shell-sidebar-footer-demo">测试-底栏往返（演示）</p>,
+    })
+    expect(screen.getByTestId("shell-sidebar-header-demo")).toBeInTheDocument()
+    expect(screen.getByTestId("shell-sidebar-footer-demo")).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="shell-sidebar-header"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="shell-sidebar-footer"]')).not.toBeNull()
+  })
+
+  it("正向：窄屏抽屉内可见 sidebarHeader 与 sidebarFooter", async () => {
+    const user = userEvent.setup()
+    renderShell({
+      sidebarHeader: <p data-testid="shell-drawer-header-demo">测试-抽屉切换器（演示）</p>,
+      sidebarFooter: <p data-testid="shell-drawer-footer-demo">测试-抽屉底栏（演示）</p>,
+    })
+    await user.click(screen.getByRole("button", { name: "打开导航" }))
+    const dialog = screen.getByRole("dialog", { name: "侧边导航" })
+    expect(within(dialog).getByTestId("shell-drawer-header-demo")).toBeInTheDocument()
+    expect(within(dialog).getByTestId("shell-drawer-footer-demo")).toBeInTheDocument()
+    expect(dialog.querySelector('[data-slot="shell-sidebar-header"]')).not.toBeNull()
+  })
+
+  it("反向：未传入时不渲染 shell-sidebar-header 与 shell-sidebar-footer", () => {
+    renderShell()
+    expect(document.querySelector('[data-slot="shell-sidebar-header"]')).toBeNull()
+    expect(document.querySelector('[data-slot="shell-sidebar-footer"]')).toBeNull()
+  })
+})
+
 describe("headerActions 顶栏插槽", () => {
   it("正向：传入 headerActions 时渲染插槽内容", () => {
     renderShell({

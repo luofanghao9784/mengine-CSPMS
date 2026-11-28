@@ -17,6 +17,8 @@ import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
 import { consumeLoginNotice } from "./login-notice"
 import { isProtectedRoute, matchRoute, type RouteMatch } from "./routes"
+import { useWorkspaceChromeParts } from "./workspace-chrome"
+import { WorkspaceCommandHost } from "./workspace-command-host"
 
 export interface AppRouterProps {
   accessSource?: AccessSource
@@ -116,6 +118,31 @@ export function AppRouter({
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
+
+  const workspaceMode: "company" | "project" | "projects-list" | "none" =
+    match.kind === "company"
+      ? "company"
+      : match.kind === "projects-list"
+        ? "projects-list"
+        : match.kind === "project"
+          ? "project"
+          : "none"
+  const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(accessSource, workspaceMode)
+
+  const mergedHeaderActions = useMemo(() => {
+    if (accessSource.status !== "authenticated") {
+      return headerActions
+    }
+    if (headerActions === undefined) {
+      return <WorkspaceCommandHost accessSource={accessSource} />
+    }
+    return (
+      <>
+        <WorkspaceCommandHost accessSource={accessSource} />
+        {headerActions}
+      </>
+    )
+  }, [accessSource, headerActions])
   const [loginError, setLoginError] = useState<string | undefined>()
   const [loginSubmitting, setLoginSubmitting] = useState(false)
   const loginInFlight = useRef(false)
@@ -196,7 +223,9 @@ export function AppRouter({
         nav={{ groups: [] }}
         canAccess={() => false}
         title="选择项目（演示）"
-        headerActions={headerActions}
+        headerActions={mergedHeaderActions}
+        sidebarHeader={sidebarHeader}
+        sidebarFooter={sidebarFooter}
       >
         <ProjectPicker projects={accessSource.projects} />
       </AppShell>
@@ -206,7 +235,14 @@ export function AppRouter({
   if (match.kind === "company") {
     const companyAccess: NavAccessCheck = (req) => accessSource.companyPermissions().has(req)
     return (
-      <AppShell key="shell-company" nav={COMPANY_NAV_CONFIG} canAccess={companyAccess} headerActions={headerActions}>
+      <AppShell
+        key="shell-company"
+        nav={COMPANY_NAV_CONFIG}
+        canAccess={companyAccess}
+        headerActions={mergedHeaderActions}
+        sidebarHeader={sidebarHeader}
+        sidebarFooter={sidebarFooter}
+      >
         {renderCompanyPage(match.section, accessSource)}
       </AppShell>
     )
@@ -228,7 +264,9 @@ export function AppRouter({
         key={shellKeyForPath(pathname)}
         nav={buildProjectNav(match.pid)}
         canAccess={projectAccess}
-        headerActions={headerActions}
+        headerActions={mergedHeaderActions}
+        sidebarHeader={sidebarHeader}
+        sidebarFooter={sidebarFooter}
       >
         {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle)}
       </AppShell>

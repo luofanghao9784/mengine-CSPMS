@@ -41,10 +41,10 @@ export function RoutingGallerySection() {
   return (
     <section id="routing" aria-labelledby="routing-gallery-title" className="scroll-mt-20 border-t pt-10">
       <h2 id="routing-gallery-title" className="text-lg font-semibold">
-        工作区与路由（F-30a）
+        工作区与路由（F-30a / F-30b）
       </h2>
       <p className="mt-1 text-xs text-muted-foreground">
-        切换演示身份观察菜单与 403；数据均带「（演示）」标记，不发起网络请求。
+        切换演示身份观察菜单、工作区切换器与 403；数据均带「（演示）」标记，不发起网络请求。
       </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {FIXTURES.map((f) => (

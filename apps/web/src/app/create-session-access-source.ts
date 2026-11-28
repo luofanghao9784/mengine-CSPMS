@@ -19,6 +19,11 @@ import {
   unknownAccessSource,
 } from "./access-source"
 import { matchRoute } from "./routes"
+import {
+  hasAnyCompanyRole,
+  pickPrimaryStaffTenantId,
+  type WorkspaceSwitchData,
+} from "./workspace-data"
 
 export interface SessionAccessCallbacks {
   readonly onLoginSuccess: (landingPath: string) => void
@@ -85,6 +90,18 @@ export function createSessionAccessSource(
   const authenticated = session.state.status === "authenticated"
   const landingPath = authenticated ? session.state.me.landing.path : "/login"
 
+  let workspace: WorkspaceSwitchData | null = null
+  if (authenticated) {
+    workspace = {
+      tenants: session.state.me.tenants,
+      projects: session.state.me.projects,
+      currentTenantId: session.currentTenant?.tenantId ?? null,
+      primaryStaffTenantId: pickPrimaryStaffTenantId(session.state.me.tenants),
+      hasCompanyRole: hasAnyCompanyRole(session.state.me.tenants),
+      setCurrentTenantId: session.setCurrentTenantId,
+    }
+  }
+
   return {
     status: session.state.status,
     landingPath,
@@ -92,6 +109,7 @@ export function createSessionAccessSource(
     projects: mapProjects(session.state),
     projectPermissions: (pid: string) =>
       projectPermissionsFromCache(pid, bumpProjectAccess, authenticated),
+    workspace,
     login: async (payload: LoginSubmitPayload) => {
       const error = await session.login(payload.phone, payload.password, payload.remember)
       if (error !== null) {

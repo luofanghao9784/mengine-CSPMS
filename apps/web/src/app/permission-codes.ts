@@ -1,7 +1,13 @@
 /**
- * 菜单可见性所需的权限点字面量（F-30a）。
- * F-30b 将从 @mengine/shared 访问目录导入并加一致性用例。
+ * 菜单可见性所需的权限点字面量（F-30b：与 @mengine/shared 访问目录对齐）。
  */
+import {
+  PROJECT_PERMISSION_CODES,
+  TENANT_PERMISSION_CODES,
+  type ProjectPermissionCode,
+  type TenantPermissionCode,
+} from "@mengine/shared"
+
 export const PERMISSION = {
   companyOverviewView: "company.overview.view",
   companyProjectView: "company.project.view",
@@ -18,6 +24,42 @@ export const PERMISSION = {
   projectSearchUse: "project.search.use",
   projectLedgerView: "project.ledger.view",
   projectStandardView: "project.standard.view",
-} as const
+} as const satisfies Record<string, TenantPermissionCode | ProjectPermissionCode>
 
 export type MenuPermissionCode = (typeof PERMISSION)[keyof typeof PERMISSION]
+
+/** 公司级菜单用到的权限点集合（一致性测试用）。 */
+export const MENU_TENANT_PERMISSION_CODES = [
+  PERMISSION.companyOverviewView,
+  PERMISSION.companyProjectView,
+  PERMISSION.companyMemberView,
+  PERMISSION.companyPartyView,
+  PERMISSION.companyWorkerView,
+  PERMISSION.companyKnowledgeView,
+] as const satisfies readonly MenuPermissionCode[]
+
+/** 项目级菜单用到的权限点集合（一致性测试用）。 */
+export const MENU_PROJECT_PERMISSION_CODES = [
+  PERMISSION.projectHomeView,
+  PERMISSION.projectRecordView,
+  PERMISSION.projectApprovalView,
+  PERMISSION.projectHazardView,
+  PERMISSION.projectEventView,
+  PERMISSION.projectArchiveView,
+  PERMISSION.projectSearchUse,
+  PERMISSION.projectLedgerView,
+  PERMISSION.projectStandardView,
+] as const satisfies readonly MenuPermissionCode[]
+
+const tenantSet = new Set<string>(TENANT_PERMISSION_CODES)
+const projectSet = new Set<string>(PROJECT_PERMISSION_CODES)
+
+export function menuPermissionScope(code: MenuPermissionCode): "tenant" | "project" {
+  if (tenantSet.has(code)) {
+    return "tenant"
+  }
+  if (projectSet.has(code)) {
+    return "project"
+  }
+  throw new Error(`菜单权限点不在共享目录中：${code}`)
+}

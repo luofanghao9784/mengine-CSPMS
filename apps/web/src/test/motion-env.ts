@@ -1,39 +1,71 @@
 import { vi } from "vitest"
 
+const LG_MEDIA_QUERY = "(min-width: 1024px)"
+const REDUCE_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
+
 export interface MediaQueryStub {
-  /** 当前是否命中查询 */
+  /** 当前是否命中减少动态效果 */
   matches: boolean
-  /** 切换命中状态并派发 change 事件，模拟用户在系统设置里改偏好 */
+  /** 切换减少动态效果并派发 change */
   set: (matches: boolean) => void
+  /** 当前是否视为 lg 视口（min-width: 1024px） */
+  lgUp: boolean
+  /** 切换 lg 视口并派发 change */
+  setLgUp: (matches: boolean) => void
   /** 断言用：注册过多少个 change 监听 */
   listenerCount: () => number
 }
 
+function matchesQuery(media: string, reduce: boolean, lgUp: boolean): boolean {
+  if (media.includes("prefers-reduced-motion")) {
+    return reduce
+  }
+  if (media.includes("min-width: 1024px")) {
+    return lgUp
+  }
+  return false
+}
+
 /**
- * 测试用 matchMedia：只认 `(prefers-reduced-motion: reduce)`，其它查询一律不命中。
- * 用 `stubMatchMedia(true)` 模拟「系统开启减少动态效果」。
+ * 测试用 matchMedia：支持 `(prefers-reduced-motion: reduce)` 与 `(min-width: 1024px)`。
  */
-export function stubMatchMedia(reduce: boolean): MediaQueryStub {
-  const listeners = new Set<(event: MediaQueryListEvent) => void>()
-  const state = { matches: reduce }
+export function stubMatchMedia(reduce: boolean, lgUp = true): MediaQueryStub {
+  const listenersByMedia = new Map<string, Set<(event: MediaQueryListEvent) => void>>()
+  const reduceState = { matches: reduce }
+  const lgState = { matches: lgUp }
+
+  const listenersFor = (media: string) => {
+    let set = listenersByMedia.get(media)
+    if (set === undefined) {
+      set = new Set()
+      listenersByMedia.set(media, set)
+    }
+    return set
+  }
+
+  const notify = (media: string, matches: boolean) => {
+    for (const listener of listenersFor(media)) {
+      listener({ matches, media } as MediaQueryListEvent)
+    }
+  }
 
   const query = (media: string): MediaQueryList => {
-    const matches = media.includes("prefers-reduced-motion") ? state.matches : false
+    const matches = matchesQuery(media, reduceState.matches, lgState.matches)
     return {
       media,
       matches,
       onchange: null,
       addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
-        listeners.add(listener)
+        listenersFor(media).add(listener)
       },
       removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
-        listeners.delete(listener)
+        listenersFor(media).delete(listener)
       },
       addListener: (listener: (event: MediaQueryListEvent) => void) => {
-        listeners.add(listener)
+        listenersFor(media).add(listener)
       },
       removeListener: (listener: (event: MediaQueryListEvent) => void) => {
-        listeners.delete(listener)
+        listenersFor(media).delete(listener)
       },
       dispatchEvent: () => false,
     } as unknown as MediaQueryList
@@ -43,15 +75,21 @@ export function stubMatchMedia(reduce: boolean): MediaQueryStub {
 
   return {
     get matches() {
-      return state.matches
+      return reduceState.matches
     },
     set(matches: boolean) {
-      state.matches = matches
-      for (const listener of listeners) {
-        listener({ matches, media: "(prefers-reduced-motion: reduce)" } as MediaQueryListEvent)
-      }
+      reduceState.matches = matches
+      notify(REDUCE_MOTION_QUERY, matches)
     },
-    listenerCount: () => listeners.size,
+    get lgUp() {
+      return lgState.matches
+    },
+    setLgUp(matches: boolean) {
+      lgState.matches = matches
+      notify(LG_MEDIA_QUERY, matches)
+    },
+    listenerCount: () =>
+      Array.from(listenersByMedia.values()).reduce((total, set) => total + set.size, 0),
   }
 }
 

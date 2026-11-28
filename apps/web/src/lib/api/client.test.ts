@@ -53,6 +53,23 @@ describe("apiRequest：请求头与认证", () => {
     expect(headers.get("X-Tenant-Id")).toBeNull()
   })
 
+  it("正向：公司级请求自动附带 session 当前公司的 X-Tenant-Id", async () => {
+    const { resetApiActiveTenantForTests, setApiActiveTenantId } = await import("./session-tenant")
+    resetApiActiveTenantForTests()
+    setApiActiveTenantId("test-session-tenant-01")
+    setToken(DEMO_TOKEN, false)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await apiRequest("/company/overview")
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-session-tenant-01")
+    resetApiActiveTenantForTests()
+  })
+
   it("正向：传 tenantId 时带 X-Tenant-Id", async () => {
     setToken(DEMO_TOKEN, false)
     const fetchMock = vi.fn().mockResolvedValue(

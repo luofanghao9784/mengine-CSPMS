@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,6 +24,7 @@ import {
   type NavGroup,
   type NavItem,
 } from "./nav-config"
+import { ShellSidebarProvider } from "./shell-sidebar-context"
 import { defaultCollapsedStorage, navigateTo, useCollapsedState, usePathname } from "./shell-state"
 import "./shell.css"
 
@@ -30,6 +32,28 @@ import "./shell.css"
 export const SIDEBAR_WIDTH_PX = { expanded: 248, collapsed: 64 } as const
 
 const RAIL_ID = "shell-sidebar"
+const LG_MEDIA_QUERY = "(min-width: 1024px)"
+
+function useLgViewport(): boolean {
+  const [isLgUp, setIsLgUp] = useState(() => {
+    if (typeof window === "undefined") return true
+    if (typeof window.matchMedia !== "function") return true
+    return window.matchMedia(LG_MEDIA_QUERY).matches
+  })
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
+    const media = window.matchMedia(LG_MEDIA_QUERY)
+    const onChange = () => {
+      setIsLgUp(media.matches)
+    }
+    onChange()
+    media.addEventListener("change", onChange)
+    return () => media.removeEventListener("change", onChange)
+  }, [])
+
+  return isLgUp
+}
 
 interface SidebarNavProps {
   groups: readonly NavGroup[]
@@ -209,6 +233,15 @@ export interface AppShellProps {
    * 不传时不渲染，不改变现有布局。
    */
   headerActions?: ReactNode
+  /**
+   * 侧栏顶部、主导航上方的自定义区域（如工作区切换器，F-30b）。
+   * 不传时布局与 F-08 完全一致。
+   */
+  sidebarHeader?: ReactNode
+  /**
+   * 侧栏底部、主导航下方的自定义区域（如进入项目/返回公司，F-30b）。
+   */
+  sidebarFooter?: ReactNode
   children: ReactNode
 }
 
@@ -225,6 +258,8 @@ export function AppShell({
   pathname,
   className,
   headerActions,
+  sidebarHeader,
+  sidebarFooter,
   children,
 }: AppShellProps) {
   const reduced = useReducedMotion()
@@ -239,11 +274,21 @@ export function AppShell({
 
   // 抽屉开合交给 Base UI 的 Dialog：Esc、点遮罩、焦点陷阱与关闭后回焦都由它负责。
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const isLgUp = useLgViewport()
 
   const railStyle = {
     ...motionVars("slow"),
     width: `${collapsed ? SIDEBAR_WIDTH_PX.collapsed : SIDEBAR_WIDTH_PX.expanded}px`,
   } as CSSProperties
+
+  const railSidebarContext = useMemo(
+    () => ({ collapsed, respondsToOpenRequest: isLgUp }),
+    [collapsed, isLgUp],
+  )
+  const drawerSidebarContext = useMemo(
+    () => ({ collapsed: false, respondsToOpenRequest: !isLgUp && drawerOpen }),
+    [drawerOpen, isLgUp],
+  )
 
   return (
     <div className={cn("flex min-h-dvh bg-background", className)}>
@@ -258,15 +303,30 @@ export function AppShell({
         )}
         style={railStyle}
       >
-        <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
-            梦
-          </span>
-          {!collapsed && <span className="truncate text-[13px] font-semibold">{title}</span>}
-        </div>
-        <nav aria-label="主导航" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
-          <SidebarNav groups={groups} activeId={activeId} collapsed={collapsed} />
-        </nav>
+        <ShellSidebarProvider value={railSidebarContext}>
+          <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
+              梦
+            </span>
+            {!collapsed && <span className="truncate text-[13px] font-semibold">{title}</span>}
+          </div>
+          {sidebarHeader ? (
+            <div
+              data-slot="shell-sidebar-header"
+              className={cn("shrink-0 px-3 pb-2", collapsed && "flex justify-center px-0")}
+            >
+              {sidebarHeader}
+            </div>
+          ) : null}
+          <nav aria-label="主导航" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
+            <SidebarNav groups={groups} activeId={activeId} collapsed={collapsed} />
+          </nav>
+          {sidebarFooter ? (
+            <div data-slot="shell-sidebar-footer" className="shrink-0">
+              {sidebarFooter}
+            </div>
+          ) : null}
+        </ShellSidebarProvider>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -339,23 +399,35 @@ export function AppShell({
             )}
             style={{ ...motionVars("slow"), width: `${SIDEBAR_WIDTH_PX.expanded}px` } as CSSProperties}
           >
-            <div className="flex h-14 shrink-0 items-center justify-between px-4">
-              <span className="truncate text-[13px] font-semibold">{title}</span>
-              <Drawer.Close
-                aria-label="关闭导航抽屉"
-                className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
-              >
-                <X aria-hidden="true" className="size-4" />
-              </Drawer.Close>
-            </div>
-            <nav aria-label="主导航（抽屉）" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-              <SidebarNav
-                groups={groups}
-                activeId={activeId}
-                collapsed={false}
-                onNavigate={() => setDrawerOpen(false)}
-              />
-            </nav>
+            <ShellSidebarProvider value={drawerSidebarContext}>
+              <div className="flex h-14 shrink-0 items-center justify-between px-4">
+                <span className="truncate text-[13px] font-semibold">{title}</span>
+                <Drawer.Close
+                  aria-label="关闭导航抽屉"
+                  className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </Drawer.Close>
+              </div>
+              {sidebarHeader ? (
+                <div data-slot="shell-sidebar-header" className="shrink-0 px-3 pb-2">
+                  {sidebarHeader}
+                </div>
+              ) : null}
+              <nav aria-label="主导航（抽屉）" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+                <SidebarNav
+                  groups={groups}
+                  activeId={activeId}
+                  collapsed={false}
+                  onNavigate={() => setDrawerOpen(false)}
+                />
+              </nav>
+              {sidebarFooter ? (
+                <div data-slot="shell-sidebar-footer" className="shrink-0">
+                  {sidebarFooter}
+                </div>
+              ) : null}
+            </ShellSidebarProvider>
           </Drawer.Popup>
         </Drawer.Portal>
       </Drawer.Root>
