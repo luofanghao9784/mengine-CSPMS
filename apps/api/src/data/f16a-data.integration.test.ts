@@ -15,8 +15,18 @@ import {
 import { createDb } from './db.ts';
 import { DATA_ERROR_CODES } from './errors.ts';
 import { addProjectMember } from './project-members.ts';
-import { createParty, linkPartyToProject } from './parties.ts';
-import { createProject, findProjectById, listProjectsForMember } from './projects.ts';
+import {
+  createParty,
+  findPartyById,
+  linkPartyToProject,
+  unlinkPartyFromProject,
+} from './parties.ts';
+import {
+  createProject,
+  findProjectById,
+  listProjectsForMember,
+  listProjectsForTenant,
+} from './projects.ts';
 import { nextUniqueTestPhone } from './test-phone.ts';
 import {
   addTenantMember,
@@ -29,6 +39,15 @@ import { createUser } from './users.ts';
 const TEST_PASSWORD = '测试-口令-仅用例';
 const FAKE_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
+
+const CONCURRENCY_POLL_MS = 500;
+const CONCURRENCY_MAX_WAIT_MS = 5_000;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
@@ -299,6 +318,309 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
         await dropSchema(config.migrationUrl, schema);
       }
     });
+
+    it('仓储：find/list/link 跨租户双向隔离', async () => {
+      const schema = `${config.schema}_repo_cross_io`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seedA = await seedTenantWithStaff(url);
+        const seedB = await seedTenantWithStaff(url);
+        const projectA = await createProject(db, {
+          tenantId: seedA.tenantId,
+          code: '测试-隔离-A',
+          name: '测试-项目甲（演示）',
+          startDate: '2026-04-01',
+        });
+        const projectB = await createProject(db, {
+          tenantId: seedB.tenantId,
+          code: '测试-隔离-B',
+          name: '测试-项目乙（演示）',
+          startDate: '2026-04-02',
+        });
+        const partyA = await createParty(db, {
+          tenantId: seedA.tenantId,
+          type: 'owner',
+          name: '测试-单位甲（演示）',
+        });
+        const partyB = await createParty(db, {
+          tenantId: seedB.tenantId,
+          type: 'contractor',
+          name: '测试-单位乙（演示）',
+        });
+
+        const foundProject = await findProjectById(db, seedA.tenantId, projectA.id);
+        expect(foundProject?.id).toBe(projectA.id);
+        const foundProjectB = await findProjectById(db, seedB.tenantId, projectB.id);
+        expect(foundProjectB?.id).toBe(projectB.id);
+        expect(await findProjectById(db, seedB.tenantId, projectA.id)).toBeNull();
+        expect(await findProjectById(db, seedA.tenantId, projectB.id)).toBeNull();
+
+        const foundPartyA = await findPartyById(db, seedA.tenantId, partyA.id);
+        expect(foundPartyA?.id).toBe(partyA.id);
+        const foundPartyB = await findPartyById(db, seedB.tenantId, partyB.id);
+        expect(foundPartyB?.id).toBe(partyB.id);
+        expect(await findPartyById(db, seedB.tenantId, partyA.id)).toBeNull();
+        expect(await findPartyById(db, seedA.tenantId, partyB.id)).toBeNull();
+
+        const listA = await listProjectsForTenant(db, seedA.tenantId);
+        const listB = await listProjectsForTenant(db, seedB.tenantId);
+        expect(listA.some((row) => row.id === projectA.id)).toBe(true);
+        expect(listA.some((row) => row.id === projectB.id)).toBe(false);
+        expect(listB.some((row) => row.id === projectB.id)).toBe(true);
+        expect(listB.some((row) => row.id === projectA.id)).toBe(false);
+
+        await addProjectMember(db, {
+          tenantId: seedA.tenantId,
+          projectId: projectA.id,
+          tenantMemberId: seedA.staffMemberId,
+          position: 'inspector',
+        });
+        expect(await listProjectsForMember(db, seedA.tenantId, seedA.staffUserId)).toHaveLength(1);
+        expect(await listProjectsForMember(db, seedB.tenantId, seedA.staffUserId)).toHaveLength(0);
+        expect(await listProjectsForMember(db, seedB.tenantId, seedB.staffUserId)).toHaveLength(0);
+
+        await expect(
+          linkPartyToProject(db, seedA.tenantId, projectA.id, partyB.id),
+        ).rejects.toMatchObject({ code: '23503' });
+        await expect(
+          linkPartyToProject(db, seedB.tenantId, projectB.id, partyA.id),
+        ).rejects.toMatchObject({ code: '23503' });
+        await linkPartyToProject(db, seedA.tenantId, projectA.id, partyA.id);
+
+        await unlinkPartyFromProject(db, seedA.tenantId, projectA.id, partyA.id);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('仓储：已有项目成员时不能取消 project_parties 关联', async () => {
+      const schema = `${config.schema}_repo_unlink`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      try {
+        const seed = await seedTenantWithStaff(url);
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-取消关联',
+          name: '测试-取消关联（演示）',
+          startDate: '2026-05-01',
+        });
+        const party = await createParty(db, {
+          tenantId: seed.tenantId,
+          type: 'owner',
+          name: '测试-建设单位（演示）',
+        });
+        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        const passwordHash = await hashPassword(TEST_PASSWORD);
+        const extUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-外部-unlink',
+          passwordHash,
+        });
+        const extMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: extUser.id,
+          kind: 'external',
+          partyId: party.id,
+        });
+        await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: extMember.id,
+          position: 'external',
+        });
+        await expect(
+          unlinkPartyFromProject(db, seed.tenantId, project.id, party.id),
+        ).rejects.toMatchObject({ code: '23503' });
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('已有项目成员引用参建方时禁止修改 parties.type', async () => {
+      const schema = `${config.schema}_party_type`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const client = await connectPg(url);
+      try {
+        const seed = await seedTenantWithStaff(url);
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-party-type',
+          name: '测试-type锁（演示）',
+          startDate: '2026-06-01',
+        });
+        const party = await createParty(db, {
+          tenantId: seed.tenantId,
+          type: 'owner',
+          name: '测试-type（演示）',
+        });
+        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        const passwordHash = await hashPassword(TEST_PASSWORD);
+        const extUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-外部-type',
+          passwordHash,
+        });
+        const extMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: extUser.id,
+          kind: 'external',
+          partyId: party.id,
+        });
+        await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: extMember.id,
+          position: 'external',
+        });
+        await expect(
+          client.query(`UPDATE parties SET type = 'contractor' WHERE tenant_id = $1 AND id = $2`, [
+            seed.tenantId,
+            party.id,
+          ]),
+        ).rejects.toMatchObject({ code: '23514' });
+        const row = await findPartyById(db, seed.tenantId, party.id);
+        expect(row?.type).toBe('owner');
+      } finally {
+        await db.close();
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('并发：未提交的项目成员插入阻塞并否决 tenant_members.kind 修改', async () => {
+      const schema = `${config.schema}_conc_kind`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const clientA = await connectPg(url);
+      const clientB = await connectPg(url);
+      try {
+        const seed = await seedTenantWithStaff(url);
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-并发-kind',
+          name: '测试-并发（演示）',
+          startDate: '2026-07-01',
+        });
+        const party = await createParty(db, {
+          tenantId: seed.tenantId,
+          type: 'owner',
+          name: '测试-并发单位（演示）',
+        });
+        await linkPartyToProject(db, seed.tenantId, project.id, party.id);
+        const passwordHash = await hashPassword(TEST_PASSWORD);
+        const extUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-并发外部',
+          passwordHash,
+        });
+        const extMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: extUser.id,
+          kind: 'external',
+          partyId: party.id,
+        });
+        const extRoleId = await findRoleIdByCode(db, 'ext_owner');
+        const userRoleId = await findRoleIdByCode(db, 'company_user');
+
+        await clientA.query('BEGIN');
+        const insertPromise = clientA.query(
+          `INSERT INTO project_members (tenant_id, project_id, tenant_member_id, position, role_id, party_id)
+           VALUES ($1, $2, $3, 'external', $4, $5)`,
+          [seed.tenantId, project.id, extMember.id, extRoleId, party.id],
+        );
+        await delay(CONCURRENCY_POLL_MS);
+        const updatePromise = clientB.query(
+          `UPDATE tenant_members SET kind = 'staff', role_id = $1, party_id = NULL WHERE id = $2`,
+          [userRoleId, extMember.id],
+        );
+        const waitedMs = await Promise.race([
+          updatePromise.then(() => 0),
+          delay(CONCURRENCY_MAX_WAIT_MS).then(() => CONCURRENCY_MAX_WAIT_MS),
+        ]);
+        expect(waitedMs).toBe(CONCURRENCY_MAX_WAIT_MS);
+        await clientA.query('COMMIT');
+        await insertPromise;
+        await expect(updatePromise).rejects.toMatchObject({ code: '23514' });
+      } finally {
+        await clientA.query('ROLLBACK').catch(() => undefined);
+        await clientA.end();
+        await clientB.end();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }, CONCURRENCY_MAX_WAIT_MS + 10_000);
+
+    it('并发：未提交的项目成员插入阻塞并否决 tenant_members.party_id 修改', async () => {
+      const schema = `${config.schema}_conc_party`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const clientA = await connectPg(url);
+      const clientB = await connectPg(url);
+      try {
+        const seed = await seedTenantWithStaff(url);
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-并发-party',
+          name: '测试-并发-party（演示）',
+          startDate: '2026-07-02',
+        });
+        const partyA = await createParty(db, {
+          tenantId: seed.tenantId,
+          type: 'owner',
+          name: '测试-单位A（演示）',
+        });
+        const partyB = await createParty(db, {
+          tenantId: seed.tenantId,
+          type: 'contractor',
+          name: '测试-单位B（演示）',
+        });
+        await linkPartyToProject(db, seed.tenantId, project.id, partyA.id);
+        const passwordHash = await hashPassword(TEST_PASSWORD);
+        const extUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-并发-party-用户',
+          passwordHash,
+        });
+        const extMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: extUser.id,
+          kind: 'external',
+          partyId: partyA.id,
+        });
+        const extRoleId = await findRoleIdByCode(db, 'ext_owner');
+
+        await clientA.query('BEGIN');
+        const insertPromise = clientA.query(
+          `INSERT INTO project_members (tenant_id, project_id, tenant_member_id, position, role_id, party_id)
+           VALUES ($1, $2, $3, 'external', $4, $5)`,
+          [seed.tenantId, project.id, extMember.id, extRoleId, partyA.id],
+        );
+        await delay(CONCURRENCY_POLL_MS);
+        const updatePromise = clientB.query(
+          `UPDATE tenant_members SET party_id = $1 WHERE id = $2`,
+          [partyB.id, extMember.id],
+        );
+        const waitedMs = await Promise.race([
+          updatePromise.then(() => 0),
+          delay(CONCURRENCY_MAX_WAIT_MS).then(() => CONCURRENCY_MAX_WAIT_MS),
+        ]);
+        expect(waitedMs).toBe(CONCURRENCY_MAX_WAIT_MS);
+        await clientA.query('COMMIT');
+        await insertPromise;
+        await expect(updatePromise).rejects.toMatchObject({ code: '23514' });
+      } finally {
+        await clientA.query('ROLLBACK').catch(() => undefined);
+        await clientA.end();
+        await clientB.end();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }, CONCURRENCY_MAX_WAIT_MS + 10_000);
 
     it('仓储：跨租户 addProjectMember 正向失败、本租户成功', async () => {
       const schema = `${config.schema}_repo_cross_tenant`;

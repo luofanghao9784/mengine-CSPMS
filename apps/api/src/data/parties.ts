@@ -60,6 +60,20 @@ export async function linkPartyToProject(
   );
 }
 
+/** 从项目移除参建单位关联；存在引用该关联的项目成员时由外键拒绝。 */
+export async function unlinkPartyFromProject(
+  db: Db,
+  tenantId: string,
+  projectId: string,
+  partyId: string,
+): Promise<void> {
+  await db.query(
+    `DELETE FROM project_parties
+     WHERE tenant_id = $1 AND project_id = $2 AND party_id = $3`,
+    [tenantId, projectId, partyId],
+  );
+}
+
 export async function findPartyById(
   db: Db,
   tenantId: string,

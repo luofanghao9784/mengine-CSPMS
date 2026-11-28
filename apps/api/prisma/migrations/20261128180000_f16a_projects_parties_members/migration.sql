@@ -48,7 +48,9 @@ BEGIN
 
   SELECT tenant_id, kind, party_id
     INTO member_tenant, member_kind, member_party_id
-  FROM tenant_members WHERE id = NEW.tenant_member_id;
+  FROM tenant_members
+  WHERE id = NEW.tenant_member_id
+  FOR SHARE;
 
   SELECT scope INTO role_scope FROM roles WHERE id = NEW.role_id;
   IF member_tenant IS DISTINCT FROM NEW.tenant_id THEN
@@ -79,7 +81,8 @@ BEGIN
         USING ERRCODE = '23514';
     END IF;
     SELECT type INTO party_type FROM parties
-      WHERE tenant_id = NEW.tenant_id AND id = NEW.party_id;
+      WHERE tenant_id = NEW.tenant_id AND id = NEW.party_id
+      FOR SHARE;
     expected_ext_role := CASE party_type
       WHEN 'authority' THEN 'ext_authority'
       WHEN 'owner' THEN 'ext_owner'
@@ -142,6 +145,8 @@ CREATE TRIGGER parties_set_updated_at
   BEFORE UPDATE ON parties
   FOR EACH ROW
   EXECUTE FUNCTION set_updated_at();
+
+-- prevent_party_type_change 在 project_members 表创建后挂载（见下文）
 
 -- tenant_members.party_id 外键（F-15a 预留列）
 ALTER TABLE tenant_members
@@ -246,6 +251,30 @@ CREATE TRIGGER project_members_set_updated_at
   EXECUTE FUNCTION set_updated_at();
 
 CREATE INDEX project_members_tenant_member_idx ON project_members (tenant_id, tenant_member_id);
+
+CREATE OR REPLACE FUNCTION prevent_party_type_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.type IS DISTINCT FROM NEW.type THEN
+    IF EXISTS (
+      SELECT 1 FROM project_members pm
+      WHERE pm.tenant_id = NEW.tenant_id AND pm.party_id = NEW.id
+      FOR SHARE
+    ) THEN
+      RAISE EXCEPTION 'parties: 已有项目成员引用时不能修改 type'
+        USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER parties_prevent_type_change
+  BEFORE UPDATE ON parties
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_party_type_change();
 
 -- ---------------------------------------------------------------------------
 -- 种子：项目级权限点（与 @mengine/shared access-catalog 一致）
