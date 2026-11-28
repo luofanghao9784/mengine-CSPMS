@@ -45,7 +45,9 @@ function handleUnauthorizedForGeneration(tokenGenerationAtRequest: number): void
     return
   }
   unauthorizedNotifiedGeneration = tokenGenerationAtRequest
-  clearToken()
+  if (getToken() !== null) {
+    clearToken()
+  }
   unauthorizedHandler?.()
 }
 
@@ -204,7 +206,11 @@ export function createApiClient(options: ApiClientOptions = {}) {
           retryAfterSeconds,
         })
 
-        if (response.status === 401 && !isLoginRequest(path, init)) {
+        if (
+          response.status === 401 &&
+          !isLoginRequest(path, init) &&
+          getTokenGeneration() === tokenGenerationAtRequest
+        ) {
           handleUnauthorizedForGeneration(tokenGenerationAtRequest)
         }
 

@@ -15,11 +15,15 @@ import {
 } from "../api/client"
 import { ApiError, NetworkError } from "../api/errors"
 import { clearProjectCache } from "../api/project-access-cache"
-import { clearToken, getToken, setToken } from "../api/token-store"
+import {
+  clearRememberPersistHint,
+  clearToken,
+  getRememberPersistHint,
+  getToken,
+  setToken,
+} from "../api/token-store"
 import type { LoginSuccessBody, MeSuccessBody, TenantSummary } from "../api/types"
 import type { SessionContextValue, SessionState } from "./types"
-
-import "./project-access-fetch"
 
 const SessionContext = createContext<SessionContextValue | null>(null)
 
@@ -40,6 +44,7 @@ export interface SessionProviderProps {
 
 export function SessionProvider({ children, onRequireLogin }: SessionProviderProps) {
   const [state, setState] = useState<SessionState>({ status: "unknown" })
+  const [rememberPersistHint, setRememberPersistHint] = useState(getRememberPersistHint())
   const [currentTenant, setCurrentTenant] = useState<TenantSummary | null>(null)
   const onRequireLoginRef = useRef(onRequireLogin)
 
@@ -109,6 +114,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
         return result.error
       }
       setToken(result.data.token, remember)
+      setRememberPersistHint(getRememberPersistHint())
       const meResult = await apiRequest<MeSuccessBody>("/auth/me")
       if (!meResult.ok) {
         clearToken()
@@ -125,24 +131,31 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   )
 
   const logout = useCallback(async () => {
-    const result = await apiRequest<undefined>("/auth/logout", { method: "POST" })
+    const result =     await apiRequest<undefined>("/auth/logout", { method: "POST" })
     void result
-    clearToken()
+    void clearToken()
     clearProjectCache()
     setState({ status: "anonymous" })
     setCurrentTenant(null)
   }, [])
 
+  const dismissRememberHint = useCallback(() => {
+    clearRememberPersistHint()
+    setRememberPersistHint(null)
+  }, [])
+
   const value = useMemo<SessionContextValue>(
     () => ({
       state,
+      rememberPersistHint,
+      clearRememberPersistHint: dismissRememberHint,
       currentTenant,
       setCurrentTenantId,
       login,
       logout,
       refreshMe,
     }),
-    [currentTenant, login, logout, refreshMe, setCurrentTenantId, state],
+    [currentTenant, dismissRememberHint, login, logout, rememberPersistHint, refreshMe, setCurrentTenantId, state],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

@@ -36,8 +36,13 @@ const demoAccess: ProjectAccessBody = {
 }
 
 function Probe() {
-  const { state } = useSession()
-  return <div data-testid="status">{state.status}</div>
+  const { state, rememberPersistHint } = useSession()
+  return (
+    <div>
+      <div data-testid="status">{state.status}</div>
+      <div data-testid="remember-hint">{rememberPersistHint?.kind ?? "none"}</div>
+    </div>
+  )
 }
 
 function DeepLinkProbe({ projectId }: { readonly projectId: string }) {
@@ -182,6 +187,50 @@ describe("SessionProvider：启动恢复与 401", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("status").textContent).toBe("anonymous")
+    })
+  })
+
+  it("记住我写入失败时暴露 rememberPersistHint", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            token: DEMO_TOKEN,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            user: { id: "测试-用户-01", displayName: "演示用户（演示）" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(demoMe), { status: 200, headers: { "content-type": "application/json" } }),
+      )
+    vi.stubGlobal("fetch", fetchMock)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError")
+    })
+
+    function LoginProbe() {
+      const { login } = useSession()
+      return (
+        <button type="button" onClick={() => void login("00000000001", "test-1234", true)}>
+          登录
+        </button>
+      )
+    }
+
+    render(
+      <SessionProvider>
+        <Probe />
+        <LoginProbe />
+      </SessionProvider>,
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId("remember-hint").textContent).toBe("remember_not_persisted")
     })
   })
 

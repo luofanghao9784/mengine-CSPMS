@@ -4,6 +4,7 @@ import {
   SESSION_TOKEN_STORAGE_KEY,
   bootstrapTokenFromSession,
   clearToken,
+  getRememberPersistHint,
   getToken,
   hasSessionStoredToken,
   setToken,
@@ -56,13 +57,34 @@ describe("token-store：记住我与存储位置", () => {
     await import("./token-store")
   })
 
-  it("removeItem 抛异常时 clearToken 仍清空内存", () => {
+  it("getItem 失败：返回不可用且 hasSessionStoredToken 为 false", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("SecurityError")
+    })
+    expect(hasSessionStoredToken()).toBe(false)
+  })
+
+  it("setItem 失败：记住我退化为仅内存并暴露提示状态", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError")
+    })
+    const outcome = setToken(DEMO_TOKEN, true)
+    expect(outcome.sessionPersisted).toBe(false)
+    expect(outcome.storageIssue).toBe("session_write_failed")
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(sessionStorage.getItem(SESSION_TOKEN_STORAGE_KEY)).toBeNull()
+    expect(getRememberPersistHint()?.kind).toBe("remember_not_persisted")
+  })
+
+  it("removeItem 失败：内存仍清空并返回 storageIssue", () => {
     setToken(DEMO_TOKEN, true)
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new DOMException("QuotaExceededError")
     })
-    clearToken()
+    const outcome = clearToken()
     expect(getToken()).toBeNull()
+    expect(outcome.sessionCleared).toBe(false)
+    expect(outcome.storageIssue).toBe("session_remove_failed")
   })
 
   it("存储写满时 setItem 失败，登出仍清空内存", () => {

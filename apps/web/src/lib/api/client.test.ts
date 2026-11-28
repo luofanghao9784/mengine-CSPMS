@@ -11,6 +11,7 @@ import { clearToken, getToken, setToken } from "./token-store"
 import { REQUEST_ID_HEADER } from "./types"
 
 const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
+const DEMO_TOKEN_NEW = "test-demo-jwt-new-0123456789abcdefghijklmnop"
 const DEMO_PHONE = "00000000001"
 
 function response401() {
@@ -74,6 +75,20 @@ describe("apiRequest：请求头与认证", () => {
     const result = await apiRequest("/auth/me")
     expect(result.ok).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(onLogin).toHaveBeenCalledTimes(1)
+  })
+
+  it("未登录连发 3 个受保护请求回调只触发 1 次", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    vi.stubGlobal("fetch", vi.fn())
+
+    await Promise.all([
+      apiRequest("/auth/me"),
+      apiRequest("/company/overview"),
+      apiRequest("/projects/test-project-01/access"),
+    ])
+
     expect(onLogin).toHaveBeenCalledTimes(1)
   })
 })
@@ -211,6 +226,27 @@ describe("apiRequest：401 与令牌脱敏", () => {
     clearToken()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it("旧令牌迟到的 401 不得清除新令牌", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+
+    setToken(DEMO_TOKEN, false)
+    let resolveSlow!: (value: Response) => void
+    const slow = new Promise<Response>((resolve) => {
+      resolveSlow = resolve
+    })
+    const fetchMock = vi.fn().mockReturnValueOnce(slow)
+    vi.stubGlobal("fetch", fetchMock)
+
+    const pending = apiRequest("/auth/me")
+    setToken(DEMO_TOKEN_NEW, false)
+    resolveSlow(response401())
+    await pending
+
+    expect(getToken()).toBe(DEMO_TOKEN_NEW)
+    expect(onLogin).not.toHaveBeenCalled()
   })
 
   it("同一代令牌跨 tick 并发 401 只触发一次回到登录回调", async () => {
