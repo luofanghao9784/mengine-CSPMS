@@ -298,6 +298,86 @@ describe('redactRecord：按字段路径脱敏记录', () => {
   });
 });
 
+describe('redactRecord：规则命中容器时整体脱敏（失败即脱敏）', () => {
+  const summaryRule = { policy: PHONE_POLICY, summaryPaths: ['total'] };
+
+  describe('对象容器：同一份数据按权限两个方向', () => {
+    const record = {
+      contact: { name: '测试-容器', phone: '13900000020' },
+      total: 900,
+    };
+    const policy = { contact: summaryRule };
+
+    it('无权限时容器整体替换成 ***，内部字段一个都不泄露，汇总字段同时遮罩', () => {
+      const result = redactRecord(record, policy);
+
+      expect(result['contact']).toBe(FULL_MASK_TEXT);
+      expect(result['total']).toBe(FULL_MASK_TEXT);
+    });
+
+    it('有权限时容器原样返回，汇总字段保持明文', () => {
+      const result = redactRecord(record, policy, { canSeePlaintext: () => true });
+
+      expect(result['contact']).toEqual({ name: '测试-容器', phone: '13900000020' });
+      expect(result['total']).toBe(900);
+    });
+  });
+
+  describe('数组容器：同一份数据按权限两个方向', () => {
+    const record = {
+      history: [{ contact: '13900000021' }, { contact: '13900000022' }],
+      total: 900,
+    };
+    const policy = { history: summaryRule };
+
+    it('无权限时数组整体替换成 ***，数组长度与元素都不泄露，汇总字段同时遮罩', () => {
+      const result = redactRecord(record, policy);
+
+      expect(result['history']).toBe(FULL_MASK_TEXT);
+      expect(result['total']).toBe(FULL_MASK_TEXT);
+    });
+
+    it('有权限时数组原样返回，汇总字段保持明文', () => {
+      const result = redactRecord(record, policy, { canSeePlaintext: () => true });
+
+      expect(result['history']).toEqual([{ contact: '13900000021' }, { contact: '13900000022' }]);
+      expect(result['total']).toBe(900);
+    });
+  });
+
+  it('容器命中规则时不再递归，内部的子字段规则不会把容器拆开', () => {
+    // 同时声明容器规则与更深一层的规则：容器不可见时整体遮蔽，深层规则无从泄露。
+    const result = redactRecord(
+      { contact: { phone: '13900000023' }, total: 900 },
+      { contact: summaryRule, 'contact.phone': PHONE_POLICY },
+    );
+
+    expect(result['contact']).toBe(FULL_MASK_TEXT);
+    expect(result['total']).toBe(FULL_MASK_TEXT);
+  });
+
+  it('容器可见但内部明细不可见时，内部按明细规则脱敏且汇总仍遮罩', () => {
+    const visible = new Set(['contact', 'total']);
+    const result = redactRecord(
+      { contact: { phone: '13900000024' }, total: 900 },
+      { 'contact.phone': { policy: PHONE_POLICY, summaryPaths: ['total'] } },
+      { canSeePlaintext: (fieldPath) => visible.has(fieldPath) },
+    );
+
+    expect(result['contact']).toEqual({ phone: '139****0024' });
+    expect(result['total']).toBe(FULL_MASK_TEXT);
+  });
+
+  it('容器可见时返回深拷贝，不与入参共享引用', () => {
+    const contact = { name: '测试-容器', phone: '13900000025' };
+    const record: Record<string, unknown> = { contact };
+    const result = redactRecord(record, { contact: PHONE_POLICY }, { canSeePlaintext: () => true });
+
+    expect(result['contact']).toEqual(contact);
+    expect(result['contact']).not.toBe(contact);
+  });
+});
+
 describe('redactForLog：日志脱敏', () => {
   it('递归替换敏感键，非敏感键保持不变', () => {
     const result = redactForLog({

@@ -116,19 +116,16 @@ interface CompiledRule {
   readonly summaryPatterns: readonly PathPattern[];
 }
 
-interface LeafEntry {
-  readonly path: PathPattern;
-  readonly value: unknown;
-}
-
 /**
  * 按字段路径脱敏一条记录，返回新记录，**不修改入参**。
  *
  * - 未在 `policyByFieldPath` 里声明的字段原样保留，本函数不做字段名猜测；
+ * - 规则在**每个节点**上判定，不只是叶子：规则路径命中对象或数组时，不可见则整个容器
+ *   替换成 `***` 且不再递归（失败即脱敏），可见则深拷贝后原样返回；
  * - 命中字符串按策略遮罩；命中数字与 bigint 时：整体遮罩策略直接返回遮罩文案，保留型策略
  *   整体替换成 `***`（保留部分位数无法保证不泄露）；
  * - 命中的 `null` / `undefined` 原样保留；命中的布尔等无法脱敏的类型抛 `TypeError`；
- * - 数组按下标逐项处理，普通对象逐层处理，`Date` 等非普通对象按叶子处理；
+ * - 未命中规则的容器按下标/逐键深拷贝，`Date` 等非普通对象按叶子处理；
  * - 循环引用抛 `RangeError`。
  *
  * 字段路径写法：`a.b.c` 逐层匹配；`items[].contact` 与 `items.*.contact` 匹配任意下标；
@@ -142,9 +139,9 @@ export function redactRecord<T extends Record<string, unknown>>(
   const rules = compileRules(policyByFieldPath);
   const isVisible = (path: PathPattern): boolean =>
     ctx.canSeePlaintext?.(path.join('.')) === true;
-  const leaves = collectLeaves(record, [], [], new WeakSet<object>());
+  const nodePaths = collectNodePaths(record);
   const hiddenDetail = rules.map((rule) =>
-    leaves.some((leaf) => matchesAny(rule.detailPatterns, leaf.path) && !isVisible(leaf.path)),
+    nodePaths.some((path) => matchesAny(rule.detailPatterns, path) && !isVisible(path)),
   );
 
   return rebuild(record, [], rules, hiddenDetail, isVisible) as Record<string, unknown>;
@@ -252,14 +249,14 @@ function matchesPath(pattern: PathPattern, path: PathPattern): boolean {
   return matchesPath(rest, path.slice(1));
 }
 
-function collectLeaves(
+/** 收集记录里**每个节点**的路径（含容器本身），用于判断某条规则命中的明细是否不可见。 */
+function collectNodePaths(
   value: unknown,
-  path: PathPattern,
-  out: LeafEntry[],
-  seen: WeakSet<object>,
-): LeafEntry[] {
+  path: PathPattern = [],
+  seen: WeakSet<object> = new WeakSet<object>(),
+): PathPattern[] {
+  const out: PathPattern[] = [path];
   if (!isContainer(value)) {
-    out.push({ path, value });
     return out;
   }
   if (seen.has(value)) {
@@ -267,7 +264,7 @@ function collectLeaves(
   }
   seen.add(value);
   for (const [key, child] of childEntries(value)) {
-    collectLeaves(child, [...path, key], out, seen);
+    out.push(...collectNodePaths(child, [...path, key], seen));
   }
   seen.delete(value);
   return out;
@@ -280,46 +277,84 @@ function rebuild(
   hiddenDetail: readonly boolean[],
   isVisible: (path: PathPattern) => boolean,
 ): unknown {
-  if (!isContainer(value)) {
-    return maskLeaf(value, path, rules, hiddenDetail, isVisible);
+  // 规则命中当前节点（含容器）时先判定：不可见整体替换，可见原样深拷贝，都不再往下递归。
+  const decision = resolveRule(path, rules, hiddenDetail, isVisible);
+  if (decision.kind === 'mask') {
+    return maskValue(value, path, decision.policy);
+  }
+  if (decision.kind === 'return-masked') {
+    return decision.masked;
   }
   if (Array.isArray(value)) {
     return value.map((item, index) =>
       rebuild(item, [...path, String(index)], rules, hiddenDetail, isVisible),
     );
   }
-  const copied: Record<string, unknown> = {};
-  for (const [key, child] of childEntries(value)) {
-    copied[key] = rebuild(child, [...path, key], rules, hiddenDetail, isVisible);
+  if (isPlainObject(value)) {
+    const copied: Record<string, unknown> = {};
+    for (const [key, child] of childEntries(value)) {
+      copied[key] = rebuild(child, [...path, key], rules, hiddenDetail, isVisible);
+    }
+    return copied;
   }
-  return copied;
+  return copyLeaf(value);
 }
 
-function maskLeaf(
-  value: unknown,
+type RuleDecision =
+  | { readonly kind: 'skip' }
+  | { readonly kind: 'mask'; readonly policy: RedactPolicy }
+  | { readonly kind: 'return-masked'; readonly masked: string };
+
+/**
+ * 判定某个节点的处理方式。
+ *
+ * - 未命中任何规则、或命中了但当前调用方可见：`skip`，交给调用方继续递归或深拷贝；
+ * - 命中汇总字段且明细有不可见：`return-masked`，整体替换成 `***`；
+ * - 命中明细字段且不可见：`mask`，容器与标量都由 `maskValue` 决定输出。
+ *
+ * 汇总字段优先于明细字段匹配，避免同一节点同时命中两类规则时结果不确定。
+ */
+function resolveRule(
   path: PathPattern,
   rules: readonly CompiledRule[],
   hiddenDetail: readonly boolean[],
   isVisible: (path: PathPattern) => boolean,
-): unknown {
+): RuleDecision {
   const summaryIndex = rules.findIndex((rule) => matchesAny(rule.summaryPatterns, path));
   if (summaryIndex !== -1) {
     const someDetailHidden = hiddenDetail[summaryIndex] === true;
-    return someDetailHidden || !isVisible(path) ? FULL_MASK_TEXT : copyLeaf(value);
+    return someDetailHidden || !isVisible(path)
+      ? { kind: 'return-masked', masked: FULL_MASK_TEXT }
+      : { kind: 'skip' };
   }
 
   const detailRule = rules.find((rule) => matchesAny(rule.detailPatterns, path));
   if (detailRule === undefined || isVisible(path)) {
-    return copyLeaf(value);
+    return { kind: 'skip' };
+  }
+  return { kind: 'mask', policy: detailRule.policy };
+}
+
+/**
+ * 按规则输出命中节点的值。
+ *
+ * 容器（对象、数组）不可见时整体替换成 `***`，不递归、不暴露内部结构；可见的容器不会走到
+ * 这里（`resolveRule` 已返回 `skip`）。标量按策略处理：字符串按策略遮罩，`null` /
+ * `undefined` 原样保留，整体遮罩策略对任意非空值返回遮罩文案，保留型策略对数字与 bigint
+ * 整体替换成 `***`（保留部分位数无法保证不泄露）。
+ */
+function maskValue(value: unknown, path: PathPattern, policy: RedactPolicy): unknown {
+  if (isContainer(value)) {
+    return FULL_MASK_TEXT;
   }
   if (value === null || value === undefined) {
     return value;
   }
   if (typeof value === 'string') {
-    return applyPolicy(value, detailRule.policy);
+    return applyPolicy(value, policy);
   }
-  if (detailRule.policy.kind === 'full') {
-    return detailRule.policy.mask ?? FULL_MASK_TEXT;
+  if (policy.kind === 'full') {
+    return policy.mask ?? FULL_MASK_TEXT;
   }
   if (typeof value === 'number' || typeof value === 'bigint') {
     return FULL_MASK_TEXT;
