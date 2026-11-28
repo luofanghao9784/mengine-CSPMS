@@ -12,7 +12,9 @@
     "lint": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run lint",
     "typecheck": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run typecheck",
     "test": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run test",
-    "build": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run build"
+    "build": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run build",
+    "dev:api": "pnpm --filter @mengine/api dev",
+    "start:api": "pnpm --filter @mengine/api start"
   },
   "devDependencies": {
     "oxlint": "catalog:",

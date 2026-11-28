@@ -8,6 +8,25 @@
 - `src/redact.ts`：脱敏函数（值级、记录级、日志级）。
 - `src/role-matrix.ts`：按角色组合的测试表框架 `defineRoleMatrix`。
 
+## 引用方式
+
+调用方一律走包名，不要用相对路径深入 `src/`：
+
+```ts
+import { redactForLog } from '@mengine/shared';
+```
+
+`package.json` 的 `exports` 只开放 `.` 一个出口，两条解析路径：
+
+| 条件 | 指向 | 用途 |
+| --- | --- | --- |
+| `development` | `./src/index.ts` | 开发与测试：由 Node / Vite 直接加载源码，改完不用先构建 |
+| `default` | `./dist/index.js` | 生产：`pnpm build` 产出的编译结果 |
+
+`src/index.ts` 是唯一的公开入口，只重新导出上面两个模块已有的公开函数与类型，不含新逻辑。
+入口内部的相对引用写成 `.ts`（供 `development` 条件直接加载），构建时由
+`rewriteRelativeImportExtensions` 改写成 `.js`。
+
 ## 脱敏函数
 
 ### 值级脱敏

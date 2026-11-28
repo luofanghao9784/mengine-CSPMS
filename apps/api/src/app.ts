@@ -1,0 +1,161 @@
+import { randomUUID } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+
+import Fastify, { type FastifyInstance } from 'fastify';
+
+import type { ApiEnv } from './env.ts';
+import { ERROR_CODES, buildErrorBody } from './errors.ts';
+import {
+  type AppLogger,
+  type LogSink,
+  buildAccessLog,
+  buildErrorLog,
+  createLogger,
+  sanitizeUrl,
+} from './logging.ts';
+import { REQUEST_ID_HEADER, resolveRequestId } from './request-id.ts';
+
+export interface BuildAppOptions {
+  readonly env: ApiEnv;
+  /** 日志输出目标；测试里传入内存 sink，生产走 stdout。 */
+  readonly sink?: LogSink;
+}
+
+export interface AppHandle {
+  readonly app: FastifyInstance;
+  readonly logger: AppLogger;
+}
+
+const STDOUT_SINK: LogSink = {
+  write: (chunk) => {
+    process.stdout.write(chunk);
+  },
+};
+
+/** Fastify 自身抛出的 4xx（坏 JSON、体积超限等）统一收成「请求非法」，不把内部细节回给客户端。 */
+const CLIENT_ERROR_STATUS_MIN = 400;
+const CLIENT_ERROR_STATUS_MAX = 499;
+
+function isClientErrorStatus(statusCode: unknown): statusCode is number {
+  return (
+    typeof statusCode === 'number' &&
+    statusCode >= CLIENT_ERROR_STATUS_MIN &&
+    statusCode <= CLIENT_ERROR_STATUS_MAX
+  );
+}
+
+/**
+ * 创建 Fastify 实例（不调用 `listen`，也不主动 `ready`）。
+ *
+ * 统一负责：请求 ID 的沿用与校验、访问日志、404 与异常的统一错误响应。
+ * 本骨架不连数据库、不做鉴权，也不注册任何业务接口。
+ */
+export function buildApp(options: BuildAppOptions): AppHandle {
+  const logger = createLogger(options.env.LOG_LEVEL, options.sink ?? STDOUT_SINK);
+
+  const app: FastifyInstance = Fastify({
+    // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。
+    logger: false,
+    // 合法的客户端 ID 直接沿用；未传或不合法时由服务端生成，避免超长/含控制字符的值进日志。
+    genReqId: (request: IncomingMessage) => {
+      const raw = request.headers[REQUEST_ID_HEADER];
+      const resolution = resolveRequestId(typeof raw === 'string' ? raw : undefined);
+      return resolution.kind === 'given' ? resolution.value : randomUUID();
+    },
+  });
+
+  app.addHook('onSend', async (request, reply, payload) => {
+    reply.header(REQUEST_ID_HEADER, request.id);
+    return payload;
+  });
+
+  // 客户端传了不合法的 request id 时直接 400；响应里用的是服务端生成的 id，
+  // 不把客户端那个超长/含非法字符的原值回显出去。
+  app.addHook('onRequest', async (request, reply) => {
+    const resolution = resolveRequestId(request.headers[REQUEST_ID_HEADER] as string | undefined);
+    if (resolution.kind !== 'invalid') {
+      return;
+    }
+    reply
+      .code(400)
+      .type('application/json; charset=utf-8')
+      .send(
+        buildErrorBody(
+          ERROR_CODES.invalidRequestId,
+          '请求 ID 不合法：长度需在 1-64 之间，且只允许字母、数字、点、下划线、短横线',
+          request.id,
+        ),
+      );
+  });
+
+  app.addHook('onResponse', async (request, reply) => {
+    logger.info(
+      buildAccessLog({
+        requestId: request.id,
+        method: request.method,
+        url: request.url,
+        statusCode: reply.statusCode,
+        durationMs: Math.round(reply.elapsedTime),
+        headers: request.headers,
+        remoteAddress: request.ip,
+      }),
+      'request completed',
+    );
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    reply
+      .code(404)
+      .type('application/json; charset=utf-8')
+      .send(
+        buildErrorBody(
+          ERROR_CODES.notFound,
+          // URL 先进日志脱敏函数处理，避免把 `?token=…` 原样回显给客户端。
+          `未找到路由：${request.method} ${sanitizeUrl(request.url)}`,
+          request.id,
+        ),
+      );
+  });
+
+  app.setErrorHandler((error: unknown, request, reply) => {
+    const statusCode =
+      typeof error === 'object' && error !== null && 'statusCode' in error
+        ? (error as { statusCode?: unknown }).statusCode
+        : undefined;
+    if (isClientErrorStatus(statusCode)) {
+      // 坏 JSON、请求体过大等由 Fastify 判定的客户端错误：记录摘要，回统一的请求非法。
+      logger.warn(buildErrorLog(error, request.id), 'request rejected');
+      reply
+        .code(statusCode)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+      return;
+    }
+
+    // 未预期异常：记录完整堆栈（字段脱敏后），回 500 且不泄露内部信息。
+    logger.error(buildErrorLog(error, request.id), 'unhandled error');
+    reply
+      .code(500)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.internalError, '服务器内部错误', request.id));
+  });
+
+  app.get('/healthz', async (request, reply) => {
+    reply.type('application/json; charset=utf-8').send({
+      status: 'ok',
+      checks: { process: 'up' },
+      requestId: request.id,
+    });
+  });
+
+  // 预留数据库检查：本 PR 不连库，只报告进程本身就绪。
+  app.get('/readyz', async (request, reply) => {
+    reply.type('application/json; charset=utf-8').send({
+      status: 'ready',
+      checks: { process: 'up', database: 'not-configured' },
+      requestId: request.id,
+    });
+  });
+
+  return { app, logger };
+}
