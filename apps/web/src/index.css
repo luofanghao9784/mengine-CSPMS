@@ -5,11 +5,68 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * 主题令牌（F-06）
+ * - 工地橙色阶 brand-50…950，600 档为主色；白字压在 600 档上 4.67:1，满足 WCAG AA。
+ * - 石板灰中性色阶 ink-50…950，用作背景、边框与次要文字。
+ * - 状态语义色六组：amber / violet / emerald / sky / gray / rose，每组 bg / fg / dot 三档。
+ * 色值经 OKLCH 等间距生成后用 WCAG 公式复核，复核逻辑见 src/lib/theme-tokens.test.ts。
+ * 动效只用 150 / 200 / 300ms，缓动统一 cubic-bezier(0.2, 0.8, 0.2, 1)。
+ */
+
 @theme inline {
   --font-sans: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC",
     "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --font-heading: var(--font-sans);
+
+  /* 工地橙色阶 */
+  --color-brand-50: var(--brand-50);
+  --color-brand-100: var(--brand-100);
+  --color-brand-200: var(--brand-200);
+  --color-brand-300: var(--brand-300);
+  --color-brand-400: var(--brand-400);
+  --color-brand-500: var(--brand-500);
+  --color-brand-600: var(--brand-600);
+  --color-brand-700: var(--brand-700);
+  --color-brand-800: var(--brand-800);
+  --color-brand-900: var(--brand-900);
+  --color-brand-950: var(--brand-950);
+
+  /* 石板灰中性色阶 */
+  --color-ink-50: var(--ink-50);
+  --color-ink-100: var(--ink-100);
+  --color-ink-200: var(--ink-200);
+  --color-ink-300: var(--ink-300);
+  --color-ink-400: var(--ink-400);
+  --color-ink-500: var(--ink-500);
+  --color-ink-600: var(--ink-600);
+  --color-ink-700: var(--ink-700);
+  --color-ink-800: var(--ink-800);
+  --color-ink-900: var(--ink-900);
+  --color-ink-950: var(--ink-950);
+
+  /* 状态标签语义色 */
+  --color-tone-amber-bg: var(--tone-amber-bg);
+  --color-tone-amber-fg: var(--tone-amber-fg);
+  --color-tone-amber-dot: var(--tone-amber-dot);
+  --color-tone-violet-bg: var(--tone-violet-bg);
+  --color-tone-violet-fg: var(--tone-violet-fg);
+  --color-tone-violet-dot: var(--tone-violet-dot);
+  --color-tone-emerald-bg: var(--tone-emerald-bg);
+  --color-tone-emerald-fg: var(--tone-emerald-fg);
+  --color-tone-emerald-dot: var(--tone-emerald-dot);
+  --color-tone-sky-bg: var(--tone-sky-bg);
+  --color-tone-sky-fg: var(--tone-sky-fg);
+  --color-tone-sky-dot: var(--tone-sky-dot);
+  --color-tone-gray-bg: var(--tone-gray-bg);
+  --color-tone-gray-fg: var(--tone-gray-fg);
+  --color-tone-gray-dot: var(--tone-gray-dot);
+  --color-tone-rose-bg: var(--tone-rose-bg);
+  --color-tone-rose-fg: var(--tone-rose-fg);
+  --color-tone-rose-dot: var(--tone-rose-dot);
+
+  /* shadcn 语义变量 */
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -27,12 +84,14 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
   --color-popover-foreground: var(--popover-foreground);
@@ -41,6 +100,7 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -51,40 +111,87 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  /* 工地橙色阶：50 最浅、950 最深，600 为主色 */
+  --brand-50: #fff3ed;
+  --brand-100: #ffe6d8;
+  --brand-200: #ffceb5;
+  --brand-300: #ffae86;
+  --brand-400: #f98a53;
+  --brand-500: #e66a20;
+  --brand-600: #c35100;
+  --brand-700: #a44200;
+  --brand-800: #843602;
+  --brand-900: #652b09;
+  --brand-950: #401c0a;
 
-  /* 动效令牌：时长只用 150 / 200 / 300ms，缓动统一 cubic-bezier(0.2, 0.8, 0.2, 1) */
+  /* 石板灰中性色阶 */
+  --ink-50: #f8fafd;
+  --ink-100: #f0f3f7;
+  --ink-200: #e1e6ee;
+  --ink-300: #ccd3de;
+  --ink-400: #b2bbc8;
+  --ink-500: #919ba8;
+  --ink-600: #6a7483;
+  --ink-700: #4d5767;
+  --ink-800: #353f4d;
+  --ink-900: #232b36;
+  --ink-950: #13171f;
+
+  /* 状态语义色（浅色）：浅底 + 深字 + 同色系圆点 */
+  --tone-amber-bg: #fffbeb;
+  --tone-amber-fg: #b45309;
+  --tone-amber-dot: #f59e0b;
+  --tone-violet-bg: #f5f3ff;
+  --tone-violet-fg: #6d28d9;
+  --tone-violet-dot: #8b5cf6;
+  --tone-emerald-bg: #ecfdf5;
+  --tone-emerald-fg: #047857;
+  --tone-emerald-dot: #10b981;
+  --tone-sky-bg: #f0f9ff;
+  --tone-sky-fg: #0369a1;
+  --tone-sky-dot: #0ea5e9;
+  --tone-gray-bg: #f8fafc;
+  --tone-gray-fg: #475569;
+  --tone-gray-dot: #94a3b8;
+  --tone-rose-bg: #fff1f2;
+  --tone-rose-fg: #be123c;
+  --tone-rose-dot: #f43f5e;
+
+  --background: var(--ink-50);
+  --foreground: var(--ink-900);
+  --card: #ffffff;
+  --card-foreground: var(--ink-900);
+  --popover: #ffffff;
+  --popover-foreground: var(--ink-900);
+  --primary: var(--brand-600);
+  --primary-foreground: #ffffff;
+  --primary-hover: var(--brand-700);
+  --secondary: var(--ink-100);
+  --secondary-foreground: var(--ink-800);
+  --muted: var(--ink-100);
+  --muted-foreground: var(--ink-600);
+  --accent: var(--ink-100);
+  --accent-foreground: var(--ink-900);
+  --destructive: #b91c1c;
+  --destructive-foreground: #ffffff;
+  --border: var(--ink-200);
+  --input: var(--ink-200);
+  --ring: var(--brand-500);
+  --chart-1: var(--brand-600);
+  --chart-2: var(--brand-400);
+  --chart-3: var(--ink-600);
+  --chart-4: var(--ink-400);
+  --chart-5: var(--ink-800);
+  --radius: 0.5rem;
+  --sidebar: var(--ink-900);
+  --sidebar-foreground: var(--ink-50);
+  --sidebar-primary: var(--brand-400);
+  --sidebar-primary-foreground: var(--ink-950);
+  --sidebar-accent: var(--ink-800);
+  --sidebar-accent-foreground: var(--ink-50);
+  --sidebar-border: var(--ink-800);
+  --sidebar-ring: var(--brand-400);
+
   --duration-fast: 150ms;
   --duration-normal: 200ms;
   --duration-slow: 300ms;
@@ -92,37 +199,53 @@
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  /* 状态语义色（深色）：深底 + 浅字，保持同一套色相 */
+  --tone-amber-bg: #2a1f06;
+  --tone-amber-fg: #fcd34d;
+  --tone-violet-bg: #1e1b3a;
+  --tone-violet-fg: #c4b5fd;
+  --tone-emerald-bg: #06281f;
+  --tone-emerald-fg: #6ee7b7;
+  --tone-sky-bg: #082334;
+  --tone-sky-fg: #7dd3fc;
+  --tone-gray-bg: #1a1f27;
+  --tone-gray-fg: #cbd5e1;
+  --tone-rose-bg: #2c0b14;
+  --tone-rose-fg: #fda4af;
+
+  --background: var(--ink-950);
+  --foreground: var(--ink-50);
+  --card: var(--ink-900);
+  --card-foreground: var(--ink-50);
+  --popover: var(--ink-900);
+  --popover-foreground: var(--ink-50);
+  --primary: var(--brand-400);
+  --primary-foreground: var(--ink-950);
+  --primary-hover: var(--brand-300);
+  --secondary: var(--ink-800);
+  --secondary-foreground: var(--ink-50);
+  --muted: var(--ink-800);
+  --muted-foreground: var(--ink-400);
+  --accent: var(--ink-800);
+  --accent-foreground: var(--ink-50);
+  --destructive: #f87171;
+  --destructive-foreground: var(--ink-950);
+  --border: oklch(1 0 0 / 12%);
+  --input: oklch(1 0 0 / 16%);
+  --ring: var(--brand-400);
+  --chart-1: var(--brand-400);
+  --chart-2: var(--brand-600);
+  --chart-3: var(--ink-300);
+  --chart-4: var(--ink-500);
+  --chart-5: var(--ink-100);
+  --sidebar: var(--ink-900);
+  --sidebar-foreground: var(--ink-50);
+  --sidebar-primary: var(--brand-400);
+  --sidebar-primary-foreground: var(--ink-950);
+  --sidebar-accent: var(--ink-800);
+  --sidebar-accent-foreground: var(--ink-50);
+  --sidebar-border: var(--ink-800);
+  --sidebar-ring: var(--brand-400);
 }
 
 @layer base {
@@ -139,7 +262,13 @@
   body {
     @apply bg-background text-foreground;
     margin: 0;
+    font-size: 14px;
     line-height: 1.5;
+  }
+
+  /* Lucide 统一线宽 1.75 */
+  svg.lucide {
+    stroke-width: 1.75;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -152,4 +281,9 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
 }

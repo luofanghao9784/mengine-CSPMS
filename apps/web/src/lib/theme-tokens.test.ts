@@ -1,0 +1,161 @@
+/**
+ * 主题令牌校验：色阶完整性与对比度（验收表第 4 条）。
+ *
+ * 直接解析 src/index.css 里的 :root / .dark 变量，避免测试与样式各写一份色值走偏。
+ */
+
+/// <reference types="node" />
+
+import { readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { describe, expect, it } from "vitest"
+
+const cssPath = join(resolve(import.meta.dirname, "../.."), "src/index.css")
+const css = readFileSync(cssPath, "utf8")
+
+const STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
+const TONES = ["amber", "violet", "emerald", "sky", "gray", "rose"] as const
+
+function block(selector: string): string {
+  const pattern = new RegExp(`${selector.replace(/[.]/g, "\\.")}\\s*\\{([\\s\\S]*?)\\n\\}`, "u")
+  const match = pattern.exec(css)
+  const body = match?.[1]
+  if (body === undefined) throw new Error(`index.css 里找不到 ${selector} 块`)
+  return body
+}
+
+function variables(text: string): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const match of text.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gu)) {
+    const [, name, value] = match
+    if (name && value) map.set(name, value.trim())
+  }
+  return map
+}
+
+const light = variables(block(":root"))
+// .dark 只覆盖会被深色模式改写的变量，色阶等仍继承 :root。
+const dark = new Map([...light, ...variables(block(".dark"))])
+
+function hex(value: string | undefined, name: string): string {
+  if (!value || !/^#[0-9a-f]{6}$/iu.test(value)) {
+    throw new Error(`变量 ${name} 不是 6 位十六进制色值：${String(value)}`)
+  }
+  return value
+}
+
+/** 逐层解析 var(--x) 引用，取到最终的十六进制色值。 */
+function resolveColor(name: string, scope: Map<string, string>, depth = 0): string {
+  if (depth > 5) throw new Error(`变量 ${name} 的 var() 引用层数过深`)
+
+  const raw = scope.get(name)
+  if (/^#[0-9a-f]{6}$/iu.test(raw ?? "")) return raw as string
+
+  const reference = /^var\((--[a-z0-9-]+)\)$/u.exec(raw ?? "")
+  if (!reference) throw new Error(`变量 ${name} 无法解析为色值：${String(raw)}`)
+
+  return resolveColor(reference[1] ?? "", scope, depth + 1)
+}
+
+function relativeLuminance(color: string): number {
+  const channel = (offset: number) => {
+    const value = Number.parseInt(color.slice(offset, offset + 2), 16) / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5)
+}
+
+function contrast(foreground: string, background: string): number {
+  const [lighter = 0, darker = 0] = [
+    relativeLuminance(foreground),
+    relativeLuminance(background),
+  ].sort((left, right) => right - left)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
+describe("主题令牌", () => {
+  it("工地橙色阶与石板灰色阶各 11 档齐全", () => {
+    for (const step of STEPS) {
+      expect(hex(light.get(`--brand-${step}`), `--brand-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)
+      expect(hex(light.get(`--ink-${step}`), `--ink-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)
+    }
+  })
+
+  it("600 档为主色，主色前后对比：500 比 600 亮、700 比 600 暗", () => {
+    expect(light.get("--primary")).toBe("var(--brand-600)")
+    // 色阶从 50 到 950 单调变暗
+    for (const [index, step] of STEPS.slice(0, -1).entries()) {
+      const nextStep = STEPS[index + 1] ?? step
+      const current = relativeLuminance(hex(light.get(`--brand-${step}`), `--brand-${step}`))
+      const next = relativeLuminance(hex(light.get(`--brand-${nextStep}`), `--brand-${nextStep}`))
+      expect(current).toBeGreaterThan(next)
+    }
+  })
+
+  it("六组状态语义色在浅色与深色下都定义了 bg / fg / dot", () => {
+    for (const tone of TONES) {
+      for (const part of ["bg", "fg", "dot"]) {
+        const name = `--tone-${tone}-${part}`
+        expect(hex(light.get(name), name)).toMatch(/^#[0-9a-f]{6}$/u)
+        expect(hex(dark.get(name), name)).toMatch(/^#[0-9a-f]{6}$/u)
+      }
+    }
+  })
+
+  it("六组状态标签的前置圆点与自身底色可区分（装饰元素，按 ≥2:1 校验）", () => {
+    for (const tone of TONES) {
+      const bg = hex(light.get(`--tone-${tone}-bg`), "")
+      const dot = hex(light.get(`--tone-${tone}-dot`), "")
+      expect(contrast(dot, bg)).toBeGreaterThanOrEqual(2)
+    }
+  })
+})
+
+describe("WCAG AA 对比度", () => {
+  it("主色按钮：白字压在主色 600 档上不低于 4.5:1", () => {
+    const primary = resolveColor("--primary", light)
+    expect(contrast("#ffffff", primary)).toBeGreaterThanOrEqual(4.5)
+    expect(light.get("--primary-foreground")).toBe("#ffffff")
+  })
+
+  it("主色按钮的 hover 态同样达标", () => {
+    const hover = resolveColor("--primary-hover", light)
+    expect(contrast("#ffffff", hover)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("正文与次要文字在背景、卡片上都达标", () => {
+    const background = hex(light.get("--ink-50"), "--ink-50")
+    const foreground = hex(light.get("--ink-900"), "--ink-900")
+    const muted = hex(light.get("--ink-600"), "--ink-600")
+
+    expect(contrast(foreground, background)).toBeGreaterThanOrEqual(7)
+    expect(contrast(foreground, "#ffffff")).toBeGreaterThanOrEqual(7)
+    expect(contrast(muted, background)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(muted, "#ffffff")).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("链接与强调文字用 700 档，在浅底上达标", () => {
+    expect(contrast(hex(light.get("--brand-700"), ""), "#ffffff")).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it.each(TONES)("%s 状态标签：字色与自身底色不低于 4.5:1", (tone) => {
+    const bg = hex(light.get(`--tone-${tone}-bg`), "")
+    const fg = hex(light.get(`--tone-${tone}-fg`), "")
+    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it.each(TONES)("深色模式 %s 状态标签：字色与自身底色不低于 4.5:1", (tone) => {
+    const bg = hex(dark.get(`--tone-${tone}-bg`), "")
+    const fg = hex(dark.get(`--tone-${tone}-fg`), "")
+    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("深色模式正文与主色按钮文字达标", () => {
+    expect(
+      contrast(hex(dark.get("--ink-50"), ""), hex(dark.get("--ink-950"), ""))
+    ).toBeGreaterThanOrEqual(7)
+    expect(
+      contrast(resolveColor("--primary-foreground", dark), resolveColor("--primary", dark))
+    ).toBeGreaterThanOrEqual(4.5)
+  })
+})
