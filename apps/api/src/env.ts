@@ -47,6 +47,19 @@ const envSchema = z.object({
     .min(PASSWORD_POLICY_RANGES.parallelism.min)
     .max(PASSWORD_POLICY_RANGES.parallelism.max)
     .default(1),
+
+  /**
+   * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
+   * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
+   * 校验失败时错误信息只报变量名与原因，不回显连接串内容。
+   */
+  DATABASE_URL: z
+    .string()
+    .min(1)
+    .refine((value) => /^postgres(?:ql)?:\/\//u.test(value), {
+      message: '协议必须是 postgresql://',
+    })
+    .optional(),
 });
 
 export type AppEnv = (typeof APP_ENVS)[number];
@@ -62,6 +75,7 @@ export interface ApiEnv {
   readonly PASSWORD_HASH_MEMORY_COST_KIB: number;
   readonly PASSWORD_HASH_TIME_COST: number;
   readonly PASSWORD_HASH_PARALLELISM: number;
+  readonly DATABASE_URL?: string | undefined;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */

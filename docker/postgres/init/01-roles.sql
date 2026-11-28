@@ -1,0 +1,28 @@
+-- F-13 本地开发库初始化：建立「迁移角色 / 应用角色」分离的权限约定。
+--
+-- 本脚本只在容器**首次**创建数据目录时执行一次（docker-entrypoint-initdb.d 的语义）。
+-- 里面没有任何真实凭据：口令都是本地假值，只对 127.0.0.1 上的本地库有意义。
+--
+-- 权限模型（README「数据库」一节有同样一份说明）：
+--   mengine_migrator —— 库属主，负责 DDL：建库、建 schema、跑迁移。
+--   mengine_app      —— 应用运行期角色，只给 CONNECT + USAGE，不给 CREATE，
+--                       不是超级用户、不是库属主，无法 DROP DATABASE。
+
+-- 应用角色：本地假口令，仅在 127.0.0.1 的本地开发库上有效。
+CREATE ROLE mengine_app LOGIN PASSWORD 'local-dev-only-app';
+
+-- 应用角色能连库、能用 public，但不能在 public 里建对象：
+-- 业务表一律由迁移角色创建，应用只读写。
+GRANT CONNECT ON DATABASE mengine TO mengine_app;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO mengine_app;
+
+-- 已经存在的表（由迁移角色创建）与应用角色之间的默认授权：
+-- 后续新建的表由迁移任务按需 GRANT，这里只覆盖 public 里当前已存在的对象。
+ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+  GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+
+-- 应用角色不允许建库（默认就没有），这里显式收紧，避免镜像默认值变化。
+ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;

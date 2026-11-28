@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from './app.ts';
+import type { DatabaseCheckResult, DatabaseProbe } from './db/probe.ts';
 import type { ApiEnv } from './env.ts';
 
 // 全部为编造的测试值，带「测试-」标记。
 const FAKE_AUTH_HEADER = 'Bearer 测试-假令牌-不得出现在日志里';
 const FAKE_PASSWORD = '测试-假口令-不得出现在日志里';
 const FAKE_TOKEN_QUERY = '测试-假令牌-查询参数';
+// 假连接串：主机、端口、库名、口令全是编造的，只用于断言「不会被回显」。
+const FAKE_DB_PASSWORD = '测试-假数据库口令';
+const FAKE_DATABASE_URL = `postgresql://测试_app:${FAKE_DB_PASSWORD}@127.0.0.1:55432/mengine_test`;
 
 const TEST_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -29,10 +33,23 @@ interface Harness {
 
 let current: Harness | null = null;
 
-function makeApp(overrides: Partial<ApiEnv> = {}): Harness {
+/** 假探针：按给定结果回话，不连真实数据库，因此可以在现有 test job 里跑。 */
+function fakeProbe(result: DatabaseCheckResult): DatabaseProbe {
+  return {
+    configured: result.ok || result.reason !== 'not-configured',
+    ping: () => Promise.resolve(result),
+    close: () => Promise.resolve(),
+  };
+}
+
+function makeApp(
+  overrides: Partial<ApiEnv> = {},
+  extra: { readonly database?: DatabaseProbe } = {},
+): Harness {
   let text = '';
   const handle = buildApp({
     env: { ...TEST_ENV, ...overrides },
+    ...(extra.database === undefined ? {} : { database: extra.database }),
     sink: {
       write: (chunk) => {
         text += chunk;
@@ -55,6 +72,7 @@ function makeApp(overrides: Partial<ApiEnv> = {}): Harness {
 afterEach(async () => {
   if (current !== null) {
     await current.handle.app.close();
+    await current.handle.database.close();
     current = null;
   }
 });
@@ -74,15 +92,57 @@ describe('GET /healthz', () => {
 });
 
 describe('GET /readyz', () => {
-  it('返回 200，并说明数据库检查尚未接入', async () => {
-    const { handle } = makeApp();
+  it('数据库可连时返回 200，并报告 database: up', async () => {
+    const { handle } = makeApp({}, { database: fakeProbe({ ok: true }) });
 
     const response = await handle.app.inject({ method: 'GET', url: '/readyz' });
 
     expect(response.statusCode).toBe(200);
     const body = response.json<{ status: string; checks: Record<string, string> }>();
     expect(body.status).toBe('ready');
-    expect(body.checks['database']).toBe('not-configured');
+    expect(body.checks['process']).toBe('up');
+    expect(body.checks['database']).toBe('up');
+  });
+
+  it('数据库连不上时返回 503 统一错误格式，且不回显连接串', async () => {
+    const { handle, logEntries } = makeApp(
+      { DATABASE_URL: FAKE_DATABASE_URL },
+      { database: fakeProbe({ ok: false, reason: 'unreachable' }) },
+    );
+
+    const response = await handle.app.inject({
+      method: 'GET',
+      url: '/readyz',
+      headers: { 'x-request-id': 'readyz-db-down' },
+    });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.headers['content-type']).toContain('application/json');
+    const body = response.json<{ code: string; message: string; requestId: string }>();
+    expect(body.code).toBe('DATABASE_UNAVAILABLE');
+    expect(body.requestId).toBe('readyz-db-down');
+    // 连接串里的库名、口令、主机都不能出现在响应里。
+    expect(response.body).not.toContain(FAKE_DB_PASSWORD);
+    expect(response.body).not.toContain('55432');
+    expect(response.body).not.toContain('mengine_test');
+
+    const entry = logEntries().find((item) => item['msg'] === 'readiness check failed');
+    expect(entry?.['databaseReason']).toBe('unreachable');
+    expect(JSON.stringify(entry)).not.toContain(FAKE_DB_PASSWORD);
+  });
+
+  it('未配置 DATABASE_URL 时返回 503，并说明是未配置而不是连不上', async () => {
+    const { handle } = makeApp(
+      {},
+      { database: fakeProbe({ ok: false, reason: 'not-configured' }) },
+    );
+
+    const response = await handle.app.inject({ method: 'GET', url: '/readyz' });
+
+    expect(response.statusCode).toBe(503);
+    const body = response.json<{ code: string; message: string }>();
+    expect(body.code).toBe('DATABASE_UNAVAILABLE');
+    expect(body.message).toBe('数据库未配置，服务未就绪');
   });
 });
 

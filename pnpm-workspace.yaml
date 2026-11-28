@@ -9,3 +9,9 @@ catalog:
   oxlint: 1.95.0
   typescript: 7.0.2
   vitest: 5.1.2
+
+# pnpm 12 默认不执行依赖的构建脚本。Prisma 的 postinstall 会下载 schema-engine，
+# 不批准会导致 `prisma migrate` 找不到引擎；这里只批准 Prisma 这两个包。
+allowBuilds:
+  '@prisma/engines': true
+  prisma: true

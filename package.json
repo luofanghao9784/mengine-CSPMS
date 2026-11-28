@@ -14,7 +14,14 @@
     "test": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run test",
     "build": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run build",
     "dev:api": "pnpm --filter @mengine/api dev",
-    "start:api": "pnpm --filter @mengine/api start"
+    "start:api": "pnpm --filter @mengine/api start",
+    "db:up": "node scripts/db/local.mjs up",
+    "db:down": "node scripts/db/local.mjs down",
+    "db:setup": "node scripts/db/local.mjs setup",
+    "db:migrate": "pnpm --filter @mengine/api db:migrate",
+    "db:reset": "pnpm --filter @mengine/api db:reset",
+    "db:seed": "pnpm --filter @mengine/api db:seed",
+    "db:check": "pnpm --filter @mengine/api db:check"
   },
   "devDependencies": {
     "oxlint": "catalog:",
