@@ -1,0 +1,39 @@
+/*
+ * 命令面板（F-09）弹层动效。
+ * 时长与缓动只引用 motionVars 写到节点上的 --motion-duration / --motion-ease。
+ */
+
+@keyframes cmdk-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cmdk-panel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -8px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.cmdk-backdrop-animated {
+  animation: cmdk-backdrop-in var(--motion-duration) var(--motion-ease) both;
+}
+
+.cmdk-panel-animated {
+  animation: cmdk-panel-in var(--motion-duration) var(--motion-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdk-backdrop-animated,
+  .cmdk-panel-animated {
+    animation: none;
+  }
+}

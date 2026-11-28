@@ -52,6 +52,7 @@ import { Pagination } from "@/components/business/pagination"
 import { TableSkeleton } from "@/components/business/skeletons"
 import { StatusTag } from "@/components/business/status-tag"
 import { APPROVAL_STATUSES, PROJECT_STATUSES } from "@/lib/status-tones"
+import { CommandPaletteGallerySection } from "./command-palette-gallery-section"
 import { ListGallerySection } from "./list-gallery-section"
 import { LoginGallerySection } from "./login-gallery-section"
 import { MotionGallerySection } from "./motion-gallery-section"
@@ -420,6 +421,9 @@ export function ComponentsGallery() {
 
         {/* F-08 应用外壳区块：id="shell"，可用 /components#shell 直接定位 */}
         <ShellGallerySection />
+
+        {/* F-09 命令面板区块：id="cmdk"，可用 /components#cmdk 直接定位 */}
+        <CommandPaletteGallerySection />
 
         {/* F-10 登录页区块：id="login"，可用 /components#login 直接定位 */}
         <LoginGallerySection />

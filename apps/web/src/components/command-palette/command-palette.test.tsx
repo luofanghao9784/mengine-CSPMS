@@ -1,0 +1,180 @@
+import { useState } from "react"
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { stubMatchMedia } from "@/test/motion-env"
+import { CommandPalette } from "./command-palette"
+import { DEMO_COMMAND_GROUPS } from "./demo-groups"
+import { filterGroups, flatItemIds } from "./match"
+import type { CommandPaletteItem } from "./types"
+import { useCommandPaletteHotkey } from "./use-command-palette-hotkey"
+
+const DEMO_FLAT_IDS = flatItemIds(filterGroups(DEMO_COMMAND_GROUPS, ""))
+
+function Harness({
+  defaultOpen = false,
+  onSelect,
+}: {
+  defaultOpen?: boolean
+  onSelect?: (item: CommandPaletteItem) => void
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  useCommandPaletteHotkey(true, () => setOpen((value) => !value))
+  return (
+    <>
+      <button type="button">页面里的其它按钮</button>
+      <CommandPalette
+        open={open}
+        onOpenChange={setOpen}
+        groups={DEMO_COMMAND_GROUPS}
+        onSelect={onSelect}
+      />
+    </>
+  )
+}
+
+beforeEach(() => {
+  stubMatchMedia(false)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe("验收 1：唤起、聚焦与 Esc", () => {
+  it("正向：Ctrl+K 打开面板且输入框聚焦", async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    const outside = screen.getByRole("button", { name: "页面里的其它按钮" })
+    outside.focus()
+
+    await user.keyboard("{Control>}k{/Control}")
+    const dialog = await screen.findByRole("dialog", { name: "命令面板" })
+    expect(dialog).toBeInTheDocument()
+
+    const input = screen.getByRole("searchbox")
+    await waitFor(() => expect(input).toHaveFocus())
+  })
+
+  it("正向：Meta+K 同样可唤起", async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    await user.keyboard("{Meta>}k{/Meta}")
+    expect(await screen.findByRole("dialog", { name: "命令面板" })).toBeInTheDocument()
+  })
+
+  it("Esc 关闭并还原焦点到打开前的元素", async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+
+    const outside = screen.getByRole("button", { name: "页面里的其它按钮" })
+    await user.click(outside)
+    await user.keyboard("{Control>}k{/Control}")
+    await screen.findByRole("dialog", { name: "命令面板" })
+
+    await user.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+    expect(outside).toHaveFocus()
+  })
+})
+
+describe("验收 2：选择与空态", () => {
+  it("方向键循环选中：末项后向下回到首项", async () => {
+    const user = userEvent.setup()
+    render(<Harness defaultOpen />)
+
+    const firstId = `cmdk-option-${DEMO_FLAT_IDS[0]}`
+    const lastId = `cmdk-option-${DEMO_FLAT_IDS.at(-1)!}`
+    const selectedId = () =>
+      screen
+        .getAllByRole("option")
+        .find((node) => node.getAttribute("aria-selected") === "true")?.id
+
+    await waitFor(() => expect(selectedId()).toBe(firstId))
+
+    for (let step = 0; step < DEMO_FLAT_IDS.length; step += 1) {
+      await user.keyboard("{ArrowDown}")
+    }
+    await waitFor(() => expect(selectedId()).toBe(firstId))
+
+    await user.keyboard("{ArrowUp}")
+    await waitFor(() => expect(selectedId()).toBe(lastId))
+  })
+
+  it("无匹配结果时展示空态", async () => {
+    const user = userEvent.setup()
+    render(<Harness defaultOpen />)
+
+    await user.type(screen.getByRole("searchbox"), "不会命中的关键字-zzz")
+    expect(screen.getByText("无匹配结果")).toBeInTheDocument()
+    expect(screen.queryAllByRole("option")).toHaveLength(0)
+  })
+
+  it("命中 keywords 时列表出现对应项", async () => {
+    const user = userEvent.setup()
+    render(<Harness defaultOpen />)
+
+    await user.type(screen.getByRole("searchbox"), "xm")
+    expect(screen.getByRole("option", { name: /测试-项目甲/ })).toBeInTheDocument()
+  })
+})
+
+describe("验收 3：减少动效", () => {
+  it("开启 prefers-reduced-motion 时面板不加弹出动画类", () => {
+    stubMatchMedia(true)
+    render(<Harness defaultOpen />)
+
+    expect(screen.getByRole("dialog", { name: "命令面板" })).not.toHaveClass("cmdk-panel-animated")
+  })
+})
+
+describe("验收 4：焦点陷阱", () => {
+  it("面板打开时外部按钮不在无障碍树中", () => {
+    render(<Harness defaultOpen />)
+    expect(screen.queryByRole("button", { name: "页面里的其它按钮" })).not.toBeInTheDocument()
+  })
+})
+
+describe("验收 5：输入安全", () => {
+  it("输入中文、拼音关键词与正则元字符不崩溃", async () => {
+    const user = userEvent.setup()
+    render(<Harness defaultOpen />)
+
+    const input = screen.getByRole("searchbox")
+    await user.type(input, "监理")
+    await user.clear(input)
+    await user.type(input, "xm")
+    await user.clear(input)
+    await user.type(input, ".*(test)?")
+    expect(screen.getByRole("dialog", { name: "命令面板" })).toBeInTheDocument()
+  })
+})
+
+describe("双向权限替代：命中 / 无命中回调", () => {
+  it("正向：有命中时回车触发 onSelect", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await user.type(screen.getByRole("searchbox"), "总览")
+    await user.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe("overview")
+  })
+
+  it("反向：无命中时回车不触发 onSelect", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await user.type(screen.getByRole("searchbox"), "不会命中")
+    await user.keyboard("{Enter}")
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+})

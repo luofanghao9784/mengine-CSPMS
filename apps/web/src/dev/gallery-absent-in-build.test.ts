@@ -122,6 +122,24 @@ describe("产物检查脚本", () => {
     expect(runCheck(dist).code).toBe(1)
   })
 
+  it("反向：F-09 命令面板区块不会被塞进生产产物", () => {
+    const dist = makeDist({
+      "index-abc.js": "const a=1",
+      "cmdk-def.js": 'import("./dev/command-palette-gallery-section")',
+    })
+
+    const result = runCheck(dist)
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("cmdk-def.js")
+    expect(result.stderr).toContain("command-palette-gallery-section")
+  })
+
+  it("反向：命令面板区块的标题出现在产物里也退出 1", () => {
+    const dist = makeDist({ "index-abc.js": 'const title="命令面板（F-09）"' })
+
+    expect(runCheck(dist).code).toBe(1)
+  })
+
   it("反向：产物里出现 F-10 登录页区块时同样退出 1", () => {
     const dist = makeDist({
       "index-abc.js": "const a=1",
