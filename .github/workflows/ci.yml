@@ -117,3 +117,51 @@ jobs:
 
       - name: 运行 test
         run: pnpm test
+
+  # F-03 规则检查：读取本 PR 相对 main 的 diff，检查吞异常、越界改共用模块、放宽测试。
+  # label 豁免从 GitHub API 读取；读取不到时按「没有 label」处理，宁可拦住也不误放行。
+  rules-check:
+    name: rules-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 读取 PR label
+        id: labels
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -eu
+          labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/labels" --jq '[.[].name] | join(",")')
+          echo "labels=${labels}" >> "$GITHUB_OUTPUT"
+
+      - name: 运行规则检查脚本的单元测试
+        run: pnpm exec vitest run scripts/test
+
+      # 规则检查针对「本次 PR 相对 main 的 diff」；push 到 main 时没有待审的 diff，
+      # 该步骤跳过，只保留上面的单元测试，避免把已合并的提交再判一次。
+      - name: 运行规则检查（对比 origin/main）
+        if: github.event_name == 'pull_request'
+        run: node scripts/check-rules.mjs --base "origin/${{ github.base_ref }}" --labels "${{ steps.labels.outputs.labels }}"
