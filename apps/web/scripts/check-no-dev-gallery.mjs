@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url"
 
 /**
  * 示例页独有的标记：标题文案、模块路径、无障碍标签都算。
- * F-07 的动效区块、F-08 的外壳区块、F-10 的登录页区块都挂在同一套机制下，
+ * F-07 的动效区块、F-08 的外壳区块、F-10 的登录页区块、F-11 的列表模板区块都挂在同一套机制下，
  * 它们的模块路径与标题也一并纳入检查。
  */
 export const GALLERY_MARKERS = [
@@ -25,6 +25,8 @@ export const GALLERY_MARKERS = [
   "应用外壳（F-08）",
   "login-gallery-section",
   "登录页（F-10）",
+  "list-gallery-section",
+  "列表页模板（F-11）",
 ]
 
 /** 返回命中的标记列表；空数组表示干净。 */
