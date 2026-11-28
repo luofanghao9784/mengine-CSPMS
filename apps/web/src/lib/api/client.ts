@@ -1,0 +1,207 @@
+import { redactForLog } from "@mengine/shared"
+
+import { ApiError, NetworkError } from "./errors"
+import { clearToken, getToken } from "./token-store"
+import { REQUEST_ID_HEADER, type ApiFailureBody } from "./types"
+
+export type ApiSuccess<T> = { readonly ok: true; readonly data: T }
+export type ApiResult<T> = ApiSuccess<T> | { readonly ok: false; readonly error: ApiError | NetworkError }
+
+export interface ApiRequestInit {
+  readonly method?: string
+  readonly body?: unknown
+  readonly tenantId?: string
+  readonly signal?: AbortSignal
+  readonly timeoutMs?: number
+  readonly skipAuth?: boolean
+}
+
+export interface ApiClientOptions {
+  readonly baseUrl?: string
+  readonly defaultTimeoutMs?: number
+}
+
+const DEFAULT_BASE =
+  typeof import.meta.env.VITE_API_BASE === "string" && import.meta.env.VITE_API_BASE.length > 0
+    ? import.meta.env.VITE_API_BASE
+    : "/api"
+
+const DEFAULT_TIMEOUT_MS = 15_000
+
+let unauthorizedHandler: (() => void) | null = null
+let unauthorizedNotifying = false
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
+function notifyUnauthorizedOnce(): void {
+  if (unauthorizedNotifying) return
+  unauthorizedNotifying = true
+  clearToken()
+  unauthorizedHandler?.()
+  queueMicrotask(() => {
+    unauthorizedNotifying = false
+  })
+}
+
+/** 测试用：重置 401 合并状态。 */
+export function resetUnauthorizedNotificationForTests(): void {
+  unauthorizedNotifying = false
+}
+
+function createRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function mergeAbortSignals(signals: readonly AbortSignal[]): AbortSignal {
+  if (signals.length === 1) return signals[0]!
+  const controller = new AbortController()
+  const onAbort = () => {
+    controller.abort()
+  }
+  for (const signal of signals) {
+    if (signal.aborted) {
+      controller.abort()
+      return controller.signal
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+  }
+  return controller.signal
+}
+
+function parseRetryAfter(headerValue: string | null): number | undefined {
+  if (headerValue === null || headerValue.trim() === "") return undefined
+  const seconds = Number.parseInt(headerValue, 10)
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds
+  const date = Date.parse(headerValue)
+  if (!Number.isNaN(date)) {
+    const delta = Math.ceil((date - Date.now()) / 1000)
+    return delta > 0 ? delta : 0
+  }
+  return undefined
+}
+
+function logClientError(context: Record<string, unknown>): void {
+  if (import.meta.env.DEV) {
+    console.error("[api-client]", redactForLog(context))
+  }
+}
+
+export function createApiClient(options: ApiClientOptions = {}) {
+  const baseUrl = options.baseUrl ?? DEFAULT_BASE
+  const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  async function request<T>(path: string, init: ApiRequestInit = {}): Promise<ApiResult<T>> {
+    const method = init.method ?? "GET"
+    const timeoutMs = init.timeoutMs ?? defaultTimeoutMs
+    const requestId = createRequestId()
+
+    const url = path.startsWith("http") ? path : `${baseUrl.replace(/\/$/, "")}${path.startsWith("/") ? path : `/${path}`}`
+
+    const headers = new Headers({
+      Accept: "application/json",
+      [REQUEST_ID_HEADER]: requestId,
+    })
+
+    const token = getToken()
+    if (!init.skipAuth && token !== null) {
+      headers.set("Authorization", `Bearer ${token}`)
+    }
+
+    if (init.tenantId !== undefined) {
+      headers.set("X-Tenant-Id", init.tenantId)
+    }
+
+    let body: BodyInit | undefined
+    if (init.body !== undefined) {
+      headers.set("Content-Type", "application/json")
+      body = JSON.stringify(init.body)
+    }
+
+    const timeoutController = new AbortController()
+    const timeoutId = setTimeout(() => {
+      timeoutController.abort()
+    }, timeoutMs)
+
+    const signals: AbortSignal[] = [timeoutController.signal]
+    if (init.signal) signals.push(init.signal)
+    const signal = mergeAbortSignals(signals)
+
+    try {
+      const response = await fetch(url, { method, headers, body, signal })
+      clearTimeout(timeoutId)
+
+      if (response.status === 204) {
+        return { ok: true, data: undefined as T }
+      }
+
+      const responseRequestId = response.headers.get(REQUEST_ID_HEADER) ?? requestId
+
+      let payload: unknown = null
+      const contentType = response.headers.get("content-type") ?? ""
+      if (contentType.includes("application/json")) {
+        payload = await response.json()
+      } else if (!response.ok) {
+        payload = { code: "UNKNOWN", message: response.statusText, requestId: responseRequestId }
+      }
+
+      if (!response.ok) {
+        const failure = (payload ?? {}) as Partial<ApiFailureBody>
+        const code = failure.code ?? "UNKNOWN"
+        const message = failure.message ?? "请求失败"
+        const retryAfterSeconds =
+          response.status === 429 ? parseRetryAfter(response.headers.get("Retry-After")) : undefined
+
+        const apiError = new ApiError(message, {
+          code,
+          status: response.status,
+          requestId: failure.requestId ?? responseRequestId,
+          retryAfterSeconds,
+        })
+
+        if (response.status === 401) {
+          notifyUnauthorizedOnce()
+        }
+
+        return { ok: false, error: apiError }
+      }
+
+      return { ok: true, data: payload as T }
+    } catch (cause: unknown) {
+      clearTimeout(timeoutId)
+
+      if (init.signal?.aborted && !timeoutController.signal.aborted) {
+        return {
+          ok: false,
+          error: new NetworkError("请求已取消", "aborted"),
+        }
+      }
+
+      if (timeoutController.signal.aborted) {
+        logClientError({ reason: "timeout", path, method, requestId })
+        return {
+          ok: false,
+          error: new NetworkError("请求超时", "timeout"),
+        }
+      }
+
+      logClientError({ reason: "offline", path, method, requestId, cause })
+      return {
+        ok: false,
+        error: new NetworkError("网络不可用", "offline"),
+      }
+    }
+  }
+
+  return { request }
+}
+
+export const defaultApiClient = createApiClient()
+
+export function apiRequest<T>(path: string, init?: ApiRequestInit): Promise<ApiResult<T>> {
+  return defaultApiClient.request<T>(path, init)
+}

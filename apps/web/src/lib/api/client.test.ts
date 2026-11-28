@@ -1,0 +1,255 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import {
+  apiRequest,
+  createApiClient,
+  resetUnauthorizedNotificationForTests,
+  setUnauthorizedHandler,
+} from "./client"
+import { ApiError, NetworkError } from "./errors"
+import { clearToken, setToken } from "./token-store"
+import { REQUEST_ID_HEADER } from "./types"
+
+const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
+const DEMO_PHONE = "00000000001"
+
+describe("apiRequest：请求头与认证", () => {
+  beforeEach(() => {
+    clearToken()
+    resetUnauthorizedNotificationForTests()
+    setUnauthorizedHandler(null)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("正向：有令牌时带 Authorization 与请求 ID", async () => {
+    setToken(DEMO_TOKEN, false)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await apiRequest<{ ok: boolean }>("/auth/me")
+    expect(result.ok).toBe(true)
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const headers = new Headers(init.headers)
+    expect(headers.get("Authorization")).toBe(`Bearer ${DEMO_TOKEN}`)
+    expect(headers.get(REQUEST_ID_HEADER)).toMatch(/[0-9a-f-]{8,}/i)
+    expect(headers.get("X-Tenant-Id")).toBeNull()
+  })
+
+  it("正向：传 tenantId 时带 X-Tenant-Id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await apiRequest("/company/overview", { tenantId: "test-tenant-01" })
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-tenant-01")
+  })
+
+  it("反向：无令牌时不带 Authorization", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await apiRequest("/auth/me")
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new Headers(init.headers).has("Authorization")).toBe(false)
+  })
+})
+
+describe("apiRequest：错误类型区分", () => {
+  beforeEach(() => {
+    clearToken()
+    resetUnauthorizedNotificationForTests()
+    setUnauthorizedHandler(null)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("业务错误：403 FORBIDDEN 映射为 ApiError", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: "FORBIDDEN", message: "无权限（演示）", requestId: "req-demo-403" }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await apiRequest("/projects/test-project-01/access")
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const error = result.error
+    expect(error).toBeInstanceOf(ApiError)
+    if (!(error instanceof ApiError)) return
+    expect(error.code).toBe("FORBIDDEN")
+    expect(error.status).toBe(403)
+    expect(error.requestId).toBe("req-demo-403")
+  })
+
+  it("网络错误：fetch 抛错映射为 NetworkError offline", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")))
+
+    const result = await apiRequest("/auth/me")
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const error = result.error
+    expect(error).toBeInstanceOf(NetworkError)
+    if (!(error instanceof NetworkError)) return
+    expect(error.reason).toBe("offline")
+  })
+
+  it("超时映射为 NetworkError timeout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("The operation was aborted.", "AbortError"))
+          })
+        })
+      }),
+    )
+
+    const client = createApiClient({ defaultTimeoutMs: 40 })
+    const result = await client.request("/auth/me")
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const error = result.error
+    expect(error).toBeInstanceOf(NetworkError)
+    if (!(error instanceof NetworkError)) return
+    expect(error.reason).toBe("timeout")
+  })
+
+  it("主动取消映射为 NetworkError aborted", async () => {
+    const controller = new AbortController()
+    controller.abort()
+    vi.stubGlobal("fetch", vi.fn())
+
+    const result = await apiRequest("/auth/me", { signal: controller.signal })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const error = result.error
+    expect(error).toBeInstanceOf(NetworkError)
+    if (!(error instanceof NetworkError)) return
+    expect(error.reason).toBe("aborted")
+  })
+
+  it("登录 429 暴露 retryAfterSeconds", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: "LOGIN_RATE_LIMITED", message: "限流（演示）", requestId: "req-429" }),
+        { status: 429, headers: { "content-type": "application/json", "Retry-After": "12" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await apiRequest("/auth/login", {
+      method: "POST",
+      body: { phone: DEMO_PHONE, password: "test-1234" },
+      skipAuth: true,
+    })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    const error = result.error
+    expect(error).toBeInstanceOf(ApiError)
+    if (!(error instanceof ApiError)) return
+    expect(error.code).toBe("LOGIN_RATE_LIMITED")
+    expect(error.retryAfterSeconds).toBe(12)
+  })
+})
+
+describe("apiRequest：401 与令牌脱敏", () => {
+  beforeEach(() => {
+    setToken(DEMO_TOKEN, false)
+    resetUnauthorizedNotificationForTests()
+  })
+
+  afterEach(() => {
+    clearToken()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it("401 清令牌并只触发一次回到登录回调", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+
+    const fetchMock = vi.fn(() =>
+      new Response(
+        JSON.stringify({ code: "INVALID_CREDENTIALS", message: "未授权（演示）", requestId: "req-401" }),
+        { status: 401, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    const results = await Promise.all([
+      apiRequest("/auth/me"),
+      apiRequest("/auth/me"),
+      apiRequest("/auth/me"),
+      apiRequest("/auth/me"),
+      apiRequest("/auth/me"),
+    ])
+
+    for (const result of results) {
+      expect(result.ok).toBe(false)
+      if (result.ok) continue
+      expect(result.error).toBeInstanceOf(ApiError)
+      expect((result.error as ApiError).status).toBe(401)
+    }
+    expect(onLogin).toHaveBeenCalledTimes(1)
+  })
+
+  it("令牌不出现在 URL、控制台与错误 message", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      expect(url).not.toContain(DEMO_TOKEN)
+      return Promise.reject(new TypeError("Failed to fetch"))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await apiRequest("/auth/me")
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.message).not.toContain(DEMO_TOKEN)
+
+    for (const call of consoleError.mock.calls) {
+      const text = JSON.stringify(call)
+      expect(text).not.toContain(DEMO_TOKEN)
+    }
+  })
+
+  it("双向：有令牌受保护请求带头；无令牌不带", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    setToken(DEMO_TOKEN, false)
+    await apiRequest("/auth/me")
+    let headers = new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers)
+    expect(headers.get("Authorization")).toBe(`Bearer ${DEMO_TOKEN}`)
+
+    fetchMock.mockClear()
+    clearToken()
+    await apiRequest("/auth/me")
+    headers = new Headers((fetchMock.mock.calls[0] as [string, RequestInit])[1].headers)
+    expect(headers.has("Authorization")).toBe(false)
+  })
+})

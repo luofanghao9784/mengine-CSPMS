@@ -23,11 +23,23 @@ function devComponentsRoute(): Plugin {
   }
 }
 
+const apiPort = process.env.API_PORT ?? "3100"
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), devComponentsRoute()],
   resolve: {
     alias: {
       "@": resolve(import.meta.dirname, "./src"),
+    },
+    conditions: ["development", "import", "module", "browser", "default"],
+  },
+  server: {
+    proxy: {
+      "/api": {
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+        rewrite: (requestPath) => requestPath.replace(/^\/api/, ""),
+      },
     },
   },
   test: {
