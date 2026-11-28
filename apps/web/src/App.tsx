@@ -1,12 +1,25 @@
+import { AppShell } from "./components/shell"
+import { DEMO_NAV_ACCESS, DEMO_NAV_CONFIG } from "./components/shell/nav-config"
+import { usePathname } from "./components/shell/shell-state"
+
 /**
- * 占位首页：只显示系统名，用于验证脚手架可运行。
- * 路由方案（hash / browser）待层级方案确定后再接入。
+ * 应用入口：挂上 F-08 的应用外壳，导航用唯一的假配置（两个占位项）。
+ *
+ * 层级方案未定，路由只做到「按 pathname 判断选中项」这一步：
+ * 点导航会推一条历史记录，外壳随之更新选中项与滑动指示器，内容区仍是占位。
  */
 function App() {
+  const pathname = usePathname()
+
   return (
-    <main className="flex min-h-dvh items-center justify-center bg-background p-6">
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">梦擎监理管理系统</h1>
-    </main>
+    <AppShell nav={DEMO_NAV_CONFIG} canAccess={DEMO_NAV_ACCESS}>
+      <div className="mx-auto max-w-[1080px]">
+        <h2 className="text-xl font-semibold tracking-tight text-foreground">测试-内容区占位（演示）</h2>
+        <p className="mt-1 text-[13px] text-muted-foreground">
+          当前路径：<span className="font-mono">{pathname}</span>（演示数据，不含任何业务页面）
+        </p>
+      </div>
+    </AppShell>
   )
 }
 

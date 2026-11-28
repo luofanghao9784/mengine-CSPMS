@@ -104,6 +104,24 @@ describe("产物检查脚本", () => {
     expect(runCheck(dist).code).toBe(1)
   })
 
+  it("反向：F-08 外壳区块不会被塞进生产产物", () => {
+    const dist = makeDist({
+      "index-abc.js": "const a=1",
+      "shell-def.js": 'import("./dev/shell-gallery-section")',
+    })
+
+    const result = runCheck(dist)
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("shell-def.js")
+    expect(result.stderr).toContain("shell-gallery-section")
+  })
+
+  it("反向：外壳区块的标题出现在产物里也退出 1", () => {
+    const dist = makeDist({ "index-abc.js": 'const title="应用外壳（F-08）"' })
+
+    expect(runCheck(dist).code).toBe(1)
+  })
+
   it("反向：产物里出现 F-10 登录页区块时同样退出 1", () => {
     const dist = makeDist({
       "index-abc.js": "const a=1",

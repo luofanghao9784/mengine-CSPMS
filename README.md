@@ -57,7 +57,7 @@ pnpm build
 pnpm --filter web dev
 ```
 
-`apps/web` 目前是 Vite + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui 脚手架，只有显示系统名的占位页；路由方案（hash / browser）与业务页面待层级方案确定后再接入。根目录暂不提供聚合的 `pnpm dev`。
+`apps/web` 目前是 Vite + React 19 + TypeScript + Tailwind CSS 4 + shadcn/ui 脚手架，首页挂的是 F-08 的应用外壳（`AppShell`：可折叠侧栏 248/64px、顶栏用户菜单占位、内容区），导航数据由外部注入，当前只有一份两个占位项的假配置；`/components` 是开发用示例页（含 F-06 组件、F-07 动效与 F-08 外壳区块），生产构建不含该页。整站路由层级与业务页面待层级方案确定后再接入。根目录暂不提供聚合的 `pnpm dev`。
 
 后端（`apps/api`）是 Fastify + TypeScript 骨架：`GET /healthz`（进程存活）与 `GET /readyz`（进程就绪，含数据库连通检查），没有鉴权和业务接口。启动前需要环境变量，键与示例值见 `apps/api/.env.example`（`.env` 不入库）：
 
