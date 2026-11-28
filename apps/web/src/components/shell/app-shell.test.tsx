@@ -448,6 +448,28 @@ describe("验收 5：窄屏抽屉", () => {
   })
 })
 
+describe("headerActions 顶栏插槽", () => {
+  it("正向：传入 headerActions 时渲染插槽内容", () => {
+    renderShell({
+      headerActions: (
+        <button type="button" data-testid="shell-header-action-demo">
+          测试-顶栏动作（演示）
+        </button>
+      ),
+    })
+
+    expect(screen.getByTestId("shell-header-action-demo")).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="shell-header-actions"]')).not.toBeNull()
+  })
+
+  it("反向：未传入时不出现 shell-header-actions 且用户菜单仍靠右", () => {
+    renderShell()
+
+    expect(document.querySelector('[data-slot="shell-header-actions"]')).toBeNull()
+    expect(screen.getByLabelText("用户菜单占位")).toHaveClass("ml-auto")
+  })
+})
+
 describe("双向权限用例：requires 的显隐（假判定函数，不接真实角色）", () => {
   it("正向：判定通过时带 requires 的项可见、可键盘激活", async () => {
     const user = userEvent.setup()

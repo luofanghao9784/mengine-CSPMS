@@ -204,6 +204,11 @@ export interface AppShellProps {
   pathname?: string
   /** 外层容器的额外类名；嵌在固定高度的容器里时用 `h-full min-h-0` 覆盖默认的整屏高度 */
   className?: string
+  /**
+   * 顶栏右侧、用户菜单占位左侧的自定义区域（如命令面板触发按钮）。
+   * 不传时不渲染，不改变现有布局。
+   */
+  headerActions?: ReactNode
   children: ReactNode
 }
 
@@ -219,6 +224,7 @@ export function AppShell({
   title = "梦擎监理管理系统",
   pathname,
   className,
+  headerActions,
   children,
 }: AppShellProps) {
   const reduced = useReducedMotion()
@@ -289,10 +295,18 @@ export function AppShell({
             )}
           </button>
           <h1 className="truncate text-sm font-medium">{title}</h1>
+          {headerActions ? (
+            <div data-slot="shell-header-actions" className="ml-auto flex items-center gap-2">
+              {headerActions}
+            </div>
+          ) : null}
           <div
             data-slot="shell-user-placeholder"
+            className={cn(
+              "flex items-center gap-2 rounded-md py-1 pr-1 pl-2",
+              headerActions ? "" : "ml-auto",
+            )}
             aria-label="用户菜单占位"
-            className="ml-auto flex items-center gap-2 rounded-md py-1 pr-1 pl-2"
           >
             <Avatar size="sm">
               <AvatarFallback>测</AvatarFallback>

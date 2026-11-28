@@ -1,0 +1,5 @@
+export { CommandPalette } from "./command-palette"
+export { DEMO_COMMAND_GROUPS } from "./demo-groups"
+export { escapeRegexMeta, filterGroups, highlightLabel, matchesQuery } from "./match"
+export type { CommandPaletteGroup, CommandPaletteItem, CommandPaletteProps } from "./types"
+export { useCommandPaletteHotkey } from "./use-command-palette-hotkey"

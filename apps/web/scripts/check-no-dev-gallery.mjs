@@ -12,8 +12,8 @@ import { fileURLToPath } from "node:url"
 
 /**
  * 示例页独有的标记：标题文案、模块路径、无障碍标签都算。
- * F-07 的动效区块、F-08 的外壳区块、F-10 的登录页区块、F-11 的列表模板区块都挂在同一套机制下，
- * 它们的模块路径与标题也一并纳入检查。
+ * F-07 的动效区块、F-08 的外壳区块、F-09 的命令面板区块、F-10 的登录页区块、
+ * F-11 的列表模板区块都挂在同一套机制下，它们的模块路径与标题也一并纳入检查。
  */
 export const GALLERY_MARKERS = [
   "组件示例（开发用，演示）",
@@ -23,6 +23,8 @@ export const GALLERY_MARKERS = [
   "动效组件（F-07）",
   "shell-gallery-section",
   "应用外壳（F-08）",
+  "command-palette-gallery-section",
+  "命令面板（F-09）",
   "login-gallery-section",
   "登录页（F-10）",
   "list-gallery-section",
