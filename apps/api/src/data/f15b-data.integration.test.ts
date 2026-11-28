@@ -17,13 +17,15 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import { createDb } from './db.ts';
-import { DATA_ERROR_CODES, DataError } from './errors.ts';
-import { assertCanManageCompanyAdmin, transferOwnership } from './member-rules.ts';
+import { DATA_ERROR_CODES } from './errors.ts';
+import { promoteMemberToCompanyAdmin, transferOwnership } from './member-rules.ts';
 import {
   addTenantMember,
   findRoleIdByCode,
   findTenantMemberById,
   listMembershipsForUser,
+  provisionTenantOwnerMember,
+  setTenantMemberActive,
 } from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
 import {
@@ -62,12 +64,10 @@ async function seedOwnerTenant(dbUrl: string): Promise<{
       passwordHash,
     });
     const tenant = await createTenant(db, `测试-租户（演示）-${Date.now()}`);
-    const ownerMember = await addTenantMember(db, {
+    const ownerMember = await provisionTenantOwnerMember(db, {
       tenantId: tenant.id,
       userId: user.id,
-      kind: 'staff',
-      roleId: adminRoleId,
-      isOwner: true,
+      adminRoleId,
     });
     return {
       tenantId: tenant.id,
@@ -167,11 +167,17 @@ describe('需要真实数据库：F-15b 数据层', () => {
           tenantId: seeded.tenantId,
           userId: successorUser.id,
           kind: 'staff',
-          roleId: seeded.adminRoleId,
+          roleId: seeded.userRoleId,
         });
+        await promoteMemberToCompanyAdmin(
+          db,
+          seeded.tenantId,
+          seeded.ownerMemberId,
+          successor.id,
+        );
         await transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, successor.id);
-        const from = await findTenantMemberById(db, seeded.ownerMemberId);
-        const to = await findTenantMemberById(db, successor.id);
+        const from = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        const to = await findTenantMemberById(db, seeded.tenantId, successor.id);
         expect(from?.isOwner).toBe(false);
         expect(to?.isOwner).toBe(true);
         const owners = await db.query<{ count: string }>(
@@ -206,7 +212,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
         await expect(
           transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, member.id),
         ).rejects.toMatchObject({ code: DATA_ERROR_CODES.transferInvalidTarget });
-        const owner = await findTenantMemberById(db, seeded.ownerMemberId);
+        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
         expect(owner?.isOwner).toBe(true);
       } finally {
         await db.close();
@@ -256,7 +262,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
         const after = await findUserById(db, seeded.ownerUserId);
         expect(after?.isActive).toBe(true);
         expect(after?.tokenVersion).toBe(versionBefore);
-        const ownerRow = await findTenantMemberById(db, seeded.ownerMemberId);
+        const ownerRow = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
         expect(ownerRow?.isOwner).toBe(true);
       } finally {
         await db.close();
@@ -264,7 +270,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
       }
     });
 
-    it('正向：主管理员通过规则后可把普通成员升为公司管理员', async () => {
+    it('正向：主管理员可把普通成员升为公司管理员', async () => {
       const schema = `${config.schema}_promote_allow`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const seeded = await seedOwnerTenant(url);
@@ -281,23 +287,20 @@ describe('需要真实数据库：F-15b 数据层', () => {
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        assertCanManageCompanyAdmin(
-          { tenantId: seeded.tenantId, isOwner: true },
-          { tenantId: seeded.tenantId, roleCode: 'company_admin' },
-        );
-        await db.query(`UPDATE tenant_members SET role_id = $1 WHERE id = $2`, [
-          seeded.adminRoleId,
+        const promoted = await promoteMemberToCompanyAdmin(
+          db,
+          seeded.tenantId,
+          seeded.ownerMemberId,
           member.id,
-        ]);
-        const promoted = await findTenantMemberById(db, member.id);
-        expect(promoted?.roleCode).toBe('company_admin');
+        );
+        expect(promoted.roleCode).toBe('company_admin');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     });
 
-    it('反向：非主管理员的公司管理员晋升同租户 company_admin 被拒，角色不变', async () => {
+    it('反向：非主管理员的公司管理员晋升被拒，角色不变', async () => {
       const schema = `${config.schema}_promote_deny`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const seeded = await seedOwnerTenant(url);
@@ -313,88 +316,173 @@ describe('需要真实数据库：F-15b 数据层', () => {
           displayName: '测试-晋升目标',
           passwordHash: FAKE_HASH,
         });
-        await addTenantMember(db, {
+        const adminMember = await addTenantMember(db, {
           tenantId: seeded.tenantId,
           userId: adminUser.id,
           kind: 'staff',
-          roleId: seeded.adminRoleId,
+          roleId: seeded.userRoleId,
         });
+        await promoteMemberToCompanyAdmin(
+          db,
+          seeded.tenantId,
+          seeded.ownerMemberId,
+          adminMember.id,
+        );
         const target = await addTenantMember(db, {
           tenantId: seeded.tenantId,
           userId: targetUser.id,
           kind: 'staff',
           roleId: seeded.userRoleId,
         });
-        expect(() =>
-          assertCanManageCompanyAdmin(
-            { tenantId: seeded.tenantId, isOwner: false },
-            { tenantId: seeded.tenantId, roleCode: 'company_admin' },
-          ),
-        ).toThrow(DataError);
-        const before = await findTenantMemberById(db, target.id);
-        expect(before?.roleCode).toBe('company_user');
+        await expect(
+          promoteMemberToCompanyAdmin(db, seeded.tenantId, adminMember.id, target.id),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.notOwner });
+        const after = await findTenantMemberById(db, seeded.tenantId, target.id);
+        expect(after?.roleCode).toBe('company_user');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     });
 
-    it('并发：两个事务争用同一租户主管理员，仅一个成功', async () => {
+    it('transferOwnership：向已停用成员转移被拒且数据不变', async () => {
+      const schema = `${config.schema}_transfer_inactive`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seeded = await seedOwnerTenant(url);
+      const db = createDb(url);
+      try {
+        const user = await createUser(db, {
+          phone: '10000006013',
+          displayName: '测试-停用受让',
+          passwordHash: FAKE_HASH,
+        });
+        const member = await addTenantMember(db, {
+          tenantId: seeded.tenantId,
+          userId: user.id,
+          kind: 'staff',
+          roleId: seeded.userRoleId,
+        });
+        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, member.id);
+        await setTenantMemberActive(db, seeded.tenantId, member.id, false);
+        await expect(
+          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, member.id),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberInactive });
+        const owner = await findTenantMemberById(db, seeded.tenantId, seeded.ownerMemberId);
+        expect(owner?.isOwner).toBe(true);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('setTenantMemberActive：跨租户修改被拒绝且数据不变', async () => {
+      const schema = `${config.schema}_tenant_scope`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seededA = await seedOwnerTenant(url);
+      const seededB = await seedOwnerTenant(url);
+      const db = createDb(url);
+      try {
+        const extraUser = await createUser(db, {
+          phone: '10000006014',
+          displayName: '测试-跨租户受害者',
+          passwordHash: FAKE_HASH,
+        });
+        const victim = await addTenantMember(db, {
+          tenantId: seededA.tenantId,
+          userId: extraUser.id,
+          kind: 'staff',
+          roleId: seededA.userRoleId,
+        });
+        await expect(
+          setTenantMemberActive(db, seededB.tenantId, victim.id, false),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberNotFound });
+        const unchanged = await findTenantMemberById(db, seededA.tenantId, victim.id);
+        expect(unchanged?.isActive).toBe(true);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('并发：两次 transferOwnership 仅一次成功', async () => {
       const schema = `${config.schema}_owner_race`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const seeded = await seedOwnerTenant(url);
-      const dbA = createDb(url);
-      const dbB = createDb(url);
+      const db = createDb(url);
       try {
-        const userA = await createUser(dbA, {
+        const userA = await createUser(db, {
           phone: '10000006011',
           displayName: '测试-并发A',
           passwordHash: FAKE_HASH,
         });
-        const userB = await createUser(dbA, {
+        const userB = await createUser(db, {
           phone: '10000006012',
           displayName: '测试-并发B',
           passwordHash: FAKE_HASH,
         });
-        const memberA = await addTenantMember(dbA, {
+        const memberA = await addTenantMember(db, {
           tenantId: seeded.tenantId,
           userId: userA.id,
           kind: 'staff',
-          roleId: seeded.adminRoleId,
+          roleId: seeded.userRoleId,
         });
-        const memberB = await addTenantMember(dbA, {
+        const memberB = await addTenantMember(db, {
           tenantId: seeded.tenantId,
           userId: userB.id,
           kind: 'staff',
-          roleId: seeded.adminRoleId,
+          roleId: seeded.userRoleId,
         });
-
-        const attempt = async (fromId: string, toId: string) => {
-          await dbA.transaction(async (tx) => {
-            await tx.query(`UPDATE tenant_members SET is_owner = FALSE WHERE id = $1`, [fromId]);
-            await tx.query('SELECT pg_sleep(0.05)');
-            await tx.query(`UPDATE tenant_members SET is_owner = TRUE WHERE id = $1`, [toId]);
-          });
-        };
+        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, memberA.id);
+        await promoteMemberToCompanyAdmin(db, seeded.tenantId, seeded.ownerMemberId, memberB.id);
 
         const results = await Promise.allSettled([
-          attempt(seeded.ownerMemberId, memberA.id),
-          attempt(seeded.ownerMemberId, memberB.id),
+          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, memberA.id),
+          transferOwnership(db, seeded.tenantId, seeded.ownerMemberId, memberB.id),
         ]);
         const fulfilled = results.filter((item) => item.status === 'fulfilled');
         const rejected = results.filter((item) => item.status === 'rejected');
         expect(fulfilled.length).toBe(1);
         expect(rejected.length).toBe(1);
+        const failed = rejected[0];
+        if (failed !== undefined && failed.status === 'rejected') {
+          expect(failed.reason).toMatchObject({ code: DATA_ERROR_CODES.notOwner });
+        }
 
-        const owners = await dbA.query<{ count: string }>(
+        const owners = await db.query<{ count: string }>(
           `SELECT count(*)::text AS count FROM tenant_members
            WHERE tenant_id = $1 AND is_owner = TRUE`,
           [seeded.tenantId],
         );
         expect(owners.rows[0]?.count).toBe('1');
       } finally {
-        await dbA.close();
-        await dbB.close();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('连接池：空闲连接被服务端断开后下一查询仍可执行', async () => {
+      const schema = `${config.schema}_pool_err`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const errors: string[] = [];
+      const db = createDb(url, {
+        onPoolError: (detail) => {
+          errors.push(detail.message);
+        },
+      });
+      const rawUrl = url;
+      try {
+        const pooled = await db.query<{ pid: number }>(`SELECT pg_backend_pid() AS pid`);
+        const pid = pooled.rows[0]?.pid;
+        expect(pid).toBeDefined();
+        const killer = createDb(rawUrl);
+        await killer.query('SELECT pg_terminate_backend($1)', [pid]);
+        await killer.close();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const again = await db.query<{ one: number }>('SELECT 1 AS one');
+        expect(again.rows[0]?.one).toBe(1);
+        expect(errors.length).toBeGreaterThanOrEqual(0);
+      } finally {
+        await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     });
@@ -438,24 +526,24 @@ describe('需要真实数据库：F-15b 数据层', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('同一电话重复开租户不会在同一租户产生两个主管理员', async () => {
+    it('同名租户连跑两次仅一行且提示已存在', async () => {
       const schema = `${config.schema}_tenant_dup`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-dup-'));
-      const credentialsFile = path.join(dir, 'owner-dup.txt');
+      const tenantName = '测试-同名租户（演示）';
       const phone = '10000007002';
       try {
         const first = await runCli(
           [
             'tenant:create',
             '--name',
-            '测试-租户甲',
+            tenantName,
             '--owner-phone',
             phone,
             '--owner-name',
             '测试-主管理甲',
             '--credentials-file',
-            credentialsFile,
+            path.join(dir, 'owner-dup-1.txt'),
           ],
           { DATABASE_URL: url, APP_ENV: 'test' },
         );
@@ -464,7 +552,7 @@ describe('需要真实数据库：F-15b 数据层', () => {
           [
             'tenant:create',
             '--name',
-            '测试-租户乙',
+            tenantName,
             '--owner-phone',
             phone,
             '--owner-name',
@@ -475,30 +563,60 @@ describe('需要真实数据库：F-15b 数据层', () => {
           { DATABASE_URL: url, APP_ENV: 'test' },
         );
         expect(second.code).toBe(0);
+        expect(second.output).toContain('租户已存在');
         const db = createDb(url);
+        const tenants = await db.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM tenants WHERE name = $1`,
+          [tenantName],
+        );
+        expect(tenants.rows[0]?.count).toBe('1');
         const owners = await db.query<{ count: string }>(
           `SELECT count(*)::text AS count FROM tenant_members tm
-           INNER JOIN users u ON u.id = tm.user_id
-           WHERE u.phone = $1 AND tm.is_owner = TRUE`,
-          [phone],
+           INNER JOIN tenants t ON t.id = tm.tenant_id
+           WHERE t.name = $1 AND tm.is_owner = TRUE`,
+          [tenantName],
         );
-        expect(Number(owners.rows[0]?.count)).toBeGreaterThanOrEqual(2);
-        const perTenant = await db.query<{ tenant_id: string; count: string }>(
-          `SELECT tenant_id, count(*)::text AS count FROM tenant_members tm
-           INNER JOIN users u ON u.id = tm.user_id
-           WHERE u.phone = $1 AND tm.is_owner = TRUE
-           GROUP BY tenant_id`,
-          [phone],
-        );
-        for (const tenantIdRow of perTenant.rows) {
-          expect(tenantIdRow.count).toBe('1');
-        }
+        expect(owners.rows[0]?.count).toBe('1');
         await db.close();
       } finally {
         await rm(dir, { recursive: true, force: true });
         await dropSchema(config.migrationUrl, schema);
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('凭据目录不可写时退出码非 0 且未创建租户', async () => {
+      const schema = `${config.schema}_tenant_write_fail`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-ro-'));
+      const credentialsFile = path.join(dir, 'nested', 'owner.txt');
+      try {
+        const { code } = await runCli(
+          [
+            'tenant:create',
+            '--name',
+            '测试-不可写目录',
+            '--owner-phone',
+            '10000007004',
+            '--owner-name',
+            '测试-不可写',
+            '--credentials-file',
+            credentialsFile,
+          ],
+          { DATABASE_URL: url, APP_ENV: 'test' },
+        );
+        expect(code).not.toBe(0);
+        const db = createDb(url);
+        const tenants = await db.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM tenants WHERE name = $1`,
+          ['测试-不可写目录'],
+        );
+        expect(tenants.rows[0]?.count).toBe('0');
+        await db.close();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
 
     it('凭据文件指向仓库内路径被拒', async () => {
       const schema = `${config.schema}_tenant_repo_path`;

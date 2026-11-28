@@ -1,27 +1,75 @@
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
-import { findTenantMemberById } from './tenant-members.ts';
-import type { CompanyAdminTarget, MemberRuleActor } from './types.ts';
+import {
+  findRoleIdByCode,
+  lockTenantMemberForUpdate,
+} from './tenant-members.ts';
+import type { CompanyAdminTarget, MemberRuleActor, TenantMemberRecord } from './types.ts';
 
 /**
  * 只有本租户 `is_owner = true` 的成员能创建、修改、删除 `company_admin`。
- * 非主管理员（含公司管理员、普通用户、他租户主管理员）一律拒绝。
+ * 调用方在目标角色为 `company_admin` 时调用。
  */
 export function assertCanManageCompanyAdmin(actor: MemberRuleActor, target: CompanyAdminTarget): void {
   if (actor.tenantId !== target.tenantId) {
     throw new DataError(DATA_ERROR_CODES.wrongTenant, '不能管理其他租户的公司管理员');
-  }
-  if (target.roleCode !== 'company_admin') {
-    throw new DataError(DATA_ERROR_CODES.cannotManageCompanyAdmin, '本规则仅适用于 company_admin 成员');
   }
   if (!actor.isOwner) {
     throw new DataError(DATA_ERROR_CODES.notOwner, '只有主管理员能管理公司管理员');
   }
 }
 
+function assertMemberActive(member: TenantMemberRecord, what: string): void {
+  if (!member.isActive) {
+    throw new DataError(DATA_ERROR_CODES.memberInactive, `${what}成员已停用`);
+  }
+}
+
+/**
+ * 主管理员把普通员工晋升为 `company_admin`。
+ */
+export async function promoteMemberToCompanyAdmin(
+  db: Db,
+  tenantId: string,
+  actorMemberId: string,
+  targetMemberId: string,
+): Promise<TenantMemberRecord> {
+  return db.transaction(async (tx) => {
+    const actor = await lockTenantMemberForUpdate(tx, tenantId, actorMemberId);
+    const target = await lockTenantMemberForUpdate(tx, tenantId, targetMemberId);
+    if (actor === null || target === null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    assertMemberActive(actor, '操作者');
+    assertMemberActive(target, '目标');
+    assertCanManageCompanyAdmin(
+      { tenantId: actor.tenantId, isOwner: actor.isOwner },
+      { tenantId, roleCode: 'company_admin' },
+    );
+    if (target.kind !== 'staff') {
+      throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '只能晋升员工成员');
+    }
+
+    const adminRoleId = await findRoleIdByCode(tx, 'company_admin');
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE tenant_members SET role_id = $1
+       WHERE tenant_id = $2 AND id = $3 AND kind = 'staff'
+       RETURNING id`,
+      [adminRoleId, tenantId, targetMemberId],
+    );
+    if (updated.rows[0] === undefined) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    const row = await lockTenantMemberForUpdate(tx, tenantId, targetMemberId);
+    if (row === null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    return row;
+  });
+}
+
 /**
  * 在一个事务里转移主管理员：先撤销旧主、再授予新主，保证任意时刻恰好一个。
- * 新主须为本租户 `staff` 且角色为 `company_admin`。
  */
 export async function transferOwnership(
   db: Db,
@@ -29,22 +77,21 @@ export async function transferOwnership(
   fromMemberId: string,
   toMemberId: string,
 ): Promise<void> {
-  const from = await findTenantMemberById(db, fromMemberId);
-  const to = await findTenantMemberById(db, toMemberId);
-  if (from === null || to === null) {
-    throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
-  }
-  if (from.tenantId !== tenantId || to.tenantId !== tenantId) {
-    throw new DataError(DATA_ERROR_CODES.wrongTenant, '成员不属于指定租户');
-  }
-  if (!from.isOwner) {
-    throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
-  }
-  if (to.kind !== 'staff' || to.roleCode !== 'company_admin') {
-    throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '受让方必须是公司管理员员工');
-  }
-
   await db.transaction(async (tx) => {
+    const from = await lockTenantMemberForUpdate(tx, tenantId, fromMemberId);
+    const to = await lockTenantMemberForUpdate(tx, tenantId, toMemberId);
+    if (from === null || to === null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    assertMemberActive(from, '出让方');
+    assertMemberActive(to, '受让方');
+    if (!from.isOwner) {
+      throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
+    }
+    if (to.kind !== 'staff' || to.roleCode !== 'company_admin') {
+      throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '受让方必须是公司管理员员工');
+    }
+
     const clear = await tx.query<{ id: string }>(
       `UPDATE tenant_members SET is_owner = FALSE
        WHERE id = $1 AND tenant_id = $2 AND is_owner = TRUE
@@ -56,7 +103,7 @@ export async function transferOwnership(
     }
     const grant = await tx.query<{ id: string }>(
       `UPDATE tenant_members SET is_owner = TRUE
-       WHERE id = $1 AND tenant_id = $2 AND kind = 'staff'
+       WHERE id = $1 AND tenant_id = $2 AND kind = 'staff' AND is_active = TRUE
        RETURNING id`,
       [toMemberId, tenantId],
     );

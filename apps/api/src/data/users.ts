@@ -2,11 +2,10 @@ import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import type { UserCredential, UserRecord } from './types.ts';
 
-interface UserRow {
+interface UserRowPublic {
   id: string;
   phone: string;
   display_name: string;
-  password_hash: string;
   is_active: boolean;
   is_platform_admin: boolean;
   token_version: number;
@@ -15,7 +14,10 @@ interface UserRow {
   updated_at: Date;
 }
 
-function toUserRecord(row: UserRow): UserRecord {
+const USER_PUBLIC_COLUMNS = `id, phone, display_name, is_active, is_platform_admin,
+            token_version, id_card_last6, created_at, updated_at`;
+
+function toUserRecord(row: UserRowPublic): UserRecord {
   return {
     id: row.id,
     phone: row.phone,
@@ -30,10 +32,8 @@ function toUserRecord(row: UserRow): UserRecord {
 }
 
 export async function findUserByPhone(db: Db, phone: string): Promise<UserRecord | null> {
-  const result = await db.query<UserRow>(
-    `SELECT id, phone, display_name, password_hash, is_active, is_platform_admin,
-            token_version, id_card_last6, created_at, updated_at
-     FROM users WHERE phone = $1`,
+  const result = await db.query<UserRowPublic>(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE phone = $1`,
     [phone],
   );
   const row = result.rows[0];
@@ -41,10 +41,8 @@ export async function findUserByPhone(db: Db, phone: string): Promise<UserRecord
 }
 
 export async function findUserById(db: Db, userId: string): Promise<UserRecord | null> {
-  const result = await db.query<UserRow>(
-    `SELECT id, phone, display_name, password_hash, is_active, is_platform_admin,
-            token_version, id_card_last6, created_at, updated_at
-     FROM users WHERE id = $1`,
+  const result = await db.query<UserRowPublic>(
+    `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = $1`,
     [userId],
   );
   const row = result.rows[0];
@@ -87,11 +85,10 @@ export interface CreateUserInput {
 }
 
 export async function createUser(db: Db, input: CreateUserInput): Promise<UserRecord> {
-  const result = await db.query<UserRow>(
+  const result = await db.query<UserRowPublic>(
     `INSERT INTO users (phone, display_name, password_hash)
      VALUES ($1, $2, $3)
-     RETURNING id, phone, display_name, password_hash, is_active, is_platform_admin,
-               token_version, id_card_last6, created_at, updated_at`,
+     RETURNING ${USER_PUBLIC_COLUMNS}`,
     [input.phone, input.displayName, input.passwordHash],
   );
   const row = result.rows[0];
@@ -102,10 +99,9 @@ export async function createUser(db: Db, input: CreateUserInput): Promise<UserRe
 }
 
 export async function setUserActive(db: Db, userId: string, isActive: boolean): Promise<UserRecord> {
-  const result = await db.query<UserRow>(
+  const result = await db.query<UserRowPublic>(
     `UPDATE users SET is_active = $2 WHERE id = $1
-     RETURNING id, phone, display_name, password_hash, is_active, is_platform_admin,
-               token_version, id_card_last6, created_at, updated_at`,
+     RETURNING ${USER_PUBLIC_COLUMNS}`,
     [userId, isActive],
   );
   const row = result.rows[0];
@@ -116,10 +112,9 @@ export async function setUserActive(db: Db, userId: string, isActive: boolean): 
 }
 
 export async function bumpTokenVersion(db: Db, userId: string): Promise<UserRecord> {
-  const result = await db.query<UserRow>(
+  const result = await db.query<UserRowPublic>(
     `UPDATE users SET token_version = token_version + 1 WHERE id = $1
-     RETURNING id, phone, display_name, password_hash, is_active, is_platform_admin,
-               token_version, id_card_last6, created_at, updated_at`,
+     RETURNING ${USER_PUBLIC_COLUMNS}`,
     [userId],
   );
   const row = result.rows[0];
@@ -129,32 +124,41 @@ export async function bumpTokenVersion(db: Db, userId: string): Promise<UserReco
   return toUserRecord(row);
 }
 
-/** 用户是否为任一租户的主管理员（尚未转移所有权时不得停用）。 */
-export async function userIsOwnerAnywhere(db: Db, userId: string): Promise<boolean> {
-  const result = await db.query<{ exists: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM tenant_members
-       WHERE user_id = $1 AND is_owner = TRUE AND is_active = TRUE
-     ) AS exists`,
-    [userId],
-  );
-  return result.rows[0]?.exists === true;
-}
-
-/** 在一个事务里停用用户、其全部成员关系，并递增 token_version。 */
+/**
+ * 在一个事务里停用用户、其全部成员关系，并递增 token_version。
+ * 检查与写入在同一事务内，并对相关行加锁。
+ */
 export async function deactivateUser(db: Db, userId: string): Promise<UserRecord> {
-  if (await userIsOwnerAnywhere(db, userId)) {
-    throw new DataError(DATA_ERROR_CODES.cannotDeactivateOwner, '主管理员须先转移所有权后才能停用');
-  }
   return db.transaction(async (tx) => {
-    await tx.query('UPDATE tenant_members SET is_active = FALSE WHERE user_id = $1', [userId]);
-    await tx.query('UPDATE users SET is_active = FALSE, token_version = token_version + 1 WHERE id = $1', [
-      userId,
-    ]);
-    const user = await findUserById(tx, userId);
-    if (user === null) {
+    const owners = await tx.query<{ id: string }>(
+      `SELECT id FROM tenant_members
+       WHERE user_id = $1 AND is_owner = TRUE AND is_active = TRUE
+       FOR UPDATE`,
+      [userId],
+    );
+    if (owners.rows.length > 0) {
+      throw new DataError(DATA_ERROR_CODES.cannotDeactivateOwner, '主管理员须先转移所有权后才能停用');
+    }
+
+    const userResult = await tx.query<UserRowPublic>(
+      `SELECT ${USER_PUBLIC_COLUMNS} FROM users WHERE id = $1 FOR UPDATE`,
+      [userId],
+    );
+    const existing = userResult.rows[0];
+    if (existing === undefined) {
       throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
     }
-    return user;
+
+    await tx.query('UPDATE tenant_members SET is_active = FALSE WHERE user_id = $1', [userId]);
+    const updated = await tx.query<UserRowPublic>(
+      `UPDATE users SET is_active = FALSE, token_version = token_version + 1 WHERE id = $1
+       RETURNING ${USER_PUBLIC_COLUMNS}`,
+      [userId],
+    );
+    const row = updated.rows[0];
+    if (row === undefined) {
+      throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
+    }
+    return toUserRecord(row);
   });
 }

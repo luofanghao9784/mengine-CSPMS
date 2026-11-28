@@ -7,7 +7,11 @@ export const DATA_ERROR_CODES = {
   transferInvalidTarget: 'DATA_TRANSFER_INVALID_TARGET',
   cannotDeactivateOwner: 'DATA_CANNOT_DEACTIVATE_OWNER',
   userNotFound: 'DATA_USER_NOT_FOUND',
+  userInactive: 'DATA_USER_INACTIVE',
   memberNotFound: 'DATA_MEMBER_NOT_FOUND',
+  memberInactive: 'DATA_MEMBER_INACTIVE',
+  cannotAssignCompanyAdminDirectly: 'DATA_CANNOT_ASSIGN_COMPANY_ADMIN_DIRECTLY',
+  tenantExists: 'DATA_TENANT_EXISTS',
 } as const;
 
 export type DataErrorCode = (typeof DATA_ERROR_CODES)[keyof typeof DATA_ERROR_CODES];

@@ -148,6 +148,19 @@ describe('loadEnv', () => {
     expect(error.message).not.toContain(FAKE_ENV_VALUE);
   });
 
+  it('生产环境 DATABASE_URL 带 schema 参数时拒绝启动', () => {
+    const error = catchError(
+      baseSource({
+        APP_ENV: 'production',
+        DATABASE_URL: 'postgresql://测试_migrator:测试-假口令@127.0.0.1:5432/mengine?schema=public',
+      }),
+    ) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('DATABASE_URL');
+    expect(error.problems[0]).toContain('schema');
+  });
+
   it('同时有多项问题时一次列出全部问题', () => {
     const error = catchError({ APP_ENV: FAKE_ENV_VALUE, PORT: FAKE_PORT_VALUE, TOKEN_SECRET: FAKE_SHORT_SECRET }) as EnvError;
 
