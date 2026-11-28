@@ -17,6 +17,7 @@ import process from 'node:process';
 
 import { PROCESS_IO, createDatabaseCommands, runCommand, runPrisma, runSql } from './commands.ts';
 import { runMigrationCheck } from './check-migrations.ts';
+import { runDemoSeed } from './seed-demo.ts';
 import { runTenantCreate } from './tenant-create.ts';
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -29,6 +30,11 @@ async function main(argv: readonly string[]): Promise<number> {
 
   if (argv[0] === 'tenant:create') {
     const result = await runTenantCreate(argv.slice(1), process.env, PROCESS_IO);
+    return result.exitCode;
+  }
+
+  if (argv[0] === 'seed') {
+    const result = await runDemoSeed(argv.slice(1), process.env, PROCESS_IO);
     return result.exitCode;
   }
 

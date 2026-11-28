@@ -63,7 +63,7 @@ describe('需要真实数据库：迁移与重置', () => {
 
         expect(first.code).toBe(0);
         expect(second.code).toBe(0);
-        expect(second.output).toContain('跳过写入');
+        expect(second.output).toContain('演示种子未启用');
       } finally {
         await dropSchema(config.migrationUrl, schema);
       }
