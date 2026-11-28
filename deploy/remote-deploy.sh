@@ -280,17 +280,7 @@ run_migrate() {
 
 restore_pg_backup() {
   local backup_file=$1
-  assert_jianli_db_target "$DB_CONTAINER" "$PG_USER" "$PG_DB" || return 1
-  if [ ! -f "$backup_file" ]; then
-    deploy_err "备份文件不存在：$backup_file"
-    return 1
-  fi
-  if ! docker exec -i "$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U "$PG_USER" -d "$PG_DB" <"$backup_file"; then
-    deploy_err '数据库恢复失败（ON_ERROR_STOP）'
-    return 1
-  fi
-  deploy_note '数据库已从备份恢复'
-  return 0
+  restore_jianli_db_from_backup "$DB_CONTAINER" "$PG_USER" "$PG_DB" "$backup_file"
 }
 
 run_seed() {
@@ -437,6 +427,13 @@ rollback_deploy() {
     if declare -f run_smoke_checks >/dev/null 2>&1; then
       run_smoke_checks || deploy_warn '回滚后冒烟未全部通过'
     fi
+  elif [ -n "${CURRENT_DIR_BACKUP:-}" ] && [ -d "$CURRENT_DIR_BACKUP" ]; then
+    if [ -L "$CURRENT_LINK" ] || [ -e "$CURRENT_LINK" ]; then
+      rm -rf "$CURRENT_LINK"
+    fi
+    restore_current_dir_backup "$CURRENT_LINK" "$CURRENT_DIR_BACKUP" "$SERVICE_PREFIX" || true
+    deploy_note '首发失败：current 目录备份已还原'
+    stop_api || true
   else
     deploy_note '无上一版 release：保持 API 停止，不 restart'
     if [ -L "$CURRENT_LINK" ]; then

@@ -3,7 +3,8 @@
 
 # 依赖 deploy-test.sh 已定义的变量：HOST、BASE、COMMIT、OUTPUT_DIR、FAILURES 等。
 
-DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-240}"
+# 默认约 40 分钟（1200 × 2s）；可通过 DEPLOY_POLL_ATTEMPTS / DEPLOY_POLL_INTERVAL 覆盖。
+DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-1200}"
 DEPLOY_POLL_INTERVAL="${DEPLOY_POLL_INTERVAL:-2}"
 DEPLOY_REMOTE_PATH="${DEPLOY_REMOTE_PATH:-/opt/jianli/runtime/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 
@@ -110,7 +111,7 @@ check_remote_dirs_release() {
 }
 
 check_remote_ports_release() {
-  local output ports
+  local output ports current_kind api_unit
   if ! output=$(probe_ports); then
     record_failure "读取服务器监听端口失败"
     return 0
@@ -120,10 +121,30 @@ check_remote_ports_release() {
     return 0
   fi
   ports=$(printf '%s\n' "$output" | extract_listening_ports)
+  current_kind=$(probe_current_kind 2>/dev/null || echo unknown)
   if port_listed "$ports" "$API_PORT"; then
     note "API 端口 $API_PORT 已在监听（发布模式预期）"
+  elif [ "$current_kind" != "symlink" ]; then
+    warn "API 端口 $API_PORT 未监听（首发 current 非软链，仅警告）"
+    if ! api_unit=$(probe_jianli_api_unit); then
+      record_failure "无法读取 jianli-api systemd 单元状态"
+    else
+      api_unit=${api_unit//$'\r'/}
+      api_unit=${api_unit//$'\n'/}
+      case "$api_unit" in
+        enabled)
+          note 'jianli-api 单元存在且已 enable'
+          ;;
+        missing)
+          record_failure '首发预检失败：jianli-api.service 不存在'
+          ;;
+        disabled | static | *)
+          record_failure "首发预检失败：jianli-api 未 enable（当前：${api_unit:-未知}）"
+          ;;
+      esac
+    fi
   else
-    record_failure "API 端口 $API_PORT 未监听，服务可能未初始化"
+    record_failure "API 端口 $API_PORT 未监听，服务可能未运行"
   fi
   if port_listed "$ports" "$PROXY_PORT"; then
     note "代理端口 $PROXY_PORT 已在监听"
@@ -252,9 +273,13 @@ run_deploy_release() {
   fi
 
   if [ "$DO_BUILD" -eq 1 ]; then
+    if ! resolve_package_source_root; then
+      err "无法解析打包源"
+      return 1
+    fi
     note "本地构建：pnpm build"
-    (cd "$REPO_ROOT" && pnpm build)
-    check_artifacts
+    (cd "$PKG_SOURCE_ROOT" && pnpm build)
+    check_artifacts "$PKG_SOURCE_ROOT"
     if [ "$FAILURES" -ne 0 ]; then
       err "构建后仍缺少产物"
       return 1

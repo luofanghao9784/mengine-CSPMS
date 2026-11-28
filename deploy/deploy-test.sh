@@ -49,10 +49,16 @@ SHOW_HELP=0
 VERSION="HEAD"
 OUTPUT_DIR=""
 COMMIT=""
+PKG_SOURCE_ROOT=""
 FAILURES=0
 
 TMP_WORK=$(mktemp -d "${TMPDIR:-/tmp}/mengine-deploy.XXXXXX")
+PKG_WORKTREE=""
 cleanup() {
+  if [ -n "${PKG_WORKTREE:-}" ]; then
+    git -C "$REPO_ROOT" worktree remove -f "$PKG_WORKTREE" 2>/dev/null || rm -rf "$PKG_WORKTREE"
+    PKG_WORKTREE=""
+  fi
   rm -rf "$TMP_WORK"
 }
 trap cleanup EXIT
@@ -214,16 +220,42 @@ check_packaging_tools() {
 }
 
 check_artifacts() {
-  local rel
+  local rel root=${1:-${PKG_SOURCE_ROOT:-$REPO_ROOT}}
   local -a missing=()
   for rel in "${ARTIFACT_DIRS[@]}"; do
-    if [ ! -d "$REPO_ROOT/$rel" ]; then
+    if [ ! -d "$root/$rel" ]; then
       missing+=("$rel")
     fi
   done
   if [ "${#missing[@]}" -gt 0 ]; then
     record_failure "缺少构建产物：${missing[*]}；请先执行 pnpm build，或给本脚本加 --build"
   fi
+}
+
+resolve_package_source_root() {
+  if [ -n "${PKG_SOURCE_ROOT:-}" ] && [ -d "$PKG_SOURCE_ROOT" ]; then
+    return 0
+  fi
+  local head
+  head=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  PKG_SOURCE_ROOT=$REPO_ROOT
+  if [ "$COMMIT" = "$head" ]; then
+    if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
+      record_failure '工作区不干净：目标版本为 HEAD 时必须先提交或 stash 后再打包'
+      return 1
+    fi
+    note '打包源：当前 HEAD 工作区'
+    return 0
+  fi
+  local wt="$TMP_WORK/version-worktree"
+  if ! git -C "$REPO_ROOT" worktree add --detach "$wt" "$COMMIT" >/dev/null 2>&1; then
+    record_failure "无法为 $COMMIT 创建临时 worktree"
+    return 1
+  fi
+  PKG_WORKTREE=$wt
+  PKG_SOURCE_ROOT=$wt
+  note "打包源：临时 worktree（$COMMIT）"
+  return 0
 }
 
 # 远端命令统一带上探测标识作为第一行（对 shell 而言是空操作），便于测试桩识别；
@@ -280,6 +312,16 @@ probe_container() {
 elif docker inspect --format '{{.State.Running}}' $DB_CONTAINER 2>/dev/null | grep -qx true; then echo 'container=running'
 elif docker inspect --format '{{.State.Running}}' $DB_CONTAINER >/dev/null 2>&1; then echo 'container=stopped'
 else echo 'container=missing'; fi"
+}
+
+probe_current_kind() {
+  local q
+  q=$(printf '%q' "$BASE/current")
+  run_remote current-kind "if [ -L $q ]; then echo symlink; elif [ -d $q ]; then echo directory; elif [ -e $q ]; then echo other; else echo missing; fi"
+}
+
+probe_jianli_api_unit() {
+  run_remote systemd-api ':'
 }
 
 extract_listening_ports() {
@@ -461,7 +503,11 @@ sha256_of() {
 }
 
 package_and_report() {
-  local commit_time commit_iso stage bundle target name sha rel
+  local commit_time commit_iso stage bundle target name sha rel src_root
+  if ! resolve_package_source_root; then
+    return 1
+  fi
+  src_root=$PKG_SOURCE_ROOT
   commit_time=$(git -C "$REPO_ROOT" log -1 --format=%ct "$COMMIT")
   commit_iso=$(git -C "$REPO_ROOT" log -1 --format=%cI "$COMMIT")
   stage="$TMP_WORK/package"
@@ -473,7 +519,7 @@ package_and_report() {
 
   for rel in "${ARTIFACT_DIRS[@]}"; do
     mkdir -p "$bundle/artifacts/$(dirname -- "$rel")"
-    cp -a "$REPO_ROOT/$rel/." "$bundle/artifacts/$rel/"
+    cp -a "$src_root/$rel/." "$bundle/artifacts/$rel/"
   done
 
   # manifest 只写可从仓库与工具链确定性推导的信息，不写打包时间，避免同一提交出现不同摘要。
@@ -537,6 +583,7 @@ main() {
   check_host_alias
   check_base_layout
   check_version
+  resolve_package_source_root || true
   check_packaging_tools
   if [ "$DO_BUILD" -ne 1 ]; then
     check_artifacts
@@ -557,9 +604,13 @@ main() {
   fi
 
   if [ "$DO_BUILD" -eq 1 ]; then
+    if ! resolve_package_source_root; then
+      err "无法解析打包源，已中止。"
+      exit 1
+    fi
     note "本地构建：pnpm build"
-    (cd "$REPO_ROOT" && pnpm build)
-    check_artifacts
+    (cd "$PKG_SOURCE_ROOT" && pnpm build)
+    check_artifacts "$PKG_SOURCE_ROOT"
     if [ "$FAILURES" -ne 0 ]; then
       err "构建后仍缺少产物，已中止。"
       exit 1

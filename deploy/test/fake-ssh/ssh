@@ -111,6 +111,25 @@ case "$probe" in
   container)
     printf 'container=%s\n' "${STUB_CONTAINER:-missing}"
     ;;
+  current-kind)
+    if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+      echo "${STUB_CURRENT_KIND:-missing}"
+      exit 0
+    fi
+    cur="${STUB_SERVER_ROOT}/opt/jianli/current"
+  if [ -L "$cur" ]; then
+    echo symlink
+  elif [ -d "$cur" ]; then
+    echo directory
+  elif [ -e "$cur" ]; then
+    echo other
+  else
+    echo missing
+  fi
+    ;;
+  systemd-api)
+    echo "${STUB_JIANLI_API_UNIT:-enabled}"
+    ;;
   *)
     echo "桩：未知的探测标识 $probe" >&2
     exit 95

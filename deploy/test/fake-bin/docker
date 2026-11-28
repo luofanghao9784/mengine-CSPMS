@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 测试桩：仅支持 jianli-postgres 的 inspect / exec pg_dump / psql。
+# 测试桩：jianli-postgres 的 inspect / pg_dump / psql（含 schema 重置状态）。
 
 set -euo pipefail
 
 ROOT="${STUB_SERVER_ROOT:?}"
 STATE="$ROOT/opt/jianli/.stub-state"
+DB_META="$ROOT/opt/jianli/.stub-db-meta"
 mkdir -p "$(dirname -- "$STATE")"
 touch "$STATE"
 
@@ -18,6 +19,22 @@ write_state() {
 STUB_CONTAINER=${STUB_CONTAINER:-running}
 STUB_BACKUP_SIZE=${STUB_BACKUP_SIZE:-128}
 STATE
+}
+
+read_db_meta() {
+  STUB_MIGRATION_TABLES=${STUB_MIGRATION_TABLES:-0}
+  STUB_MIGRATION_ID=${STUB_MIGRATION_ID:-baseline}
+  if [ -f "$DB_META" ]; then
+    # shellcheck disable=SC1090
+    source "$DB_META"
+  fi
+}
+
+write_db_meta() {
+  cat >"$DB_META" <<META
+STUB_MIGRATION_TABLES=${STUB_MIGRATION_TABLES:-0}
+STUB_MIGRATION_ID=${STUB_MIGRATION_ID:-baseline}
+META
 }
 
 cmd=${1:-}
@@ -49,8 +66,14 @@ case "$cmd" in
     shift
     case "$sub" in
       pg_dump)
+        read_db_meta
         echo '-- 演示 pg_dump'
         echo 'SELECT 1;'
+        if [ "${STUB_MIGRATION_TABLES:-0}" = "1" ]; then
+          echo '-- table _prisma_migrations'
+          echo '-- table demo_migration_new'
+        fi
+        echo "_prisma_migrations_id=${STUB_MIGRATION_ID:-baseline}"
         mkdir -p "$ROOT/opt/jianli/backups"
         ;;
       psql)
@@ -58,6 +81,48 @@ case "$cmd" in
           echo '桩 psql 失败（演示）' >&2
           exit 1
         fi
+        read_db_meta
+        sql_input=""
+        if [ -p /dev/stdin ] || [ ! -t 0 ]; then
+          sql_input=$(cat)
+        fi
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            -c)
+              sql_input=$2
+              shift 2
+              ;;
+            *)
+              shift
+              ;;
+          esac
+        done
+        case "$sql_input" in
+          *'DROP SCHEMA public CASCADE'*)
+            STUB_MIGRATION_TABLES=0
+            STUB_MIGRATION_ID=baseline
+            write_db_meta
+            echo '桩：已 DROP/CREATE public schema'
+            ;;
+          *CREATE\ TABLE\ demo_migration_new*|*demo_migration_new*)
+            STUB_MIGRATION_TABLES=1
+            STUB_MIGRATION_ID=after-migrate-demo
+            write_db_meta
+            echo '桩：已模拟迁移新增表'
+            ;;
+          *)
+            if grep -q '_prisma_migrations_id=after-migrate-demo' <<<"$sql_input" || \
+               grep -q 'demo_migration_new' <<<"$sql_input"; then
+              STUB_MIGRATION_TABLES=1
+              STUB_MIGRATION_ID=after-migrate-demo
+              write_db_meta
+            elif grep -q '_prisma_migrations_id=baseline' <<<"$sql_input"; then
+              STUB_MIGRATION_TABLES=0
+              STUB_MIGRATION_ID=baseline
+              write_db_meta
+            fi
+            ;;
+        esac
         echo '桩 psql 执行完成'
         ;;
       *)

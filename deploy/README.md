@@ -4,7 +4,7 @@
 
 - **`--dry-run`**：只读预检 + 本地打包，不改服务器（行为与 F-25 一致）。
 - **正式发布**（`deploy-test.sh` 不带 `--dry-run`）：上传包、sha256 校验、经 `systemd-run` 临时 unit 执行版本化 `remote-deploy.sh`、冒烟；失败自动回滚。
-- **回滚**：`rollback-test.sh --to <提交前 7 位>`。
+- **回滚**：`rollback-test.sh --to <提交前 7 位>` / `--release <目录名>` / `--previous`。
 
 不在本仓库对真实服务器执行命令；CI 与本地均使用桩 ssh / 桩服务器。
 
@@ -35,8 +35,9 @@
 | `DEPLOY_PG_USER` | `jianli_demo` | PG 用户 |
 | `DEPLOY_PG_DB` | `jianli_demo_db` | PG 库名 |
 | `DEPLOY_SSH_TIMEOUT` | `10` | ssh 超时（秒） |
-| `DEPLOY_POLL_ATTEMPTS` | `240` | 远端发布轮询次数 |
+| `DEPLOY_POLL_ATTEMPTS` | `1200` | 远端发布轮询次数（默认约 40 分钟，`×` `DEPLOY_POLL_INTERVAL`） |
 | `DEPLOY_POLL_INTERVAL` | `2` | 轮询间隔（秒） |
+| `SMOKE_HEALTHZ_MAX_WAIT` | `60` | 冒烟前等待 API `/healthz` 的最长时间（秒） |
 
 发布额外 CLI 参数：
 
@@ -83,8 +84,19 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 
 ## 冒烟（无账号密码）
 
-- `http://127.0.0.1:4100/healthz`、`/readyz`
-- `http://127.0.0.1:8090/` 与前端静态资源（经 F-27 独立 Nginx）
+- 先轮询 `http://127.0.0.1:4100/healthz`（默认最多 60 秒，见 `SMOKE_HEALTHZ_MAX_WAIT`），再测 `/readyz`
+- `http://127.0.0.1:8090/` 首页解析 `/assets/*.js`，校验 `Content-Type` 含 `javascript`
+
+## 可选国内镜像（默认关闭）
+
+仅对本项目生效；在**测试机** `shared/.env` 或执行发布时的环境里按需设置（未设置则走默认 registry，行为与 F-26 一致）：
+
+| 变量 | 含义 |
+| --- | --- |
+| `JIANLI_PNPM_REGISTRY` | pnpm / npm registry，例如 `https://registry.npmmirror.com` |
+| `JIANLI_DOCKER_MIRROR` | 文档用途：compose 拉镜像前需在机器侧单独配置镜像加速；脚本**不**修改 `/etc/docker/daemon.json`、**不**重启 docker |
+
+远端 `remote-deploy.sh` 在 `pnpm install --prod` 前若检测到 `JIANLI_PNPM_REGISTRY`，会执行 `pnpm config set registry`（只影响当次进程环境，不写用户全局配置）。
 
 ## 本地验证
 

@@ -56,7 +56,16 @@ install_production_dependencies() {
   if command -v corepack >/dev/null 2>&1; then
     corepack enable >/dev/null 2>&1 || true
   fi
-  if ! (cd "$root" && CI=true pnpm install --prod --frozen-lockfile); then
+  if [ -n "${JIANLI_PNPM_REGISTRY:-}" ]; then
+    deploy_note "使用可选 registry：JIANLI_PNPM_REGISTRY（仅当次安装）"
+  fi
+  if ! (
+    cd "$root"
+    if [ -n "${JIANLI_PNPM_REGISTRY:-}" ]; then
+      pnpm config set registry "$JIANLI_PNPM_REGISTRY"
+    fi
+    CI=true pnpm install --prod --frozen-lockfile
+  ); then
     deploy_err 'pnpm install --prod --frozen-lockfile 失败'
     return 1
   fi
