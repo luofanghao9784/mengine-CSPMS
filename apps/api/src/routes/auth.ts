@@ -23,6 +23,12 @@ import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import type { ApiEnv } from '../env.ts';
 import { createAuthenticatePreHandler } from '../session/authenticate.ts';
+import {
+  checkLoginRateLimit,
+  clearLoginFailuresForPhone,
+  loginRateLimitPolicyFrom,
+  recordLoginFailure,
+} from '../session/rate-limit.ts';
 
 const MIN_NEW_PASSWORD_CHARS = 8;
 
@@ -38,6 +44,7 @@ const changePasswordBodySchema = z.object({
 });
 
 const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
+const LOGIN_RATE_LIMITED_MESSAGE = '尝试次数过多，请稍后再试';
 
 export interface AuthRoutesDeps {
   readonly env: ApiEnv;
@@ -73,6 +80,7 @@ function assertNewPasswordPolicy(password: string): string | null {
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
   const passwordPolicy = passwordHashPolicyFrom(deps.env);
+  const loginRateLimitPolicy = loginRateLimitPolicyFrom(deps.env);
 
   const requireDb = async (request: FastifyRequest, reply: FastifyReply): Promise<Db | null> => {
     if (deps.db === null) {
@@ -109,6 +117,26 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     }
 
     const { phone, password } = parsed.data;
+    const sourceIp = request.ip;
+
+    const rateGate = await checkLoginRateLimit(
+      db,
+      loginRateLimitPolicy,
+      phone,
+      sourceIp,
+      deps.env.APP_ENV,
+    );
+    if (rateGate.blocked) {
+      reply
+        .code(429)
+        .header('Retry-After', String(rateGate.retryAfterSeconds))
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(ERROR_CODES.loginRateLimited, LOGIN_RATE_LIMITED_MESSAGE, request.id),
+        );
+      return;
+    }
+
     const credential = await findCredentialByPhone(db, phone);
     const hashToVerify = credential?.passwordHash ?? DUMMY_LOGIN_PASSWORD_HASH;
     let verification;
@@ -127,6 +155,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     }
 
     if (!verification.ok || credential === null) {
+      await recordLoginFailure(db, loginRateLimitPolicy, phone, sourceIp, deps.env.APP_ENV);
       reply
         .code(401)
         .type('application/json; charset=utf-8')
@@ -142,15 +171,24 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    const credentialBeforeSign = await findCredentialByPhone(db, phone);
+    if (credentialBeforeSign === null || !credentialBeforeSign.isActive) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.accountDisabled, '账号已停用，请联系公司管理员', request.id));
+      return;
+    }
+
     if (verification.needsRehash) {
       try {
         const upgraded = await hashPassword(password, passwordPolicy);
-        await updatePasswordHash(db, credential.id, upgraded);
+        await updatePasswordHash(db, credentialBeforeSign.id, upgraded);
       } catch (error) {
         deps.logger.error(
           {
             requestId: request.id,
-            userId: credential.id,
+            userId: credentialBeforeSign.id,
             errorName: error instanceof Error ? error.name : 'unknown',
             message: error instanceof Error ? error.message : String(error),
           },
@@ -159,7 +197,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       }
     }
 
-    const user = await findUserById(db, credential.id);
+    const user = await findUserById(db, credentialBeforeSign.id);
     if (user === null) {
       reply
         .code(401)
@@ -167,6 +205,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
       return;
     }
+
+    await clearLoginFailuresForPhone(db, phone);
 
     const signed = await deps.tokenService.sign(user.id, { tokenVersion: user.tokenVersion });
     const expiresAt = new Date(signed.payload.exp * 1000).toISOString();

@@ -31,6 +31,13 @@ describe('loadEnv', () => {
       PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
       PASSWORD_HASH_TIME_COST: 2,
       PASSWORD_HASH_PARALLELISM: 1,
+      LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 5,
+      LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS: 900,
+      LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS: 900,
+      LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 20,
+      LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
+      LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+      TRUST_PROXY: '127.0.0.1',
     });
   });
 
@@ -69,6 +76,12 @@ describe('loadEnv', () => {
     expect(Object.keys(env).sort()).toEqual([
       'APP_ENV',
       'HOST',
+      'LOGIN_RATE_LIMIT_IP_LOCK_SECONDS',
+      'LOGIN_RATE_LIMIT_IP_MAX_FAILURES',
+      'LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS',
+      'LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS',
+      'LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES',
+      'LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS',
       'LOG_LEVEL',
       'PASSWORD_HASH_MEMORY_COST_KIB',
       'PASSWORD_HASH_PARALLELISM',
@@ -77,6 +90,7 @@ describe('loadEnv', () => {
       'TOKEN_CLOCK_TOLERANCE_SECONDS',
       'TOKEN_SECRET',
       'TOKEN_TTL_SECONDS',
+      'TRUST_PROXY',
     ]);
     expect(JSON.stringify(env)).not.toContain(FAKE_SECRET_VALUE);
   });
@@ -189,7 +203,21 @@ describe('loadEnv', () => {
     expect(error.problems[0]).toContain('HOST');
   });
 
+  it('TRUST_PROXY 为 true 时拒绝启动', () => {
+    const error = catchError(baseSource({ TRUST_PROXY: 'true' })) as EnvError;
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('TRUST_PROXY');
+    expect(error.message).not.toContain('true');
+  });
+
+  it('TRUST_PROXY 为 false 时关闭反代信任', () => {
+    const env = loadEnv(baseSource({ TRUST_PROXY: 'false' }));
+    expect(env.TRUST_PROXY).toBe(false);
+  });
+
   it.each([
+    ['LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES 为 0', 'LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES', '0'],
+    ['LOGIN_RATE_LIMIT_IP_MAX_FAILURES 为 0', 'LOGIN_RATE_LIMIT_IP_MAX_FAILURES', '0'],
     ['TOKEN_TTL_SECONDS 为 0', 'TOKEN_TTL_SECONDS', '0'],
     ['TOKEN_TTL_SECONDS 超过 7 天', 'TOKEN_TTL_SECONDS', String(7 * 24 * 60 * 60 + 1)],
     ['TOKEN_CLOCK_TOLERANCE_SECONDS 为负', 'TOKEN_CLOCK_TOLERANCE_SECONDS', '-1'],

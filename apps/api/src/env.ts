@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RANGES } from './auth/constants.ts';
 import { assertProductionDatabaseUrlWithoutSchema } from './db/target.ts';
+import { parseTrustProxyString, type TrustProxySetting } from './env/trust-proxy.ts';
 import { LOG_LEVELS } from './logging.ts';
 
 /**
@@ -16,6 +17,12 @@ const APP_ENVS = ['development', 'test', 'production'] as const;
 
 /** HS256 密钥的字符数下限；UTF-8 编码后每个字符至少 1 字节，因此字符数达标即字节数达标。 */
 const MIN_TOKEN_SECRET_CHARS = 32;
+
+const LOGIN_RATE_LIMIT_RANGES = {
+  maxFailures: { min: 1, max: 100 },
+  windowSeconds: { min: 60, max: 86_400 },
+  lockSeconds: { min: 60, max: 86_400 },
+} as const;
 
 const envSchema = z.object({
   APP_ENV: z.enum(APP_ENVS),
@@ -49,6 +56,57 @@ const envSchema = z.object({
     .max(PASSWORD_POLICY_RANGES.parallelism.max)
     .default(1),
 
+  LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.maxFailures.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.maxFailures.max)
+    .default(5),
+  LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.windowSeconds.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.windowSeconds.max)
+    .default(900),
+  LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.lockSeconds.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.lockSeconds.max)
+    .default(900),
+  LOGIN_RATE_LIMIT_IP_MAX_FAILURES: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.maxFailures.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.maxFailures.max)
+    .default(20),
+  LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.windowSeconds.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.windowSeconds.max)
+    .default(900),
+  LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(LOGIN_RATE_LIMIT_RANGES.lockSeconds.min)
+    .max(LOGIN_RATE_LIMIT_RANGES.lockSeconds.max)
+    .default(900),
+
+  /** 反代信任：默认只信 127.0.0.1；填 false 关闭；禁止 true。 */
+  TRUST_PROXY: z
+    .string()
+    .default('127.0.0.1')
+    .transform((value, ctx) => {
+      try {
+        return parseTrustProxyString(value);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        ctx.addIssue({ code: 'custom', message });
+        return z.NEVER;
+      }
+    }),
+
   /**
    * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
    * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
@@ -76,6 +134,13 @@ export interface ApiEnv {
   readonly PASSWORD_HASH_MEMORY_COST_KIB: number;
   readonly PASSWORD_HASH_TIME_COST: number;
   readonly PASSWORD_HASH_PARALLELISM: number;
+  readonly LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: number;
+  readonly LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS: number;
+  readonly LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS: number;
+  readonly LOGIN_RATE_LIMIT_IP_MAX_FAILURES: number;
+  readonly LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: number;
+  readonly LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: number;
+  readonly TRUST_PROXY: TrustProxySetting;
   readonly DATABASE_URL?: string | undefined;
 }
 

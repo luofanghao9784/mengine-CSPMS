@@ -71,6 +71,18 @@ model RolePermission {
   @@map("role_permissions")
 }
 
+// CHECK(key_type IN ('phone','ip')) 与 locked_until 部分索引见迁移 SQL；未在 Prisma 声明以免 migrate diff 漂移。
+model LoginAttempt {
+  keyType         String    @map("key_type")
+  keyValue        String    @map("key_value")
+  failCount       Int       @default(0) @map("fail_count")
+  windowStartedAt DateTime  @map("window_started_at") @db.Timestamptz(6)
+  lockedUntil     DateTime? @map("locked_until") @db.Timestamptz(6)
+
+  @@id([keyType, keyValue])
+  @@map("login_attempts")
+}
+
 model TenantMember {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenantId  String   @map("tenant_id") @db.Uuid

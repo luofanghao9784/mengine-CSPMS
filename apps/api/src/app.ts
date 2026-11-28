@@ -4,6 +4,7 @@ import type { IncomingMessage } from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import type { ApiEnv } from './env.ts';
+import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
 import { ERROR_CODES, buildErrorBody } from './errors.ts';
@@ -73,6 +74,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   const app: FastifyInstance = Fastify({
     // 日志由本模块统一输出（字段脱敏后再写），不复用 Fastify 的 pino 实例。
     logger: false,
+    // 仅在本机 nginx（127.0.0.1）反代时采用 X-Forwarded-For 里的客户端 IP；见 TRUST_PROXY。
+    trustProxy: trustProxyForFastify(options.env.TRUST_PROXY),
     // 合法的客户端 ID 直接沿用；未传或不合法时由服务端生成，避免超长/含控制字符的值进日志。
     genReqId: (request: IncomingMessage) => {
       const raw = request.headers[REQUEST_ID_HEADER];
