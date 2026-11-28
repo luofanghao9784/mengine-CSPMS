@@ -1,11 +1,93 @@
-// F-13 数据库基座。
-//
-// 本任务只搭迁移基座，**不建任何业务表**，所以这里只有数据源声明，
-// 没有任何 model。业务表由后续任务各自新增迁移文件。
-//
-// 连接串不写在这里：Prisma 7 起 datasource.url 从 prisma.config.ts 读取，
-// 由环境变量 DATABASE_URL 提供；仓库里不存任何连接串。
+// F-15a 数据模型：租户、用户、权限目录、公司成员。
+// 部分唯一索引与 CHECK/触发器见迁移 SQL 注释；本文件不引入 @prisma/client。
 
 datasource db {
   provider = "postgresql"
+}
+
+model Tenant {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  members TenantMember[]
+
+  @@map("tenants")
+}
+
+model User {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phone            String   @unique
+  displayName      String   @map("display_name")
+  passwordHash     String   @map("password_hash")
+  isActive         Boolean  @default(true) @map("is_active")
+  isPlatformAdmin  Boolean  @default(false) @map("is_platform_admin")
+  tokenVersion     Int      @default(0) @map("token_version")
+  idCardLast6      String?  @map("id_card_last6")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  tenantMembers TenantMember[]
+
+  @@map("users")
+}
+
+model Permission {
+  code        String @id
+  scope       String
+  description String
+
+  rolePermissions RolePermission[]
+
+  @@unique([code, scope], map: "permissions_code_scope_key")
+  @@map("permissions")
+}
+
+model Role {
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code     String  @unique
+  scope    String
+  name     String
+  isSystem Boolean @default(true) @map("is_system")
+
+  permissions   RolePermission[]
+  tenantMembers TenantMember[]
+
+  @@unique([id, scope], map: "roles_id_scope_key")
+  @@map("roles")
+}
+
+model RolePermission {
+  roleId         String @map("role_id") @db.Uuid
+  permissionCode String @map("permission_code")
+  scope          String
+
+  role       Role       @relation(fields: [roleId, scope], references: [id, scope], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionCode, scope], references: [code, scope], onDelete: Cascade)
+
+  @@id([roleId, permissionCode])
+  @@map("role_permissions")
+}
+
+model TenantMember {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  kind      String
+  roleId    String?  @map("role_id") @db.Uuid
+  isOwner   Boolean  @default(false) @map("is_owner")
+  partyId   String?  @map("party_id") @db.Uuid
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role?  @relation(fields: [roleId], references: [id])
+
+  @@unique([tenantId, userId], map: "tenant_members_tenant_user_key")
+  @@index([userId], map: "tenant_members_user_id_idx")
+  @@map("tenant_members")
 }

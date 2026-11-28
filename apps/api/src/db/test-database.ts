@@ -96,8 +96,9 @@ export function createRunSchemaName(): string {
 }
 
 /**
- * 把 schema 写进连接串，交给 Prisma（`?schema=`）与 pg（`search_path`）各自识别。
+ * 把 schema 写进连接串的 `?schema=` 查询参数，供 Prisma Migrate 使用。
  * 已有 `schema` 参数时覆盖它，避免两次运行共用同一个 schema。
+ * node-pg 不会据此设置 search_path，直连查询前见 `connectPgClient`。
  */
 export function withSchema(url: string, schema: string): string {
   if (!/^[a-z0-9_]+$/u.test(schema)) {
@@ -106,6 +107,21 @@ export function withSchema(url: string, schema: string): string {
   const parsed = new URL(url);
   parsed.searchParams.set('schema', schema);
   return parsed.toString();
+}
+
+/** 连接测试库并设置 search_path，与 `withSchema` 配对使用。 */
+export async function connectPgClient(url: string): Promise<pg.Client> {
+  const schema = new URL(url).searchParams.get('schema');
+  if (schema === null || schema === '') {
+    throw new Error('测试连接串缺少 schema 查询参数');
+  }
+  if (!/^test_[a-z0-9_]+$/u.test(schema)) {
+    throw new Error(`测试 schema 名不合法：${schema}`);
+  }
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  await client.query(`SET search_path TO "${schema}"`);
+  return client;
 }
 
 /** 建一个空 schema；`IF NOT EXISTS` 让重复调用也安全。 */

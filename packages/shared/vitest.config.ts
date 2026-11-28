@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     coverage: {
       provider: 'v8',
-      include: ['src/redact.ts', 'src/role-matrix.ts'],
+      include: ['src/access-catalog.ts', 'src/redact.ts', 'src/role-matrix.ts'],
       reporter: ['text', 'json-summary'],
       thresholds: {
         statements: 100,
