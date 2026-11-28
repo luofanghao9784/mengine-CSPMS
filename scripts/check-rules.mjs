@@ -262,11 +262,14 @@ export function parseNameStatus(raw) {
 }
 
 /**
- * 把 JS/TS 源码里的注释与字符串内容替换成空格，长度与换行保持不变。
- * 之后做括号匹配、关键字查找就只看真正的代码，偏移量又能对回原文件。
- * 已知限制：不识别正则字面量，正则里的引号或括号会按普通字符处理。
+ * 扫描 JS/TS 源码，把注释（keepStrings 为 false 时还包括字符串）内容替换成空格，
+ * 长度与换行保持不变，偏移量能对回原文件。
+ *
+ * 抹字符串用于「代码结构」判断（catch 块是否为空），避免把字符串里的文本当成代码；
+ * 保留字符串用于「配置数值」判断，因为配置项的键可能带引号（{ "testTimeout": 5000 }）。
+ * 已知限制：不识别正则字面量，正则里的引号会按普通字符处理。
  */
-export function maskJs(text) {
+function scrub(text, { keepStrings }) {
   const chars = text.split('');
   const blank = (from, to) => {
     for (let i = from; i < to; i += 1) {
@@ -305,7 +308,7 @@ export function maskJs(text) {
         if (ch !== '`' && text[j] === '\n') break;
         j += 1;
       }
-      blank(i, j);
+      if (!keepStrings) blank(i, j);
       i = j;
       continue;
     }
@@ -315,55 +318,14 @@ export function maskJs(text) {
   return chars.join('');
 }
 
-/**
- * 只抹掉注释、保留字符串内容，用于扫描配置项数值（配置里的键可能带引号）。
- */
+/** 抹掉注释与字符串内容，用于代码结构判断。 */
+export function maskJs(text) {
+  return scrub(text, { keepStrings: false });
+}
+
+/** 只抹掉注释、保留字符串，用于扫描配置项数值。 */
 export function stripComments(text) {
-  const chars = text.split('');
-  const blank = (from, to) => {
-    for (let i = from; i < to; i += 1) {
-      if (chars[i] !== '\n') chars[i] = ' ';
-    }
-  };
-
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === '/' && text[i + 1] === '/') {
-      let end = text.indexOf('\n', i);
-      if (end < 0) end = text.length;
-      blank(i, end);
-      i = end;
-      continue;
-    }
-    if (ch === '/' && text[i + 1] === '*') {
-      const close = text.indexOf('*/', i + 2);
-      const end = close < 0 ? text.length : close + 2;
-      blank(i, end);
-      i = end;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === '`') {
-      let j = i + 1;
-      while (j < text.length) {
-        if (text[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (text[j] === ch) {
-          j += 1;
-          break;
-        }
-        if (ch !== '`' && text[j] === '\n') break;
-        j += 1;
-      }
-      i = j;
-      continue;
-    }
-    i += 1;
-  }
-
-  return chars.join('');
+  return scrub(text, { keepStrings: true });
 }
 
 function computeLineStarts(text) {
