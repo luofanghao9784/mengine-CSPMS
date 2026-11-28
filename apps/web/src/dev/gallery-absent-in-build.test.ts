@@ -104,6 +104,23 @@ describe("产物检查脚本", () => {
     expect(runCheck(dist).code).toBe(1)
   })
 
+  it("反向：产物里出现 F-10 登录页区块时同样退出 1", () => {
+    const dist = makeDist({
+      "index-abc.js": "const a=1",
+      "login-def.js": 'import("./dev/login-gallery-section")',
+    })
+
+    const result = runCheck(dist)
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("login-def.js")
+  })
+
+  it("反向：登录页区块的标题出现在产物里也退出 1", () => {
+    const dist = makeDist({ "index-abc.js": 'const title="登录页（F-10）"' })
+
+    expect(runCheck(dist).code).toBe(1)
+  })
+
   it("反向：没有产物目录时退出 2，不静默通过", () => {
     const result = runCheck(join(tmpdir(), "definitely-missing-dist-dir"))
 
