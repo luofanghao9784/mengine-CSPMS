@@ -1,6 +1,5 @@
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
-
 import { hashPassword } from '../auth/password.ts';
+import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
@@ -38,8 +37,14 @@ import {
 import { generateInitialPassword } from './tenant-create.ts';
 import { parseDatabaseUrl } from './target.ts';
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 const MIN_PASSWORD_LENGTH = 16;
+
+async function loadTenantPermissionCodes(db: Db): Promise<readonly string[]> {
+  const result = await db.query<{ code: string }>(
+    `SELECT code FROM permissions WHERE scope = 'tenant' ORDER BY code`,
+  );
+  return result.rows.map((row) => row.code);
+}
 
 export interface SeedDemoArgv {
   readonly rotatePasswords: boolean;
@@ -112,6 +117,7 @@ async function advanceProjectToStatus(
   projectId: string,
   actorMemberId: string,
   target: ProjectStatus,
+  tenantPermissions: readonly string[],
 ): Promise<void> {
   const result = await db.query<{ status: ProjectStatus }>(`SELECT status FROM projects WHERE id = $1`, [
     projectId,
@@ -136,7 +142,7 @@ async function advanceProjectToStatus(
         projectId,
         toStatus: step.to,
         actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
+        actorPermissions: tenantPermissions,
         expectedFromStatus: step.from,
         reason: '测试-演示种子状态推进（演示）',
       });
@@ -224,6 +230,7 @@ async function seedDemoData(
 ): Promise<void> {
   const db = createDb(databaseUrl);
   const passwordByKey = new Map<DemoAccountKey, string>();
+  const tenantPermissions = await loadTenantPermissionCodes(db);
 
   try {
     const tenantA = await db.transaction(async (tx) => {
@@ -311,7 +318,7 @@ async function seedDemoData(
       projectIds.set(def.code, projectId);
       const current = await findProjectById(db, tenantA.id, projectId);
       if (current !== null && current.status !== def.targetStatus) {
-        await advanceProjectToStatus(db, projectId, ownerMemberId, def.targetStatus);
+        await advanceProjectToStatus(db, projectId, ownerMemberId, def.targetStatus, tenantPermissions);
       }
     }
 
@@ -408,7 +415,7 @@ async function seedDemoData(
     }
     const currentB = await findProjectById(db, tenantB.id, bProjectId);
     if (currentB !== null && currentB.status !== 'in_progress') {
-      await advanceProjectToStatus(db, bProjectId, bOwnerMemberId, 'in_progress');
+      await advanceProjectToStatus(db, bProjectId, bOwnerMemberId, 'in_progress', tenantPermissions);
     }
 
     const bChiefMemberId = await provisionAccount('b_chief', {
