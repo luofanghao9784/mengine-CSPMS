@@ -65,6 +65,7 @@ const RESOURCES = [
   'project:approval.decide:member',
   'project:archive.view:member',
   'project:home.view:admin_non_member',
+  'project:home.view:special_not_on_project_a',
 ] as const;
 
 const matrix = defineRoleMatrix({
@@ -112,11 +113,33 @@ const matrix = defineRoleMatrix({
     { name: '公司只读不能审批', role: 'company_readonly', resource: 'project:approval.decide:member', effect: 'deny' },
     { name: '专监可创建记录', role: 'prof_supervisor', resource: 'project:record.create:member', effect: 'allow' },
     { name: '特殊用户不能创建记录', role: 'company_special', resource: 'project:record.create:member', effect: 'deny' },
-    { name: '特殊用户不能非成员读首页', role: 'company_special', resource: 'project:home.view:admin_non_member', effect: 'deny' },
+    {
+      name: '特殊用户是项目乙成员可读首页（第11条项目角色）',
+      role: 'company_special',
+      resource: 'project:home.view:admin_non_member',
+      effect: 'allow',
+    },
+    {
+      name: '特殊用户未加入项目甲不能读首页',
+      role: 'company_special',
+      resource: 'project:home.view:special_not_on_project_a',
+      effect: 'deny',
+    },
+    {
+      name: '总监已加入项目甲可读首页',
+      role: 'chief',
+      resource: 'project:home.view:special_not_on_project_a',
+      effect: 'allow',
+    },
     { name: '安监可读非成员首页', role: 'safety_supervisor', resource: 'project:home.view:admin_non_member', effect: 'deny' },
     { name: '安监可读成员归档', role: 'safety_supervisor', resource: 'project:archive.view:member', effect: 'allow' },
     { name: '总监可读非成员首页', role: 'chief', resource: 'project:home.view:admin_non_member', effect: 'deny' },
-    { name: '公司普通可读成员归档', role: 'company_user', resource: 'project:archive.view:member', effect: 'deny' },
+    {
+      name: '公司普通非项目成员不能看归档',
+      role: 'company_user',
+      resource: 'project:archive.view:member',
+      effect: 'deny',
+    },
     { name: '公司管理员不能审批决策', role: 'company_admin', resource: 'project:approval.decide:member', effect: 'deny' },
     { name: '公司管理员可管成员（复核）', role: 'company_admin', resource: 'tenant:company.member.manage', effect: 'allow' },
   ],
@@ -150,12 +173,41 @@ async function migrateFreshSchema(migrationUrl: string, schema: string): Promise
   return url;
 }
 
-function phoneForRole(
+interface MatrixPhones {
+  readonly company_admin: string;
+  readonly company_user: string;
+  readonly company_readonly: string;
+  readonly company_special: string;
+  readonly chief: string;
+  readonly prof_supervisor: string;
+  readonly safety_supervisor: string;
+  readonly inspectorStaff: string;
+  readonly multiTenantOnly: string;
+  readonly ext_authority: string;
+  readonly ext_owner: string;
+  readonly ext_contractor: string;
+  readonly other_tenant_admin: string;
+}
+
+function phoneForMatrixCase(
   role: MatrixRole,
-  phones: Record<Exclude<MatrixRole, 'anonymous'>, string>,
+  resource: (typeof RESOURCES)[number],
+  phones: MatrixPhones,
 ): string | null {
   if (role === 'anonymous') {
     return null;
+  }
+  if (role === 'inspector') {
+    return phones.inspectorStaff;
+  }
+  if (role === 'company_readonly') {
+    return phones.company_readonly;
+  }
+  if (role === 'company_user' && resource === 'project:archive.view:member') {
+    return phones.multiTenantOnly;
+  }
+  if (role === 'prof_supervisor') {
+    return phones.prof_supervisor;
   }
   return phones[role];
 }
@@ -187,6 +239,8 @@ function requestForResource(
       return { method: 'GET', url: `/_perm-test/project/${fixture.tenantA.projectAId}/archive` };
     case 'project:home.view:admin_non_member':
       return { method: 'GET', url: `/_perm-test/project/${fixture.tenantA.projectBId}/home` };
+    case 'project:home.view:special_not_on_project_a':
+      return { method: 'GET', url: `/_perm-test/project/${fixture.tenantA.projectAId}/home` };
     default: {
       const _exhaustive: never = resource;
       return _exhaustive;
@@ -214,23 +268,26 @@ describe(matrix.table, () => {
       await handle.app.ready();
       try {
         const fixture = await seedAccessFixture(db);
-        const phones: Record<Exclude<MatrixRole, 'anonymous'>, string> = {
+        const phones = {
           company_admin: fixture.tenantA.ownerPhone,
           company_user: fixture.users.plainUser.phone,
           company_readonly: fixture.users.readonlyInspector.phone,
           company_special: fixture.users.specialUser.phone,
           chief: fixture.users.chief.phone,
           prof_supervisor: fixture.users.plainUser.phone,
+          profSupervisor: fixture.users.plainUser.phone,
           safety_supervisor: fixture.users.safetySupervisor.phone,
-          inspector: fixture.users.readonlyInspector.phone,
+          inspectorStaff: fixture.users.inspectorStaff.phone,
+          multiTenantOnly: fixture.users.multi.phone,
           ext_authority: fixture.users.extAuthority.phone,
           ext_owner: fixture.users.extOwner.phone,
           ext_contractor: fixture.users.extContractor.phone,
           other_tenant_admin: fixture.users.otherTenantAdmin.phone,
-        };
+        } as const;
 
-        const target = requestForResource(row.resource as (typeof RESOURCES)[number], fixture);
-        const phone = phoneForRole(row.role as MatrixRole, phones);
+        const resourceKey = row.resource as (typeof RESOURCES)[number];
+        const target = requestForResource(resourceKey, fixture);
+        const phone = phoneForMatrixCase(row.role as MatrixRole, resourceKey, phones);
         const headers: Record<string, string> = {};
         if (phone !== null) {
           const token = await loginToken(handle.app, phone);
