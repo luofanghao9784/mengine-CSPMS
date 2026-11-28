@@ -168,6 +168,12 @@ write_env_skeleton() {
       printf '# TOKEN_SECRET 须为至少 32 字符的随机值（见 deploy/server/README.md）。\n'
     } >>"$SHARED_ENV"
   fi
+  if [ -s "$SHARED_ENV" ]; then
+    last_byte=$(tail -c 1 "$SHARED_ENV" 2>/dev/null || true)
+    if [ -n "$last_byte" ] && [ "$last_byte" != $'\n' ]; then
+      printf '\n' >>"$SHARED_ENV"
+    fi
+  fi
   while IFS= read -r line; do
     line=${line%$'\r'}
     case "$line" in
@@ -314,6 +320,16 @@ main() {
   parse_args "$@"
   if [ "$SHOW_HELP" -eq 1 ]; then
     usage
+    exit 0
+  fi
+
+  if [ "${JIANLI_INIT_ENV_ONLY:-0}" = "1" ]; then
+    APPLY=1
+    assert_paths_allowed
+    require_root_if_apply
+    plan_or_create_user
+    plan_or_mkdir "$BASE/shared"
+    write_env_skeleton
     exit 0
   fi
 

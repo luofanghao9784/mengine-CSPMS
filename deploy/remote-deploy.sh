@@ -318,6 +318,7 @@ write_deploy_meta() {
     printf 'deployed_at=%s\n' "$(date -u +%Y%m%dT%H%M%SZ)"
     printf 'previous_release=%s\n' "${ROLLBACK_CURRENT:-}"
     printf 'pre_deploy_backup=%s\n' "${LAST_BACKUP:-}"
+    printf 'db_mutated=%s\n' "${DB_MUTATED:-0}"
   } >"$meta"
   deploy_note "已写入 deploy-meta"
 }

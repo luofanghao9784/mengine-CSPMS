@@ -28,7 +28,7 @@ usage_rollback() {
   cat <<'USAGE'
 用法：deploy/rollback-test.sh --to <提交前7位> [--force]
 
-将 current 切回匹配的 release；--force 时按 deploy-meta 恢复目标版本之后那次发布前的备份。
+将 current 切回匹配的 release；--force 时在停服前完成校验，按 deploy-meta 恢复备份；目标之后均无库变更时提示「无需恢复数据库」并仅切版本。
 与 deploy-test.sh 使用相同的 HOST / BASE 变量。
 USAGE
 }
@@ -198,15 +198,50 @@ for meta in "\$BASE/releases"/*/deploy-meta.env; do
   fi
 done
 
+RESTORE_DB=0
+if [ "\$FORCE" = "1" ]; then
+  target_at=""
+  if [ -f "\$match/deploy-meta.env" ]; then
+    target_at=\$(grep -E '^deployed_at=' "\$match/deploy-meta.env" | head -1 | cut -d= -f2-)
+  fi
+  need_restore=0
+  for meta in "\$BASE/releases"/*/deploy-meta.env; do
+    [ -f "\$meta" ] || continue
+    rel_dir=\$(dirname -- "\$meta")
+    rel_real=\$(deploy_realpath "\$rel_dir" 2>/dev/null || printf '%s' "\$rel_dir")
+    if [ -n "\$target_real" ] && [ "\$rel_real" = "\$target_real" ]; then
+      continue
+    fi
+    at=\$(grep -E '^deployed_at=' "\$meta" | head -1 | cut -d= -f2-)
+    if [ -n "\$target_at" ] && [[ "\$at" < "\$target_at" ]]; then
+      continue
+    fi
+    dbm=\$(grep -E '^db_mutated=' "\$meta" | head -1 | cut -d= -f2-)
+    dbm=\${dbm:-0}
+    bac_after=\$(grep -E '^pre_deploy_backup=' "\$meta" | head -1 | cut -d= -f2-)
+    if [ "\$dbm" = "1" ] || [ -n "\$bac_after" ]; then
+      need_restore=1
+    fi
+  done
+  if [ -n "\$backup" ] && [ ! -f "\$backup" ]; then
+    deploy_err "备份文件不存在：\$backup"
+    exit 1
+  fi
+  if [ -n "\$backup" ] && [ -f "\$backup" ]; then
+    RESTORE_DB=1
+  elif [ "\$need_restore" = "1" ]; then
+    deploy_err '未找到目标版本之后那次发布前的可用备份（deploy-meta）'
+    exit 1
+  else
+    deploy_note '无需恢复数据库（目标版本之后的发布均未变更数据库）'
+  fi
+fi
+
 PG_USER=$(printf '%q' "$PG_USER")
 PG_DB=$(printf '%q' "$PG_DB")
 export API_PORT PROXY_PORT
 systemctl stop "\${SERVICE_PREFIX}-api"
-if [ "\$FORCE" = "1" ]; then
-  if [ -z "\$backup" ]; then
-    deploy_err '未找到目标版本之后那次发布前的备份（deploy-meta）'
-    exit 1
-  fi
+if [ "\$RESTORE_DB" = "1" ]; then
   if ! docker exec -i "\$DB_CONTAINER" psql -v ON_ERROR_STOP=1 -U $PG_USER -d $PG_DB <"\$backup"; then
     deploy_err "备份恢复失败"
     exit 1

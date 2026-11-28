@@ -101,6 +101,13 @@ prepare_repo() {
   git -C "$dir" commit --quiet --message '测试-部署脚本夹具'
 }
 
+bump_repo_commit() {
+  local msg=$1
+  printf '\n// %s\n' "$msg" >>"$WORK/repo/packages/shared/dist/index.js"
+  git -C "$WORK/repo" add -f packages/shared/dist/index.js
+  git -C "$WORK/repo" commit -q -m "$msg"
+}
+
 # dry <仓库> [参数...]：跑一次 --dry-run，输出留在 $WORK/all.txt，返回脚本退出码。
 dry() {
   local repo=$1
@@ -1068,6 +1075,102 @@ if grep -q 'DEPLOY_HOST' "$DEPLOY_DIR/README.md" && grep -q 'DEPLOY_BASE' "$DEPL
   pass 'README 含 F-25 环境变量参数表'
 else
   fail 'README 缺少环境变量表'
+fi
+
+section '17. PR#20 第四轮评审（M1–M2）'
+init_stub_server
+run_release --output-dir "$WORK/out-m1a-a" >/dev/null 2>&1 || true
+bump_repo_commit '测试-发布-B'
+prefix_b=$(git -C "$WORK/repo" rev-parse --short=7 HEAD)
+export STUB_PENDING_MIGRATIONS=1
+run_release --output-dir "$WORK/out-m1a-b" >/dev/null 2>&1 || true
+unset STUB_PENDING_MIGRATIONS
+bump_repo_commit '测试-发布-C'
+run_release --output-dir "$WORK/out-m1a-c" >/dev/null 2>&1 || true
+b12=$(git -C "$WORK/repo" rev-parse HEAD~1 | cut -c1-12)
+rc=0
+: >"$(deploy_stub_path)/opt/jianli/.stub-systemctl.log"
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  STUB_PORTS="4100 8090 15433"
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "$prefix_b" --force
+) >"$WORK/m1a.txt" 2>&1 || rc=$?
+cur_target=$(readlink -f "$(deploy_stub_path)/opt/jianli/current" 2>/dev/null || true)
+if [ "$rc" -eq 0 ] && grep -q '无需恢复数据库' "$WORK/m1a.txt" && [[ "$cur_target" == *"$b12"* ]]; then
+  pass 'M1a：A→B(迁移)→C 后 --to B --force 无需恢复库'
+else
+  fail 'M1a：--force 无后续迁移时应切版且不恢复库'
+  sed 's/^/      | /' "$WORK/m1a.txt" >&2
+fi
+
+init_stub_server
+bump_repo_commit '测试-M1b-A'
+prefix_a=$(git -C "$WORK/repo" rev-parse --short=7 HEAD)
+m1b_a_rc=0
+run_release --output-dir "$WORK/out-m1b-a" >/dev/null 2>&1 || m1b_a_rc=$?
+bump_repo_commit '测试-M1b-迁移'
+b12_m1b=$(git -C "$WORK/repo" rev-parse HEAD | cut -c1-12)
+export STUB_PENDING_MIGRATIONS=1
+m1b_b_rc=0
+run_release --output-dir "$WORK/out-m1b-b" >/dev/null 2>&1 || m1b_b_rc=$?
+unset STUB_PENDING_MIGRATIONS
+m1b_ready=1
+if [ "$m1b_a_rc" -ne 0 ] || [ "$m1b_b_rc" -ne 0 ]; then
+  fail "M1b：前置发布失败（A=$m1b_a_rc B=$m1b_b_rc）"
+  m1b_ready=0
+fi
+if [ "$m1b_ready" -eq 1 ] && ! compgen -G "$(deploy_stub_path)/opt/jianli/releases/*-${b12_m1b}" >/dev/null; then
+  fail 'M1b：带迁移的 release 目录未生成'
+  m1b_ready=0
+fi
+bk_count=$(find "$(deploy_stub_path)/opt/jianli/backups" -maxdepth 1 -name '*.sql' 2>/dev/null | wc -l)
+if [ "$m1b_ready" -eq 1 ] && [ "$bk_count" -eq 0 ]; then
+  fail 'M1b：前置发布未产生库备份'
+  m1b_ready=0
+fi
+if [ "$m1b_ready" -eq 1 ]; then
+rm -f "$(deploy_stub_path)/opt/jianli/backups/"*.sql 2>/dev/null || true
+: >"$(deploy_stub_path)/opt/jianli/.stub-systemctl.log"
+rc=0
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  STUB_PORTS="4100 8090 15433"
+  bash "$WORK/repo/deploy/rollback-test.sh" --to "$prefix_a" --force
+) >"$WORK/m1b.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$(deploy_stub_path)/opt/jianli/.stub-systemctl.log" ]; then
+  pass 'M1b：备份缺失时 --force 失败且未调用 systemctl'
+else
+  fail 'M1b：备份缺失不得 stop API'
+  sed 's/^/      | /' "$WORK/m1b.txt" >&2
+  sed 's/^/      | systemctl: /' "$(deploy_stub_path)/opt/jianli/.stub-systemctl.log" >&2
+fi
+fi
+
+if sudo -n true 2>/dev/null; then
+  m2_base="/opt/jianli/.deploy-test-m2-$$"
+  sudo rm -rf "$m2_base" 2>/dev/null || true
+  sudo mkdir -p "$m2_base/shared"
+  sudo bash -c "printf 'APP_ENV=演示保留' >'${m2_base}/shared/.env'"
+  sudo chmod 600 "$m2_base/shared/.env"
+  rc=0
+  sudo JIANLI_BASE="$m2_base" JIANLI_DATA="$m2_base/data" JIANLI_INIT_ENV_ONLY=1 \
+    bash "$INIT_SH" --apply >/dev/null 2>&1 || rc=$?
+  mode=$(sudo stat -c '%a' "$m2_base/shared/.env" 2>/dev/null || echo 0)
+  env_tail_ok=0
+  if [ "$(sudo tail -c 1 "$m2_base/shared/.env" | od -An -tx1 | tr -d ' \n')" = "0a" ]; then
+    env_tail_ok=1
+  fi
+  if [ "$rc" -eq 0 ] && sudo grep -qx 'APP_ENV=演示保留' "$m2_base/shared/.env" && \
+     sudo grep -q '^HOST=$' "$m2_base/shared/.env" && [ "$mode" = "600" ] && [ "$env_tail_ok" -eq 1 ]; then
+    pass 'M2：.env 末尾无换行时补键不破坏原值且权限 600'
+  else
+    fail 'M2：init-server 补 env 键失败'
+  fi
+  sudo rm -rf "$m2_base" 2>/dev/null || true
+else
+  fail 'M2：需要 passwordless sudo 跑 JIANLI_INIT_ENV_ONLY'
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
