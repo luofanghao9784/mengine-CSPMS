@@ -25,7 +25,7 @@ test.describe("登录通路冒烟", () => {
     await expect(page).toHaveURL(/\/company\/overview$/)
     await expect(page.getByRole("status")).toContainText("项目总览")
     const nav = companyNav(page)
-    await expect(nav.getByRole("link")).toHaveCount(6)
+    await expect(nav.getByRole("link")).toHaveCount(7)
     for (const label of COMPANY_NAV_LINK_LABELS) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible()
     }
