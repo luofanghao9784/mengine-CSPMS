@@ -56,6 +56,7 @@ function makeApp(
   let text = '';
   const handle = buildApp({
     env: { ...TEST_ENV, ...overrides },
+    accessGuardEnabled: false,
     ...(extra.database === undefined ? {} : { database: extra.database }),
     sink: {
       write: (chunk) => {

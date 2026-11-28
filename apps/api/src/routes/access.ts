@@ -9,7 +9,7 @@ import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { buildMeResponse } from '../permissions/me.ts';
 import { resolveProjectAccess } from '../permissions/resolve.ts';
-import { createAuthenticatePreHandler, type AuthenticateDeps } from '../session/authenticate.ts';
+import type { AuthenticateDeps } from '../session/authenticate.ts';
 
 const FORBIDDEN_MESSAGE = '无权访问';
 
@@ -64,14 +64,7 @@ async function runWithDb<T>(
 }
 
 export function registerAccessRoutes(app: FastifyInstance, deps: AccessRoutesDeps): void {
-  const authPre =
-    deps.db === null
-      ? async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
-          databaseUnavailable(reply, request.id);
-        }
-      : createAuthenticatePreHandler(deps.authenticateDeps!);
-
-  app.get('/auth/me', { preHandler: authPre }, async (request, reply) => {
+  app.get('/auth/me', { config: { access: { authenticated: true } } }, async (request, reply) => {
     if (request.session === undefined) {
       return;
     }
@@ -95,7 +88,7 @@ export function registerAccessRoutes(app: FastifyInstance, deps: AccessRoutesDep
     pid: z.string().uuid(),
   });
 
-  app.get('/projects/:pid/access', { preHandler: authPre }, async (request, reply) => {
+  app.get('/projects/:pid/access', { config: { access: { authenticated: true } } }, async (request, reply) => {
     if (request.session === undefined) {
       return;
     }

@@ -42,6 +42,7 @@ export interface AccessFixture {
     readonly extAuthority: { readonly id: string; readonly phone: string };
     readonly extContractor: { readonly id: string; readonly phone: string };
     readonly readonlyInspector: { readonly id: string; readonly phone: string };
+    readonly inspectorStaff: { readonly id: string; readonly phone: string };
     readonly plainUser: { readonly id: string; readonly phone: string };
     readonly chief: { readonly id: string; readonly phone: string };
     readonly safetySupervisor: { readonly id: string; readonly phone: string };
@@ -97,6 +98,11 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
     displayName: '测试-安监专监（演示）',
     passwordHash,
   });
+  const inspectorStaffUser = await createUser(db, {
+    phone: nextUniqueTestPhone(),
+    displayName: '测试-普通监理员（演示）',
+    passwordHash,
+  });
   const specialUser = await createUser(db, {
     phone: nextUniqueTestPhone(),
     displayName: '测试-特殊用户（演示）',
@@ -147,6 +153,12 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
   const safetyStaff = await addTenantMember(db, {
     tenantId: tenantA.id,
     userId: safetyUser.id,
+    kind: 'staff',
+    roleId: userRoleId,
+  });
+  const inspectorStaff = await addTenantMember(db, {
+    tenantId: tenantA.id,
+    userId: inspectorStaffUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
@@ -235,6 +247,12 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
   await addProjectMember(db, {
     tenantId: tenantA.id,
     projectId: projectA.id,
+    tenantMemberId: inspectorStaff.id,
+    position: 'inspector',
+  });
+  await addProjectMember(db, {
+    tenantId: tenantA.id,
+    projectId: projectA.id,
     tenantMemberId: extOwnerMember.id,
     position: 'external',
   });
@@ -317,6 +335,7 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
       extAuthority: { id: extAuthorityUser.id, phone: extAuthorityUser.phone },
       extContractor: { id: extContractorUser.id, phone: extContractorUser.phone },
       readonlyInspector: { id: readonlyUser.id, phone: readonlyUser.phone },
+      inspectorStaff: { id: inspectorStaffUser.id, phone: inspectorStaffUser.phone },
       plainUser: { id: plainUser.id, phone: plainUser.phone },
       chief: { id: chiefUser.id, phone: chiefUser.phone },
       safetySupervisor: { id: safetyUser.id, phone: safetyUser.phone },

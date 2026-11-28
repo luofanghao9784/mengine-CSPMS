@@ -23,7 +23,6 @@ import {
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import type { ApiEnv } from '../env.ts';
-import { createAuthenticatePreHandler } from '../session/authenticate.ts';
 import {
   checkLoginRateLimit,
   clearLoginFailuresForPhone,
@@ -91,17 +90,6 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     return deps.db;
   };
 
-  const authPre =
-    deps.db === null
-      ? async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
-          databaseUnavailable(reply, request.id);
-        }
-      : createAuthenticatePreHandler({
-        tokenService: deps.tokenService,
-        db: deps.db,
-        logger: deps.logger,
-      });
-
   const handleDbError = (request: FastifyRequest, reply: FastifyReply, error: unknown): boolean => {
     if (isDbUnavailableError(error)) {
       deps.logger.warn(
@@ -114,7 +102,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     return false;
   };
 
-  app.post('/auth/login', async (request, reply) => {
+  app.post('/auth/login', { config: { access: { public: true } } }, async (request, reply) => {
     const db = await requireDb(request, reply);
     if (db === null) {
       return;
@@ -257,7 +245,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     });
   });
 
-  app.post('/auth/change_password', { preHandler: authPre }, async (request, reply) => {
+  app.post('/auth/change_password', { config: { access: { authenticated: true } } }, async (request, reply) => {
     const db = await requireDb(request, reply);
     if (db === null || request.session === undefined) {
       return;
@@ -358,7 +346,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     reply.code(204).send();
   });
 
-  app.post('/auth/logout', { preHandler: authPre }, async (_request, reply) => {
+  app.post('/auth/logout', { config: { access: { authenticated: true } } }, async (_request, reply) => {
     reply.code(204).send();
   });
 }

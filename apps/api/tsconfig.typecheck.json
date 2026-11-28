@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["src/permissions/access-config.ts", "src/permissions/access-config.typecheck.ts"],
+  "exclude": []
+}
