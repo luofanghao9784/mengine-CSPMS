@@ -33,3 +33,22 @@ export type {
   RoleMatrixEffect,
   RoleMatrixRow,
 } from './role-matrix.ts';
+
+export {
+  TENANT_BASIC_PERMISSION_CODES,
+  TENANT_PERMISSION_CODES,
+  TENANT_PERMISSION_DESCRIPTIONS,
+  TENANT_ROLE_CODES,
+  TENANT_ROLE_DISPLAY_NAMES,
+  TENANT_ROLE_PERMISSIONS,
+  listTenantPermissionRecords,
+  listTenantRolePermissionEdges,
+  listTenantRoleRecords,
+} from './access-catalog.ts';
+export type {
+  TenantPermissionCode,
+  TenantPermissionRecord,
+  TenantRoleCode,
+  TenantRolePermissionEdge,
+  TenantRoleRecord,
+} from './access-catalog.ts';
