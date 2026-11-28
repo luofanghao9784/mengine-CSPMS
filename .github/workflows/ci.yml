@@ -2,6 +2,7 @@
 # 触发仅限：指向 main 的 pull_request，以及 push 到 main。
 # 不包含 schedule、workflow_dispatch、pull_request_target。
 # GITHUB_TOKEN 只读，不请求写权限。
+# concurrency 按 PR 编号分组；同组出现新运行时，取消仍在进行的旧运行。
 name: CI
 
 on:
