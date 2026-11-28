@@ -26,7 +26,13 @@ import {
   listMembershipsForUser,
 } from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
-import { createUser, deactivateUser, findCredentialByPhone, findUserByPhone } from './users.ts';
+import {
+  createUser,
+  deactivateUser,
+  findCredentialByPhone,
+  findUserById,
+  findUserByPhone,
+} from './users.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
 const FAKE_HASH =
@@ -243,11 +249,11 @@ describe('需要真实数据库：F-15b 数据层', () => {
       const seeded = await seedOwnerTenant(url);
       const db = createDb(url);
       try {
-        const versionBefore = (await findUserByPhone(db, seeded.ownerUserId))?.tokenVersion;
+        const versionBefore = (await findUserById(db, seeded.ownerUserId))?.tokenVersion;
         await expect(deactivateUser(db, seeded.ownerUserId)).rejects.toMatchObject({
           code: DATA_ERROR_CODES.cannotDeactivateOwner,
         });
-        const after = await findUserByPhone(db, seeded.ownerUserId);
+        const after = await findUserById(db, seeded.ownerUserId);
         expect(after?.isActive).toBe(true);
         expect(after?.tokenVersion).toBe(versionBefore);
         const ownerRow = await findTenantMemberById(db, seeded.ownerMemberId);
