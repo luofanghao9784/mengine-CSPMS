@@ -1,4 +1,4 @@
-export type FormDialogFieldType = "text" | "textarea"
+export type FormDialogFieldType = "text" | "textarea" | "password"
 
 export type FormDialogField = {
   id: string
