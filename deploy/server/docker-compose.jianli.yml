@@ -1,6 +1,7 @@
 # 梦擎监理管理系统（演示）测试环境 — PostgreSQL 16
 # 用法（在服务器上，经负责人授权后）：
-#   docker compose -f /opt/jianli/config/docker-compose.jianli.yml up -d
+#   docker compose --env-file /opt/jianli/shared/.env \
+#     -f /opt/jianli/config/docker-compose.jianli.yml up -d
 #
 # 仅绑定 127.0.0.1:15433，数据卷 /var/lib/jianli/postgres
 # 不得修改或重启同主机上其它系统的容器（见 deploy/README.md 不碰清单）

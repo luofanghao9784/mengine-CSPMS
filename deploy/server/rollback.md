@@ -22,8 +22,8 @@
    - `sudo systemctl stop jianli-proxy.service jianli-api.service`
    - `sudo systemctl disable jianli-proxy.service jianli-api.service`
 2. **停止数据库容器**
-   - `docker compose -f /opt/jianli/config/docker-compose.jianli.yml down`
-   - 若需清空数据：`docker compose ... down -v`（仅删除 `jianli-postgres` 相关卷映射目录，勿动其它容器）
+   - `docker compose --env-file /opt/jianli/shared/.env -f /opt/jianli/config/docker-compose.jianli.yml down`
+   - 若需清空数据：同上命令加 `-v`（仅删除 `jianli-postgres` 相关卷映射目录，勿动其它容器）
 3. **移除 systemd 单元**
    - `sudo rm -f /etc/systemd/system/jianli-api.service /etc/systemd/system/jianli-proxy.service`
    - `sudo systemctl daemon-reload`

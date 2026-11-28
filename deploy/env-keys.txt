@@ -21,3 +21,7 @@ HOST
 # 访问令牌的 HS256 签名密钥，至少 32 个字符（F-17）。
 # 值只存在于服务器 env 文件里，绝不入库、不进日志。
 TOKEN_SECRET
+
+# PostgreSQL 应用连接串（F-13）；测试环境填 127.0.0.1:15433，库名与 compose 一致（jianli_demo_db）。
+# 格式见 deploy/server/README.md；缺省时 API 能启动但 /readyz 返回 503。
+DATABASE_URL

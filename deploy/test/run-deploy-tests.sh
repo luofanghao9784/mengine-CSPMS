@@ -496,6 +496,40 @@ if grep -qE "/opt/'mengine'|/opt/mengine" "$INIT_SH"; then
 else
   pass 'init-server 未硬编码禁写目录前缀字面量'
 fi
+# shellcheck disable=SC2016
+chown_var_lib_re='chown -R[[:space:]]+.*\$VAR_LIB|chown -R[[:space:]]+.*/var/lib/jianli'
+if grep -qE "$chown_var_lib_re" "$INIT_SH"; then
+  fail 'init-server 不得对 /var/lib/jianli 递归 chown'
+else
+  pass 'init-server 不对 /var/lib/jianli 递归 chown'
+fi
+if grep -q 'SHASUMS256.txt' "$INIT_SH" && grep -q 'uname -m' "$INIT_SH"; then
+  pass 'init-server 含 Node 校验与架构检测'
+else
+  fail 'init-server 缺少 SHASUMS256 或 uname -m 架构检测'
+fi
+if grep -qx 'DATABASE_URL' "$DEPLOY_DIR/env-keys.txt"; then
+  pass 'env-keys.txt 含 DATABASE_URL'
+else
+  fail 'env-keys.txt 缺少 DATABASE_URL'
+fi
+if grep -qF -- '--env-file /opt/jianli/shared/.env' "$SERVER_DIR/README.md" &&
+  grep -qF -- '--env-file /opt/jianli/shared/.env' "$COMPOSE_FILE"; then
+  pass 'README 与 compose 头注释要求 --env-file /opt/jianli/shared/.env'
+else
+  fail 'README 或 compose 未写明 compose --env-file 完整路径'
+fi
+if grep -qF -- '--env-file' "$INIT_SH" && grep -q 'shared/.env' "$INIT_SH"; then
+  pass 'init-server.sh 的 compose 命令带 --env-file 指向 shared/.env'
+else
+  fail 'init-server.sh 未写明 compose --env-file'
+fi
+expect "$WORK/init-plan.txt" '--env-file' 'init 计划输出含 compose --env-file'
+if grep -qE 'proxy_pass[[:space:]]+http://jianli_api/;' "$NGINX_CONF"; then
+  pass 'Nginx /api/ 反代配置会去掉前缀'
+else
+  fail 'Nginx 未使用带尾斜杠的 proxy_pass（无法去掉 /api/ 前缀）'
+fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
 [ "$FAILED" -eq 0 ]

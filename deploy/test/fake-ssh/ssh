@@ -63,7 +63,7 @@ case "$probe" in
       echo '__ENV_FILE_MISSING__'
       exit 0
     fi
-    printf '%s\n' "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET}" | tr ',' '\n'
+    printf '%s\n' "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET,DATABASE_URL}" | tr ',' '\n'
     ;;
   dirs)
     echo "base=${STUB_DIR_BASE:-missing}"

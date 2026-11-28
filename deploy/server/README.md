@@ -21,7 +21,7 @@
 | `init-server.sh` | 创建用户、目录、env 骨架、安装 Node 22 到 `/opt/jianli/runtime`、安装单元与配置。**默认只打印计划**；`--apply` 才写入。 |
 | `jianli-api.service` | API systemd 单元 |
 | `jianli-proxy.service` | 独立 Nginx systemd 单元 |
-| `nginx-jianli.conf` | 独立 Nginx 配置：`/` 静态 + SPA 回退，`/api/` → `127.0.0.1:4100` |
+| `nginx-jianli.conf` | 独立 Nginx 配置：`/` 静态 + SPA 回退，`/api/` → `127.0.0.1:4100`（**去掉 `/api/` 前缀**，见下文） |
 | `docker-compose.jianli.yml` | `jianli-postgres`（postgres:16） |
 | `rollback.md` | 卸载顺序与安装位置 |
 | `../test/run-deploy-tests.sh` | 对本目录做语法与静态配置检查（含 nginx -t / systemd-analyze verify） |
@@ -41,9 +41,47 @@ sudo bash deploy/server/init-server.sh --apply
 1. 编辑 `/opt/jianli/shared/.env`：填写 `APP_ENV=test`、`PORT=4100`、`HOST=127.0.0.1`，
    以及 **至少 32 字符**的 `TOKEN_SECRET`（`openssl rand -base64 48` 生成，勿提交仓库）。
 2. 填写 `JIANLI_DB_PASSWORD`（数据库演示口令，假数据环境自行生成）。
-3. 启动数据库：`docker compose -f /opt/jianli/config/docker-compose.jianli.yml up -d`
-4. 部署应用产物到 `/opt/jianli/current`（发布流程见后续 F-26 等任务）。
-5. `sudo systemctl enable --now jianli-api.service jianli-proxy.service`
+3. 填写 `DATABASE_URL`（应用连库，格式见「数据库连接串」）。
+4. 启动数据库（**必须**带 `--env-file`，compose 才会读到 `JIANLI_DB_PASSWORD`）：
+
+```bash
+docker compose --env-file /opt/jianli/shared/.env \
+  -f /opt/jianli/config/docker-compose.jianli.yml up -d
+```
+
+5. 部署应用产物到 `/opt/jianli/current`（发布流程见后续 F-26 等任务）。
+6. `sudo systemctl enable --now jianli-api.service jianli-proxy.service`
+
+## `/api/` 反代约定
+
+独立 Nginx 的 `location ^~ /api/` 使用 `proxy_pass http://jianli_api/;`（URI 尾部的 `/`），
+因此浏览器访问 `/api/foo` 时，API 进程收到的是 `/foo`，**不带** `/api` 前缀。
+前端与联调请按此约定发请求。
+
+## 数据库连接串
+
+与 `docker-compose.jianli.yml` 一致（演示账号）：
+
+| 项 | 值 |
+| --- | --- |
+| 主机 | `127.0.0.1` |
+| 端口 | `15433` |
+| 库名 | `jianli_demo_db` |
+| 用户 | `jianli_demo` |
+
+`DATABASE_URL` 示例格式（口令替换成 `shared/.env` 里的 `JIANLI_DB_PASSWORD`，勿写入仓库）：
+
+```text
+postgresql://jianli_demo:<JIANLI_DB_PASSWORD>@127.0.0.1:15433/jianli_demo_db
+```
+
+缺 `DATABASE_URL` 时 API 仍能启动，但 `/readyz` 返回 503（F-13）。
+
+### 已知差异（测试环境）
+
+当前 compose 只创建单个超级用户 `jianli_demo`，与 F-13「迁移角色 / 应用角色分离」
+（`MIGRATION_DATABASE_URL`、受限应用角色）**尚未对齐**。角色分离留给 F-26 或后续任务；
+本阶段验收以演示环境可连库为准。
 
 ## 独立 Nginx 说明
 

@@ -24,6 +24,8 @@ readonly DB_PORT="15433"
 readonly DB_CONTAINER="jianli-postgres"
 readonly SERVICE_USER="jianli"
 readonly NODE_MAJOR="22"
+readonly COMPOSE_FILE="$CONFIG_DIR/docker-compose.jianli.yml"
+readonly COMPOSE_UP_CMD="docker compose --env-file $SHARED_ENV -f $COMPOSE_FILE up -d"
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_DEPLOY_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -169,8 +171,30 @@ write_env_skeleton() {
     chown "$SERVICE_USER:$SERVICE_USER" "$SHARED_ENV"
     chmod 600 "$SHARED_ENV"
   else
-    note "计划：写入 $SHARED_ENV 骨架（APP_ENV、PORT、HOST、TOKEN_SECRET 等键名 + 空值）"
+    note "计划：写入 $SHARED_ENV 骨架（含 deploy/env-keys.txt 全部键名 + 空值，含 DATABASE_URL）"
     note "计划：追加 JIANLI_DB_PASSWORD=（空值，供 docker compose 使用）"
+  fi
+}
+
+resolve_node_arch_suffix() {
+  case "$(uname -m)" in
+    x86_64) printf '%s\n' 'x64' ;;
+    aarch64) printf '%s\n' 'arm64' ;;
+    *)
+      err "不支持的 CPU 架构：$(uname -m)（仅支持 x86_64、aarch64）"
+      exit 1
+      ;;
+  esac
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    err "缺少 sha256sum / shasum，无法校验 Node 压缩包"
+    exit 1
   fi
 }
 
@@ -193,7 +217,8 @@ for item in data:
 }
 
 plan_or_install_node() {
-  local version dir
+  local version arch tarball sums_url sums_file archive_url archive_path expected actual dir
+  arch=$(resolve_node_arch_suffix)
   if [ "$APPLY" -eq 1 ]; then
     if ! command -v curl >/dev/null 2>&1; then
       err "缺少 curl，无法下载 Node"
@@ -212,24 +237,47 @@ plan_or_install_node() {
       err "在 nodejs.org index.json 中找不到 Node ${NODE_MAJOR}.x LTS"
       exit 1
     fi
-    note "执行：安装 Node $version 到 $RUNTIME_DIR"
+    tarball="node-${version}-linux-${arch}.tar.xz"
+    sums_url="https://nodejs.org/dist/${version}/SHASUMS256.txt"
+    archive_url="https://nodejs.org/dist/${version}/${tarball}"
+    sums_file=$(mktemp "${TMPDIR:-/tmp}/jianli-node-shasums.XXXXXX")
+    archive_path=$(mktemp "${TMPDIR:-/tmp}/jianli-node-tarball.XXXXXX")
+    note "执行：安装 Node $version（linux-${arch}）到 $RUNTIME_DIR"
+    curl -fsSL "$sums_url" -o "$sums_file"
+    expected=$(awk -v name="$tarball" '$2 == name {print $1; exit}' "$sums_file")
+    if [ -z "$expected" ]; then
+      rm -f "$sums_file" "$archive_path"
+      err "SHASUMS256.txt 中找不到 ${tarball} 的校验行"
+      exit 1
+    fi
+    curl -fsSL "$archive_url" -o "$archive_path"
+    actual=$(sha256_file "$archive_path")
+    if [ "$expected" != "$actual" ]; then
+      rm -f "$sums_file" "$archive_path"
+      err "Node 压缩包 sha256 校验失败（期望与 SHASUMS256.txt 不一致）"
+      exit 1
+    fi
     dir="$RUNTIME_DIR"
     mkdir -p "$dir"
-    curl -fsSL "https://nodejs.org/dist/${version}/node-${version}-linux-x64.tar.xz" \
-      | tar -xJ --strip-components=1 -C "$dir"
+    tar -xJ --strip-components=1 -C "$dir" -f "$archive_path"
     chown -R "$SERVICE_USER:$SERVICE_USER" "$dir"
+    rm -f "$sums_file" "$archive_path"
   else
-    note "计划：下载 Node ${NODE_MAJOR}.x LTS 官方 linux-x64 压缩包并解压到 $RUNTIME_DIR"
+    note "计划：按 uname -m 选择 linux-${arch} 架构，下载 Node ${NODE_MAJOR}.x LTS 官方 tar.xz"
+    note "计划：从 nodejs.org 拉取 SHASUMS256.txt，校验通过后再解压到 $RUNTIME_DIR"
     note "计划：不使用系统自带的 Node 18；API 使用 $RUNTIME_DIR/bin/node"
   fi
 }
 
 plan_chown_tree() {
   if [ "$APPLY" -eq 1 ]; then
-    note "执行：chown -R $SERVICE_USER:$SERVICE_USER $BASE $VAR_LIB"
-    chown -R "$SERVICE_USER:$SERVICE_USER" "$BASE" "$VAR_LIB"
+    note "执行：chown -R $SERVICE_USER:$SERVICE_USER $BASE"
+    chown -R "$SERVICE_USER:$SERVICE_USER" "$BASE"
+    note "执行：chown $SERVICE_USER:$SERVICE_USER $VAR_LIB（不递归 $POSTGRES_DATA，留给容器内 postgres 用户）"
+    chown "$SERVICE_USER:$SERVICE_USER" "$VAR_LIB"
   else
-    note "计划：chown -R $SERVICE_USER:$SERVICE_USER $BASE $VAR_LIB"
+    note "计划：chown -R $SERVICE_USER:$SERVICE_USER $BASE"
+    note "计划：chown $SERVICE_USER:$SERVICE_USER $VAR_LIB（不对 $POSTGRES_DATA 递归 chown）"
   fi
 }
 
@@ -245,7 +293,7 @@ plan_systemd_reload() {
 print_summary() {
   note "端口：API 127.0.0.1:${API_PORT}，代理 ${PROXY_PORT}，Postgres 127.0.0.1:${DB_PORT}"
   note "systemd：jianli-api.service、jianli-proxy.service（未自动 enable/start，见 README）"
-  note "容器：$DB_CONTAINER（compose 文件 $CONFIG_DIR/docker-compose.jianli.yml）"
+  note "容器：$DB_CONTAINER（启动：$COMPOSE_UP_CMD）"
   if [ "$APPLY" -eq 0 ]; then
     note "当前为计划模式：未对系统做任何改动。确认后使用：sudo $0 --apply"
   else
