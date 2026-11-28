@@ -1,0 +1,37 @@
+# 梦擎监理管理系统（演示）API — systemd 单元
+# 安装路径：/etc/systemd/system/jianli-api.service
+# 监听 127.0.0.1:4100（由 shared/.env 的 HOST / PORT 决定，测试环境固定本机回环）
+
+[Unit]
+Description=梦擎监理管理系统（演示）API
+Documentation=file:///opt/jianli/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+# 数据库容器由独立 compose 管理，不阻塞 API 启动；/readyz 在库未就绪时可返回 503
+
+[Service]
+Type=simple
+User=jianli
+Group=jianli
+WorkingDirectory=/opt/jianli/current
+EnvironmentFile=-/opt/jianli/shared/.env
+
+# Node 22 安装在 /opt/jianli/runtime，不依赖系统自带的 Node 18
+ExecStart=/opt/jianli/runtime/bin/node apps/api/dist/index.js
+
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+KillMode=mixed
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/jianli/data
+AmbientCapabilities=
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=false
+
+[Install]
+WantedBy=multi-user.target

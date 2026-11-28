@@ -1,0 +1,29 @@
+# 梦擎监理管理系统（演示）测试环境 — PostgreSQL 16
+# 用法（在服务器上，经负责人授权后）：
+#   docker compose -f /opt/jianli/config/docker-compose.jianli.yml up -d
+#
+# 仅绑定 127.0.0.1:15433，数据卷 /var/lib/jianli/postgres
+# 不得修改或重启同主机上其它系统的容器（见 deploy/README.md 不碰清单）
+
+name: jianli
+
+services:
+  jianli-postgres:
+    image: postgres:16
+    container_name: jianli-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:15433:5432"
+    volumes:
+      - /var/lib/jianli/postgres:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: jianli_demo
+      POSTGRES_DB: jianli_demo_db
+      # 口令由服务器环境注入，不入库；初始化后写入 /opt/jianli/shared/.env 的 JIANLI_DB_PASSWORD
+      POSTGRES_PASSWORD: ${JIANLI_DB_PASSWORD:?请在服务器上设置 JIANLI_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jianli_demo -d jianli_demo_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
