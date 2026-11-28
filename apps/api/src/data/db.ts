@@ -2,6 +2,9 @@ import pg from 'pg';
 
 import { splitSchemaFromDatabaseUrl } from '../db/target.ts';
 
+/** DATE 列按 `YYYY-MM-DD` 字符串返回，避免时区把日历日转成 Date 对象。 */
+pg.types.setTypeParser(pg.types.builtins.DATE, (value: string) => value);
+
 export interface DbQueryResult<Row> {
   readonly rows: readonly Row[];
   readonly rowCount: number | null;

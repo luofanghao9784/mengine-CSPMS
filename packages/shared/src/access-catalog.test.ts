@@ -4,6 +4,7 @@ import {
   PROJECT_PERMISSION_CODES,
   PROJECT_ROLE_CODES,
   PROJECT_ROLE_PERMISSIONS,
+  isProjectPositionRoleAllowed,
   TENANT_BASIC_PERMISSION_CODES,
   TENANT_PERMISSION_CODES,
   TENANT_PERMISSION_DESCRIPTIONS,
@@ -14,6 +15,7 @@ import {
   listAllRoleRecords,
   listProjectPermissionRecords,
   listProjectRolePermissionEdges,
+  listProjectPositionRoleAllowedEdges,
   listProjectRoleRecords,
   listTenantPermissionRecords,
   listTenantRolePermissionEdges,
@@ -100,5 +102,16 @@ describe('访问目录：项目级权限与角色', () => {
   it('listAll* 合并公司级与项目级目录', () => {
     expect(listAllPermissionRecords()).toHaveLength(31);
     expect(listAllRoleRecords()).toHaveLength(11);
+  });
+
+  it('岗位与角色绑定：external 不能配 chief', () => {
+    expect(isProjectPositionRoleAllowed('chief_supervisor', 'chief')).toBe(true);
+    expect(isProjectPositionRoleAllowed('external', 'ext_owner')).toBe(true);
+    expect(isProjectPositionRoleAllowed('external', 'chief')).toBe(false);
+    const edges = listProjectPositionRoleAllowedEdges();
+    expect(edges).toHaveLength(7);
+    expect(edges.some((edge) => edge.position === 'external' && edge.roleCode === 'ext_contractor')).toBe(
+      true,
+    );
   });
 });

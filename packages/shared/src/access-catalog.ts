@@ -282,6 +282,39 @@ export const PARTY_TYPE_EXTERNAL_ROLE: Readonly<Record<PartyType, ProjectRoleCod
   contractor: 'ext_contractor',
 };
 
+/** 岗位 → 允许绑定的项目角色代码（防止权限提升）。 */
+export const PROJECT_POSITION_ALLOWED_ROLES: Readonly<
+  Record<ProjectPositionCode, readonly ProjectRoleCode[]>
+> = {
+  chief_supervisor: ['chief'],
+  prof_supervisor: ['prof_supervisor'],
+  safety_supervisor: ['safety_supervisor'],
+  inspector: ['inspector'],
+  external: ['ext_authority', 'ext_owner', 'ext_contractor'],
+};
+
+export function isProjectPositionRoleAllowed(
+  position: ProjectPositionCode,
+  roleCode: ProjectRoleCode,
+): boolean {
+  return (PROJECT_POSITION_ALLOWED_ROLES[position] as readonly string[]).includes(roleCode);
+}
+
+export interface ProjectPositionRoleAllowedEdge {
+  readonly position: ProjectPositionCode;
+  readonly roleCode: ProjectRoleCode;
+}
+
+export function listProjectPositionRoleAllowedEdges(): readonly ProjectPositionRoleAllowedEdge[] {
+  const edges: ProjectPositionRoleAllowedEdge[] = [];
+  for (const position of PROJECT_POSITION_CODES) {
+    for (const roleCode of PROJECT_POSITION_ALLOWED_ROLES[position]) {
+      edges.push({ position, roleCode });
+    }
+  }
+  return edges;
+}
+
 /**
  * 只读集合（第 9 条）：全部以 `.view` 结尾的项目级权限点 + `project.search.use`。
  * 顺序与 `PROJECT_PERMISSION_CODES` 中定义一致。

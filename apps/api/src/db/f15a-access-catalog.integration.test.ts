@@ -224,20 +224,14 @@ describe('需要真实数据库：F-15a 租户/用户/角色目录', () => {
           expect(row).toBeDefined();
         }
 
-        const readonlyDb = await client.query<{ permission_code: string }>(
-          `SELECT rp.permission_code
-           FROM role_permissions rp
-           INNER JOIN roles r ON r.id = rp.role_id
-           WHERE r.code = 'chief' AND rp.permission_code LIKE '%.view'
-           ORDER BY rp.permission_code`,
+        const readonlyDb = await client.query<{ code: string }>(
+          `SELECT code FROM permissions
+           WHERE scope = 'project'
+             AND (code LIKE '%.view' OR code = 'project.search.use')
+           ORDER BY code`,
         );
-        const expectedReadonly = projectReadOnlyPermissions();
-        for (const code of expectedReadonly) {
-          expect(readonlyDb.rows.some((row) => row.permission_code === code)).toBe(
-            code.endsWith('.view') || code === 'project.search.use',
-          );
-        }
-        expect(expectedReadonly).toHaveLength(9);
+        const expectedReadonly = [...projectReadOnlyPermissions()].sort();
+        expect(readonlyDb.rows.map((row) => row.code).sort()).toEqual(expectedReadonly);
       } finally {
         await client.end();
         await dropSchema(config.migrationUrl, schema);

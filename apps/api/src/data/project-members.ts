@@ -1,15 +1,17 @@
 import {
   PARTY_TYPE_EXTERNAL_ROLE,
   STAFF_POSITION_DEFAULT_ROLE,
+  isProjectPositionRoleAllowed,
   type PartyType,
   type ProjectPositionCode,
   type ProjectRoleCode,
 } from '@mengine/shared';
 
 import type { Db } from './db.ts';
-import { findRoleIdByCode } from './tenant-members.ts';
-import type { ProjectMemberRecord, ProjectPosition } from './types.ts';
+import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findPartyById } from './parties.ts';
+import { findRoleIdByCode, findTenantMemberById } from './tenant-members.ts';
+import type { ProjectMemberRecord, ProjectPosition } from './types.ts';
 
 interface ProjectMemberRow {
   id: string;
@@ -53,7 +55,11 @@ export interface AddProjectMemberInput {
   readonly tenantMemberId: string;
   readonly position: ProjectPosition;
   readonly roleId?: string;
-  readonly partyId?: string | null;
+}
+
+async function findRoleCodeById(db: Db, roleId: string): Promise<string | null> {
+  const result = await db.query<{ code: string }>(`SELECT code FROM roles WHERE id = $1`, [roleId]);
+  return result.rows[0]?.code ?? null;
 }
 
 async function resolveDefaultRoleId(
@@ -64,7 +70,10 @@ async function resolveDefaultRoleId(
 ): Promise<string> {
   if (position === 'external') {
     if (partyId === null) {
-      throw new Error('外部成员缺少 party_id，无法解析默认角色');
+      throw new DataError(
+        DATA_ERROR_CODES.memberKindPositionMismatch,
+        '外部成员缺少公司成员 party_id',
+      );
     }
     const party = await findPartyById(db, tenantId, partyId);
     if (party === null) {
@@ -79,9 +88,42 @@ async function resolveDefaultRoleId(
 }
 
 export async function addProjectMember(db: Db, input: AddProjectMemberInput): Promise<ProjectMemberRecord> {
-  const partyId = input.partyId ?? null;
+  const tenantMember = await findTenantMemberById(db, input.tenantId, input.tenantMemberId);
+  if (tenantMember === null) {
+    throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+  }
+
+  if (input.position === 'external') {
+    if (tenantMember.kind !== 'external') {
+      throw new DataError(
+        DATA_ERROR_CODES.memberKindPositionMismatch,
+        '内部员工不能使用 external 岗位',
+      );
+    }
+    if (tenantMember.partyId === null) {
+      throw new DataError(DATA_ERROR_CODES.memberKindPositionMismatch, '外部成员缺少 party_id');
+    }
+  } else if (tenantMember.kind !== 'staff') {
+    throw new DataError(
+      DATA_ERROR_CODES.memberKindPositionMismatch,
+      '外部联系人只能使用 external 岗位',
+    );
+  }
+
+  const partyId = tenantMember.kind === 'external' ? tenantMember.partyId : null;
   const roleId =
     input.roleId ?? (await resolveDefaultRoleId(db, input.tenantId, input.position, partyId));
+
+  const roleCode = await findRoleCodeById(db, roleId);
+  if (roleCode === null) {
+    throw new Error('角色不存在');
+  }
+  if (!isProjectPositionRoleAllowed(input.position, roleCode as ProjectRoleCode)) {
+    throw new DataError(
+      DATA_ERROR_CODES.invalidPositionRole,
+      '岗位与项目角色组合不允许',
+    );
+  }
 
   const result = await db.query<ProjectMemberRow>(
     `INSERT INTO project_members (

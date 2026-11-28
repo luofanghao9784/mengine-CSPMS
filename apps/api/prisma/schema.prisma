@@ -155,8 +155,9 @@ model ProjectParty {
   partyId   String   @map("party_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  project Project @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
-  party   Party   @relation(fields: [tenantId, partyId], references: [tenantId, id], onDelete: Cascade)
+  project        Project         @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  party          Party           @relation(fields: [tenantId, partyId], references: [tenantId, id], onDelete: Cascade)
+  projectMembers ProjectMember[]
 
   @@id([tenantId, projectId, partyId])
   @@map("project_parties")
@@ -174,12 +175,21 @@ model ProjectMember {
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
-  project      Project      @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
-  tenantMember TenantMember @relation(fields: [tenantId, tenantMemberId], references: [tenantId, id], onDelete: Cascade)
-  role         Role         @relation(fields: [roleId], references: [id])
-  party        Party?       @relation(fields: [tenantId, partyId], references: [tenantId, id])
+  project      Project       @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  tenantMember TenantMember  @relation(fields: [tenantId, tenantMemberId], references: [tenantId, id], onDelete: Cascade)
+  role         Role          @relation(fields: [roleId], references: [id])
+  party        Party?        @relation(fields: [tenantId, partyId], references: [tenantId, id])
+  projectParty ProjectParty? @relation(fields: [tenantId, projectId, partyId], references: [tenantId, projectId, partyId])
 
   @@unique([projectId, tenantMemberId], map: "project_members_project_member_key")
   @@index([tenantId, tenantMemberId], map: "project_members_tenant_member_idx")
   @@map("project_members")
+}
+
+model ProjectPositionRoleAllowed {
+  position String
+  roleCode String @map("role_code")
+
+  @@id([position, roleCode])
+  @@map("project_position_role_allowed")
 }

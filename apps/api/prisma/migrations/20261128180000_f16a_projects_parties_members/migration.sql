@@ -1,7 +1,23 @@
 -- F-16a：项目、参建单位、项目成员与项目级目录种子。
 
+BEGIN;
+
 -- ---------------------------------------------------------------------------
--- validate_project_member：岗位、角色 scope、外部 party、公司角色拒绝
+-- 岗位 → 允许绑定的项目角色（防权限提升）
+-- ---------------------------------------------------------------------------
+CREATE TABLE project_position_role_allowed (
+  position TEXT NOT NULL,
+  role_code TEXT NOT NULL REFERENCES roles (code),
+  PRIMARY KEY (position, role_code),
+  CONSTRAINT project_position_role_allowed_position_check CHECK (
+    position IN (
+      'chief_supervisor', 'prof_supervisor', 'safety_supervisor', 'inspector', 'external'
+    )
+  )
+);
+
+-- ---------------------------------------------------------------------------
+-- validate_project_member：岗位/种类、party 一致性、角色绑定、外部单位在本项目
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION validate_project_member()
 RETURNS TRIGGER
@@ -9,55 +25,98 @@ LANGUAGE plpgsql
 AS $$
 DECLARE
   role_scope TEXT;
+  bound_role_code TEXT;
   member_tenant UUID;
   member_kind TEXT;
-  party_in_project BOOLEAN;
+  member_party_id UUID;
+  party_type TEXT;
+  expected_ext_role TEXT;
 BEGIN
-  SELECT scope INTO role_scope FROM roles WHERE id = NEW.role_id;
+  SELECT scope, code INTO role_scope, bound_role_code FROM roles WHERE id = NEW.role_id;
   IF role_scope IS DISTINCT FROM 'project' THEN
     RAISE EXCEPTION 'project_members: role_id 必须是 scope=project 的角色'
       USING ERRCODE = '23514';
   END IF;
 
-  SELECT tenant_id, kind INTO member_tenant, member_kind
+  IF NOT EXISTS (
+    SELECT 1 FROM project_position_role_allowed a
+    WHERE a.position = NEW.position AND a.role_code = bound_role_code
+  ) THEN
+    RAISE EXCEPTION 'project_members: 岗位 % 不允许绑定角色 %', NEW.position, bound_role_code
+      USING ERRCODE = '23514';
+  END IF;
+
+  SELECT tenant_id, kind, party_id
+    INTO member_tenant, member_kind, member_party_id
   FROM tenant_members WHERE id = NEW.tenant_member_id;
+
+  SELECT scope INTO role_scope FROM roles WHERE id = NEW.role_id;
   IF member_tenant IS DISTINCT FROM NEW.tenant_id THEN
     RAISE EXCEPTION 'project_members: tenant_member 与项目不属于同一租户'
       USING ERRCODE = '23514';
   END IF;
 
-  IF NEW.position = 'external' OR member_kind = 'external' THEN
-    IF NEW.party_id IS NULL THEN
-      RAISE EXCEPTION 'project_members: 外部成员 party_id 必填'
+  IF member_kind = 'staff' THEN
+    IF NEW.position = 'external' THEN
+      RAISE EXCEPTION 'project_members: 内部员工不能使用 external 岗位'
         USING ERRCODE = '23514';
     END IF;
-    IF NEW.position IS DISTINCT FROM 'external' THEN
-      RAISE EXCEPTION 'project_members: 外部公司成员岗位必须是 external'
-        USING ERRCODE = '23514';
-    END IF;
-    SELECT EXISTS (
-      SELECT 1 FROM project_parties pp
-      WHERE pp.tenant_id = NEW.tenant_id
-        AND pp.project_id = NEW.project_id
-        AND pp.party_id = NEW.party_id
-    ) INTO party_in_project;
-    IF NOT party_in_project THEN
-      RAISE EXCEPTION 'project_members: 外部成员所在单位未加入本项目'
-        USING ERRCODE = '23514';
-    END IF;
-  ELSE
     IF NEW.party_id IS NOT NULL THEN
       RAISE EXCEPTION 'project_members: 内部员工不应填写 party_id'
         USING ERRCODE = '23514';
     END IF;
-    IF NEW.position NOT IN (
-      'chief_supervisor', 'prof_supervisor', 'safety_supervisor', 'inspector'
-    ) THEN
-      RAISE EXCEPTION 'project_members: 内部员工岗位非法 %', NEW.position
+  ELSIF member_kind = 'external' THEN
+    IF NEW.position IS DISTINCT FROM 'external' THEN
+      RAISE EXCEPTION 'project_members: 外部公司成员岗位必须是 external'
         USING ERRCODE = '23514';
     END IF;
+    IF member_party_id IS NULL THEN
+      RAISE EXCEPTION 'project_members: 外部公司成员缺少 party_id'
+        USING ERRCODE = '23514';
+    END IF;
+    IF NEW.party_id IS DISTINCT FROM member_party_id THEN
+      RAISE EXCEPTION 'project_members: party_id 必须与公司成员 party_id 一致'
+        USING ERRCODE = '23514';
+    END IF;
+    SELECT type INTO party_type FROM parties
+      WHERE tenant_id = NEW.tenant_id AND id = NEW.party_id;
+    expected_ext_role := CASE party_type
+      WHEN 'authority' THEN 'ext_authority'
+      WHEN 'owner' THEN 'ext_owner'
+      WHEN 'contractor' THEN 'ext_contractor'
+      ELSE NULL
+    END;
+    IF expected_ext_role IS NULL OR bound_role_code IS DISTINCT FROM expected_ext_role THEN
+      RAISE EXCEPTION 'project_members: 外部成员角色与参建单位类型不匹配'
+        USING ERRCODE = '23514';
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'project_members: 公司成员 kind 非法'
+      USING ERRCODE = '23514';
   END IF;
 
+  RETURN NEW;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 已加入项目的公司成员不得修改 kind / party_id
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION prevent_tenant_member_identity_change()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF (OLD.kind IS DISTINCT FROM NEW.kind OR OLD.party_id IS DISTINCT FROM NEW.party_id) THEN
+      IF EXISTS (
+        SELECT 1 FROM project_members pm WHERE pm.tenant_member_id = NEW.id
+      ) THEN
+        RAISE EXCEPTION 'tenant_members: 已加入项目后不能修改 kind 或 party_id'
+          USING ERRCODE = '23514';
+      END IF;
+    END IF;
+  END IF;
   RETURN NEW;
 END;
 $$;
@@ -91,6 +150,11 @@ ALTER TABLE tenant_members
   ON DELETE RESTRICT;
 
 CREATE UNIQUE INDEX tenant_members_tenant_id_id_key ON tenant_members (tenant_id, id);
+
+CREATE TRIGGER tenant_members_project_identity_lock
+  BEFORE UPDATE ON tenant_members
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_tenant_member_identity_change();
 
 -- ---------------------------------------------------------------------------
 -- projects
@@ -157,6 +221,9 @@ CREATE TABLE project_members (
     FOREIGN KEY (tenant_id, tenant_member_id) REFERENCES tenant_members (tenant_id, id) ON DELETE CASCADE,
   CONSTRAINT project_members_party_fkey
     FOREIGN KEY (tenant_id, party_id) REFERENCES parties (tenant_id, id) ON DELETE RESTRICT,
+  CONSTRAINT project_members_project_party_fkey
+    FOREIGN KEY (tenant_id, project_id, party_id)
+    REFERENCES project_parties (tenant_id, project_id, party_id) ON DELETE RESTRICT,
   CONSTRAINT project_members_position_check CHECK (
     position IN (
       'chief_supervisor', 'prof_supervisor', 'safety_supervisor', 'inspector', 'external'
@@ -259,3 +326,15 @@ INSERT INTO role_permissions (role_id, permission_code, scope) VALUES
 -- ext_contractor
 INSERT INTO role_permissions (role_id, permission_code, scope) VALUES
   ('b0000001-0000-4000-8000-000000000007', 'project.home.view', 'project');
+
+-- 岗位 → 允许角色（依赖上文的 roles 种子）
+INSERT INTO project_position_role_allowed (position, role_code) VALUES
+  ('chief_supervisor', 'chief'),
+  ('prof_supervisor', 'prof_supervisor'),
+  ('safety_supervisor', 'safety_supervisor'),
+  ('inspector', 'inspector'),
+  ('external', 'ext_authority'),
+  ('external', 'ext_owner'),
+  ('external', 'ext_contractor');
+
+COMMIT;
