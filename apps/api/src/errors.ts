@@ -9,6 +9,7 @@ export const ERROR_CODES = {
   unauthenticated: 'UNAUTHENTICATED',
   invalidCredentials: 'INVALID_CREDENTIALS',
   accountDisabled: 'ACCOUNT_DISABLED',
+  loginRateLimited: 'LOGIN_RATE_LIMITED',
   oldPasswordIncorrect: 'OLD_PASSWORD_INCORRECT',
   passwordConfirmMismatch: 'PASSWORD_CONFIRM_MISMATCH',
   passwordUnchanged: 'PASSWORD_UNCHANGED',
