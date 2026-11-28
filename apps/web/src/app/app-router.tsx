@@ -117,7 +117,10 @@ function readLoginNotice(): string | undefined {
     if (value === null || value.length === 0) return undefined
     window.sessionStorage.removeItem(LOGIN_NOTICE_STORAGE_KEY)
     return value
-  } catch {
+  } catch (readError: unknown) {
+    if (import.meta.env.DEV) {
+      console.warn("[app-router] sessionStorage 读取失败", readError)
+    }
     return undefined
   }
 }

@@ -36,8 +36,10 @@ function AuthenticatedAppRouter() {
   const handlePasswordChanged = useCallback(async () => {
     try {
       window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
-    } catch {
-      // 存储不可用时仍执行登出
+    } catch (storageError: unknown) {
+      if (import.meta.env.DEV) {
+        console.warn("[app] sessionStorage 不可用，改密提示未写入", storageError)
+      }
     }
     await session.logout()
     navigateTo("/login", { replace: true })

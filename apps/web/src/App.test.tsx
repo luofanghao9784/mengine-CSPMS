@@ -1,9 +1,13 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "./App"
 import { clearToken } from "./lib/api/token-store"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "./test/motion-env"
+
+const FAKE_PHONE = "00000000001"
+const FAKE_PASSWORD = "test-1234"
 
 let intersection: ReturnType<typeof stubIntersectionObserver>
 
@@ -45,6 +49,49 @@ describe("生产入口（会话接入）", () => {
     })
     expect(window.location.search).toContain("returnTo=")
     expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+  })
+
+  it("公司深链同样落到登录", async () => {
+    window.history.pushState({}, "", "/company/overview")
+    render(<App />)
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(window.location.search).toContain("returnTo=")
+    expect(screen.getByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+  })
+
+  it("短 pid 项目深链落到登录而非 404", async () => {
+    window.history.pushState({}, "", "/projects/x/home")
+    render(<App />)
+    act(() => intersection.intersectAll())
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(screen.queryByRole("heading", { level: 2, name: "页面不存在" })).not.toBeInTheDocument()
+  })
+
+  it("提交登录失败时展示服务端映射文案", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ code: "INVALID_CREDENTIALS", message: "x", requestId: "req-demo" }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/login")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await user.type(screen.getByLabelText("电话号"), FAKE_PHONE)
+    await user.type(screen.getByLabelText("密码"), FAKE_PASSWORD)
+    await user.click(screen.getByRole("button", { name: /^登录$/u }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("电话号或密码错误")
   })
 
   it("页面文案不含真实手机号与敏感格式", () => {
