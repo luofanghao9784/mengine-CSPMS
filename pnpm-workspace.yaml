@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  # design/ 是只读设计参考，显式排除，不参与 workspace、安装与脚本。
+  - "!design/**"
+
+catalog:
+  oxlint: 1.95.0
+  typescript: 7.0.2
+  vitest: 5.1.2
