@@ -21,6 +21,14 @@ const MEMBER_SELECT = `SELECT m.id, m.tenant_id, m.user_id, m.kind, m.role_id,
                        FROM tenant_members m
                        LEFT JOIN roles r ON r.id = m.role_id`;
 
+const MEMBER_WITH_TENANT_NAME_SELECT = `SELECT m.id, m.tenant_id, m.user_id, m.kind, m.role_id,
+                                               r.code AS role_code, m.is_owner, m.party_id,
+                                               m.is_active, m.created_at, m.updated_at,
+                                               t.name AS tenant_name
+                                        FROM tenant_members m
+                                        LEFT JOIN roles r ON r.id = m.role_id
+                                        INNER JOIN tenants t ON t.id = m.tenant_id`;
+
 function toMemberRecord(row: MemberRow): TenantMemberRecord {
   return {
     id: row.id,
@@ -64,9 +72,8 @@ export async function listActiveTenantMembershipsForUser(
   userId: string,
 ): Promise<readonly TenantMemberWithName[]> {
   const result = await db.query<MemberRow & { tenant_name: string }>(
-    `${MEMBER_SELECT}
+    `${MEMBER_WITH_TENANT_NAME_SELECT}
      INNER JOIN users u ON u.id = m.user_id
-     INNER JOIN tenants t ON t.id = m.tenant_id
      WHERE m.user_id = $1 AND m.is_active = TRUE AND u.is_active = TRUE
      ORDER BY t.name, m.created_at`,
     [userId],

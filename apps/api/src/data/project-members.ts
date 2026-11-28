@@ -159,6 +159,32 @@ export async function addProjectMember(db: Db, input: AddProjectMemberInput): Pr
   return toProjectMemberRecord(full);
 }
 
+export async function setProjectMemberActive(
+  db: Db,
+  tenantId: string,
+  projectMemberId: string,
+  isActive: boolean,
+): Promise<ProjectMemberRecord> {
+  const result = await db.query<{ id: string }>(
+    `UPDATE project_members SET is_active = $3
+     WHERE tenant_id = $1 AND id = $2
+     RETURNING id`,
+    [tenantId, projectMemberId, isActive],
+  );
+  if (result.rows[0] === undefined) {
+    throw new DataError(DATA_ERROR_CODES.memberNotFound, '项目成员不存在');
+  }
+  const enriched = await db.query<ProjectMemberRow>(
+    `${MEMBER_SELECT} WHERE pm.tenant_id = $1 AND pm.id = $2`,
+    [tenantId, projectMemberId],
+  );
+  const full = enriched.rows[0];
+  if (full === undefined) {
+    throw new DataError(DATA_ERROR_CODES.memberNotFound, '项目成员不存在');
+  }
+  return toProjectMemberRecord(full);
+}
+
 export async function listProjectMembershipsForUser(
   db: Db,
   userId: string,
