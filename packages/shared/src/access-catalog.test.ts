@@ -1,15 +1,26 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  PROJECT_PERMISSION_CODES,
+  PROJECT_ROLE_CODES,
+  PROJECT_ROLE_PERMISSIONS,
+  isProjectPositionRoleAllowed,
   TENANT_BASIC_PERMISSION_CODES,
   TENANT_PERMISSION_CODES,
   TENANT_PERMISSION_DESCRIPTIONS,
   TENANT_ROLE_CODES,
   TENANT_ROLE_DISPLAY_NAMES,
   TENANT_ROLE_PERMISSIONS,
+  listAllPermissionRecords,
+  listAllRoleRecords,
+  listProjectPermissionRecords,
+  listProjectRolePermissionEdges,
+  listProjectPositionRoleAllowedEdges,
+  listProjectRoleRecords,
   listTenantPermissionRecords,
   listTenantRolePermissionEdges,
   listTenantRoleRecords,
+  projectReadOnlyPermissions,
 } from './access-catalog.js';
 
 describe('访问目录：公司级权限与角色', () => {
@@ -44,5 +55,63 @@ describe('访问目录：公司级权限与角色', () => {
     expect(adminEdges).toHaveLength(15);
     const keys = new Set(edges.map((edge) => `${edge.roleCode}\0${edge.permissionCode}`));
     expect(keys.size).toBe(edges.length);
+  });
+});
+
+describe('访问目录：项目级权限与角色', () => {
+  it('项目级权限点恰好 16 个且无重复', () => {
+    expect(PROJECT_PERMISSION_CODES).toHaveLength(16);
+    expect(new Set(PROJECT_PERMISSION_CODES).size).toBe(16);
+  });
+
+  it('项目角色 7 个；chief 拥有全部项目级权限', () => {
+    expect(PROJECT_ROLE_CODES).toHaveLength(7);
+    expect(PROJECT_ROLE_PERMISSIONS.chief).toEqual(PROJECT_PERMISSION_CODES);
+    expect(PROJECT_ROLE_PERMISSIONS.ext_contractor).toEqual(['project.home.view']);
+  });
+
+  it('projectReadOnlyPermissions 逐项快照', () => {
+    expect(projectReadOnlyPermissions()).toEqual([
+      'project.home.view',
+      'project.record.view',
+      'project.approval.view',
+      'project.hazard.view',
+      'project.event.view',
+      'project.archive.view',
+      'project.search.use',
+      'project.ledger.view',
+      'project.standard.view',
+    ]);
+  });
+
+  it('list* 辅助函数覆盖项目级目录且无重复边', () => {
+    const permissions = listProjectPermissionRecords();
+    expect(permissions).toHaveLength(16);
+    expect(permissions.every((row) => row.scope === 'project')).toBe(true);
+
+    const roles = listProjectRoleRecords();
+    expect(roles).toHaveLength(7);
+
+    const edges = listProjectRolePermissionEdges();
+    const chiefEdges = edges.filter((edge) => edge.roleCode === 'chief');
+    expect(chiefEdges).toHaveLength(16);
+    const keys = new Set(edges.map((edge) => edge.roleCode + '\0' + edge.permissionCode));
+    expect(keys.size).toBe(edges.length);
+  });
+
+  it('listAll* 合并公司级与项目级目录', () => {
+    expect(listAllPermissionRecords()).toHaveLength(31);
+    expect(listAllRoleRecords()).toHaveLength(11);
+  });
+
+  it('岗位与角色绑定：external 不能配 chief', () => {
+    expect(isProjectPositionRoleAllowed('chief_supervisor', 'chief')).toBe(true);
+    expect(isProjectPositionRoleAllowed('external', 'ext_owner')).toBe(true);
+    expect(isProjectPositionRoleAllowed('external', 'chief')).toBe(false);
+    const edges = listProjectPositionRoleAllowedEdges();
+    expect(edges).toHaveLength(7);
+    expect(edges.some((edge) => edge.position === 'external' && edge.roleCode === 'ext_contractor')).toBe(
+      true,
+    );
   });
 });

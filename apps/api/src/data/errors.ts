@@ -12,6 +12,9 @@ export const DATA_ERROR_CODES = {
   memberInactive: 'DATA_MEMBER_INACTIVE',
   cannotAssignCompanyAdminDirectly: 'DATA_CANNOT_ASSIGN_COMPANY_ADMIN_DIRECTLY',
   tenantExists: 'DATA_TENANT_EXISTS',
+  memberKindPositionMismatch: 'DATA_MEMBER_KIND_POSITION_MISMATCH',
+  invalidPositionRole: 'DATA_INVALID_POSITION_ROLE',
+  projectNotFound: 'DATA_PROJECT_NOT_FOUND',
 } as const;
 
 export type DataErrorCode = (typeof DATA_ERROR_CODES)[keyof typeof DATA_ERROR_CODES];
