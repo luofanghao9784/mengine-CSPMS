@@ -15,6 +15,7 @@ import {
 } from '../data/tenant-members.ts';
 import { createTenant } from '../data/tenants.ts';
 import { createUser } from '../data/users.ts';
+import { pScope, tScope } from '../data/test-scope.ts';
 
 export const ACCESS_TEST_PASSWORD = '测试-口令-仅用例';
 
@@ -126,151 +127,142 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
     userId: ownerA.id,
     adminRoleId,
   });
-  await addTenantMember(db, {
-    tenantId: tenantA.id,
+  await addTenantMember(db, tScope(tenantA.id), {
+
     userId: multiUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
-  const readonlyStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const readonlyStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: readonlyUser.id,
     kind: 'staff',
     roleId: readonlyRoleId,
   });
-  const plainStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const plainStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: plainUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
-  const chiefStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const chiefStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: chiefUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
-  const safetyStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const safetyStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: safetyUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
-  const inspectorStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const inspectorStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: inspectorStaffUser.id,
     kind: 'staff',
     roleId: userRoleId,
   });
-  const specialStaff = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const specialStaff = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: specialUser.id,
     kind: 'staff',
     roleId: specialRoleId,
   });
 
-  const projectA = await createProject(db, {
-    tenantId: tenantA.id,
+  const projectA = await createProject(db, tScope(tenantA.id), {
+
     code: '测试-PRJ-A',
     name: '测试-项目甲（演示）',
     startDate: '2026-01-01',
   });
-  const projectB = await createProject(db, {
-    tenantId: tenantA.id,
+  const projectB = await createProject(db, tScope(tenantA.id), {
+
     code: '测试-PRJ-B',
     name: '测试-项目乙（演示）',
     startDate: '2026-02-01',
   });
 
-  const partyOwner = await createParty(db, {
-    tenantId: tenantA.id,
+  const partyOwner = await createParty(db, tScope(tenantA.id), {
+
     type: 'owner',
     name: '测试-建设单位（演示）',
   });
-  const partyAuthority = await createParty(db, {
-    tenantId: tenantA.id,
+  const partyAuthority = await createParty(db, tScope(tenantA.id), {
+
     type: 'authority',
     name: '测试-主管部门（演示）',
   });
-  const partyContractor = await createParty(db, {
-    tenantId: tenantA.id,
+  const partyContractor = await createParty(db, tScope(tenantA.id), {
+
     type: 'contractor',
     name: '测试-施工单位（演示）',
   });
-  await linkPartyToProject(db, tenantA.id, projectA.id, partyOwner.id);
-  await linkPartyToProject(db, tenantA.id, projectA.id, partyAuthority.id);
-  await linkPartyToProject(db, tenantA.id, projectA.id, partyContractor.id);
+  await linkPartyToProject(db, pScope(tenantA.id, projectA.id), partyOwner.id);
+  await linkPartyToProject(db, pScope(tenantA.id, projectA.id), partyAuthority.id);
+  await linkPartyToProject(db, pScope(tenantA.id, projectA.id), partyContractor.id);
 
-  const extOwnerMember = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const extOwnerMember = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: extOwnerUser.id,
     kind: 'external',
     partyId: partyOwner.id,
   });
-  const extAuthorityMember = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const extAuthorityMember = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: extAuthorityUser.id,
     kind: 'external',
     partyId: partyAuthority.id,
   });
-  const extContractorMember = await addTenantMember(db, {
-    tenantId: tenantA.id,
+  const extContractorMember = await addTenantMember(db, tScope(tenantA.id), {
+
     userId: extContractorUser.id,
     kind: 'external',
     partyId: partyContractor.id,
   });
 
-  const chiefPm = await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  const chiefPm = await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: chiefStaff.id,
     position: 'chief_supervisor',
   });
-  const plainPm = await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  const plainPm = await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: plainStaff.id,
     position: 'prof_supervisor',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: readonlyStaff.id,
     position: 'inspector',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: safetyStaff.id,
     position: 'safety_supervisor',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: inspectorStaff.id,
     position: 'inspector',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: extOwnerMember.id,
     position: 'external',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: extAuthorityMember.id,
     position: 'external',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectA.id,
+  await addProjectMember(db, pScope(tenantA.id, projectA.id), {
+
     tenantMemberId: extContractorMember.id,
     position: 'external',
   });
-  await addProjectMember(db, {
-    tenantId: tenantA.id,
-    projectId: projectB.id,
+  await addProjectMember(db, pScope(tenantA.id, projectB.id), {
+
     tenantMemberId: specialStaff.id,
     position: 'inspector',
   });
@@ -281,8 +273,8 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
     userId: otherAdmin.id,
     adminRoleId,
   });
-  const projectOther = await createProject(db, {
-    tenantId: tenantB.id,
+  const projectOther = await createProject(db, tScope(tenantB.id), {
+
     code: '测试-PRJ-乙',
     name: '测试-他租户项目（演示）',
     startDate: '2026-03-01',
@@ -300,8 +292,8 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
     userId: ownerC.id,
     adminRoleId,
   });
-  await addTenantMember(db, {
-    tenantId: tenantC.id,
+  await addTenantMember(db, tScope(tenantC.id), {
+
     userId: multiUser.id,
     kind: 'staff',
     roleId: userRoleId,
