@@ -11,6 +11,7 @@ import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findPartyById } from './parties.ts';
 import { findRoleIdByCode, findTenantMemberById } from './tenant-members.ts';
+import { findUserById } from './users.ts';
 import type { ProjectMemberRecord, ProjectPosition } from './types.ts';
 
 interface ProjectMemberRow {
@@ -91,6 +92,16 @@ export async function addProjectMember(db: Db, input: AddProjectMemberInput): Pr
   const tenantMember = await findTenantMemberById(db, input.tenantId, input.tenantMemberId);
   if (tenantMember === null) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+  }
+  if (!tenantMember.isActive) {
+    throw new DataError(DATA_ERROR_CODES.memberInactive, '公司成员已停用，不能加入项目');
+  }
+  const user = await findUserById(db, tenantMember.userId);
+  if (user === null) {
+    throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
+  }
+  if (!user.isActive) {
+    throw new DataError(DATA_ERROR_CODES.userInactive, '用户已停用，不能加入项目');
   }
 
   if (input.position === 'external') {

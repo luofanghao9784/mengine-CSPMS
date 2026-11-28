@@ -206,7 +206,18 @@ export async function deactivateUser(db: Db, userId: string): Promise<UserRecord
       throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
     }
 
+    const memberRows = await tx.query<{ tenant_id: string; id: string }>(
+      `SELECT tenant_id, id FROM tenant_members WHERE user_id = $1 AND is_active = TRUE FOR UPDATE`,
+      [userId],
+    );
     await tx.query('UPDATE tenant_members SET is_active = FALSE WHERE user_id = $1', [userId]);
+    for (const row of memberRows.rows) {
+      await tx.query(
+        `UPDATE project_members SET is_active = FALSE
+         WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
+        [row.tenant_id, row.id],
+      );
+    }
     const updated = await tx.query<UserRowPublic>(
       `UPDATE users SET is_active = FALSE, token_version = token_version + 1 WHERE id = $1
        RETURNING ${USER_PUBLIC_COLUMNS}`,
