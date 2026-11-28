@@ -16,7 +16,7 @@ const DEMO_PHONE = "00000000001"
 
 function response401() {
   return new Response(
-    JSON.stringify({ code: "SESSION_EXPIRED", message: "未授权（演示）", requestId: "req-401" }),
+    JSON.stringify({ code: "UNAUTHENTICATED", message: "未授权（演示）", requestId: "req-401" }),
     { status: 401, headers: { "content-type": "application/json" } },
   )
 }
@@ -226,6 +226,65 @@ describe("apiRequest：401 与令牌脱敏", () => {
     clearToken()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it("正向：后端 401 UNAUTHENTICATED 保留业务码并触发全局回调", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: "UNAUTHENTICATED",
+              message: "未登录（演示）",
+              requestId: "req-unauth-backend",
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      ),
+    )
+
+    const result = await apiRequest("/auth/me")
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toBeInstanceOf(ApiError)
+    if (!(result.error instanceof ApiError)) return
+    expect(result.error.code).toBe("UNAUTHENTICATED")
+    expect(result.error.status).toBe(401)
+    expect(result.error.requestId).toBe("req-unauth-backend")
+    expect(onLogin).toHaveBeenCalledTimes(1)
+    expect(getToken()).toBeNull()
+  })
+
+  it("反向：登录接口 401 即使 code 为 UNAUTHENTICATED 也不触发全局回调", async () => {
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: "UNAUTHENTICATED",
+              message: "凭据错误（演示）",
+              requestId: "req-login-unauth",
+            }),
+            { status: 401, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      ),
+    )
+
+    await apiRequest("/auth/login", {
+      method: "POST",
+      body: { phone: DEMO_PHONE, password: "test-1234" },
+      skipAuth: true,
+    })
+
+    expect(onLogin).not.toHaveBeenCalled()
   })
 
   it("旧令牌迟到的 401 不得清除新令牌", async () => {

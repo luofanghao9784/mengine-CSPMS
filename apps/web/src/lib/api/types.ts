@@ -56,7 +56,8 @@ export interface ProjectAccessBody {
   readonly projectId: string
   readonly tenantId: string
   readonly via: string
-  readonly role: string
-  readonly position: string
+  /** 与 /auth/me 一致，非成员只读等场景可为 null（F-18b）。 */
+  readonly role: string | null
+  readonly position: string | null
   readonly permissions: readonly string[]
 }

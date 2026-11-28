@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { ApiError } from "./errors"
 import {
   bindProjectAccessFetcher,
   clearProjectCache,
@@ -75,5 +76,31 @@ describe("project-access-cache", () => {
     await pending
 
     expect(getProjectAccessCache(PID_A)).toBeUndefined()
+  })
+
+  it("正向：拉取失败写入后端 UNAUTHENTICATED 业务码", async () => {
+    const fetcher = vi.fn().mockRejectedValue(
+      new ApiError("未授权", { code: "UNAUTHENTICATED", status: 401, requestId: "req-cache-401" }),
+    )
+    bindProjectAccessFetcher(fetcher)
+
+    await ensureProjectAccessLoaded(PID_A)
+
+    expect(getProjectAccessCache(PID_A)).toEqual({ status: "error", code: "UNAUTHENTICATED" })
+  })
+
+  it("正向：role/position 为 null 的 access 体可缓存", async () => {
+    const nullBody: ProjectAccessBody = {
+      ...bodyA,
+      role: null,
+      position: null,
+    }
+    bindProjectAccessFetcher(vi.fn().mockResolvedValue(nullBody))
+
+    await ensureProjectAccessLoaded(PID_A)
+
+    expect(getProjectAccessCache(PID_A)).toEqual({ status: "ready", data: nullBody })
+    expect(nullBody.role).toBeNull()
+    expect(nullBody.position).toBeNull()
   })
 })

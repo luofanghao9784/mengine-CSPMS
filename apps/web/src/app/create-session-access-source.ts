@@ -62,7 +62,7 @@ function projectPermissionsFromCache(
     return "loading"
   }
   if (entry.status === "error") {
-    if (entry.code === "FORBIDDEN" || entry.code === "UNAUTHORIZED") {
+    if (entry.code === "FORBIDDEN" || entry.code === "UNAUTHENTICATED") {
       return "forbidden"
     }
     return "forbidden"
