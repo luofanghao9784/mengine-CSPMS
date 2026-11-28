@@ -14,6 +14,7 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import { createDb } from './db.ts';
+import { DATA_ERROR_CODES } from './errors.ts';
 import { addProjectMember } from './project-members.ts';
 import {
   PROJECT_STATUS_ERROR_CODES,
@@ -31,7 +32,7 @@ import {
   setTenantMemberActive,
 } from './tenant-members.ts';
 import { createTenant } from './tenants.ts';
-import { createUser } from './users.ts';
+import { createUser, deactivateUser, setUserActive } from './users.ts';
 import type { ProjectStatus } from './types.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
@@ -338,15 +339,9 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           actorPermissions: ALL_TENANT_PERMISSIONS,
           expectedFromStatus: 'closed',
         });
-        await transitionProjectStatus(db, {
-          projectId: project.id,
-          toStatus: 'negotiating',
-          actorMemberId: seed.ownerMemberId,
-          actorPermissions: ALL_TENANT_PERMISSIONS,
-          expectedFromStatus: 'pending_approval',
-        });
+        await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
         const loaded = await findProjectById(db, seed.tenantId, project.id);
-        expect(loaded?.status).toBe('negotiating');
+        expect(loaded?.status).toBe('closed');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
@@ -402,6 +397,30 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         ).rejects.toMatchObject({ code: '23514' });
         const loaded = await findProjectById(db, seed.tenantId, project.id);
         expect(loaded?.status).toBe('pending_approval');
+
+        await expect(
+          client.query(
+            `INSERT INTO projects (tenant_id, code, name, status, start_date)
+             VALUES ($1, '测试-非法插入', '测试-非法状态（演示）', 'closed', '2026-01-01')`,
+            [seed.tenantId],
+          ),
+        ).rejects.toMatchObject({ code: '23514' });
+        await expect(
+          client.query(
+            `INSERT INTO projects (tenant_id, code, name, status, start_date)
+             VALUES ($1, '测试-非法插入2', '测试-非法状态2（演示）', 'in_progress', '2026-01-01')`,
+            [seed.tenantId],
+          ),
+        ).rejects.toMatchObject({ code: '23514' });
+
+        await expect(
+          client.query(`DELETE FROM projects WHERE id = $1`, [project.id]),
+        ).rejects.toMatchObject({ code: '23514' });
+        expect(await findProjectById(db, seed.tenantId, project.id)).not.toBeNull();
+
+        await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
+        await client.query(`DELETE FROM projects WHERE id = $1`, [project.id]);
+        expect(await findProjectById(db, seed.tenantId, project.id)).toBeNull();
       } finally {
         await db.close();
         await client.end();
@@ -430,16 +449,26 @@ describe('需要真实数据库：F-16b 项目状态', () => {
 
         const eventsBefore = await listProjectStatusEvents(db, seed.tenantId, project.id);
 
-        const attempt = () =>
-          transitionProjectStatus(createDb(url), {
+        const dbA = createDb(url);
+        const dbB = createDb(url);
+        const results = await Promise.allSettled([
+          transitionProjectStatus(dbA, {
             projectId: project.id,
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
             expectedFromStatus: 'negotiating',
-          });
-
-        const results = await Promise.allSettled([attempt(), attempt()]);
+          }),
+          transitionProjectStatus(dbB, {
+            projectId: project.id,
+            toStatus: 'in_progress',
+            actorMemberId: seed.ownerMemberId,
+            actorPermissions: ALL_TENANT_PERMISSIONS,
+            expectedFromStatus: 'negotiating',
+          }),
+        ]);
+        await dbA.close();
+        await dbB.close();
         const ok = results.filter((r) => r.status === 'fulfilled');
         const bad = results.filter((r) => r.status === 'rejected');
         expect(ok).toHaveLength(1);
@@ -618,6 +647,189 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         expect(replacement.isActive).toBe(true);
       } finally {
         await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('deactivateUser 后总监名额释放，可设新总监', async () => {
+      const schema = `${config.schema}_chief_user_deact`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seed = await seedTenantForStatus(url);
+      const db = createDb(url);
+      try {
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-PRJ-用户停用',
+          name: '测试-deactivateUser 总监（演示）',
+          startDate: '2026-01-01',
+        });
+        const userRoleId = await findRoleIdByCode(db, 'company_user');
+        const chiefUser1 = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-总监用户甲（演示）',
+          passwordHash: await hashPassword(TEST_PASSWORD),
+        });
+        const chiefUser2 = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-总监用户乙（演示）',
+          passwordHash: await hashPassword(TEST_PASSWORD),
+        });
+        const chiefMember1 = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: chiefUser1.id,
+          kind: 'staff',
+          roleId: userRoleId,
+        });
+        const chiefMember2 = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: chiefUser2.id,
+          kind: 'staff',
+          roleId: userRoleId,
+        });
+        await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: chiefMember1.id,
+          position: 'chief_supervisor',
+        });
+        await deactivateUser(db, chiefUser1.id);
+        const replacement = await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: chiefMember2.id,
+          position: 'chief_supervisor',
+        });
+        expect(replacement.position).toBe('chief_supervisor');
+        expect(replacement.isActive).toBe(true);
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('重新启用用户与公司成员后，不会自动恢复项目成员 is_active', async () => {
+      const schema = `${config.schema}_reenable_no_pm`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seed = await seedTenantForStatus(url);
+      const db = createDb(url);
+      const client = await connectPg(url);
+      try {
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-PRJ-重启用',
+          name: '测试-重启用（演示）',
+          startDate: '2026-01-01',
+        });
+        const userRoleId = await findRoleIdByCode(db, 'company_user');
+        const staffUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-员工重启用（演示）',
+          passwordHash: await hashPassword(TEST_PASSWORD),
+        });
+        const staffMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: staffUser.id,
+          kind: 'staff',
+          roleId: userRoleId,
+        });
+        const joined = await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: staffMember.id,
+          position: 'inspector',
+        });
+        expect(joined.isActive).toBe(true);
+        await deactivateUser(db, staffUser.id);
+        await setUserActive(db, staffUser.id, true);
+        await setTenantMemberActive(db, seed.tenantId, staffMember.id, true);
+        const row = await client.query<{ is_active: boolean }>(
+          `SELECT is_active FROM project_members WHERE id = $1`,
+          [joined.id],
+        );
+        expect(row.rows[0]?.is_active).toBe(false);
+      } finally {
+        await db.close();
+        await client.end();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
+    it('双向：活跃成员可加入项目；停用后仓储与触发器拒绝任总监', async () => {
+      const schema = `${config.schema}_pm_active_gate`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seed = await seedTenantForStatus(url);
+      const db = createDb(url);
+      const client = await connectPg(url);
+      try {
+        const project = await createProject(db, {
+          tenantId: seed.tenantId,
+          code: '测试-PRJ-成员门槛',
+          name: '测试-成员活跃（演示）',
+          startDate: '2026-01-01',
+        });
+        const allowed = await addProjectMember(db, {
+          tenantId: seed.tenantId,
+          projectId: project.id,
+          tenantMemberId: seed.staffMemberId,
+          position: 'inspector',
+        });
+        expect(allowed.tenantMemberId).toBe(seed.staffMemberId);
+        expect(allowed.isActive).toBe(true);
+
+        const userRoleId = await findRoleIdByCode(db, 'company_user');
+        const inactiveUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-停用员工（演示）',
+          passwordHash: await hashPassword(TEST_PASSWORD),
+        });
+        const inactiveStaff = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: inactiveUser.id,
+          kind: 'staff',
+          roleId: userRoleId,
+        });
+        await setTenantMemberActive(db, seed.tenantId, inactiveStaff.id, false);
+        await expect(
+          addProjectMember(db, {
+            tenantId: seed.tenantId,
+            projectId: project.id,
+            tenantMemberId: inactiveStaff.id,
+            position: 'inspector',
+          }),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberInactive });
+
+        const chiefUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-总监停用（演示）',
+          passwordHash: await hashPassword(TEST_PASSWORD),
+        });
+        const chiefMember = await addTenantMember(db, {
+          tenantId: seed.tenantId,
+          userId: chiefUser.id,
+          kind: 'staff',
+          roleId: userRoleId,
+        });
+        await setTenantMemberActive(db, seed.tenantId, chiefMember.id, false);
+        await expect(
+          addProjectMember(db, {
+            tenantId: seed.tenantId,
+            projectId: project.id,
+            tenantMemberId: chiefMember.id,
+            position: 'chief_supervisor',
+          }),
+        ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberInactive });
+
+        const chiefRoleId = await findRoleIdByCode(db, 'chief');
+        await expect(
+          client.query(
+            `INSERT INTO project_members (tenant_id, project_id, tenant_member_id, position, role_id)
+             VALUES ($1, $2, $3, 'chief_supervisor', $4)`,
+            [seed.tenantId, project.id, chiefMember.id, chiefRoleId],
+          ),
+        ).rejects.toMatchObject({ code: '23514' });
+      } finally {
+        await db.close();
+        await client.end();
         await dropSchema(config.migrationUrl, schema);
       }
     });

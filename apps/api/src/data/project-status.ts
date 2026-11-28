@@ -211,11 +211,14 @@ export async function deleteProject(db: Db, input: DeleteProjectInput): Promise<
     }
 
     const deleted = await tx.query<{ id: string }>(
-      `DELETE FROM projects WHERE id = $1 RETURNING id`,
+      `DELETE FROM projects WHERE id = $1 AND status = 'closed' RETURNING id`,
       [input.projectId],
     );
     if (deleted.rows[0] === undefined) {
-      throw new ProjectStatusError(PROJECT_STATUS_ERROR_CODES.projectNotFound, '项目不存在');
+      throw new ProjectStatusError(
+        PROJECT_STATUS_ERROR_CODES.deleteNotAllowed,
+        '无法删除：项目不是已结束状态',
+      );
     }
   });
 }
