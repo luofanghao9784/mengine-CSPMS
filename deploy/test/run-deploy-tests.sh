@@ -1316,6 +1316,41 @@ else
   fail 'P2-1：空备份未正确拒绝'
 fi
 
+cat >"$stub_root/opt/jianli/.stub-db-meta" <<'META'
+STUB_MIGRATION_TABLES=1
+STUB_MIGRATION_ID=after-migrate-demo
+META
+printf '%s\n' '-- PostgreSQL database dump complete' >"$stub_root/opt/jianli/backups/fake-footer-only.sql"
+rc=0
+PATH="$STUB_BIN:$PATH" STUB_SERVER_ROOT="$stub_root" restore_jianli_db_from_backup jianli-postgres jianli_demo jianli_demo_db \
+  "$stub_root/opt/jianli/backups/fake-footer-only.sql" >"$WORK/f28-fake-footer.txt" 2>&1 || rc=$?
+# shellcheck disable=SC1090
+source "$stub_root/opt/jianli/.stub-db-meta"
+if [ "$rc" -ne 0 ] && grep -q '备份缺少 pg_dump 头部标记' "$WORK/f28-fake-footer.txt" && \
+  [ "${STUB_MIGRATION_TABLES:-0}" = '1' ] && [ "${STUB_MIGRATION_ID:-}" = 'after-migrate-demo' ] && \
+  [ ! -f "$stub_root/opt/jianli/.stub-schema-drop.done" ]; then
+  pass 'P2-1：仅结尾 complete 的假备份拒绝且库不变'
+else
+  fail 'P2-1：仅结尾的假备份未正确拒绝'
+fi
+
+cat >"$stub_root/opt/jianli/backups/fake-select-footer.sql" <<'SQL'
+SELECT 1;
+PostgreSQL database dump complete
+SQL
+rm -f "$stub_root/opt/jianli/.stub-schema-drop.done"
+rc=0
+PATH="$STUB_BIN:$PATH" STUB_SERVER_ROOT="$stub_root" restore_jianli_db_from_backup jianli-postgres jianli_demo jianli_demo_db \
+  "$stub_root/opt/jianli/backups/fake-select-footer.sql" >"$WORK/f28-fake-select.txt" 2>&1 || rc=$?
+# shellcheck disable=SC1090
+source "$stub_root/opt/jianli/.stub-db-meta"
+if [ "$rc" -ne 0 ] && grep -q '备份缺少 pg_dump 头部标记' "$WORK/f28-fake-select.txt" && \
+  [ "${STUB_MIGRATION_TABLES:-0}" = '1' ] && [ ! -f "$stub_root/opt/jianli/.stub-schema-drop.done" ]; then
+  pass 'P2-1：SELECT+结尾的假备份拒绝且库不变'
+else
+  fail 'P2-1：SELECT+结尾的假备份未正确拒绝'
+fi
+
 cat >"$stub_root/opt/jianli/backups/bad-import.sql" <<'SQL'
 -- PostgreSQL database dump
 _prisma_migrations_id=after-migrate-demo

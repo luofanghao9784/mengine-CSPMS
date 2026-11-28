@@ -38,6 +38,12 @@ STUB_MIGRATION_ID=${STUB_MIGRATION_ID:-baseline}
 META
 }
 
+backup_implies_prisma_migrations() {
+  local sql=$1
+  grep -qE '_prisma_migrations(_id=|`|public\._prisma_migrations)' <<<"$sql" || \
+    grep -qiE 'CREATE[[:space:]]+TABLE[[:space:]]+.*_prisma_migrations' <<<"$sql"
+}
+
 cmd=${1:-}
 shift || true
 
@@ -60,7 +66,7 @@ case "$cmd" in
       echo '桩：只允许 jianli-postgres' >&2
       exit 1
     fi
-  while [ "${1:-}" = "-v" ]; do
+    while [ "${1:-}" = "-v" ]; do
       shift 2
     done
     sub=$1
@@ -88,11 +94,9 @@ case "$cmd" in
         if [ -p /dev/stdin ] || [ ! -t 0 ]; then
           sql_input=$(cat)
         fi
-        single_tx=0
         while [ "$#" -gt 0 ]; do
           case "$1" in
             --single-transaction|-1)
-              single_tx=1
               shift
               ;;
             -c)
@@ -112,8 +116,17 @@ case "$cmd" in
             echo '桩：事务内导入失败，模拟回滚（不提交 DROP）' >&2
             exit 1
           fi
+          if [[ "$sql_input" == *'public._prisma_migrations'* ]] && ! backup_implies_prisma_migrations "$sql_input"; then
+            echo '桩：恢复后缺少 _prisma_migrations 表（事务回滚）' >&2
+            exit 1
+          fi
           STUB_MIGRATION_TABLES=0
           STUB_MIGRATION_ID=baseline
+          if grep -q '_prisma_migrations_id=after-migrate-demo' <<<"$sql_input" || \
+            grep -q 'demo_migration_new' <<<"$sql_input"; then
+            STUB_MIGRATION_TABLES=1
+            STUB_MIGRATION_ID=after-migrate-demo
+          fi
           write_db_meta
           date -u +%s >"$DROP_LOG"
         elif grep -q '_prisma_migrations_id=after-migrate-demo' <<<"$sql_input" || \
