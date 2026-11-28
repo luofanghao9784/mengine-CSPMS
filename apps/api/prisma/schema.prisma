@@ -41,7 +41,8 @@ model Permission {
   scope       String
   description String
 
-  rolePermissions RolePermission[]
+  rolePermissions          RolePermission[]
+  projectStatusTransitions ProjectStatusTransition[]
 
   @@unique([code, scope], map: "permissions_code_scope_key")
   @@map("permissions")
@@ -103,6 +104,7 @@ model TenantMember {
   role           Role?           @relation(fields: [roleId], references: [id])
   party          Party?          @relation(fields: [tenantId, partyId], references: [tenantId, id])
   projectMembers ProjectMember[]
+  projectStatusEvents ProjectStatusEvent[]
 
   @@unique([tenantId, userId], map: "tenant_members_tenant_user_key")
   @@unique([tenantId, id], map: "tenant_members_tenant_id_id_key")
@@ -143,6 +145,7 @@ model Project {
   tenant  Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   parties ProjectParty[]
   members ProjectMember[]
+  statusEvents ProjectStatusEvent[]
 
   @@unique([tenantId, code], map: "projects_tenant_code_key")
   @@unique([tenantId, id], map: "projects_tenant_id_id_key")
@@ -192,4 +195,33 @@ model ProjectPositionRoleAllowed {
 
   @@id([position, roleCode])
   @@map("project_position_role_allowed")
+}
+
+model ProjectStatusTransition {
+  fromStatus     String     @map("from_status")
+  toStatus       String     @map("to_status")
+  permissionCode String     @map("permission_code")
+  permission     Permission @relation(fields: [permissionCode, scope], references: [code, scope])
+
+  scope String @default("tenant")
+
+  @@id([fromStatus, toStatus])
+  @@map("project_status_transitions")
+}
+
+model ProjectStatusEvent {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  projectId       String   @map("project_id") @db.Uuid
+  fromStatus      String   @map("from_status")
+  toStatus        String   @map("to_status")
+  actorMemberId   String   @map("actor_member_id") @db.Uuid
+  reason          String?
+  at              DateTime @default(now()) @db.Timestamptz(6)
+
+  project Project      @relation(fields: [tenantId, projectId], references: [tenantId, id], onDelete: Cascade)
+  actor   TenantMember @relation(fields: [tenantId, actorMemberId], references: [tenantId, id])
+
+  @@index([tenantId, projectId, at(sort: Desc)], map: "project_status_events_project_idx")
+  @@map("project_status_events")
 }
