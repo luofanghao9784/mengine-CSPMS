@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest"
 
 import type { ProjectSummary } from "@/lib/api/types"
 
+import type { TenantSummary } from "@/lib/api/types"
+
 import {
   listWorkspaceProjects,
   matchesWorkspaceSearch,
   projectsForTenant,
+  resolveStaffTenantIdForReturn,
+  type WorkspaceSwitchData,
 } from "./workspace-data"
 
 const CLOSED: ProjectSummary = {
@@ -51,5 +55,46 @@ describe("workspace-data 过滤（变异防护）", () => {
 
   it("反向：搜索无匹配时 matchesWorkspaceSearch 为 false", () => {
     expect(matchesWorkspaceSearch("测试-不存在关键词", ACTIVE.name, ACTIVE.code)).toBe(false)
+  })
+})
+
+const TENANT_A: TenantSummary = {
+  tenantId: "demo-tenant-01",
+  tenantName: "测试-公司甲",
+  kind: "staff",
+  role: "company_admin",
+  isOwner: false,
+  permissions: [],
+}
+
+const TENANT_B: TenantSummary = {
+  tenantId: "demo-tenant-02",
+  tenantName: "测试-公司乙",
+  kind: "staff",
+  role: "company_admin",
+  isOwner: false,
+  permissions: [],
+}
+
+function workspaceData(overrides: Partial<WorkspaceSwitchData> = {}): WorkspaceSwitchData {
+  return {
+    tenants: [TENANT_A, TENANT_B],
+    projects: [ACTIVE, TENANT_B_PROJECT],
+    currentTenantId: TENANT_A.tenantId,
+    primaryStaffTenantId: TENANT_A.tenantId,
+    hasCompanyRole: true,
+    ...overrides,
+  }
+}
+
+describe("resolveStaffTenantIdForReturn（变异防护）", () => {
+  it("正向：项目路径返回该项目所属员工公司", () => {
+    expect(resolveStaffTenantIdForReturn(workspaceData(), "/projects/demo-pid-tenant-b/home")).toBe(
+      "demo-tenant-02",
+    )
+  })
+
+  it("正向：非项目路径退回首个员工公司", () => {
+    expect(resolveStaffTenantIdForReturn(workspaceData(), "/company/overview")).toBe("demo-tenant-01")
   })
 })

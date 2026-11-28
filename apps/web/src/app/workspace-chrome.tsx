@@ -11,6 +11,7 @@ import {
   type WorkspaceSurfaceMode,
   type WorkspaceSwitcherLayer,
 } from "./workspace-switcher"
+import { resolveStaffTenantIdForReturn } from "./workspace-data"
 import { navigateToCompanyOverview } from "./project-navigation"
 
 export type WorkspaceChromeMode = WorkspaceSurfaceMode | "none"
@@ -55,14 +56,16 @@ function WorkspaceSidebarActionsInShell({
   readonly setOpenRequest: Dispatch<SetStateAction<OpenRequestState>>
 }) {
   const collapsed = useShellSidebarCollapsed()
+  const pathname = usePathname()
 
   if (mode === "none" || mode === "projects-list") {
     return null
   }
 
   const returnToCompany = () => {
-    if (data.primaryStaffTenantId !== null) {
-      data.setCurrentTenantId?.(data.primaryStaffTenantId)
+    const tenantId = resolveStaffTenantIdForReturn(data, pathname)
+    if (tenantId !== null) {
+      data.setCurrentTenantId?.(tenantId)
     }
     navigateToCompanyOverview()
   }

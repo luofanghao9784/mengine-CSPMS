@@ -15,6 +15,8 @@ import {
   projectIdFromWorkspaceSwitchItem,
   WORKSPACE_RETURN_COMPANY_ITEM_ID,
 } from "./workspace-command-groups"
+import { resolveStaffTenantIdForReturn } from "./workspace-data"
+import { logWorkspaceNavigationFailure } from "./workspace-log"
 import { navigateToCompanyOverview, navigateToProjectHome } from "./project-navigation"
 import { usePathname } from "@/components/shell/shell-state"
 
@@ -46,8 +48,11 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
       setOpen(false)
       try {
         if (item.id === WORKSPACE_RETURN_COMPANY_ITEM_ID) {
-          if (workspace?.primaryStaffTenantId !== null && workspace?.primaryStaffTenantId !== undefined) {
-            workspace.setCurrentTenantId?.(workspace.primaryStaffTenantId)
+          if (workspace !== null && workspace !== undefined) {
+            const tenantId = resolveStaffTenantIdForReturn(workspace, pathname)
+            if (tenantId !== null) {
+              workspace.setCurrentTenantId?.(tenantId)
+            }
           }
           navigateToCompanyOverview()
           return
@@ -57,9 +62,7 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
           await navigateToProjectHome(projectId, pathname)
         }
       } catch (cause: unknown) {
-        const error = cause instanceof Error ? cause : new Error("命令切换失败", { cause })
-        console.error(error)
-        throw error
+        logWorkspaceNavigationFailure("命令切换失败", cause)
       }
     },
     [pathname, workspace],
@@ -87,10 +90,7 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         onOpenChange={setOpen}
         groups={groups}
         onSelect={(item) => {
-          handleSelect(item).catch((cause: unknown) => {
-            const error = cause instanceof Error ? cause : new Error("命令切换失败", { cause })
-            console.error(error)
-          })
+          void handleSelect(item)
         }}
         placeholder="切换到项目…"
       />

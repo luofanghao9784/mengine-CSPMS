@@ -15,7 +15,9 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 
+import { logWorkspaceNavigationFailure } from "./workspace-log"
 import { navigateToCompanyOverview, navigateToProjectHome } from "./project-navigation"
+import { useShellSidebarRespondsToOpenRequest } from "@/components/shell/shell-sidebar-context"
 import {
   currentProjectIdFromPath,
   listWorkspaceProjects,
@@ -38,12 +40,6 @@ export interface WorkspaceSwitcherProps {
   readonly onOpenRequestConsumed?: () => void
 }
 
-function reportSwitchFailure(cause: unknown, context: string): void {
-  const error = cause instanceof Error ? cause : new Error(context, { cause })
-  console.error(error)
-  throw error
-}
-
 export function WorkspaceSwitcher({
   data,
   pathname,
@@ -53,6 +49,7 @@ export function WorkspaceSwitcher({
   onOpenRequestConsumed,
 }: WorkspaceSwitcherProps) {
   const panelId = useId()
+  const respondsToOpenRequest = useShellSidebarRespondsToOpenRequest()
   const [open, setOpen] = useState(false)
   const [layer, setLayer] = useState<WorkspaceSwitcherLayer>("company")
   const [search, setSearch] = useState("")
@@ -98,12 +95,13 @@ export function WorkspaceSwitcher({
   )
 
   useEffect(() => {
+    if (!respondsToOpenRequest) return
     if (openRequest === null || openRequest === undefined) return
     setLayer(openRequest.layer)
     setOpen(true)
     setSearch("")
     onOpenRequestConsumed?.()
-  }, [onOpenRequestConsumed, openRequest])
+  }, [onOpenRequestConsumed, openRequest, respondsToOpenRequest])
 
   useEffect(() => {
     setOpen(false)
@@ -126,7 +124,7 @@ export function WorkspaceSwitcher({
       try {
         await navigateToProjectHome(projectId, pathname)
       } catch (cause: unknown) {
-        reportSwitchFailure(cause, "切换项目失败")
+        logWorkspaceNavigationFailure("切换项目失败", cause)
       }
     },
     [pathname],

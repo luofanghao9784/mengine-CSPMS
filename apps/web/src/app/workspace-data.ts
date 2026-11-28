@@ -66,3 +66,23 @@ export function tenantIdForProject(
 ): string | null {
   return projects.find((project) => project.projectId === projectId)?.tenantId ?? null
 }
+
+/**
+ * 「返回公司」应落到当前项目所属的员工公司；否则退回首个员工公司。
+ */
+export function resolveStaffTenantIdForReturn(
+  data: WorkspaceSwitchData,
+  pathname: string,
+): string | null {
+  const projectId = currentProjectIdFromPath(pathname)
+  if (projectId !== null) {
+    const tenantId = tenantIdForProject(data.projects, projectId)
+    if (tenantId !== null) {
+      const tenant = data.tenants.find((row) => row.tenantId === tenantId)
+      if (tenant !== undefined && isStaffTenant(tenant)) {
+        return tenantId
+      }
+    }
+  }
+  return data.primaryStaffTenantId
+}

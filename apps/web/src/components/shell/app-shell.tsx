@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -31,6 +32,28 @@ import "./shell.css"
 export const SIDEBAR_WIDTH_PX = { expanded: 248, collapsed: 64 } as const
 
 const RAIL_ID = "shell-sidebar"
+const LG_MEDIA_QUERY = "(min-width: 1024px)"
+
+function useLgViewport(): boolean {
+  const [isLgUp, setIsLgUp] = useState(() => {
+    if (typeof window === "undefined") return true
+    if (typeof window.matchMedia !== "function") return true
+    return window.matchMedia(LG_MEDIA_QUERY).matches
+  })
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return
+    const media = window.matchMedia(LG_MEDIA_QUERY)
+    const onChange = () => {
+      setIsLgUp(media.matches)
+    }
+    onChange()
+    media.addEventListener("change", onChange)
+    return () => media.removeEventListener("change", onChange)
+  }, [])
+
+  return isLgUp
+}
 
 interface SidebarNavProps {
   groups: readonly NavGroup[]
@@ -251,13 +274,21 @@ export function AppShell({
 
   // 抽屉开合交给 Base UI 的 Dialog：Esc、点遮罩、焦点陷阱与关闭后回焦都由它负责。
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const isLgUp = useLgViewport()
 
   const railStyle = {
     ...motionVars("slow"),
     width: `${collapsed ? SIDEBAR_WIDTH_PX.collapsed : SIDEBAR_WIDTH_PX.expanded}px`,
   } as CSSProperties
 
-  const sidebarContext = useMemo(() => ({ collapsed }), [collapsed])
+  const railSidebarContext = useMemo(
+    () => ({ collapsed, respondsToOpenRequest: isLgUp }),
+    [collapsed, isLgUp],
+  )
+  const drawerSidebarContext = useMemo(
+    () => ({ collapsed: false, respondsToOpenRequest: !isLgUp && drawerOpen }),
+    [drawerOpen, isLgUp],
+  )
 
   return (
     <div className={cn("flex min-h-dvh bg-background", className)}>
@@ -272,7 +303,7 @@ export function AppShell({
         )}
         style={railStyle}
       >
-        <ShellSidebarProvider value={sidebarContext}>
+        <ShellSidebarProvider value={railSidebarContext}>
           <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
             <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
               梦
@@ -368,7 +399,7 @@ export function AppShell({
             )}
             style={{ ...motionVars("slow"), width: `${SIDEBAR_WIDTH_PX.expanded}px` } as CSSProperties}
           >
-            <ShellSidebarProvider value={{ collapsed: false }}>
+            <ShellSidebarProvider value={drawerSidebarContext}>
               <div className="flex h-14 shrink-0 items-center justify-between px-4">
                 <span className="truncate text-[13px] font-semibold">{title}</span>
                 <Drawer.Close

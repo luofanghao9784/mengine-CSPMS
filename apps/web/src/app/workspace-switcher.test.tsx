@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { AppRouter } from "./app-router"
 import {
   createDemoAccessSource,
+  getDemoCurrentTenantId,
   DEMO_COMPANY_ADMIN,
   DEMO_COMPANY_USER,
   DEMO_EXT_CONTRACTOR,
@@ -163,6 +164,38 @@ describe("验收 6：⌘K 切换项目", () => {
     await user.keyboard("{Control>}k{/Control}")
     const dialog = await screen.findByRole("dialog", { name: "命令面板" })
     expect(within(dialog).queryByText("返回公司总览")).not.toBeInTheDocument()
+  })
+})
+
+describe("验收 N-P2：窄屏抽屉与返回公司租户", () => {
+  it("正向：抽屉内点进入项目仅出现一个工作区 listbox", async () => {
+    const user = userEvent.setup()
+    stubMatchMedia(false, false)
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+
+    await user.click(screen.getByRole("button", { name: "打开导航" }))
+    const dialog = screen.getByRole("dialog", { name: "侧边导航" })
+    await user.click(within(dialog).getByRole("button", { name: "进入项目" }))
+
+    expect(screen.getAllByRole("listbox", { name: "工作区切换" })).toHaveLength(1)
+  })
+
+  it("正向：双员工公司账号在乙公司项目点返回公司设为乙公司租户", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/projects/demo-pid-tenant-b/home")
+    render(<AppRouter accessSource={source} initialPathname="/projects/demo-pid-tenant-b/home" />)
+
+    expect(getDemoCurrentTenantId()).toBe("demo-tenant-01")
+
+    await user.click(within(rail()).getByRole("button", { name: "返回公司" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/company/overview")
+    })
+    expect(getDemoCurrentTenantId()).toBe("demo-tenant-02")
   })
 })
 
