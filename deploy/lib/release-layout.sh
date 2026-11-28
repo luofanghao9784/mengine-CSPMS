@@ -62,9 +62,10 @@ install_production_dependencies() {
   if ! (
     cd "$root"
     if [ -n "${JIANLI_PNPM_REGISTRY:-}" ]; then
-      pnpm config set registry "$JIANLI_PNPM_REGISTRY"
+      npm_config_registry="$JIANLI_PNPM_REGISTRY" CI=true pnpm install --prod --frozen-lockfile
+    else
+      CI=true pnpm install --prod --frozen-lockfile
     fi
-    CI=true pnpm install --prod --frozen-lockfile
   ); then
     deploy_err 'pnpm install --prod --frozen-lockfile 失败'
     return 1

@@ -17,6 +17,24 @@ if [[ "$line" == *"migrate status"* ]] || [[ "$line" == *"prisma migrate status"
   exit 0
 fi
 
+if [[ "$line" == *" build"* ]] || [[ "$line" == "build" ]] || [[ "$line" == "pnpm build" ]]; then
+  root=$(pwd)
+  mkdir -p "$root/packages/shared/dist" "$root/apps/api/dist" "$root/apps/web/dist"
+  printf 'export const demo = 1;\n' >"$root/packages/shared/dist/index.js"
+  printf 'console.log("api 演示产物");\n' >"$root/apps/api/dist/index.js"
+  printf '<!doctype html><title>演示</title>\n' >"$root/apps/web/dist/index.html"
+  echo '桩 pnpm build'
+  exit 0
+fi
+
+if [[ "$line" == *"install --frozen-lockfile"* ]] || [[ "$line" == *"install"* && "$line" == *"--frozen-lockfile"* ]]; then
+  root=$(pwd)
+  mkdir -p "$root/node_modules/.prisma/client"
+  touch "$root/node_modules/.stub-install-ready"
+  echo '桩 pnpm install --frozen-lockfile'
+  exit 0
+fi
+
 if [[ "$line" == *"install --prod"* ]] || [[ "$line" == *"install"* && "$line" == *"--prod"* ]]; then
   root=$(pwd)
   mkdir -p "$root/node_modules/.prisma/client" "$root/apps/api/node_modules/prisma/build"

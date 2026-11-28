@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 部署脚本测试用的 ssh 桩（F-25/F-26）。
+# 部署脚本测试用的 ssh 桩（F-25/F-26/F-28）。
 
 set -euo pipefail
 
@@ -49,89 +49,76 @@ if [ -z "$probe" ]; then
   exit 96
 fi
 
-scrubbed=$payload
+script_body=${payload#*: \"MENGINE_PROBE=$probe\"}
+script_body=${script_body#*$'\n'}
+script_body=${script_body%$'\n'}
+
+if [ -z "$script_body" ] || [ "$script_body" = ':' ]; then
+  echo "桩：探测 $probe 的远端命令体为空，拒绝执行" >&2
+  exit 98
+fi
+
+scrubbed=$script_body
+scrubbed=${scrubbed//.service/} # 避免 jianli-api.service 误触「service 」禁词
 for redirect in '2>&1' '>&2' '2>/dev/null' '>/dev/null'; do
   scrubbed=${scrubbed//"$redirect"/}
 done
 for forbidden in 'rm ' 'mkdir' 'rmdir' 'chmod' 'chown' 'mv ' 'cp ' 'tee ' 'truncate' 'touch ' \
-  'install ' 'sed -i' 'systemctl' 'service ' 'docker run' 'docker rm' 'docker stop' 'docker restart' \
+  'install ' 'sed -i' 'service ' 'docker run' 'docker rm' 'docker stop' 'docker restart' \
   'git clone' 'apt ' 'apt-get ' 'yum ' 'dnf ' '>' 'kill ' 'shutdown'; do
   if [[ $scrubbed == *"$forbidden"* ]]; then
-    echo "桩：远端命令含有疑似写操作「$forbidden」，预检必须是只读的：$payload" >&2
+    echo "桩：远端命令含有疑似写操作「$forbidden」，预检必须是只读的：$script_body" >&2
     exit 97
   fi
 done
+if [[ $scrubbed == *systemctl* ]]; then
+  if [[ $scrubbed != *'systemctl is-enabled'* ]] && [[ $scrubbed != *'systemctl list-unit-files'* ]]; then
+    echo "桩：预检不允许变更型 systemctl：$script_body" >&2
+    exit 97
+  fi
+fi
 
+probe_bin="$(cd "$HERE/../fake-bin" && pwd)"
+export PATH="$probe_bin:$PATH"
+
+if [ -n "${STUB_SERVER_ROOT:-}" ]; then
+  script_body=${script_body//\/opt\/jianli/${STUB_SERVER_ROOT}\/opt\/jianli}
+fi
+
+# 部分用例通过环境变量注入桩状态；systemd-api 等仍执行真实命令体。
 case "$probe" in
-  hostname)
-    echo "${STUB_HOSTNAME:-mengine-test}"
-    ;;
   env-keys)
     if [ "${STUB_ENV_FILE_MISSING:-0}" = "1" ]; then
       echo '__ENV_FILE_MISSING__'
       exit 0
     fi
-    printf '%s\n' \
-      "${STUB_ENV_KEYS:-APP_ENV,PORT,HOST,TOKEN_SECRET,DATABASE_URL,MIGRATION_DATABASE_URL}" | tr ',' '\n'
+    if [ -n "${STUB_ENV_KEYS:-}" ]; then
+      printf '%s\n' "$STUB_ENV_KEYS" | tr ',' '\n'
+      exit 0
+    fi
     ;;
   dirs)
-    if [ -z "${STUB_SERVER_ROOT:-}" ]; then
-      echo "base=${STUB_DIR_BASE:-missing}"
-      echo "data=${STUB_DIR_DATA:-missing}"
-      exit 0
-    fi
-    probe_root="${STUB_SERVER_ROOT}/opt/jianli"
-    for label in base data incoming releases backups deploy_logs shared_lib shared_scripts; do
-      case "$label" in
-        base) target="$probe_root" ;;
-        data) target="$probe_root/data" ;;
-        incoming) target="$probe_root/incoming" ;;
-        releases) target="$probe_root/releases" ;;
-        backups) target="$probe_root/backups" ;;
-        deploy_logs) target="$probe_root/deploy-logs" ;;
-        shared_lib) target="$probe_root/shared/lib" ;;
-        shared_scripts) target="$probe_root/shared/scripts" ;;
-      esac
-      if [ -d "$target" ]; then
-        echo "${label}=dir"
-      elif [ -e "$target" ]; then
-        echo "${label}=other"
-      else
-        echo "${label}=missing"
-      fi
-    done
-    ;;
-  ports)
-    if [ -n "${STUB_PORTS:-}" ]; then
-      for port in ${STUB_PORTS}; do
-        printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*\n' "$port"
-      done
-    fi
+    case "${STUB_DIR_BASE:-}" in
+      other | missing)
+        echo "base=${STUB_DIR_BASE}"
+        echo "data=${STUB_DIR_DATA:-missing}"
+        echo "incoming=${STUB_DIR_INCOMING:-missing}"
+        echo "releases=${STUB_DIR_RELEASES:-missing}"
+        echo "backups=${STUB_DIR_BACKUPS:-missing}"
+        echo "deploy_logs=${STUB_DIR_DEPLOY_LOGS:-missing}"
+        echo "shared_lib=${STUB_DIR_SHARED_LIB:-missing}"
+        echo "shared_scripts=${STUB_DIR_SHARED_SCRIPTS:-missing}"
+        exit 0
+        ;;
+    esac
     ;;
   container)
-    printf 'container=%s\n' "${STUB_CONTAINER:-missing}"
-    ;;
-  current-kind)
-    if [ -z "${STUB_SERVER_ROOT:-}" ]; then
-      echo "${STUB_CURRENT_KIND:-missing}"
+    if [ -n "${STUB_CONTAINER:-}" ]; then
+      printf 'container=%s\n' "${STUB_CONTAINER}"
       exit 0
     fi
-    cur="${STUB_SERVER_ROOT}/opt/jianli/current"
-  if [ -L "$cur" ]; then
-    echo symlink
-  elif [ -d "$cur" ]; then
-    echo directory
-  elif [ -e "$cur" ]; then
-    echo other
-  else
-    echo missing
-  fi
-    ;;
-  systemd-api)
-    echo "${STUB_JIANLI_API_UNIT:-enabled}"
-    ;;
-  *)
-    echo "桩：未知的探测标识 $probe" >&2
-    exit 95
     ;;
 esac
+
+# 按真实远端命令体执行（PATH 含假 systemctl / docker / ss 等）。
+bash -c "$script_body"

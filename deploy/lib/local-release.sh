@@ -131,6 +131,9 @@ check_remote_ports_release() {
     else
       api_unit=${api_unit//$'\r'/}
       api_unit=${api_unit//$'\n'/}
+      if [ -z "$api_unit" ]; then
+        record_failure '首发预检失败：jianli-api 探针无输出（远端命令可能未执行）'
+      fi
       case "$api_unit" in
         enabled)
           note 'jianli-api 单元存在且已 enable'
@@ -255,6 +258,10 @@ run_deploy_release() {
   check_host_alias
   check_base_layout
   check_version
+  if ! resolve_package_source_root; then
+    err "无法解析打包源"
+    return 1
+  fi
   check_packaging_tools
   if [ "$DO_BUILD" -ne 1 ]; then
     check_artifacts
@@ -272,11 +279,7 @@ run_deploy_release() {
     return 1
   fi
 
-  if [ "$DO_BUILD" -eq 1 ]; then
-    if ! resolve_package_source_root; then
-      err "无法解析打包源"
-      return 1
-    fi
+  if [ "$DO_BUILD" -eq 1 ] && [ "${PKG_SOURCE_ROOT:-}" = "$REPO_ROOT" ]; then
     note "本地构建：pnpm build"
     (cd "$PKG_SOURCE_ROOT" && pnpm build)
     check_artifacts "$PKG_SOURCE_ROOT"
@@ -287,7 +290,11 @@ run_deploy_release() {
   fi
 
   local pkg_info bundle sha
-  pkg_info=$(package_and_report 2>"$TMP_WORK/release-notes.txt")
+  if ! package_and_report >"$TMP_WORK/pkg-info.txt" 2>"$TMP_WORK/release-notes.txt"; then
+    err "打包失败"
+    return 1
+  fi
+  pkg_info=$(cat "$TMP_WORK/pkg-info.txt")
   bundle=$(printf '%s\n' "$pkg_info" | awk -F= '/^package=/{print $2}')
   sha=$(printf '%s\n' "$pkg_info" | awk -F= '/^sha256=/{print $2}')
   local remote_artifact

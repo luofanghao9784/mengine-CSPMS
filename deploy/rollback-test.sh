@@ -91,9 +91,16 @@ parse_args() {
     deploy_err "--to 必须是 7 位十六进制提交前缀：$TARGET_PREFIX"
     exit 2
   fi
-  if [ -n "$TARGET_RELEASE" ] && [[ "$TARGET_RELEASE" == *'/'* || "$TARGET_RELEASE" == *'..' ]]; then
-    deploy_err "--release 只能是 releases 下的目录名：$TARGET_RELEASE"
-    exit 2
+  if [ -n "$TARGET_RELEASE" ]; then
+    if [ "$TARGET_RELEASE" = '.' ] || [ "$TARGET_RELEASE" = '..' ] || [[ "$TARGET_RELEASE" == *'/'* ]] \
+      || [[ "$TARGET_RELEASE" == *'..' ]]; then
+      deploy_err "--release 只能是 releases 下的目录名：$TARGET_RELEASE"
+      exit 2
+    fi
+    if ! [[ "$TARGET_RELEASE" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-fA-F]{12}$ ]]; then
+      deploy_err "--release 目录名格式不合法（期望 UTC-提交）：$TARGET_RELEASE"
+      exit 2
+    fi
   fi
 }
 
@@ -251,10 +258,21 @@ if [ -n "\$PREFIX" ] && [ -L "\$CURRENT_LINK" ]; then
   fi
 fi
 
+target_real=\$(deploy_realpath "\$match" 2>/dev/null || printf '%s' "\$match")
+if ! assert_deploy_path_allowed "\$match" '回滚目标'; then
+  exit 1
+fi
+releases_root=\$(deploy_realpath "\$BASE/releases" 2>/dev/null || printf '%s/releases' "\$BASE")
+case "\$target_real" in
+  "\$releases_root"/*) ;;
+  *)
+    deploy_err "回滚目标不在 releases 下：\$target_real"
+    exit 1
+    ;;
+esac
+
 export DEPLOY_LOCK_FILE="\${DEPLOY_LOCK_FILE:-/var/lib/jianli/deploy.lock}"
 acquire_deploy_lock || exit 1
-
-target_real=\$(deploy_realpath "\$match")
 backup=""
 best_deploy=""
 for meta in "\$BASE/releases"/*/deploy-meta.env; do
@@ -321,7 +339,8 @@ export API_PORT PROXY_PORT
 systemctl stop "\${SERVICE_PREFIX}-api"
 if [ "\$RESTORE_DB" = "1" ]; then
   if ! restore_jianli_db_from_backup "\$DB_CONTAINER" $PG_USER $PG_DB "\$backup"; then
-    deploy_err "备份恢复失败"
+    deploy_err "备份恢复失败，current 保持回滚前状态"
+    systemctl start "\${SERVICE_PREFIX}-api" 2>/dev/null || true
     exit 1
   fi
 fi

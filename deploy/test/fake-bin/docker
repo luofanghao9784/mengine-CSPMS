@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="${STUB_SERVER_ROOT:?}"
 STATE="$ROOT/opt/jianli/.stub-state"
 DB_META="$ROOT/opt/jianli/.stub-db-meta"
+DROP_LOG="$ROOT/opt/jianli/.stub-schema-drop.done"
 mkdir -p "$(dirname -- "$STATE")"
 touch "$STATE"
 
@@ -59,7 +60,7 @@ case "$cmd" in
       echo '桩：只允许 jianli-postgres' >&2
       exit 1
     fi
-    while [ "${1:-}" = "-v" ]; do
+  while [ "${1:-}" = "-v" ]; do
       shift 2
     done
     sub=$1
@@ -67,13 +68,14 @@ case "$cmd" in
     case "$sub" in
       pg_dump)
         read_db_meta
-        echo '-- 演示 pg_dump'
+        echo '-- PostgreSQL database dump'
         echo 'SELECT 1;'
         if [ "${STUB_MIGRATION_TABLES:-0}" = "1" ]; then
           echo '-- table _prisma_migrations'
           echo '-- table demo_migration_new'
         fi
         echo "_prisma_migrations_id=${STUB_MIGRATION_ID:-baseline}"
+        echo '-- PostgreSQL database dump complete'
         mkdir -p "$ROOT/opt/jianli/backups"
         ;;
       psql)
@@ -86,10 +88,18 @@ case "$cmd" in
         if [ -p /dev/stdin ] || [ ! -t 0 ]; then
           sql_input=$(cat)
         fi
+        single_tx=0
         while [ "$#" -gt 0 ]; do
           case "$1" in
+            --single-transaction|-1)
+              single_tx=1
+              shift
+              ;;
             -c)
               sql_input=$2
+              shift 2
+              ;;
+            -U|-d)
               shift 2
               ;;
             *)
@@ -97,32 +107,25 @@ case "$cmd" in
               ;;
           esac
         done
-        case "$sql_input" in
-          *'DROP SCHEMA public CASCADE'*)
-            STUB_MIGRATION_TABLES=0
-            STUB_MIGRATION_ID=baseline
-            write_db_meta
-            echo '桩：已 DROP/CREATE public schema'
-            ;;
-          *CREATE\ TABLE\ demo_migration_new*|*demo_migration_new*)
-            STUB_MIGRATION_TABLES=1
-            STUB_MIGRATION_ID=after-migrate-demo
-            write_db_meta
-            echo '桩：已模拟迁移新增表'
-            ;;
-          *)
-            if grep -q '_prisma_migrations_id=after-migrate-demo' <<<"$sql_input" || \
-               grep -q 'demo_migration_new' <<<"$sql_input"; then
-              STUB_MIGRATION_TABLES=1
-              STUB_MIGRATION_ID=after-migrate-demo
-              write_db_meta
-            elif grep -q '_prisma_migrations_id=baseline' <<<"$sql_input"; then
-              STUB_MIGRATION_TABLES=0
-              STUB_MIGRATION_ID=baseline
-              write_db_meta
-            fi
-            ;;
-        esac
+        if [[ "$sql_input" == *'DROP SCHEMA public CASCADE'* ]]; then
+          if [ "${STUB_PSQL_FAIL_IMPORT:-0}" = "1" ]; then
+            echo '桩：事务内导入失败，模拟回滚（不提交 DROP）' >&2
+            exit 1
+          fi
+          STUB_MIGRATION_TABLES=0
+          STUB_MIGRATION_ID=baseline
+          write_db_meta
+          date -u +%s >"$DROP_LOG"
+        elif grep -q '_prisma_migrations_id=after-migrate-demo' <<<"$sql_input" || \
+          grep -q 'demo_migration_new' <<<"$sql_input"; then
+          STUB_MIGRATION_TABLES=1
+          STUB_MIGRATION_ID=after-migrate-demo
+          write_db_meta
+        elif grep -q '_prisma_migrations_id=baseline' <<<"$sql_input"; then
+          STUB_MIGRATION_TABLES=0
+          STUB_MIGRATION_ID=baseline
+          write_db_meta
+        fi
         echo '桩 psql 执行完成'
         ;;
       *)

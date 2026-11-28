@@ -96,7 +96,7 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 | `JIANLI_PNPM_REGISTRY` | pnpm / npm registry，例如 `https://registry.npmmirror.com` |
 | `JIANLI_DOCKER_MIRROR` | 文档用途：compose 拉镜像前需在机器侧单独配置镜像加速；脚本**不**修改 `/etc/docker/daemon.json`、**不**重启 docker |
 
-远端 `remote-deploy.sh` 在 `pnpm install --prod` 前若检测到 `JIANLI_PNPM_REGISTRY`，会执行 `pnpm config set registry`（只影响当次进程环境，不写用户全局配置）。
+远端 `remote-deploy.sh` 在 `pnpm install --prod` 时若检测到 `JIANLI_PNPM_REGISTRY`，仅通过 `npm_config_registry` 环境变量作用于当次安装，**不**写入 `~/.npmrc`。
 
 ## 本地验证
 

@@ -50,6 +50,7 @@ VERSION="HEAD"
 OUTPUT_DIR=""
 COMMIT=""
 PKG_SOURCE_ROOT=""
+PKG_SOURCE_COMMIT=""
 FAILURES=0
 
 TMP_WORK=$(mktemp -d "${TMPDIR:-/tmp}/mengine-deploy.XXXXXX")
@@ -232,20 +233,41 @@ check_artifacts() {
   fi
 }
 
-resolve_package_source_root() {
-  if [ -n "${PKG_SOURCE_ROOT:-}" ] && [ -d "$PKG_SOURCE_ROOT" ]; then
-    return 0
+build_package_source_at() {
+  local root=$1
+  note "非 HEAD 版本：在临时 worktree 安装依赖并构建"
+  if ! (cd "$root" && CI=true pnpm install --frozen-lockfile); then
+    record_failure '临时 worktree 内 pnpm install --frozen-lockfile 失败'
+    return 1
   fi
+  if ! (cd "$root" && pnpm build); then
+    record_failure '临时 worktree 内 pnpm build 失败'
+    return 1
+  fi
+  return 0
+}
+
+resolve_package_source_root() {
   local head
   head=$(git -C "$REPO_ROOT" rev-parse HEAD)
-  PKG_SOURCE_ROOT=$REPO_ROOT
+  if [ -n "${PKG_SOURCE_COMMIT:-}" ] && [ "$PKG_SOURCE_COMMIT" = "$COMMIT" ] && [ -n "${PKG_SOURCE_ROOT:-}" ] && [ -d "$PKG_SOURCE_ROOT" ]; then
+    return 0
+  fi
+  PKG_SOURCE_ROOT=""
+  PKG_SOURCE_COMMIT=""
   if [ "$COMMIT" = "$head" ]; then
     if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
       record_failure '工作区不干净：目标版本为 HEAD 时必须先提交或 stash 后再打包'
       return 1
     fi
+    PKG_SOURCE_ROOT=$REPO_ROOT
+    PKG_SOURCE_COMMIT=$COMMIT
     note '打包源：当前 HEAD 工作区'
     return 0
+  fi
+  if [ "$DO_BUILD" -ne 1 ]; then
+    record_failure "目标版本 $VERSION 不是当前 HEAD：请 checkout 该提交并加 --build，或拒绝非 HEAD 打包"
+    return 1
   fi
   local wt="$TMP_WORK/version-worktree"
   if ! git -C "$REPO_ROOT" worktree add --detach "$wt" "$COMMIT" >/dev/null 2>&1; then
@@ -253,8 +275,12 @@ resolve_package_source_root() {
     return 1
   fi
   PKG_WORKTREE=$wt
+  if ! build_package_source_at "$wt"; then
+    return 1
+  fi
   PKG_SOURCE_ROOT=$wt
-  note "打包源：临时 worktree（$COMMIT）"
+  PKG_SOURCE_COMMIT=$COMMIT
+  note "打包源：临时 worktree（$COMMIT，已 install + build）"
   return 0
 }
 
@@ -321,7 +347,11 @@ probe_current_kind() {
 }
 
 probe_jianli_api_unit() {
-  run_remote systemd-api ':'
+  run_remote systemd-api "if systemctl list-unit-files --no-legend jianli-api.service 2>/dev/null | grep -q '^jianli-api.service'; then
+  systemctl is-enabled jianli-api 2>/dev/null || echo disabled
+else
+  echo missing
+fi"
 }
 
 extract_listening_ports() {

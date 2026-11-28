@@ -34,10 +34,10 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/deploy-tests.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 # 桩开关不得从外部环境泄漏（本地调试 Cloud Agent 等）
-unset STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_SYSTEMCTL_FAIL_START \
+unset STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_PSQL_FAIL_IMPORT STUB_SYSTEMCTL_FAIL_START \
   STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_MIGRATE_QUERY_FAIL \
   STUB_SERVER_ROOT DEPLOY_RUNTIME_BIN STUB_HEALTHZ_AVAILABLE_AFTER STUB_API_DELAY \
-  STUB_JIANLI_API_UNIT CURL_STUB_START_TS STUB_HEALTHZ_START_TS || true
+  STUB_JIANLI_API_UNIT CURL_STUB_START_TS STUB_HEALTHZ_START_TS JIANLI_PNPM_REGISTRY || true
 
 PASSED=0
 FAILED=0
@@ -116,7 +116,7 @@ dry() {
   local repo=$1
   shift
   local rc=0
-  (cd "$repo" && PATH="$STUB_DIR:$PATH" bash "$repo/deploy/deploy-test.sh" --dry-run "$@") \
+  (cd "$repo" && PATH="$STUB_DIR:$STUB_BIN:$PATH" bash "$repo/deploy/deploy-test.sh" --dry-run "$@") \
     >"$WORK/out.txt" 2>"$WORK/err.txt" || rc=$?
   cat "$WORK/out.txt" "$WORK/err.txt" >"$WORK/all.txt"
   return "$rc"
@@ -133,7 +133,10 @@ case_dry() {
   shift 2
   local spec rc=0
   local -a specs=() args=() applied=()
-  unset STUB_SSH_MODE STUB_SERVER_ROOT 2>/dev/null || true
+  unset STUB_SSH_MODE 2>/dev/null || true
+  if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+    export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  fi
   for spec in "$@"; do
     case "$spec" in
       包含:* | 不含:*) specs+=("$spec") ;;
@@ -186,9 +189,14 @@ fi
 section '2. 静态检查：不碰清单'
 # 只查脚本本体；README 里要写清单本身，不参与本组检查。
 for pattern in '/opt/mengine' 'mengine-rental' 'mengine-api' 'mengine-engine' 'mengine-web' \
-  'mengine-postgres' 'mengine-redis' 'postgresql@18-mengine' 'systemctl' 'docker compose'; do
+  'mengine-postgres' 'mengine-redis' 'postgresql@18-mengine' 'docker compose'; do
   refute "$DEPLOY_SH" "$pattern" "deploy-test.sh 不含「$pattern」"
 done
+if grep -qE 'systemctl[[:space:]]+(start|stop|restart|reload|enable|disable)' "$DEPLOY_SH"; then
+  fail 'deploy-test.sh 不得含 systemctl 变更子命令'
+else
+  pass 'deploy-test.sh 的 systemctl 仅只读查询（is-enabled / list-unit-files）'
+fi
 if grep -qE 'docker[[:space:]]+(run|rm|stop|restart|exec|create|start|kill)' "$DEPLOY_SH"; then
   fail 'deploy-test.sh 含 docker 写操作'
 else
@@ -269,6 +277,14 @@ init_stub_server() {
   mkdir -p "$root/var/lib/jianli"
   install -m 755 "$DEPLOY_DIR/test/fake-bin/node" "$root/opt/jianli/runtime/bin/node"
   mkdir -p "$root/opt/jianli/current"
+  cat >"$root/opt/jianli/shared/.env" <<'ENV'
+APP_ENV=演示
+PORT=4100
+HOST=127.0.0.1
+TOKEN_SECRET=演示
+DATABASE_URL=postgres://测试
+MIGRATION_DATABASE_URL=postgres://测试
+ENV
 }
 
 stub_seed_previous_release() {
@@ -288,7 +304,7 @@ run_release() {
   (
     cd "$WORK/repo"
     export STUB_SERVER_ROOT="$root"
-    export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running
+    export STUB_CONTAINER=running
     export STUB_PORTS="${STUB_PORTS:-4100 8090 15433}"
     PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
     export DEPLOY_REMOTE_EXEC_PREFIX
@@ -304,7 +320,9 @@ run_release() {
 }
 
 section '3. 正式发布（桩 ssh + 桩服务器）'
-unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_OMIT_PRISMA_PROD || true
+unset STUB_PENDING_MIGRATIONS STUB_SMOKE_MODE STUB_MIGRATE_FAIL STUB_OMIT_PRISMA_PROD \
+  STUB_DIR_BASE STUB_DIR_DATA STUB_DIR_INCOMING STUB_DIR_RELEASES STUB_DIR_BACKUPS \
+  STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS || true
 init_stub_server
 : >"$LOG"
 rc=0
@@ -399,8 +417,8 @@ else
 fi
 
 section '5. 主机权限（双向）'
-unset STUB_SSH_MODE STUB_HOSTNAME STUB_ENV_FILE_MISSING STUB_ENV_KEYS || true
-export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS='15433'
+unset STUB_SSH_MODE STUB_HOSTNAME STUB_ENV_FILE_MISSING STUB_ENV_KEYS STUB_DIR_BASE STUB_DIR_DATA || true
+export STUB_CONTAINER=running STUB_PORTS='15433'
 case_dry 'hostname 不是预期主机' fail 'env:STUB_HOSTNAME=test-wrong-host' \
   '包含:不是预期主机' '包含:test-wrong-host'
 if grep -q 'MENGINE_PROBE=env-keys' "$LOG"; then
@@ -1112,7 +1130,7 @@ else
 fi
 
 init_stub_server
-export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_SERVER_ROOT="$(deploy_stub_path)"
+export STUB_SERVER_ROOT="$(deploy_stub_path)"
 rc=0
 dry "$WORK/repo" || rc=$?
 if [ "$rc" -eq 0 ] && grep -q 'incoming=dir' "$WORK/all.txt" 2>/dev/null; then
@@ -1144,15 +1162,32 @@ else
 fi
 
 init_stub_server
-export STUB_PORTS='8090 15433'
-export STUB_JIANLI_API_UNIT=enabled
+rm -rf "$(deploy_stub_path)/opt/jianli/current"
+mkdir -p "$(deploy_stub_path)/opt/jianli/current"
+export STUB_PORTS='8090 15433' STUB_JIANLI_API_UNIT=enabled
+api_body='if systemctl list-unit-files --no-legend jianli-api.service 2>/dev/null | grep -q '\''^jianli-api.service'\''; then
+  systemctl is-enabled jianli-api 2>/dev/null || echo disabled
+else
+  echo missing
+fi'
+api_out=$(PATH="$STUB_DIR:$STUB_BIN:$PATH" STUB_SERVER_ROOT="$(deploy_stub_path)" \
+  bash "$STUB_SSH" h "$(printf ': \"MENGINE_PROBE=systemd-api\"\n%s' "$api_body")" 2>/dev/null || true)
+api_out=${api_out//$'\r'/}
+api_out=${api_out//$'\n'/}
+if [ "$api_out" = "enabled" ]; then
+  pass 'F-28-1：systemd-api 探针输出 enabled（真实命令体）'
+else
+  fail "F-28-1：systemd-api 探针异常（输出：${api_out:-空}）"
+fi
 rc=0
 run_release --output-dir "$WORK/out-f28-first-precheck" || rc=$?
 unset STUB_PORTS STUB_JIANLI_API_UNIT
-if [ "$rc" -eq 0 ] && grep -qE 'jianli-api 单元存在且已 enable|API 端口 4100 未监听（首发' "$WORK/out.txt" "$WORK/err.txt" "$WORK/all.txt" 2>/dev/null; then
-  pass 'F-28-1：API 未监听的首发预检通过（检查 jianli-api enable）'
+if [ "$rc" -eq 0 ] && ! grep -q '首发预检失败' "$WORK/out.txt" "$WORK/err.txt" "$WORK/all.txt" 2>/dev/null && \
+  grep -qE 'jianli-api 单元存在且已 enable|API 端口 4100 未监听（首发' \
+  "$WORK/out.txt" "$WORK/err.txt" "$WORK/all.txt" 2>/dev/null; then
+  pass 'F-28-1：首发发布预检通过（API 未监听 + jianli-api enabled）'
 else
-  fail 'F-28-1：首发预检未通过'
+  fail 'F-28-1：首发发布预检未通过'
 fi
 
 init_stub_server
@@ -1217,7 +1252,12 @@ source "$DEPLOY_DIR/lib/common.sh"
 # shellcheck source=../lib/db-constants.sh
 source "$DEPLOY_DIR/lib/db-constants.sh"
 mkdir -p "$stub_root/opt/jianli/backups"
-printf '%s\n' '_prisma_migrations_id=baseline' '-- 演示备份' >"$stub_root/opt/jianli/backups/demo-baseline.sql"
+cat >"$stub_root/opt/jianli/backups/demo-baseline.sql" <<'SQL'
+-- PostgreSQL database dump
+_prisma_migrations_id=baseline
+-- 演示备份
+PostgreSQL database dump complete
+SQL
 cat >"$stub_root/opt/jianli/.stub-db-meta" <<'META'
 STUB_MIGRATION_TABLES=1
 STUB_MIGRATION_ID=after-migrate-demo
@@ -1233,6 +1273,125 @@ else
   fail 'F-28-3：数据库 schema 重置未生效'
 fi
 unset STUB_SERVER_ROOT STUB_MIGRATION_TABLES STUB_MIGRATION_ID
+
+rc=0
+bash "$STUB_SSH" unused "$(printf ': \"MENGINE_PROBE=systemd-api\"\n:')" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  pass 'P1-1：远端探测命令体为空时 ssh 桩拒绝'
+else
+  fail 'P1-1：空探测命令应失败'
+fi
+
+isolated_home=$(mktemp -d)
+npmrc="$isolated_home/.npmrc"
+printf '演示保留=1\n' >"$npmrc"
+before=$(sha256sum "$npmrc" | awk '{print $1}')
+(
+  export HOME="$isolated_home" STUB_SERVER_ROOT="$(deploy_stub_path)" JIANLI_PNPM_REGISTRY='https://registry.npmmirror.com'
+  PATH="$STUB_BIN:$PATH"
+  # shellcheck source=../lib/common.sh
+  source "$DEPLOY_DIR/lib/common.sh"
+  # shellcheck source=../lib/release-layout.sh
+  source "$DEPLOY_DIR/lib/release-layout.sh"
+  mkdir -p "$WORK/registry-root"
+  install_production_dependencies "$WORK/registry-root"
+) >/dev/null 2>&1 || true
+after=$(sha256sum "$npmrc" | awk '{print $1}')
+if [ "$before" = "$after" ]; then
+  pass 'P1-2：JIANLI_PNPM_REGISTRY 不修改 HOME/.npmrc'
+else
+  fail 'P1-2：~/.npmrc 被改写'
+fi
+rm -rf "$isolated_home"
+
+rm -f "$stub_root/opt/jianli/.stub-schema-drop.done"
+touch "$stub_root/opt/jianli/backups/empty-demo.sql"
+rc=0
+export STUB_SERVER_ROOT="$stub_root"
+PATH="$STUB_BIN:$PATH" restore_jianli_db_from_backup jianli-postgres jianli_demo jianli_demo_db \
+  "$stub_root/opt/jianli/backups/empty-demo.sql" >"$WORK/f28-empty-backup.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q '备份文件为空' "$WORK/f28-empty-backup.txt" && [ ! -f "$stub_root/opt/jianli/.stub-schema-drop.done" ]; then
+  pass 'P2-1：0 字节备份拒绝且未 DROP SCHEMA'
+else
+  fail 'P2-1：空备份未正确拒绝'
+fi
+
+cat >"$stub_root/opt/jianli/backups/bad-import.sql" <<'SQL'
+-- PostgreSQL database dump
+_prisma_migrations_id=after-migrate-demo
+演示-导入失败标记
+PostgreSQL database dump complete
+SQL
+cat >"$stub_root/opt/jianli/.stub-db-meta" <<'META'
+STUB_MIGRATION_TABLES=1
+STUB_MIGRATION_ID=after-migrate-demo
+META
+rm -f "$stub_root/opt/jianli/.stub-schema-drop.done"
+export STUB_PSQL_FAIL_IMPORT=1 STUB_SERVER_ROOT="$stub_root"
+rc=0
+PATH="$STUB_BIN:$PATH" STUB_PSQL_FAIL_IMPORT=1 restore_jianli_db_from_backup jianli-postgres jianli_demo jianli_demo_db \
+  "$stub_root/opt/jianli/backups/bad-import.sql" >"$WORK/f28-import-fail.txt" 2>&1 || rc=$?
+# shellcheck disable=SC1090
+source "$stub_root/opt/jianli/.stub-db-meta"
+unset STUB_PSQL_FAIL_IMPORT
+if [ "$rc" -ne 0 ] && [ "${STUB_MIGRATION_TABLES:-0}" = '1' ] && [ "${STUB_MIGRATION_ID:-}" = 'after-migrate-demo' ] && \
+  [ ! -f "$stub_root/opt/jianli/.stub-schema-drop.done" ]; then
+  pass 'P2-1：导入中途失败时事务回滚（迁移状态未清）'
+else
+  fail 'P2-1：导入失败未回滚 DROP'
+fi
+
+prepare_repo "$WORK/repo-release-dirty"
+echo dirty >>"$WORK/repo-release-dirty/readme-dirty.txt"
+: >"$LOG"
+rc=0
+(
+  cd "$WORK/repo-release-dirty"
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  export STUB_CONTAINER=running STUB_PORTS='4100 8090 15433'
+  init_stub_server >/dev/null 2>&1 || true
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_SYSTEMD:$STUB_BIN:$PATH"
+  bash "$WORK/repo-release-dirty/deploy/deploy-test.sh" --output-dir "$WORK/out-release-dirty"
+) >"$WORK/release-dirty.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q '工作区不干净' "$WORK/release-dirty.txt" && \
+   ! grep -q 'systemd-run' "$LOG" && ! grep -q 'scp .*incoming' "$LOG"; then
+  pass 'P2-2：正式发布脏工作区在 ssh/scp 前拒绝'
+else
+  fail 'P2-2：脏工作区未在上传前拒绝'
+  sed 's/^/      | /' "$WORK/release-dirty.txt" >&2
+fi
+
+if ! git -C "$WORK/repo" rev-parse HEAD~1 >/dev/null 2>&1; then
+  bump_repo_commit '测试-F28-worktree-基线'
+fi
+prev_commit=$(git -C "$WORK/repo" rev-parse HEAD~1)
+rc=0
+dry "$WORK/repo" --version "$prev_commit" --output-dir "$WORK/out-old-no-build" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q '不是当前 HEAD' "$WORK/all.txt"; then
+  pass 'P2-3：非 HEAD 无 --build 时明确拒绝'
+else
+  fail 'P2-3：非 HEAD 未拒绝'
+fi
+rc=0
+dry "$WORK/repo" --version "$prev_commit" --build --output-dir "$WORK/out-old-build" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && grep -qE '临时 worktree|已 install \+ build' "$WORK/all.txt"; then
+  pass 'P2-3：非 HEAD 加 --build 在 worktree 内构建后打包'
+else
+  fail 'P2-3：非 HEAD --build 打包失败'
+fi
+
+init_stub_server
+rc=0
+(
+  export STUB_SERVER_ROOT="$(deploy_stub_path)"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  bash "$WORK/repo/deploy/rollback-test.sh" --release '.' 
+) >"$WORK/rel-dot.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && grep -q '\-\-release' "$WORK/rel-dot.txt"; then
+  pass 'P3：--release . 被拒绝'
+else
+  fail 'P3：--release . 未拒绝'
+fi
 
 section '18. PR#20 第四轮评审（M1–M2）'
 git -C "$WORK/repo" worktree prune -f 2>/dev/null || true
@@ -1337,7 +1496,7 @@ echo dirty >>"$WORK/repo-dirty/readme-dirty.txt"
 rc=0
 (
   cd "$WORK/repo-dirty"
-  export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS='15433'
+  export STUB_CONTAINER=running STUB_PORTS='15433'
   export STUB_SERVER_ROOT="$(deploy_stub_path)"
   init_stub_server >/dev/null 2>&1 || true
   PATH="$STUB_DIR:$PATH" bash "$WORK/repo-dirty/deploy/deploy-test.sh" --dry-run --output-dir "$WORK/out-dirty"
@@ -1353,11 +1512,11 @@ if ! git -C "$WORK/repo" rev-parse HEAD~1 >/dev/null 2>&1; then
 fi
 prev_commit=$(git -C "$WORK/repo" rev-parse HEAD~1)
 rc=0
-export STUB_DIR_BASE=dir STUB_DIR_DATA=dir STUB_CONTAINER=running STUB_PORTS='15433'
+export STUB_CONTAINER=running STUB_PORTS='15433'
 export STUB_SERVER_ROOT="$(deploy_stub_path)"
-dry "$WORK/repo" --version "$prev_commit" --output-dir "$WORK/out-old-version" >/dev/null 2>&1 || rc=$?
-if [ "$rc" -eq 0 ] && grep -qE '临时 worktree|打包源：临时 worktree' "$WORK/all.txt"; then
-  pass 'F-28-7：--version 非 HEAD 使用临时 worktree 打包'
+dry "$WORK/repo" --version "$prev_commit" --build --output-dir "$WORK/out-old-version" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] && grep -qE '临时 worktree|已 install \+ build' "$WORK/all.txt"; then
+  pass 'F-28-7：--version 非 HEAD 使用 worktree + --build 打包'
 else
   fail 'F-28-7：非 HEAD 打包未走 worktree'
 fi

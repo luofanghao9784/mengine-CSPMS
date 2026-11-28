@@ -412,7 +412,16 @@ rollback_deploy() {
   if [ -n "$LAST_BACKUP" ] && [ "${DB_MUTATED:-0}" -eq 1 ] && [ -f "$LAST_BACKUP" ]; then
     stop_api || true
     if ! restore_pg_backup "$LAST_BACKUP"; then
-      deploy_err '数据库恢复失败，不启动 API'
+      deploy_err '数据库恢复失败，尝试还原 current'
+      if [ -n "$ROLLBACK_CURRENT" ] && [ -e "$ROLLBACK_CURRENT" ]; then
+        switch_current "$ROLLBACK_CURRENT" || true
+      elif [ -n "${CURRENT_DIR_BACKUP:-}" ] && [ -d "$CURRENT_DIR_BACKUP" ]; then
+        if [ -L "$CURRENT_LINK" ] || [ -e "$CURRENT_LINK" ]; then
+          rm -rf "$CURRENT_LINK"
+        fi
+        restore_current_dir_backup "$CURRENT_LINK" "$CURRENT_DIR_BACKUP" "$SERVICE_PREFIX" || true
+      fi
+      stop_api || true
       return 1
     fi
   elif [ "${DB_MUTATED:-0}" -eq 1 ]; then
