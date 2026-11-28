@@ -259,18 +259,34 @@ describe('权限守卫集成', () => {
     );
 
     it(
-      '登录后关闭连接池，守卫路由 → 503 DATABASE_UNAVAILABLE（非 500）',
+      '登录后数据库查询失败 → 守卫路由 503 DATABASE_UNAVAILABLE（非 500）',
       async () => {
         const schema = `${config.schema}_guard_db_down`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
-        const db = createDb(url);
-        const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+        const innerDb = createDb(url);
+        let simulateDbDown = false;
+        const wrappedDb: import('../data/db.ts').Db = {
+          query: (...args) => {
+            if (simulateDbDown) {
+              return Promise.reject(Object.assign(new Error('测试-库不可达'), { code: 'ECONNREFUSED' }));
+            }
+            return innerDb.query(...args);
+          },
+          transaction: (fn) => {
+            if (simulateDbDown) {
+              return Promise.reject(Object.assign(new Error('测试-库不可达'), { code: 'ECONNREFUSED' }));
+            }
+            return innerDb.transaction(fn);
+          },
+          close: () => innerDb.close(),
+        };
+        const handle = buildApp({ env: BASE_ENV, db: wrappedDb, sink: { write: () => {} } });
         registerGuardTestRoutes(handle.app);
         await handle.app.ready();
         try {
-          const fixture = await seedAccessFixture(db);
+          const fixture = await seedAccessFixture(innerDb);
           const token = await loginToken(handle.app, fixture.tenantA.ownerPhone);
-          await db.close();
+          simulateDbDown = true;
           const res = await handle.app.inject({
             method: 'GET',
             url: '/_perm-test/tenant/members',
@@ -284,6 +300,8 @@ describe('权限守卫集成', () => {
         } finally {
           await handle.app.close();
           await handle.database.close();
+          await innerDb.close();
+          await dropSchema(config.migrationUrl, schema);
         }
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
