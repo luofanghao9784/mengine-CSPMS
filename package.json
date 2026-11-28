@@ -21,9 +21,12 @@
     "db:migrate": "pnpm --filter @mengine/api db:migrate",
     "db:reset": "pnpm --filter @mengine/api db:reset",
     "db:seed": "pnpm --filter @mengine/api db:seed",
-    "db:check": "pnpm --filter @mengine/api db:check"
+    "db:check": "pnpm --filter @mengine/api db:check",
+    "e2e": "node e2e/scripts/run-e2e.mjs",
+    "e2e:playwright": "playwright test -c e2e/playwright.config.ts"
   },
   "devDependencies": {
+    "@playwright/test": "1.52.0",
     "oxlint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
