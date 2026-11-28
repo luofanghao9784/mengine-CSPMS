@@ -193,6 +193,7 @@ jobs:
   # 口令均为 job 内一次性假值，不写入仓库 secrets。
   # 服务容器在 job 结束时销毁，状态不跨 job 复用。
   # defaults.run.shell 使用 -euo pipefail，避免 `cmd | tee` 吞掉 cmd 的非零退出码。
+  # api 数据库集成用例超时见 test-support.ts（DATABASE_INTEGRATION_TIMEOUT_MS）。
   test-db:
     name: test-db
     runs-on: ubuntu-latest
