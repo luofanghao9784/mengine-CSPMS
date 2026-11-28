@@ -1,6 +1,6 @@
-# 梦擎监理管理系统（Mengine-CSPMS）
+# 梦擎监理管理系统（mengine-CSPMS）
 
-英文名：Mengine Construction Supervision Project Management System，简称 Mengine-CSPMS。
+英文名：Mengine Construction Supervision Project Management System，简称 mengine-CSPMS。
 
 梦擎监理管理系统是一套工程监理业务管理系统：覆盖监理公司的人员与项目管理、项目现场的日常监理记录、总监审批、危大工程管理、事件提醒、资料归档与台账查询。本项目参照一套第三方监理管理系统的功能做重新实现，**仅参照功能与流程，不复用其代码、数据或素材**。
 
@@ -39,7 +39,19 @@
 
 ## 本地开发
 
-脚手架合入后补充（`pnpm install`、`pnpm dev`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm build`）。
+需要 Node.js 22 LTS（见 `.nvmrc`）和 pnpm 12（见根 `package.json` 的 `packageManager`，当前为 12.23.0）。
+
+```bash
+pnpm install
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+以上检查都在仓库根目录执行，并递归跑 `apps/*` 与 `packages/*`。`pnpm test` 在尚无用例时带 `--passWithNoTests`，没有用例也会以退出码 0 结束。`design/` 已在 `pnpm-workspace.yaml` 里显式排除，lint 配置也忽略该目录，根脚本不会扫描它。
+
+`pnpm dev` 要等前后端框架接入后才提供。当前 `apps/web`、`apps/api`、`packages/shared` 只是能通过检查的空包，没有业务代码。
 
 ## 目录约定（目标）
 

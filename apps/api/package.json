@@ -1,0 +1,17 @@
+{
+  "name": "@mengine/api",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint --deny-warnings --disable-nested-config --config ../../.oxlintrc.json src",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --passWithNoTests --dir src",
+    "build": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "oxlint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
