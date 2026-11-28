@@ -56,7 +56,7 @@ function rejectMissingToken(requestId: string, tokenGenerationAtRequest: number)
   return {
     ok: false,
     error: new ApiError("未登录", {
-      code: "UNAUTHORIZED",
+      code: "UNAUTHENTICATED",
       status: 401,
       requestId,
     }),

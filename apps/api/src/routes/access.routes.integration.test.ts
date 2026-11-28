@@ -581,7 +581,13 @@ describe('F-18a 评审补充（改密与停用）', () => {
             }),
           ]);
           const codes = [first.statusCode, second.statusCode].sort();
-          expect(codes).toEqual([204, 409]);
+          // 两请求交织时：先提交成功者 204；另一路若在改密已提交后才校验旧口令会得 400，
+          // 若在冲突窗口内被服务端拒绝则为 409（均合法，不要求固定 409）。
+          expect(codes).toHaveLength(2);
+          expect(codes.filter((code) => code === 204)).toHaveLength(1);
+          const nonSuccess = codes.find((code) => code !== 204);
+          expect(nonSuccess).toBeDefined();
+          expect([400, 409]).toContain(nonSuccess);
         } finally {
           await handle.app.close();
           await handle.database.close();

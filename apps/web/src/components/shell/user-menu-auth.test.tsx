@@ -246,7 +246,7 @@ describe("UserMenu 修改密码", () => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
       if (url.includes("/auth/change_password")) {
         return Promise.resolve(
-          jsonResponse({ code: "UNAUTHORIZED", message: "未授权（演示）", requestId: "req-cp-401" }, 401),
+          jsonResponse({ code: "UNAUTHENTICATED", message: "未授权（演示）", requestId: "req-cp-401" }, 401),
         )
       }
       if (url.includes("/projects/") && url.includes("/access")) {
@@ -285,7 +285,7 @@ describe("UserMenu 修改密码", () => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
       if (url.includes("/auth/change_password")) {
         return Promise.resolve(
-          jsonResponse({ code: "UNAUTHORIZED", message: "未授权（演示）", requestId: "req-cp-401b" }, 401),
+          jsonResponse({ code: "UNAUTHENTICATED", message: "未授权（演示）", requestId: "req-cp-401b" }, 401),
         )
       }
       if (url.includes("/projects/") && url.includes("/access")) {

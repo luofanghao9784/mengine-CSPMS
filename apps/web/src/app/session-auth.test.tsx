@@ -321,7 +321,7 @@ describe("F-23 登录与守卫", () => {
         if (url.includes("/auth/me")) {
           calledBack += 1
           return Promise.resolve(
-            jsonResponse({ code: "SESSION_EXPIRED", message: "未授权", requestId: "req-401" }, 401),
+            jsonResponse({ code: "UNAUTHENTICATED", message: "未授权", requestId: "req-401" }, 401),
           )
         }
         return Promise.resolve(jsonResponse({}, 404))

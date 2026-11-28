@@ -92,7 +92,7 @@ describe("SessionProvider：启动恢复与 401", () => {
     const onLogin = vi.fn()
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(
-        JSON.stringify({ code: "SESSION_EXPIRED", message: "未授权（演示）", requestId: "req-me-401" }),
+        JSON.stringify({ code: "UNAUTHENTICATED", message: "未授权（演示）", requestId: "req-me-401" }),
         { status: 401, headers: { "content-type": "application/json" } },
       ),
     )
