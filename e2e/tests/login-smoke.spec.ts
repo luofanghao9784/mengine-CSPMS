@@ -1,20 +1,14 @@
 import { expect, test } from "@playwright/test"
 
-import { demoAccountDisplayName } from "../lib/demo-account-labels"
 import { COMPANY_NAV_LINK_LABELS, EXTERNAL_PROJECT_NAV_LINK_LABELS } from "../lib/expected-nav"
 import { submitLogin } from "../lib/login-actions"
 import { accountByKey, loadSeedCredentials } from "../lib/seed-credentials"
+import { openUserMenuAndLogout } from "../lib/user-menu"
 
 const credentials = loadSeedCredentials()
 
 function companyNav(page: import("@playwright/test").Page) {
   return page.getByRole("navigation", { name: "主导航" })
-}
-
-async function openUserMenuAndLogout(page: import("@playwright/test").Page, accountKey: string): Promise<void> {
-  const displayName = demoAccountDisplayName(accountKey)
-  await page.getByRole("button", { name: displayName }).click()
-  await page.getByRole("menuitem", { name: "退出登录" }).click()
 }
 
 test.describe("登录通路冒烟", () => {
@@ -25,7 +19,7 @@ test.describe("登录通路冒烟", () => {
     await expect(page).toHaveURL(/\/company\/overview$/)
     await expect(page.getByRole("status")).toContainText("项目总览")
     const nav = companyNav(page)
-    await expect(nav.getByRole("link")).toHaveCount(7)
+    await expect(nav.getByRole("link")).toHaveCount(6)
     for (const label of COMPANY_NAV_LINK_LABELS) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible()
     }
@@ -57,7 +51,7 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, owner.phone, owner.password, { remember: true })
     await expect(page).toHaveURL(/\/company\/overview$/)
 
-    await openUserMenuAndLogout(page, "a_owner")
+    await openUserMenuAndLogout(page)
     await expect(page).toHaveURL(/\/login$/)
 
     await page.goBack()
@@ -72,7 +66,7 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, owner.phone, owner.password, { remember: true })
     await expect(page).toHaveURL(/\/company\/overview$/)
 
-    await openUserMenuAndLogout(page, "a_owner")
+    await openUserMenuAndLogout(page)
     await expect(page).toHaveURL(/\/login$/)
 
     await page.goto("/company/overview")
