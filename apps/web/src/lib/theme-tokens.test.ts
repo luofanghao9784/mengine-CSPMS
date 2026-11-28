@@ -134,8 +134,17 @@ describe("WCAG AA 对比度", () => {
     expect(contrast(muted, "#ffffff")).toBeGreaterThanOrEqual(4.5)
   })
 
-  it("链接与强调文字用 700 档，在浅底上达标", () => {
-    expect(contrast(hex(light.get("--brand-700"), ""), "#ffffff")).toBeGreaterThanOrEqual(4.5)
+  it("链接与强调文字用 700 档，在浅底与白底上都达标", () => {
+    const background = resolveColor("--background", light)
+    expect(contrast(resolveColor("--brand-700", light), background)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(resolveColor("--brand-700", light), "#ffffff")).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("主色也能直接用作链接文字，在页面背景上达标", () => {
+    // 主色按钮白字达标还不够：主色同时用于链接与强调文字，必须压得住 --background。
+    expect(
+      contrast(resolveColor("--primary", light), resolveColor("--background", light))
+    ).toBeGreaterThanOrEqual(4.5)
   })
 
   it.each(TONES)("%s 状态标签：字色与自身底色不低于 4.5:1", (tone) => {
