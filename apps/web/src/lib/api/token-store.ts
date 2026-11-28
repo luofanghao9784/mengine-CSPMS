@@ -5,24 +5,30 @@ const SESSION_TOKEN_KEY = SESSION_TOKEN_STORAGE_KEY
 
 let memoryToken: string | null = null
 
-function readSessionToken(): string | null {
+function canUseSessionStorage(): boolean {
   try {
-    return sessionStorage.getItem(SESSION_TOKEN_KEY)
+    const probe = "__mengine_session_probe__"
+    sessionStorage.setItem(probe, "1")
+    sessionStorage.removeItem(probe)
+    return true
   } catch {
-    return null
+    return false
   }
 }
 
+function readSessionToken(): string | null {
+  if (!canUseSessionStorage()) return null
+  return sessionStorage.getItem(SESSION_TOKEN_KEY)
+}
+
 function writeSessionToken(token: string): void {
+  if (!canUseSessionStorage()) return
   sessionStorage.setItem(SESSION_TOKEN_KEY, token)
 }
 
 function removeSessionToken(): void {
-  try {
-    sessionStorage.removeItem(SESSION_TOKEN_KEY)
-  } catch {
-    // sessionStorage 不可用时忽略
-  }
+  if (!canUseSessionStorage()) return
+  sessionStorage.removeItem(SESSION_TOKEN_KEY)
 }
 
 /** 模块加载时从 sessionStorage 恢复「记住我」写入的令牌。 */
