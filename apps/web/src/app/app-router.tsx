@@ -5,6 +5,8 @@ import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
 import { CompanyProjectsPage } from "@/components/company/company-projects-page"
+import { CompanyMembersPage } from "@/components/company-members/company-members-page"
+import type { CompanyMembersApi } from "@/components/company-members/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
 import { ApiError, NetworkError } from "@/lib/api/errors"
 
@@ -27,6 +29,8 @@ export interface AppRouterProps {
   headerActions?: ReactNode
   /** 测试用：指定挂载时的路径（只读一次，与 usePathname 行为一致）。 */
   initialPathname?: string
+  /** 公司成员页数据源；测试注入假实现，生产走默认接口适配器。 */
+  companyMembersApi?: CompanyMembersApi
 }
 
 function readBrowserLocation(): string {
@@ -116,6 +120,7 @@ export function AppRouter({
   accessSource = anonymousAccessSource,
   headerActions,
   initialPathname,
+  companyMembersApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -244,7 +249,7 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        {renderCompanyPage(match.section, accessSource)}
+        {renderCompanyPage(match.section, accessSource, companyMembersApi)}
       </AppShell>
     )
   }
@@ -277,7 +282,11 @@ export function AppRouter({
   return <NotFoundPage />
 }
 
-function renderCompanyPage(section: string, accessSource: AccessSource): ReactNode {
+function renderCompanyPage(
+  section: string,
+  accessSource: AccessSource,
+  companyMembersApi?: CompanyMembersApi,
+): ReactNode {
   const page = COMPANY_PAGES[section]
   if (!page) return <NotFoundPage />
   const perms = accessSource.companyPermissions()
@@ -286,6 +295,9 @@ function renderCompanyPage(section: string, accessSource: AccessSource): ReactNo
   }
   if (section === "projects") {
     return <CompanyProjectsPage permissions={perms} />
+  }
+  if (section === "members") {
+    return <CompanyMembersPage canManage={perms.has("company.member.manage")} api={companyMembersApi} />
   }
   return <PlaceholderPage title={page.title} />
 }

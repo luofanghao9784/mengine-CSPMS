@@ -24,6 +24,9 @@ export const ERROR_CODES = {
   projectDateRangeInvalid: 'PROJECT_DATE_RANGE_INVALID',
   projectTransitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
   projectDeleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',
+  memberAlreadyExists: 'MEMBER_ALREADY_EXISTS',
+  cannotModifySelf: 'CANNOT_MODIFY_SELF',
+  cannotModifyOwner: 'CANNOT_MODIFY_OWNER',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

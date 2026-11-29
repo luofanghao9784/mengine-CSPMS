@@ -12,6 +12,31 @@ import {
   DEMO_EXT_OWNER,
 } from "./access-source-demo"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
+import type { CompanyMembersApi } from "@/components/company-members/types"
+
+function demoMembersApi(): CompanyMembersApi {
+  const row = {
+    id: "demo-member-01",
+    employeeCode: "YG0001",
+    name: "测试-成员（演示）",
+    roleCode: "company_user",
+    roleName: "普通用户",
+    phoneMasked: "199****0001",
+    isOwner: false,
+    status: "active" as const,
+    isSelf: false,
+    createdAt: "2026-01-01T08:00:00.000Z",
+  }
+  return {
+    list: async () => ({
+      ok: true,
+      data: { items: [row], total: 1, page: 1, pageSize: 10, viewer: { isOwner: false, canManage: false } },
+    }),
+    create: async () => ({ ok: true, data: row }),
+    setRole: async () => ({ ok: true, data: row }),
+    setActive: async () => ({ ok: true, data: row }),
+  }
+}
 
 const rail = () => screen.getByRole("complementary", { name: "侧边导航" })
 
@@ -91,11 +116,17 @@ describe("unknown 访问来源", () => {
 describe("公司管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
 
-  it("深链公司成员页渲染占位标题", () => {
+  it("深链公司成员页渲染成员管理页面", () => {
     window.history.pushState({}, "", "/company/members")
-    render(<AppRouter accessSource={source} initialPathname="/company/members" />)
-    expect(screen.getByRole("status")).toHaveTextContent("公司成员")
-    expect(screen.getByText("本页面将在后续批次实现（演示）。")).toBeInTheDocument()
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/members"
+        companyMembersApi={demoMembersApi()}
+      />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
+    expect(screen.getByLabelText("员工姓名")).toBeInTheDocument()
   })
 
   it("侧栏 6 项可见", () => {
@@ -171,10 +202,16 @@ describe("双向权限：company.member.view", () => {
   it("有权限：菜单链接可点且页面可进入", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/company/members")
-    render(<AppRouter accessSource={source} initialPathname="/company/members" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/members"
+        companyMembersApi={demoMembersApi()}
+      />,
+    )
     const link = within(rail()).getByRole("link", { name: "公司成员" })
     expect(link).toHaveAttribute("href", "/company/members")
-    expect(screen.getByRole("status")).toHaveTextContent("公司成员")
+    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
   })
 
@@ -241,7 +278,13 @@ describe("菜单导航与历史", () => {
     const user = userEvent.setup()
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/company/overview")
-    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/overview"
+        companyMembersApi={demoMembersApi()}
+      />,
+    )
 
     expect(screen.getByRole("status")).toHaveTextContent("项目总览")
     expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-current", "page")
@@ -249,7 +292,7 @@ describe("菜单导航与历史", () => {
     await user.click(within(rail()).getByRole("link", { name: "公司成员" }))
 
     expect(window.location.pathname).toBe("/company/members")
-    expect(screen.getByRole("status")).toHaveTextContent("公司成员")
+    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
     expect(within(rail()).getByRole("link", { name: "公司成员" })).toHaveAttribute("aria-current", "page")
     expect(within(rail()).getByRole("link", { name: "项目总览" })).not.toHaveAttribute("aria-current")
 

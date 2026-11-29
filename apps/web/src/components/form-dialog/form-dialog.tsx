@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react"
+import { useCallback, useEffect, useId, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -43,6 +43,8 @@ export type FormDialogProps = {
   onCancel: () => void
   onDraft: (values: FormDialogValues) => void
   onSave: (values: FormDialogValues) => void | boolean | Promise<void | boolean>
+  /** 追加在字段之后的自定义内容（如角色、状态等非文本控件）。 */
+  children?: ReactNode
   className?: string
 }
 
@@ -84,6 +86,7 @@ function FormDialog({
   onCancel,
   onDraft,
   onSave,
+  children,
   className,
 }: FormDialogProps) {
   const formId = useId()
@@ -243,6 +246,7 @@ function FormDialog({
                 })}
               </fieldset>
             ))}
+            {children}
           </div>
 
           <DialogFooter>

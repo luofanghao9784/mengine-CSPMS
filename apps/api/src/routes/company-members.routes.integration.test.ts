@@ -1,0 +1,542 @@
+/**
+ * F-35 公司成员管理接口集成用例。
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { buildApp, type AppHandle } from '../app.ts';
+import { createDb, type Db } from '../data/db.ts';
+import { nextUniqueTestPhone } from '../data/test-phone.ts';
+import { dropSchema, withSchema } from '../db/test-database.ts';
+import {
+  DATABASE_INTEGRATION_TIMEOUT_MS,
+  type DatabaseSuite,
+  registerDatabaseSuite,
+  runCli,
+} from '../db/test-support.ts';
+import type { ApiEnv } from '../env.ts';
+import { ACCESS_TEST_PASSWORD, type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
+
+const BASE_ENV: ApiEnv = {
+  APP_ENV: 'test',
+  PORT: 3100,
+  HOST: '127.0.0.1',
+  LOG_LEVEL: 'trace',
+  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_TTL_SECONDS: 3600,
+  TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+  PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+  PASSWORD_HASH_TIME_COST: 2,
+  PASSWORD_HASH_PARALLELISM: 1,
+  LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 50,
+  LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS: 900,
+  LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS: 900,
+  LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 100,
+  LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
+  LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+  TRUST_PROXY: '127.0.0.1',
+};
+
+interface Harness {
+  readonly app: AppHandle['app'];
+  readonly database: AppHandle['database'];
+  readonly appDb: Db;
+  readonly fixture: AccessFixture;
+}
+
+function headersFor(tenantId: string, token: string): Record<string, string> {
+  return { authorization: `Bearer ${token}`, 'x-tenant-id': tenantId };
+}
+
+async function findMemberId(db: Db, tenantId: string, userId: string): Promise<string> {
+  const result = await db.query<{ id: string }>(
+    `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
+    [tenantId, userId],
+  );
+  const id = result.rows[0]?.id;
+  if (id === undefined) {
+    throw new Error('测试成员不存在');
+  }
+  return id;
+}
+
+describe('F-35 公司成员管理接口', () => {
+  registerDatabaseSuite('公司成员管理', (database: DatabaseSuite) => {
+    const { config } = database;
+
+    async function withHarness(
+      tag: string,
+      run: (harness: Harness) => Promise<void>,
+    ): Promise<void> {
+      const schema = `${config.schema}_${tag}`;
+      const url = withSchema(config.migrationUrl, schema);
+      expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+      const db = createDb(url);
+      const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+      await handle.app.ready();
+      try {
+        const fixture = await seedAccessFixture(db);
+        await run({ app: handle.app, database: handle.database, appDb: db, fixture });
+      } finally {
+        await handle.app.close();
+        await handle.database.close();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }
+
+    it(
+      '验收 1/2：公司管理员列表脱敏、排除外部联系人；无 view 权限 403',
+      async () => {
+        await withHarness('list_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const response = await app.inject({ method: 'GET', url: '/company/members', headers });
+          expect(response.statusCode).toBe(200);
+          const body = response.json<{
+            items: Record<string, unknown>[];
+            total: number;
+            viewer: { isOwner: boolean; canManage: boolean };
+          }>();
+          expect(body.total).toBe(8);
+          expect(body.items).toHaveLength(8);
+          expect(body.viewer.isOwner).toBe(true);
+          const owner = body.items.find((item) => item.name === '测试-租户甲主管理（演示）');
+          expect(owner).toBeDefined();
+          const rawPhone = fixture.tenantA.ownerPhone;
+          const expectedMask = `${rawPhone.slice(0, 3)}${'*'.repeat(rawPhone.length - 7)}${rawPhone.slice(-4)}`;
+          expect(owner?.phoneMasked).toBe(expectedMask);
+          expect(owner?.phoneMasked).toMatch(/^\d{3}\*+\d{4}$/);
+          expect(owner?.phoneMasked).not.toBe(rawPhone);
+          expect(Object.keys(owner ?? {}).sort()).toEqual(
+            [
+              'createdAt',
+              'employeeCode',
+              'id',
+              'isOwner',
+              'isSelf',
+              'name',
+              'phoneMasked',
+              'roleCode',
+              'roleName',
+              'status',
+            ].sort(),
+          );
+          expect(owner?.employeeCode).toMatch(/^YG\d{4}$/);
+          expect(JSON.stringify(body)).not.toMatch(/password|hash/iu);
+          expect(body.items.map((item) => String(item.name))).not.toContain('测试-建设单位外部（演示）');
+          expect(body.items.map((item) => String(item.name))).not.toContain('测试-主管部门外部（演示）');
+
+          const filtered = await app.inject({
+            method: 'GET',
+            url: '/company/members?name=%E6%99%AE%E9%80%9A%E4%B8%93%E7%9B%91',
+            headers,
+          });
+          const filteredBody = filtered.json<{ items: { name: string }[] }>();
+          expect(filteredBody.items.map((item) => item.name)).toEqual(['测试-普通专监（演示）']);
+
+          const byRole = await app.inject({
+            method: 'GET',
+            url: '/company/members?role=company_readonly',
+            headers,
+          });
+          const byRoleBody = byRole.json<{ items: { name: string; roleName: string }[] }>();
+          expect(byRoleBody.items.map((item) => item.name)).toEqual(['测试-只读监理员（演示）']);
+          expect(byRoleBody.items[0]?.roleName).toBe('只读用户');
+
+          for (const user of [fixture.users.plainUser, fixture.users.readonlyInspector]) {
+            const token = await loginToken(app, user.phone);
+            const denied = await app.inject({
+              method: 'GET',
+              url: '/company/members',
+              headers: headersFor(fixture.tenantA.tenantId, token),
+            });
+            expect(denied.statusCode).toBe(403);
+            expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+          }
+
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const plainHeaders = headersFor(fixture.tenantA.tenantId, plainToken);
+          const readonlyHeaders = headersFor(fixture.tenantA.tenantId, readonlyToken);
+          const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.users.plainUser.id);
+          const writeAttempts = [
+            app.inject({
+              method: 'POST',
+              url: '/company/members',
+              headers: plainHeaders,
+              payload: { phone: nextUniqueTestPhone(), name: '测试-无权限新增（演示）', password: '测试口令-123', roleCode: 'company_user' },
+            }),
+            app.inject({
+              method: 'PATCH',
+              url: `/company/members/${plainMemberId}/role`,
+              headers: plainHeaders,
+              payload: { roleCode: 'company_user' },
+            }),
+            app.inject({
+              method: 'POST',
+              url: `/company/members/${plainMemberId}/deactivate`,
+              headers: readonlyHeaders,
+            }),
+          ];
+          for (const attempt of await Promise.all(writeAttempts)) {
+            expect(attempt.statusCode).toBe(403);
+            expect(attempt.json<{ code: string }>().code).toBe('FORBIDDEN');
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 3：新增成功并可登录、重复成员 409、非主管理员不能指定公司管理员',
+      async () => {
+        await withHarness('create_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const phone = nextUniqueTestPhone();
+          const initialPassword = '测试-初始口令-甲乙';
+          const created = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone,
+              name: '测试-新增成员（演示）',
+              password: initialPassword,
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(created.statusCode).toBe(201);
+          const createdBody = created.json<{ id: string; name: string; roleCode: string; phoneMasked: string }>();
+          expect(createdBody.name).toBe('测试-新增成员（演示）');
+          expect(createdBody.roleCode).toBe('company_user');
+          expect(createdBody.phoneMasked).toBe(
+            `${phone.slice(0, 3)}${'*'.repeat(phone.length - 7)}${phone.slice(-4)}`,
+          );
+          expect(JSON.stringify(createdBody)).not.toMatch(/password|hash/iu);
+
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: initialPassword },
+          });
+          expect(login.statusCode).toBe(200);
+          const token = login.json<{ token: string }>().token;
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(me.statusCode).toBe(200);
+          const meBody = me.json<{ tenants: { tenantId: string }[] }>();
+          expect(meBody.tenants.map((tenant) => tenant.tenantId)).toEqual([fixture.tenantA.tenantId]);
+
+          const duplicate = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone,
+              name: '测试-重复成员（演示）',
+              password: '测试-另一口令-123',
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(duplicate.statusCode).toBe(409);
+          expect(duplicate.json<{ code: string }>().code).toBe('MEMBER_ALREADY_EXISTS');
+
+          const existingPhone = fixture.users.otherTenantAdmin.phone;
+          const linked = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone: existingPhone,
+              name: '测试-关联既有用户（演示）',
+              password: '测试-不应生效口令',
+              roleCode: 'company_readonly',
+              isActive: true,
+            },
+          });
+          expect(linked.statusCode).toBe(201);
+          const oldPasswordLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: existingPhone, password: ACCESS_TEST_PASSWORD },
+          });
+          expect(oldPasswordLogin.statusCode).toBe(200);
+          const ignoredPasswordLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: existingPhone, password: '测试-不应生效口令' },
+          });
+          expect(ignoredPasswordLogin.statusCode).toBe(401);
+
+          const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.users.plainUser.id);
+          const promote = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${plainMemberId}/role`,
+            headers,
+            payload: { roleCode: 'company_admin' },
+          });
+          expect(promote.statusCode).toBe(200);
+          expect(promote.json<{ roleCode: string; isOwner: boolean }>().roleCode).toBe('company_admin');
+          expect(promote.json<{ isOwner: boolean }>().isOwner).toBe(false);
+
+          const nonOwnerAdminToken = await loginToken(app, fixture.users.plainUser.phone);
+          const denied = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers: headersFor(fixture.tenantA.tenantId, nonOwnerAdminToken),
+            payload: {
+              phone: nextUniqueTestPhone(),
+              name: '测试-副管理员新增管理员（演示）',
+              password: '测试-初始口令-丙丁',
+              roleCode: 'company_admin',
+              isActive: true,
+            },
+          });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 4/5：不能改/停自己与主管理员；主管理员可提升普通用户，非主管理员不能动管理员',
+      async () => {
+        await withHarness('admin_rules', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.tenantA.ownerUserId);
+          const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.users.plainUser.id);
+          const readonlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+
+          const selfRole = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${ownerMemberId}/role`,
+            headers,
+            payload: { roleCode: 'company_user' },
+          });
+          expect(selfRole.statusCode).toBe(409);
+          expect(selfRole.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
+
+          const selfDeactivate = await app.inject({
+            method: 'POST',
+            url: `/company/members/${ownerMemberId}/deactivate`,
+            headers,
+          });
+          expect(selfDeactivate.statusCode).toBe(409);
+          expect(selfDeactivate.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
+
+          for (const memberId of [plainMemberId, readonlyMemberId]) {
+            const promoted = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${memberId}/role`,
+              headers,
+              payload: { roleCode: 'company_admin' },
+            });
+            expect(promoted.statusCode).toBe(200);
+            expect(promoted.json<{ roleCode: string }>().roleCode).toBe('company_admin');
+          }
+
+          const plainAdminToken = await loginToken(app, fixture.users.plainUser.phone);
+          const plainAdminHeaders = headersFor(fixture.tenantA.tenantId, plainAdminToken);
+
+          const ownerRole = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${ownerMemberId}/role`,
+            headers: plainAdminHeaders,
+            payload: { roleCode: 'company_user' },
+          });
+          expect(ownerRole.statusCode).toBe(409);
+          expect(ownerRole.json<{ code: string }>().code).toBe('CANNOT_MODIFY_OWNER');
+
+          const ownerDeactivate = await app.inject({
+            method: 'POST',
+            url: `/company/members/${ownerMemberId}/deactivate`,
+            headers: plainAdminHeaders,
+          });
+          expect(ownerDeactivate.statusCode).toBe(409);
+          expect(ownerDeactivate.json<{ code: string }>().code).toBe('CANNOT_MODIFY_OWNER');
+
+          const peerRole = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${readonlyMemberId}/role`,
+            headers: plainAdminHeaders,
+            payload: { roleCode: 'company_user' },
+          });
+          expect(peerRole.statusCode).toBe(403);
+          expect(peerRole.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const peerDeactivate = await app.inject({
+            method: 'POST',
+            url: `/company/members/${readonlyMemberId}/deactivate`,
+            headers: plainAdminHeaders,
+          });
+          expect(peerDeactivate.statusCode).toBe(403);
+          expect(peerDeactivate.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const peer = await appDb.query<{ role_id: string; is_active: boolean }>(
+            `SELECT m.role_id, m.is_active FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2`,
+            [fixture.tenantA.tenantId, readonlyMemberId],
+          );
+          const adminRole = await appDb.query<{ id: string }>(`SELECT id FROM roles WHERE code = 'company_admin'`);
+          expect(peer.rows[0]?.role_id).toBe(adminRole.rows[0]?.id);
+          expect(peer.rows[0]?.is_active).toBe(true);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 6：停用后旧令牌立即 401，启用后重新登录可用',
+      async () => {
+        await withHarness('deactivate_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.users.plainUser.id);
+          const promoted = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${plainMemberId}/role`,
+            headers,
+            payload: { roleCode: 'company_admin' },
+          });
+          expect(promoted.statusCode).toBe(200);
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const plainHeaders = headersFor(fixture.tenantA.tenantId, plainToken);
+
+          const before = await app.inject({ method: 'GET', url: '/company/members', headers: plainHeaders });
+          expect(before.statusCode).toBe(200);
+
+          const deactivated = await app.inject({
+            method: 'POST',
+            url: `/company/members/${plainMemberId}/deactivate`,
+            headers,
+          });
+          expect(deactivated.statusCode).toBe(200);
+          expect(deactivated.json<{ status: string }>().status).toBe('inactive');
+
+          const oldToken = await app.inject({ method: 'GET', url: '/company/members', headers: plainHeaders });
+          expect(oldToken.statusCode).toBe(401);
+          expect(oldToken.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const activated = await app.inject({
+            method: 'POST',
+            url: `/company/members/${plainMemberId}/activate`,
+            headers,
+          });
+          expect(activated.statusCode).toBe(200);
+          expect(activated.json<{ status: string }>().status).toBe('active');
+
+          const stillOld = await app.inject({ method: 'GET', url: '/company/members', headers: plainHeaders });
+          expect(stillOld.statusCode).toBe(401);
+
+          const freshToken = await loginToken(app, fixture.users.plainUser.phone);
+          const fresh = await app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: headersFor(fixture.tenantA.tenantId, freshToken),
+          });
+          expect(fresh.statusCode).toBe(200);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 7：跨公司 memberId 改角色/停用 404 且乙公司数据不变；乙管理员可正常操作',
+      async () => {
+        await withHarness('cross_tenant', async ({ app, appDb, fixture }) => {
+          const bOwnerToken = await loginToken(app, fixture.users.otherTenantAdmin.phone);
+          const bHeaders = headersFor(fixture.tenantB.tenantId, bOwnerToken);
+          const bPhone = nextUniqueTestPhone();
+          const created = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers: bHeaders,
+            payload: {
+              phone: bPhone,
+              name: '测试-乙公司成员（演示）',
+              password: '测试-乙口令-123456',
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(created.statusCode).toBe(201);
+          const bMemberId = created.json<{ id: string }>().id;
+
+          const aOwnerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const aHeaders = headersFor(fixture.tenantA.tenantId, aOwnerToken);
+          const aRole = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${bMemberId}/role`,
+            headers: aHeaders,
+            payload: { roleCode: 'company_readonly' },
+          });
+          expect(aRole.statusCode).toBe(404);
+          expect(aRole.json<{ code: string }>().code).toBe('NOT_FOUND');
+          const aDeactivate = await app.inject({
+            method: 'POST',
+            url: `/company/members/${bMemberId}/deactivate`,
+            headers: aHeaders,
+          });
+          expect(aDeactivate.statusCode).toBe(404);
+          expect(aDeactivate.json<{ code: string }>().code).toBe('NOT_FOUND');
+
+          const unchanged = await appDb.query<{ role_id: string; is_active: boolean }>(
+            `SELECT m.role_id, m.is_active FROM tenant_members m WHERE m.tenant_id = $1 AND m.id = $2`,
+            [fixture.tenantB.tenantId, bMemberId],
+          );
+          const userRole = await appDb.query<{ id: string }>(`SELECT id FROM roles WHERE code = 'company_user'`);
+          expect(unchanged.rows[0]?.role_id).toBe(userRole.rows[0]?.id);
+          expect(unchanged.rows[0]?.is_active).toBe(true);
+
+          const bUpdate = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${bMemberId}/role`,
+            headers: bHeaders,
+            payload: { roleCode: 'company_readonly' },
+          });
+          expect(bUpdate.statusCode).toBe(200);
+          expect(bUpdate.json<{ roleCode: string }>().roleCode).toBe('company_readonly');
+
+          const aList = await app.inject({ method: 'GET', url: '/company/members', headers: aHeaders });
+          expect(aList.statusCode).toBe(200);
+          expect(JSON.stringify(aList.json())).not.toContain(bPhone);
+          expect(JSON.stringify(aList.json())).not.toContain('测试-乙公司成员（演示）');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 8：未登录访问公司成员接口 401 UNAUTHENTICATED',
+      async () => {
+        await withHarness('unauth_case', async ({ app, fixture }) => {
+          for (const request of [
+            { method: 'GET' as const, url: '/company/members' },
+            { method: 'POST' as const, url: '/company/members' },
+          ]) {
+            const response = await app.inject({
+              ...request,
+              headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+              ...(request.method === 'POST' ? { payload: {} } : {}),
+            });
+            expect(response.statusCode).toBe(401);
+            expect(response.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+  });
+});
