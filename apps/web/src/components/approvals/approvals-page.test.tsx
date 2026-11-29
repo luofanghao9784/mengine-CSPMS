@@ -261,6 +261,22 @@ describe("ApprovalsPage 页签与列表", () => {
   })
 })
 
+describe("F-40b 审批页只读整数显示", () => {
+  it("查看工程施工进展记录时劳动力数量正常显示", async () => {
+    const user = userEvent.setup()
+    renderPage(FULL_PERMISSIONS, createApi([makeDaily(1)]))
+    const summary = await screen.findByText("演示施工进度记录-1（测试）")
+    const row = summary.closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
+    const laborTable = within(dialog).getByRole("table", { name: "管理人员及劳动力" })
+    expect(within(laborTable).getByRole("cell", { name: "木工（测试）" })).toBeInTheDocument()
+    expect(within(laborTable).getByRole("cell", { name: "8" })).toBeInTheDocument()
+  })
+})
+
 describe("ApprovalsPage 批量通过与退回", () => {
   it("勾选 3 条后批量通过：确认弹窗显示条数，调用正确接口并刷新提示", async () => {
     const user = userEvent.setup()

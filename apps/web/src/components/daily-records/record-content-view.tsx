@@ -5,7 +5,9 @@ import type {
 } from "./catalog"
 
 function textOf(value: unknown): string {
-  return typeof value === "string" ? value : ""
+  if (typeof value === "string") return value
+  if (typeof value === "number" && Number.isFinite(value)) return String(value)
+  return ""
 }
 
 function optionLabel(
