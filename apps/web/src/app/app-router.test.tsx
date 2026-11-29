@@ -338,3 +338,23 @@ describe("403 返回按钮可聚焦", () => {
     expect(screen.queryByText("403")).not.toBeInTheDocument()
   })
 })
+describe("双向权限：company.party.view（参建单位页面）", () => {
+  it("有权限：渲染参建单位三个 tab 与写操作按钮", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/parties")
+    render(<AppRouter accessSource={source} initialPathname="/company/parties" />)
+    expect(screen.getByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "主管部门" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "建设单位" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "施工单位" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /新增参建单位/ })).toBeInTheDocument()
+  })
+
+  it("无权限：菜单不显示且深链 403", () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_USER)
+    window.history.pushState({}, "", "/company/parties")
+    render(<AppRouter accessSource={source} initialPathname="/company/parties" />)
+    expect(screen.queryByRole("heading", { level: 2, name: "参建单位" })).not.toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+  })
+})

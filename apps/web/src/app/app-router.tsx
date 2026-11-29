@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
+import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
@@ -298,6 +299,9 @@ function renderCompanyPage(
   }
   if (section === "members") {
     return <CompanyMembersPage canManage={perms.has("company.member.manage")} api={companyMembersApi} />
+  }
+  if (section === "parties") {
+    return <PartiesPage permissions={perms} projects={accessSource.projects} />
   }
   return <PlaceholderPage title={page.title} />
 }

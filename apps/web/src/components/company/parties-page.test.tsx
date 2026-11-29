@@ -1,0 +1,183 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import {
+  createCompanyParty,
+  deleteCompanyParty,
+  listCompanyParties,
+  updateCompanyParty,
+  type PartyListItem,
+} from "@/lib/api/parties"
+
+import { PartiesPage } from "./parties-page"
+
+vi.mock("@/lib/api/parties", () => ({
+  listCompanyParties: vi.fn(),
+  createCompanyParty: vi.fn(),
+  updateCompanyParty: vi.fn(),
+  deleteCompanyParty: vi.fn(),
+}))
+
+const PROJECTS = [
+  { id: "demo-project-01", name: "演示项目-甲（测试）" },
+  { id: "demo-project-02", name: "演示项目-乙（测试）" },
+]
+
+const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
+  authority: {
+    id: "party-authority",
+    type: "authority",
+    name: "测试-主管部门（演示）",
+    creditCode: null,
+    region: "演示省/演示市/演示区",
+    contactName: "测试-联系人甲（演示）",
+    contactPhone: "199****1001",
+    remark: null,
+    isActive: true,
+    projectIds: [],
+    projectCount: 0,
+  },
+  owner: {
+    id: "party-owner",
+    type: "owner",
+    name: "测试-建设单位（演示）",
+    creditCode: "91350100MA0000000X",
+    region: null,
+    contactName: "测试-联系人乙（演示）",
+    contactPhone: "199****1002",
+    remark: null,
+    isActive: true,
+    projectIds: [PROJECTS[0]!.id],
+    projectCount: 1,
+  },
+  contractor: {
+    id: "party-contractor",
+    type: "contractor",
+    name: "测试-施工单位（演示）",
+    creditCode: null,
+    region: null,
+    contactName: "测试-联系人丙（演示）",
+    contactPhone: "199****1003",
+    remark: null,
+    isActive: false,
+    projectIds: [PROJECTS[0]!.id, PROJECTS[1]!.id],
+    projectCount: 2,
+  },
+}
+
+const VIEW_PERMISSIONS = new Set(["company.party.view"])
+const MANAGE_PERMISSIONS = new Set(["company.party.view", "company.party.manage"])
+
+beforeEach(() => {
+  vi.mocked(listCompanyParties).mockImplementation(async ({ type }) => ({
+    ok: true,
+    data: { items: [ROWS[type]], total: 1, page: 1, pageSize: 10 },
+  }))
+  vi.mocked(createCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
+  vi.mocked(updateCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
+  vi.mocked(deleteCompanyParty).mockResolvedValue({ ok: true, data: undefined })
+})
+
+describe("F-36 参建单位页面", () => {
+  it("验收 9：三个 tab 切换显示不同列与不同数据", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+
+    await screen.findByText("测试-主管部门（演示）")
+    expect(screen.getByRole("columnheader", { name: "地区" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-建设单位（演示）")
+    expect(screen.getByRole("columnheader", { name: "信用代码" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "关联项目数" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+    expect(screen.getByRole("columnheader", { name: "施工人数" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
+  })
+
+  it("验收 9：表单字段随 tab 变化，项目多选仅建设单位/施工单位显示", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    let dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
+    expect(within(dialog).getByLabelText(/地区/)).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/统一社会信用代码/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText("关联项目")).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-建设单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
+    expect(within(dialog).getByLabelText(/统一社会信用代码/)).toBeInTheDocument()
+    expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
+    expect(within(dialog).getByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(within(dialog).queryByLabelText(/地区/)).not.toBeInTheDocument()
+  })
+
+  it("验收 9：无 manage 不显示写操作按钮，有 manage 显示新增/编辑/删除", async () => {
+    const { unmount } = render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    expect(screen.queryByRole("button", { name: /新增参建单位/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    unmount()
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    expect(screen.getByRole("button", { name: /新增参建单位/ })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument()
+  })
+
+  it("新建建设单位提交名称、信用代码、电话与关联项目", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-建设单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
+    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-新建单位（演示）")
+    await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
+    await user.type(within(dialog).getByLabelText(/联系电话/), "19900001234")
+    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(createCompanyParty).toHaveBeenCalledWith({
+        type: "owner",
+        name: "测试-新建单位（演示）",
+        creditCode: "91350100MA0000000X",
+        region: null,
+        contactName: null,
+        contactPhone: "19900001234",
+        remark: null,
+        isActive: true,
+        projectIds: [PROJECTS[0]!.id],
+      })
+    })
+  })
+
+  it("删除需二次确认，确认后调用删除接口", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    await user.click(screen.getByRole("button", { name: "删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    expect(deleteCompanyParty).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    await waitFor(() => {
+      expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority")
+    })
+  })
+})

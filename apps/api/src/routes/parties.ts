@@ -1,0 +1,399 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { redactPhone } from '@mengine/shared';
+import { z } from 'zod';
+
+import '../session/session-types.ts';
+
+import type { Db } from '../data/db.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
+import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import {
+  createParty,
+  deleteParty,
+  findPartyById,
+  findPartyWithProjects,
+  listParties,
+  syncPartyProjects,
+  updateParty,
+} from '../data/parties.ts';
+import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
+import type { AppLogger } from '../logging.ts';
+import { scopeFromAccess } from '../permissions/scope.ts';
+import type { PartyListItem } from '../data/types.ts';
+
+const CREDIT_CODE_PATTERN = /^[0-9A-HJ-NPQRTUWXY]{18}$/u;
+const PHONE_PATTERN = /^[0-9+\-() ]{5,30}$/u;
+
+const partyTypeSchema = z.enum(['authority', 'owner', 'contractor']);
+
+const nullableText = (max: number) => z.string().trim().max(max).nullish();
+
+const createPartyBodySchema = z.object({
+  type: partyTypeSchema,
+  name: z.string().trim().min(1).max(120),
+  creditCode: nullableText(64),
+  region: nullableText(200),
+  contactName: nullableText(60),
+  contactPhone: nullableText(30),
+  remark: nullableText(1000),
+  isActive: z.boolean().optional(),
+  projectIds: z.array(z.string().uuid()).max(200).optional(),
+});
+
+const patchPartyBodySchema = z.object({
+  type: partyTypeSchema.optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  creditCode: nullableText(64),
+  region: nullableText(200),
+  contactName: nullableText(60),
+  contactPhone: nullableText(30),
+  remark: nullableText(1000),
+  isActive: z.boolean().optional(),
+  projectIds: z.array(z.string().uuid()).max(200).optional(),
+});
+
+const listQuerySchema = z.object({
+  type: partyTypeSchema,
+  search: z.string().trim().max(100).optional().default(''),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+const partyIdParamSchema = z.object({ partyId: z.string().uuid() });
+
+/** 对外响应里的联系电话一律脱敏（前 3 后 4）。 */
+function presentParty(party: PartyListItem) {
+  return { ...party, contactPhone: redactPhone(party.contactPhone) ?? null };
+}
+
+export interface PartyRoutesDeps {
+  readonly db: Db | null;
+  readonly logger: AppLogger;
+}
+
+function databaseUnavailable(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(503)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
+}
+
+function sendError(
+  reply: FastifyReply,
+  requestId: string,
+  status: number,
+  code: ErrorCode,
+  message: string,
+): void {
+  reply
+    .code(status)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(code, message, requestId));
+}
+
+function isPgErrorCode(error: unknown, code: string): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === code
+  );
+}
+
+function handleKnownError(
+  error: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): boolean {
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.projectNotFound) {
+    sendError(reply, requestId, 404, ERROR_CODES.partyProjectInvalid, error.message);
+    return true;
+  }
+  if (isPgErrorCode(error, '23505')) {
+    sendError(reply, requestId, 409, ERROR_CODES.partyNameExists, '同类型下单位名称已存在');
+    return true;
+  }
+  if (isPgErrorCode(error, '23503')) {
+    sendError(reply, requestId, 409, ERROR_CODES.partyProjectInUse, '关联项目仍有成员挂靠，不能移除');
+    return true;
+  }
+  return false;
+}
+
+function tenantScopeOf(request: FastifyRequest) {
+  if (request.access === undefined) {
+    throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
+  }
+  const scope = scopeFromAccess(request.access);
+  if (scope.kind !== 'tenant') {
+    throw new Error('参建单位接口须在公司租户范围上下文执行');
+  }
+  return scope;
+}
+
+function normalized(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return value.length === 0 ? null : value;
+}
+
+function validateCreditCode(value: string | null, required: boolean): string | null {
+  if (value === null) {
+    return required ? '建设单位必须填写统一社会信用代码' : null;
+  }
+  if (!CREDIT_CODE_PATTERN.test(value)) {
+    return '统一社会信用代码格式不正确：须为 18 位字母数字';
+  }
+  return null;
+}
+
+function validatePhone(value: string | null): string | null {
+  if (value !== null && !PHONE_PATTERN.test(value)) {
+    return '联系电话格式不正确';
+  }
+  return null;
+}
+
+function parseOrReply<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): T | undefined {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    return undefined;
+  }
+  return parsed.data;
+}
+
+export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps): void {
+  async function runWithDb<T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    fn: (db: Db) => Promise<T | 'unavailable'>,
+  ): Promise<T | undefined> {
+    if (deps.db === null) {
+      databaseUnavailable(reply, request.id);
+      return undefined;
+    }
+    try {
+      const result = await fn(deps.db);
+      if (result === 'unavailable') {
+        databaseUnavailable(reply, request.id);
+        return undefined;
+      }
+      return result;
+    } catch (error) {
+      if (isDbUnavailableError(error)) {
+        deps.logger.warn(
+          { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+          'database query failed',
+        );
+        databaseUnavailable(reply, request.id);
+        return undefined;
+      }
+      if (handleKnownError(error, reply, request.id)) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  app.get(
+    '/company/parties',
+    { config: { access: { permission: 'company.party.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      const query = parseOrReply(listQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
+
+      const result = await runWithDb(request, reply, async (db) => {
+        const scope = tenantScopeOf(request);
+        return listParties(db, scope, {
+          type: query.type,
+          search: query.search,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+      });
+      if (result === undefined) {
+        return;
+      }
+
+      reply
+        .type('application/json; charset=utf-8')
+        .send({
+          items: result.items.map(presentParty),
+          total: result.total,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+    },
+  );
+
+  app.post(
+    '/company/parties',
+    { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const body = parseOrReply(createPartyBodySchema, request.body, reply, request.id);
+      if (body === undefined) {
+        return;
+      }
+
+      const creditCode = normalized(body.creditCode);
+      const contactPhone = normalized(body.contactPhone);
+      const projectIds = body.projectIds ?? [];
+
+      if (body.type === 'authority' && projectIds.length > 0) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '主管部门不能关联项目');
+        return;
+      }
+
+      const creditError = validateCreditCode(creditCode, body.type === 'owner');
+      if (creditError !== null) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, creditError);
+        return;
+      }
+      const phoneError = validatePhone(contactPhone);
+      if (phoneError !== null) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, phoneError);
+        return;
+      }
+
+      const created = await runWithDb(request, reply, async (db) => {
+        const scope = tenantScopeOf(request);
+        return db.transaction(async (tx) => {
+          const party = await createParty(tx, scope, {
+            type: body.type,
+            name: body.name,
+            creditCode,
+            region: normalized(body.region),
+            contactName: normalized(body.contactName),
+            contactPhone,
+            remark: normalized(body.remark),
+            isActive: body.isActive ?? true,
+          });
+          await syncPartyProjects(tx, scope, party.id, projectIds);
+          return findPartyWithProjects(tx, scope, party.id);
+        });
+      });
+      if (created === undefined) {
+        return;
+      }
+      if (created === null) {
+        throw new Error('创建参建单位后未能读回');
+      }
+
+      reply.code(201).type('application/json; charset=utf-8').send(presentParty(created));
+    },
+  );
+
+  app.patch(
+    '/company/parties/:partyId',
+    { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(partyIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) {
+        return;
+      }
+      const body = parseOrReply(patchPartyBodySchema, request.body, reply, request.id);
+      if (body === undefined) {
+        return;
+      }
+      if (body.type !== undefined) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '参建单位类型不可修改');
+        return;
+      }
+
+      const updated = await runWithDb(request, reply, async (db) => {
+        const scope = tenantScopeOf(request);
+        const existing = await findPartyById(db, scope, params.partyId);
+        if (existing === null) {
+          return 'not-found' as const;
+        }
+
+        const creditCode = normalized(body.creditCode);
+        const contactPhone = normalized(body.contactPhone);
+        if (body.creditCode !== undefined) {
+          const creditError = validateCreditCode(creditCode, existing.type === 'owner');
+          if (creditError !== null) {
+            return { error: creditError } as const;
+          }
+        }
+        if (body.contactPhone !== undefined) {
+          const phoneError = validatePhone(contactPhone);
+          if (phoneError !== null) {
+            return { error: phoneError } as const;
+          }
+        }
+        if (existing.type === 'authority' && (body.projectIds?.length ?? 0) > 0) {
+          return { error: '主管部门不能关联项目' } as const;
+        }
+
+        return db.transaction(async (tx) => {
+          await updateParty(tx, scope, params.partyId, {
+            name: body.name,
+            creditCode: body.creditCode === undefined ? undefined : creditCode,
+            region: body.region === undefined ? undefined : normalized(body.region),
+            contactName:
+              body.contactName === undefined ? undefined : normalized(body.contactName),
+            contactPhone: body.contactPhone === undefined ? undefined : contactPhone,
+            remark: body.remark === undefined ? undefined : normalized(body.remark),
+            isActive: body.isActive,
+          });
+          if (body.projectIds !== undefined) {
+            await syncPartyProjects(tx, scope, params.partyId, body.projectIds);
+          }
+          return findPartyWithProjects(tx, scope, params.partyId);
+        });
+      });
+      if (updated === undefined) {
+        return;
+      }
+      if (updated === 'not-found' || updated === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '参建单位不存在');
+        return;
+      }
+      if ('error' in updated) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, updated.error);
+        return;
+      }
+
+      reply.type('application/json; charset=utf-8').send(presentParty(updated));
+    },
+  );
+
+  app.delete(
+    '/company/parties/:partyId',
+    { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(partyIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) {
+        return;
+      }
+
+      const result = await runWithDb(request, reply, async (db) => {
+        const scope = tenantScopeOf(request);
+        return deleteParty(db, scope, params.partyId);
+      });
+      if (result === undefined) {
+        return;
+      }
+
+      if (result === 'not-found') {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '参建单位不存在');
+        return;
+      }
+      if (result === 'in-use') {
+        sendError(reply, request.id, 409, ERROR_CODES.partyInUse, '参建单位仍有成员挂靠，不能删除');
+        return;
+      }
+      reply.code(204).send();
+    },
+  );
+
+}

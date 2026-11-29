@@ -13,6 +13,7 @@ import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { registerCompanyMemberRoutes } from './routes/company-members.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
+import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import {
   type AppLogger,
@@ -243,6 +244,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   });
 
   registerProjectRoutes(app, { db: appDb, logger });
+  registerPartyRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };
 }

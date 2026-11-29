@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
+import { Plus } from "lucide-react"
+
+import { StatusTag } from "@/components/business/status-tag"
+import { FormDialog } from "@/components/form-dialog"
+import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
+import { ListPage } from "@/components/list"
+import type { ListColumn, ListLoadState } from "@/components/list"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { COMPANY_PARTY_MANAGE_PERMISSION } from "@/app/permission-codes"
+import type { ApiError } from "@/lib/api/errors"
+import {
+  createCompanyParty,
+  deleteCompanyParty,
+  listCompanyParties,
+  updateCompanyParty,
+  type PartyListItem,
+  type PartyType,
+  type PartyWritePayload,
+} from "@/lib/api/parties"
+
+const PAGE_SIZE = 10
+
+const TABS: ReadonlyArray<{ readonly value: PartyType; readonly label: string }> = [
+  { value: "authority", label: "主管部门" },
+  { value: "owner", label: "建设单位" },
+  { value: "contractor", label: "施工单位" },
+]
+
+interface ProjectOption {
+  readonly id: string
+  readonly name: string
+}
+
+interface PartiesPageProps {
+  /** 当前公司有效权限点；写操作按钮按 `company.party.manage` 显隐。 */
+  readonly permissions: ReadonlySet<string>
+  /** 可关联项目（当前公司可见项目）。 */
+  readonly projects: readonly ProjectOption[]
+}
+
+function isPartyType(value: string): value is PartyType {
+  return value === "authority" || value === "owner" || value === "contractor"
+}
+
+function errorMessage(error: ApiError | { readonly message: string }): string {
+  return error.message.length > 0 ? error.message : "操作失败，请稍后再试"
+}
+
+function textOrNull(value: string | undefined): string | null {
+  const trimmed = value?.trim() ?? ""
+  return trimmed.length === 0 ? null : trimmed
+}
+
+function buildFields(tab: PartyType, editing: boolean): FormDialogField[] {
+  const fields: FormDialogField[] = [
+    { id: "name", groupId: "basic", label: "单位名称", required: true },
+  ]
+  if (tab === "authority") {
+    fields.push({
+      id: "region",
+      groupId: "basic",
+      label: "地区",
+      placeholder: "如：演示省/演示市/演示区",
+    })
+  }
+  if (tab === "owner") {
+    fields.push({
+      id: "creditCode",
+      groupId: "basic",
+      label: "统一社会信用代码",
+      required: true,
+      placeholder: "18 位字母数字",
+    })
+  }
+  fields.push(
+    { id: "contactName", groupId: "contact", label: "联系人" },
+    {
+      id: "contactPhone",
+      groupId: "contact",
+      label: editing ? "联系电话（留空则不修改）" : "联系电话",
+      placeholder: "如：19900001234",
+    },
+    { id: "remark", groupId: "basic", label: "备注", type: "textarea" },
+  )
+  return fields
+}
+
+function emptyValues(): FormDialogValues {
+  return {
+    name: "",
+    region: "",
+    creditCode: "",
+    contactName: "",
+    contactPhone: "",
+    remark: "",
+  }
+}
+
+function valuesFromRow(row: PartyListItem): FormDialogValues {
+  return {
+    name: row.name,
+    region: row.region ?? "",
+    creditCode: row.creditCode ?? "",
+    contactName: row.contactName ?? "",
+    // 列表返回的电话是脱敏后的值，编辑时留空表示不修改。
+    contactPhone: "",
+    remark: row.remark ?? "",
+  }
+}
+
+function buildWritePayload(
+  tab: PartyType,
+  values: FormDialogValues,
+  projectIds: readonly string[],
+  isActive: boolean,
+  editing: boolean,
+): PartyWritePayload {
+  const payload: PartyWritePayload = {
+    type: tab,
+    name: values.name?.trim() ?? "",
+    region: textOrNull(values.region),
+    contactName: textOrNull(values.contactName),
+    remark: textOrNull(values.remark),
+    isActive,
+  }
+  const phone = textOrNull(values.contactPhone)
+  const withPhone = editing && phone === null ? payload : { ...payload, contactPhone: phone }
+  if (tab === "authority") {
+    return withPhone
+  }
+  if (tab === "owner") {
+    return { ...withPhone, creditCode: textOrNull(values.creditCode), projectIds }
+  }
+  return { ...withPhone, projectIds }
+}
+
+export function PartiesPage({ permissions, projects }: PartiesPageProps) {
+  const canManage = permissions.has(COMPANY_PARTY_MANAGE_PERMISSION)
+  const [tab, setTab] = useState<PartyType>("authority")
+  const [searchInput, setSearchInput] = useState("")
+  const [search, setSearch] = useState("")
+  const [page, setPage] = useState(1)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [loadState, setLoadState] = useState<ListLoadState>("loading")
+  const [items, setItems] = useState<PartyListItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [actionError, setActionError] = useState<string | undefined>()
+
+  const [formOpen, setFormOpen] = useState(false)
+  const [editing, setEditing] = useState<PartyListItem | null>(null)
+  const [values, setValues] = useState<FormDialogValues>(() => emptyValues())
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([])
+  const [formActive, setFormActive] = useState(true)
+  const [dirty, setDirty] = useState(false)
+  const [formError, setFormError] = useState<string | undefined>()
+
+  const [deleteTarget, setDeleteTarget] = useState<PartyListItem | null>(null)
+  const [deleteError, setDeleteError] = useState<string | undefined>()
+  const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoadState("loading")
+    void listCompanyParties({
+      type: tab,
+      search,
+      page,
+      pageSize: PAGE_SIZE,
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) return
+      if (!result.ok) {
+        setActionError(undefined)
+        setLoadState("error")
+        return
+      }
+      const nextItems = [...result.data.items]
+      setItems(nextItems)
+      setTotal(result.data.total)
+      setLoadState(nextItems.length === 0 ? "empty" : "ready")
+    })
+    return () => {
+      controller.abort()
+    }
+  }, [page, reloadKey, search, tab])
+
+  const refresh = useCallback(() => {
+    setReloadKey((value) => value + 1)
+  }, [])
+
+  const handleTabChange = (value: string) => {
+    if (!isPartyType(value)) return
+    setTab(value)
+    setPage(1)
+    setActionError(undefined)
+  }
+
+  const handleSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSearch(searchInput.trim())
+    setPage(1)
+  }
+
+  const openCreate = () => {
+    setEditing(null)
+    setValues(emptyValues())
+    setSelectedProjectIds([])
+    setFormActive(true)
+    setFormError(undefined)
+    setDirty(false)
+    setFormOpen(true)
+  }
+
+  const openEdit = (row: PartyListItem) => {
+    setEditing(row)
+    setValues(valuesFromRow(row))
+    setSelectedProjectIds([...row.projectIds])
+    setFormActive(row.isActive)
+    setFormError(undefined)
+    setDirty(false)
+    setFormOpen(true)
+  }
+
+  const closeForm = () => {
+    setDirty(false)
+    setFormError(undefined)
+    setEditing(null)
+  }
+
+  const handleFieldChange = (fieldId: string, value: string) => {
+    setValues((previous) => ({ ...previous, [fieldId]: value }))
+    setDirty(true)
+    setFormError(undefined)
+  }
+
+  const toggleProject = (projectId: string, checked: boolean) => {
+    setSelectedProjectIds((previous) =>
+      checked ? [...previous.filter((id) => id !== projectId), projectId] : previous.filter((id) => id !== projectId),
+    )
+    setDirty(true)
+  }
+
+  const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
+    const payload = buildWritePayload(tab, formValues, selectedProjectIds, formActive, editing !== null)
+    if (editing === null) {
+      const result = await createCompanyParty(payload)
+      if (!result.ok) {
+        setFormError(errorMessage(result.error))
+        return false
+      }
+    } else {
+      const result = await updateCompanyParty(editing.id, payload)
+      if (!result.ok) {
+        setFormError(errorMessage(result.error))
+        return false
+      }
+    }
+    setFormError(undefined)
+    refresh()
+    return undefined
+  }
+
+  const handleToggleActive = async (row: PartyListItem, checked: boolean) => {
+    const result = await updateCompanyParty(row.id, { isActive: checked })
+    if (!result.ok) {
+      setActionError(errorMessage(result.error))
+      return
+    }
+    setActionError(undefined)
+    refresh()
+  }
+
+  const confirmDelete = async () => {
+    if (deleteTarget === null) return
+    setDeleting(true)
+    const result = await deleteCompanyParty(deleteTarget.id)
+    setDeleting(false)
+    if (!result.ok) {
+      setDeleteError(errorMessage(result.error))
+      return
+    }
+    setDeleteTarget(null)
+    setDeleteError(undefined)
+    refresh()
+  }
+
+  const columns = useMemo<ListColumn<PartyListItem>[]>(() => {
+    const base: ListColumn<PartyListItem>[] = [
+      {
+        id: "name",
+        header: "单位名称",
+        render: (row) => (
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-foreground">{row.name}</span>
+            {row.isActive ? null : <StatusTag status="停用" />}
+          </div>
+        ),
+      },
+    ]
+    if (tab === "authority") {
+      base.push({ id: "region", header: "地区", render: (row) => row.region ?? "—" })
+    }
+    if (tab === "owner") {
+      base.push({ id: "creditCode", header: "信用代码", render: (row) => row.creditCode ?? "—" })
+    }
+    if (tab === "contractor") {
+      // 施工人员花名册尚未实现，先显示 0（后续任务接入花名册后再统计）。
+      base.push({ id: "workerCount", header: "施工人数", render: () => "0" })
+    }
+    base.push(
+      { id: "contactName", header: "联系人", render: (row) => row.contactName ?? "—" },
+      { id: "contactPhone", header: "联系方式", render: (row) => row.contactPhone ?? "—" },
+    )
+    if (tab === "owner") {
+      base.push({ id: "projectCount", header: "关联项目数", render: (row) => String(row.projectCount) })
+    }
+    base.push({
+      id: "actions",
+      header: "操作",
+      render: (row) => (
+        <div className="flex items-center gap-2">
+          {canManage ? (
+            <Switch
+              size="sm"
+              checked={row.isActive}
+              aria-label={`${row.name} 启用状态`}
+              onCheckedChange={(checked) => {
+                void handleToggleActive(row, checked)
+              }}
+            />
+          ) : (
+            <StatusTag status={row.isActive ? "启用" : "停用"} />
+          )}
+          {canManage ? (
+            <>
+              <Button variant="ghost" size="sm" onClick={() => openEdit(row)}>
+                编辑
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-destructive"
+                onClick={() => {
+                  setDeleteTarget(row)
+                  setDeleteError(undefined)
+                }}
+              >
+                删除
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ),
+    })
+    return base
+  }, [canManage, tab])
+
+  const formFields = useMemo(() => buildFields(editing?.type ?? tab, editing !== null), [editing, tab])
+  const formGroups = [
+    { id: "basic", title: "基本信息" },
+    { id: "contact", title: "联系人" },
+  ]
+  const projectSelectable = (editing?.type ?? tab) !== "authority"
+
+  return (
+    <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
+      <div>
+        <h2 className="text-lg font-semibold text-foreground">参建单位</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          按主管部门、建设单位、施工单位分类维护单位资料与项目关联（演示）。
+        </p>
+      </div>
+
+      <Tabs value={tab} onValueChange={handleTabChange}>
+        <TabsList variant="line" aria-label="参建单位分类">
+          {TABS.map((item) => (
+            <TabsTrigger key={item.value} value={item.value}>
+              {item.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value={tab} className="mt-4">
+          <ListPage
+            loadState={loadState}
+            columns={columns}
+            rows={items}
+            pagination={{
+              total,
+              page,
+              pageSize: PAGE_SIZE,
+              onPageChange: setPage,
+            }}
+            filters={
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <form className="flex items-center gap-2" onSubmit={handleSearch}>
+                  <Input
+                    aria-label="按单位名称筛选"
+                    placeholder="输入单位名称"
+                    value={searchInput}
+                    onChange={(event) => setSearchInput(event.target.value)}
+                    className="w-56"
+                  />
+                  <Button type="submit" variant="outline" size="sm">
+                    筛选
+                  </Button>
+                </form>
+                {canManage ? (
+                  <Button size="sm" onClick={openCreate}>
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    新增参建单位
+                  </Button>
+                ) : null}
+              </div>
+            }
+            onRetry={refresh}
+            emptyTitle="暂无参建单位"
+            emptyDescription="当前分类或筛选条件下没有单位，可以调整条件后重试。"
+            errorDescription="参建单位列表暂时无法显示，请稍后重试。"
+          />
+          {actionError ? (
+            <p role="alert" className="mt-2 text-xs text-destructive">
+              {actionError}
+            </p>
+          ) : null}
+        </TabsContent>
+      </Tabs>
+
+      <FormDialog
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        title={editing === null ? `新增${TABS.find((item) => item.value === tab)?.label ?? ""}` : "编辑参建单位"}
+        description="单位资料与项目关联（演示）。"
+        groups={formGroups}
+        fields={formFields}
+        values={values}
+        onFieldChange={handleFieldChange}
+        dirty={dirty}
+        onCancel={closeForm}
+        onDraft={() => undefined}
+        onSave={handleSave}
+        extraContent={
+          <div className="space-y-3">
+            {formError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {formError}
+              </p>
+            ) : null}
+            {projectSelectable ? (
+              <div className="space-y-2">
+                <Label>关联项目</Label>
+                <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
+                  {projects.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">当前公司暂无可关联项目（演示）。</p>
+                  ) : (
+                    projects.map((project) => (
+                      <label key={project.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={selectedProjectIds.includes(project.id)}
+                          aria-label={`关联项目 ${project.name}`}
+                          onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                        />
+                        <span>{project.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : null}
+            <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
+              <span className="text-sm">启用该单位</span>
+              <Switch
+                aria-label="启用该单位"
+                checked={formActive}
+                onCheckedChange={(checked) => {
+                  setFormActive(checked)
+                  setDirty(true)
+                }}
+              />
+            </div>
+          </div>
+        }
+      />
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null)
+            setDeleteError(undefined)
+          }
+        }}
+      >
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除参建单位？</DialogTitle>
+            <DialogDescription>
+              将删除「{deleteTarget?.name ?? ""}」及其项目关联，此操作不可恢复（演示）。
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {deleteError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDeleteTarget(null)
+                setDeleteError(undefined)
+              }}
+            >
+              取消
+            </Button>
+            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
+              {deleting ? "删除中…" : "确认删除"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
