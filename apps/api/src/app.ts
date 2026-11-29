@@ -12,6 +12,7 @@ import { registerPermissionGuard } from './permissions/guard.ts';
 import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
+import { registerProjectRoutes } from './routes/projects.ts';
 import {
   type AppLogger,
   type LogSink,
@@ -237,6 +238,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
         }
         : null,
   });
+
+  registerProjectRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };
 }

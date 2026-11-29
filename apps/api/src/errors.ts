@@ -16,6 +16,12 @@ export const ERROR_CODES = {
   passwordPolicy: 'PASSWORD_POLICY',
   passwordChangeConflict: 'PASSWORD_CHANGE_CONFLICT',
   forbidden: 'FORBIDDEN',
+  projectNotFound: 'PROJECT_NOT_FOUND',
+  projectNotEditable: 'PROJECT_NOT_EDITABLE',
+  projectChiefInvalid: 'PROJECT_CHIEF_INVALID',
+  projectDateRangeInvalid: 'PROJECT_DATE_RANGE_INVALID',
+  projectTransitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
+  projectDeleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

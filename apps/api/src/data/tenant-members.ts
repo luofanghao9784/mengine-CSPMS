@@ -211,3 +211,26 @@ export async function lockTenantMemberForUpdate(
   const row = result.rows[0];
   return row === undefined ? null : toMemberRecord(row);
 }
+export interface ActiveStaffMemberOption {
+  readonly id: string;
+  readonly displayName: string;
+}
+
+/** 公司项目「负责人」下拉候选：本公司在职内部员工。 */
+export async function listActiveStaffMemberOptions(
+  db: Db,
+  scope: TenantScope,
+): Promise<readonly ActiveStaffMemberOption[]> {
+  const result = await db.query<{ id: string; display_name: string }>(
+    `SELECT tm.id, u.display_name
+     FROM tenant_members tm
+     INNER JOIN users u ON u.id = tm.user_id
+     WHERE tm.tenant_id = $1
+       AND tm.kind = 'staff'
+       AND tm.is_active = TRUE
+       AND u.is_active = TRUE
+     ORDER BY u.display_name, tm.id`,
+    [scope.tenantId],
+  );
+  return result.rows.map((row) => ({ id: row.id, displayName: row.display_name }));
+}

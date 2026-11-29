@@ -1,0 +1,504 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+
+import '../session/session-types.ts';
+
+import type { Db } from '../data/db.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
+import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import {
+  ProjectStatusError,
+  PROJECT_STATUS_ERROR_CODES,
+  deleteProject,
+  transitionProjectStatus,
+} from '../data/project-status.ts';
+import {
+  createProjectWithChief,
+  generateProjectCode,
+  listProjectsPage,
+  updateProjectWithChief,
+} from '../data/projects.ts';
+import type { ProjectRecord, ProjectStatus } from '../data/types.ts';
+import { listActiveStaffMemberOptions } from '../data/tenant-members.ts';
+import { ERROR_CODES, type ErrorCode, buildErrorBody } from '../errors.ts';
+import type { AppLogger } from '../logging.ts';
+import { scopeFromAccess } from '../permissions/scope.ts';
+
+export interface ProjectRoutesDeps {
+  readonly db: Db | null;
+  readonly logger: AppLogger;
+}
+
+const STATUS_VALUES = [
+  'pending_approval',
+  'negotiating',
+  'in_progress',
+  'closing',
+  'closed',
+] as const satisfies readonly ProjectStatus[];
+
+const STATUS_LABELS: Readonly<Record<ProjectStatus, string>> = {
+  pending_approval: '待审批',
+  negotiating: '商议中',
+  in_progress: '进行中',
+  closing: '结束申请中',
+  closed: '已结束',
+};
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+
+function isCalendarDate(value: string): boolean {
+  if (!DATE_PATTERN.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+const dateSchema = z
+  .string()
+  .regex(DATE_PATTERN, '日期格式应为 YYYY-MM-DD（演示）')
+  .refine(isCalendarDate, '日期不存在（演示）');
+
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(10),
+  name: z.string().trim().max(120).optional(),
+  status: z.enum(STATUS_VALUES).optional(),
+});
+
+const chiefIdSchema = z.string().uuid();
+
+const createBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    startDate: dateSchema,
+    endDate: dateSchema.nullish(),
+    chiefMemberId: chiefIdSchema.nullish(),
+  })
+  .strict();
+
+const updateBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    startDate: dateSchema.optional(),
+    endDate: dateSchema.nullable().optional(),
+    chiefMemberId: chiefIdSchema.nullable().optional(),
+  })
+  .strict();
+
+const transitionBodySchema = z
+  .object({
+    to: z.enum(STATUS_VALUES),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+const batchCloseBodySchema = z
+  .object({
+    ids: z.array(z.string().uuid()).min(1).max(50),
+  })
+  .strict();
+
+const projectIdParamSchema = z.object({ projectId: z.string().uuid() });
+
+const BATCH_CLOSE_TARGET: ProjectStatus = 'closing';
+
+function databaseUnavailable(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(503)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
+}
+
+function sendError(
+  reply: FastifyReply,
+  requestId: string,
+  status: number,
+  code: ErrorCode,
+  message: string,
+): void {
+  reply
+    .code(status)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(code, message, requestId));
+}
+
+function isDatabaseUnavailable(
+  error: unknown,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  deps: ProjectRoutesDeps,
+): boolean {
+  if (!isDbUnavailableError(error)) return false;
+  deps.logger.warn(
+    { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+    'database query failed',
+  );
+  databaseUnavailable(reply, request.id);
+  return true;
+}
+
+function handleProjectError(
+  error: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): boolean {
+  if (error instanceof ProjectStatusError) {
+    switch (error.code) {
+      case PROJECT_STATUS_ERROR_CODES.projectNotFound:
+        sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
+        return true;
+      case PROJECT_STATUS_ERROR_CODES.transitionNotAllowed:
+        sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '不允许的状态转换');
+        return true;
+      case PROJECT_STATUS_ERROR_CODES.staleStatus:
+        sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '项目当前状态已变化');
+        return true;
+      case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
+        sendError(reply, requestId, 409, ERROR_CODES.projectDeleteNotAllowed, '只有已结束的项目可以删除');
+        return true;
+      case PROJECT_STATUS_ERROR_CODES.permissionDenied:
+        sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  if (error instanceof DataError) {
+    switch (error.code) {
+      case DATA_ERROR_CODES.projectNotFound:
+        sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
+        return true;
+      case DATA_ERROR_CODES.projectClosed:
+        sendError(reply, requestId, 409, ERROR_CODES.projectNotEditable, '已结束项目不可编辑');
+        return true;
+      case DATA_ERROR_CODES.invalidDateRange:
+        sendError(reply, requestId, 400, ERROR_CODES.projectDateRangeInvalid, '项目结束时间不能早于开始时间');
+        return true;
+      case DATA_ERROR_CODES.memberNotFound:
+      case DATA_ERROR_CODES.memberInactive:
+      case DATA_ERROR_CODES.userNotFound:
+      case DATA_ERROR_CODES.userInactive:
+      case DATA_ERROR_CODES.memberKindPositionMismatch:
+      case DATA_ERROR_CODES.invalidPositionRole:
+        sendError(reply, requestId, 422, ERROR_CODES.projectChiefInvalid, '总监必须是本公司在职内部员工');
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  return false;
+}
+
+function parseBody<T>(
+  schema: z.ZodType<T>,
+  body: unknown,
+): { readonly ok: true; readonly data: T } | { readonly ok: false } {
+  const parsed = schema.safeParse(body);
+  return parsed.success ? { ok: true, data: parsed.data } : { ok: false };
+}
+
+function serializeProject(project: ProjectRecord) {
+  return {
+    id: project.id,
+    code: project.code,
+    name: project.name,
+    status: project.status,
+    startDate: project.startDate,
+    endDate: project.endDate,
+  };
+}
+
+function tenantScopeFrom(request: FastifyRequest, reply: FastifyReply) {
+  const access = request.access;
+  if (access === undefined) {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  const scope = scopeFromAccess(access);
+  if (scope.kind !== 'tenant') {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  return scope;
+}
+
+function parseParam(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): string | null {
+  const parsed = projectIdParamSchema.safeParse(request.params);
+  if (!parsed.success) {
+    sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    return null;
+  }
+  return parsed.data.projectId;
+}
+
+export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesDeps): void {
+  const requireDb = (request: FastifyRequest, reply: FastifyReply): Db | null => {
+    if (deps.db === null) {
+      databaseUnavailable(reply, request.id);
+      return null;
+    }
+    return deps.db;
+  };
+
+  app.get(
+    '/company/projects/chief-candidates',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      if (db === null || scope === null) return;
+      try {
+        const members = await listActiveStaffMemberOptions(db, scope);
+        reply.type('application/json; charset=utf-8').send({ members });
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    '/company/projects',
+    { config: { access: { permission: 'company.project.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      if (db === null || scope === null) return;
+
+      const parsed = listQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+      const access = request.access;
+      if (access === undefined) return;
+
+      const query = parsed.data;
+      try {
+        const result = await listProjectsPage(
+          db,
+          scope,
+          {
+            page: query.page,
+            pageSize: query.pageSize,
+            name: query.name,
+            status: query.status,
+          },
+          {
+            userId: access.userId,
+            isCompanyAdmin: access.permissions.includes('company.project.manage'),
+          },
+        );
+        reply.type('application/json; charset=utf-8').send({
+          items: result.items,
+          total: result.total,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    '/company/projects',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      if (db === null || scope === null) return;
+
+      const parsed = parseBody(createBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+      const body = parsed.data;
+      const endDate = body.endDate ?? null;
+      if (endDate !== null && endDate < body.startDate) {
+        sendError(reply, request.id, 400, ERROR_CODES.projectDateRangeInvalid, '项目结束时间不能早于开始时间');
+        return;
+      }
+
+      try {
+        const project = await createProjectWithChief(db, scope, {
+          code: generateProjectCode(),
+          name: body.name,
+          startDate: body.startDate,
+          endDate,
+          chiefMemberId: body.chiefMemberId ?? null,
+        });
+        reply.code(201).type('application/json; charset=utf-8').send(serializeProject(project));
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    '/company/projects/:projectId',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (db === null || scope === null || projectId === null) return;
+
+      const parsed = parseBody(updateBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+
+      try {
+        const project = await updateProjectWithChief(db, scope, {
+          projectId,
+          name: parsed.data.name,
+          startDate: parsed.data.startDate,
+          endDate: parsed.data.endDate,
+          chiefMemberId: parsed.data.chiefMemberId,
+        });
+        reply.type('application/json; charset=utf-8').send(serializeProject(project));
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    '/company/projects/batch-close',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      if (db === null || scope === null) return;
+
+      const parsed = parseBody(batchCloseBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+      const access = request.access;
+      if (access?.memberId === undefined) return;
+
+      const results: {
+        id: string;
+        ok: boolean;
+        status?: ProjectStatus;
+        code?: string;
+        message?: string;
+      }[] = [];
+
+      try {
+        for (const id of parsed.data.ids) {
+          try {
+            const { project } = await transitionProjectStatus(db, scope, {
+              projectId: id,
+              toStatus: BATCH_CLOSE_TARGET,
+              actorMemberId: access.memberId,
+              actorPermissions: access.permissions,
+              reason: '批量结束项目（演示）',
+            });
+            results.push({ id, ok: true, status: project.status });
+          } catch (error) {
+            if (!(error instanceof ProjectStatusError)) throw error;
+            results.push({
+              id,
+              ok: false,
+              code: error.code,
+              message:
+                error.code === PROJECT_STATUS_ERROR_CODES.projectNotFound
+                  ? '项目不存在'
+                  : `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
+            });
+          }
+        }
+        reply.type('application/json; charset=utf-8').send({ results });
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    '/company/projects/:projectId/transitions',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (db === null || scope === null || projectId === null) return;
+
+      const parsed = parseBody(transitionBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+      const access = request.access;
+      if (access?.memberId === undefined) return;
+
+      try {
+        const { project, event } = await transitionProjectStatus(db, scope, {
+          projectId,
+          toStatus: parsed.data.to,
+          actorMemberId: access.memberId,
+          actorPermissions: access.permissions,
+          reason: parsed.data.reason,
+        });
+        reply.type('application/json; charset=utf-8').send({
+          project: serializeProject(project),
+          event: {
+            id: event.id,
+            fromStatus: event.fromStatus,
+            toStatus: event.toStatus,
+            actorMemberId: event.actorMemberId,
+            reason: event.reason,
+            at: event.at,
+          },
+        });
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.delete(
+    '/company/projects/:projectId',
+    { config: { access: { permission: 'company.project.delete', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (db === null || scope === null || projectId === null) return;
+      const access = request.access;
+      if (access?.memberId === undefined) return;
+
+      try {
+        await deleteProject(db, scope, {
+          projectId,
+          actorMemberId: access.memberId,
+          actorPermissions: access.permissions,
+        });
+        reply.code(204).send();
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+}

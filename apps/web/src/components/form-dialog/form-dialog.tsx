@@ -11,6 +11,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "cn"
 
@@ -181,10 +188,43 @@ function FormDialog({
                           aria-describedby={error ? `${fieldId}-error` : undefined}
                           onChange={(event) => onFieldChange(field.id, event.target.value)}
                         />
+                      ) : field.type === "select" ? (
+                        <Select<string>
+                          value={values[field.id] ?? ""}
+                          items={(field.options ?? []).map((option) => ({
+                            value: option.value,
+                            label: option.label,
+                          }))}
+                          onValueChange={(value) => {
+                            onFieldChange(field.id, value ?? "")
+                          }}
+                        >
+                          <SelectTrigger
+                            id={fieldId}
+                            className="w-full"
+                            aria-invalid={Boolean(error)}
+                            aria-describedby={error ? `${fieldId}-error` : undefined}
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(field.options ?? []).map((option) => (
+                              <SelectItem key={option.value} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       ) : (
                         <Input
                           id={fieldId}
-                          type={field.type === "password" ? "password" : "text"}
+                          type={
+                            field.type === "password"
+                              ? "password"
+                              : field.type === "date"
+                                ? "date"
+                                : "text"
+                          }
                           value={values[field.id] ?? ""}
                           placeholder={field.placeholder}
                           autoComplete={field.type === "password" ? "new-password" : undefined}

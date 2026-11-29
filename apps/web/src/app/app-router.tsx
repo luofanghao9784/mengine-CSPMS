@@ -4,6 +4,7 @@ import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
+import { CompanyProjectsPage } from "@/components/company/company-projects-page"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
 import { ApiError, NetworkError } from "@/lib/api/errors"
 
@@ -282,6 +283,9 @@ function renderCompanyPage(section: string, accessSource: AccessSource): ReactNo
   const perms = accessSource.companyPermissions()
   if (!perms.has(page.requires)) {
     return <ForbiddenPage backPath={accessSource.landingPath} />
+  }
+  if (section === "projects") {
+    return <CompanyProjectsPage permissions={perms} />
   }
   return <PlaceholderPage title={page.title} />
 }
