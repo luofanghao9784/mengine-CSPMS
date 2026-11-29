@@ -1,0 +1,432 @@
+/**
+ * F-45 台账查询数据层。
+ *
+ * 台账 =「从每日记录实时汇总的明细表（有数据来源的台账）」+「该台账目录里上传的文件（F-44 资料域）」，
+ * 不另建业务表复制每日记录内容（只新建 ledger_exports 记导出次数）。
+ *
+ * 来源只写在本文件的 `LEDGER_SOURCES` 一处；台账代码与名称直接引用 F-44 的
+ * `LEDGER_FOLDERS`，保证 33 个台账代码与资料归档目录完全一致。
+ */
+
+import type { ProjectScope } from '../permissions/scope.ts';
+import type { Db } from './db.ts';
+import { LEDGER_FOLDERS, ledgerFolderCode } from './archive-catalog.ts';
+import { archiveVisibilitySql } from './archive-files.ts';
+import { dailyRecordSubTypeLabel } from './daily-records-catalog.ts';
+
+/** 台账纳入的记录状态：暂存是未完成的草稿，不纳入台账。 */
+export const LEDGER_RECORD_STATUSES = ['submitted', 'approved', 'returned'] as const;
+export type LedgerRecordStatus = (typeof LEDGER_RECORD_STATUSES)[number];
+
+/** 台账查询页与三个台账接口共用的项目级权限点。 */
+export const LEDGER_VIEW_PERMISSION = 'project.ledger.view';
+
+type LedgerCode = (typeof LEDGER_FOLDERS)[number]['code'];
+
+export interface LedgerRecordsSource {
+  readonly kind: 'records';
+  readonly groupCode: string;
+  readonly subTypes: readonly string[];
+}
+
+export interface LedgerFilesSource {
+  readonly kind: 'files';
+}
+
+export interface LedgerPendingSource {
+  readonly kind: 'pending';
+  readonly reason: string;
+}
+
+export type LedgerSource = LedgerRecordsSource | LedgerFilesSource | LedgerPendingSource;
+
+/**
+ * 33 个台账的数据来源（规格 §2.10 + 任务说明 1.1）。
+ * 用 `satisfies Record<LedgerCode, …>` 让 TypeScript 在少写或多写台账代码时直接报错。
+ */
+const LEDGER_SOURCES = {
+  hazard_inspection: { kind: 'pending', reason: '依赖危大工程管理模块' },
+  hazard_side_station: { kind: 'pending', reason: '依赖危大工程管理模块' },
+  hazard_acceptance: { kind: 'pending', reason: '依赖危大工程管理模块' },
+  quality_notice: { kind: 'pending', reason: '依赖通知单模块' },
+  safety_notice: { kind: 'pending', reason: '依赖通知单模块' },
+  contact_sheet: { kind: 'records', groupCode: 'document', subTypes: ['contact_sheet'] },
+  quality_nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
+  safety_nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
+  side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['quality', 'safety'] },
+  check: { kind: 'records', groupCode: 'check', subTypes: ['periodic', 'special', 'external'] },
+  meeting: { kind: 'records', groupCode: 'meeting', subTypes: ['first_site', 'regular', 'topic'] },
+  material_entry: { kind: 'records', groupCode: 'material_inspection', subTypes: ['entry'] },
+  witness_sampling: { kind: 'records', groupCode: 'sampling', subTypes: ['witness'] },
+  safety_acceptance: { kind: 'records', groupCode: 'acceptance', subTypes: ['safety'] },
+  inspection_lot_acceptance: {
+    kind: 'records',
+    groupCode: 'acceptance',
+    subTypes: ['inspection_lot'],
+  },
+  division_unit_acceptance: {
+    kind: 'records',
+    groupCode: 'acceptance',
+    subTypes: ['division', 'unit'],
+  },
+  contractor_qualification: {
+    kind: 'records',
+    groupCode: 'review',
+    subTypes: ['company_qualification'],
+  },
+  personnel_qualification: {
+    kind: 'records',
+    groupCode: 'review',
+    subTypes: ['personnel_qualification'],
+  },
+  equipment: { kind: 'records', groupCode: 'acceptance', subTypes: ['equipment_entry'] },
+  contractor_personnel: { kind: 'pending', reason: '依赖施工人员花名册' },
+  technical_documents: { kind: 'files' },
+  contract: { kind: 'files' },
+  construction_plan_review: {
+    kind: 'records',
+    groupCode: 'review',
+    subTypes: ['construction_plan'],
+  },
+  supervision_plans: { kind: 'files' },
+  progress_payment: {
+    kind: 'records',
+    groupCode: 'payment_claim',
+    subTypes: ['construction_payment'],
+  },
+  investment_advice: {
+    kind: 'records',
+    groupCode: 'payment_claim',
+    subTypes: ['investment_advice'],
+  },
+  site_visa: { kind: 'records', groupCode: 'document', subTypes: ['site_visa'] },
+  price_inquiry: { kind: 'records', groupCode: 'document', subTypes: ['price_inquiry'] },
+  design_change: { kind: 'records', groupCode: 'document', subTypes: ['design_change'] },
+  schedule_claim: {
+    kind: 'records',
+    groupCode: 'payment_claim',
+    subTypes: ['schedule_claim'],
+  },
+  cost_claim: { kind: 'records', groupCode: 'payment_claim', subTypes: ['cost_claim'] },
+  migrant_worker_check: {
+    kind: 'records',
+    groupCode: 'check',
+    subTypes: ['migrant_worker'],
+  },
+  weather: { kind: 'records', groupCode: 'construction', subTypes: ['environment'] },
+} as const satisfies Readonly<Record<LedgerCode, LedgerSource>>;
+
+export interface LedgerSubType {
+  readonly code: string;
+  readonly label: string;
+}
+
+export interface LedgerDefinition {
+  readonly code: LedgerCode;
+  readonly name: string;
+  /** F-44 资料归档目录代码，例如 `ledger.check`。 */
+  readonly folderCode: string;
+  readonly source: LedgerSource;
+  /** 记录类台账的来源子类型（含中文名）；其他类型为空数组。 */
+  readonly subTypes: readonly LedgerSubType[];
+}
+
+export const LEDGER_DEFINITIONS: readonly LedgerDefinition[] = LEDGER_FOLDERS.map((folder) => {
+  const source = LEDGER_SOURCES[folder.code];
+  return {
+    code: folder.code,
+    name: folder.name,
+    folderCode: ledgerFolderCode(folder.code),
+    source,
+    subTypes:
+      source.kind === 'records'
+        ? source.subTypes.map((code) => ({
+            code,
+            label: dailyRecordSubTypeLabel(source.groupCode, code) ?? code,
+          }))
+        : [],
+  };
+});
+
+export function findLedgerDefinition(code: string): LedgerDefinition | undefined {
+  return LEDGER_DEFINITIONS.find((definition) => definition.code === code);
+}
+
+export interface LedgerSummary {
+  readonly code: string;
+  readonly name: string;
+  readonly folderCode: string;
+  readonly source: LedgerSource['kind'];
+  readonly pendingReason?: string;
+  /** 记录类台账的每日记录分组；其他类型为空。 */
+  readonly groupCode?: string;
+  readonly subTypes: readonly LedgerSubType[];
+  readonly recordCount: number;
+  readonly fileCount: number;
+  readonly latestUpdatedAt: Date | null;
+  readonly downloadCount: number;
+}
+
+interface RecordAggregateRow {
+  group_code: string;
+  sub_type: string;
+  count: number;
+  latest: Date | null;
+}
+
+interface FileAggregateRow {
+  folder_code: string;
+  count: number;
+  downloads: string | number;
+  latest: Date | null;
+}
+
+interface ExportAggregateRow {
+  ledger_code: string;
+  count: number;
+}
+
+function latestOf(left: Date | null, right: Date | null): Date | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return left.getTime() >= right.getTime() ? left : right;
+}
+
+function toNumber(value: string | number): number {
+  return typeof value === 'number' ? value : Number(value);
+}
+
+/**
+ * 33 张台账卡片：纳入记录数、当前用户可见文件数、最近更新、下载量。
+ * `canSeeInternal` 由路由按当前用户是否有 `project.record.view` 计算，
+ * 与 F-44 的文件可见性判断共用同一套口径。
+ */
+export async function listLedgerSummaries(
+  db: Db,
+  scope: ProjectScope,
+  canSeeInternal: boolean,
+): Promise<readonly LedgerSummary[]> {
+  const recordsResult = await db.query<RecordAggregateRow>(
+    `SELECT d.group_code, d.sub_type, count(*)::int AS count, max(d.updated_at) AS latest
+     FROM daily_records d
+     WHERE d.tenant_id = $1 AND d.project_id = $2
+       AND d.status = ANY($3::text[])
+     GROUP BY d.group_code, d.sub_type`,
+    [scope.tenantId, scope.projectId, LEDGER_RECORD_STATUSES],
+  );
+
+  const ledgerFolderCodes = LEDGER_DEFINITIONS.map((definition) => definition.folderCode);
+  const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+  const filesResult = await db.query<FileAggregateRow>(
+    `SELECT df.folder_code, count(*)::int AS count,
+            COALESCE(sum(df.download_count), 0)::bigint AS downloads,
+            max(df.created_at) AS latest
+     FROM document_files df
+     WHERE df.tenant_id = $1 AND df.project_id = $2
+       AND df.folder_code = ANY($3::text[])
+       AND ${visibility.sql}
+     GROUP BY df.folder_code`,
+    [scope.tenantId, scope.projectId, ledgerFolderCodes, visibility.value],
+  );
+
+  const exportsResult = await db.query<ExportAggregateRow>(
+    `SELECT ledger_code, count(*)::int AS count
+     FROM ledger_exports
+     WHERE tenant_id = $1 AND project_id = $2
+     GROUP BY ledger_code`,
+    [scope.tenantId, scope.projectId],
+  );
+
+  return LEDGER_DEFINITIONS.map((definition) => {
+    const source = definition.source;
+    const recordRows =
+      source.kind === 'records'
+        ? recordsResult.rows.filter(
+            (row) =>
+              row.group_code === source.groupCode &&
+              source.subTypes.includes(row.sub_type),
+          )
+        : [];
+    const recordCount = recordRows.reduce((sum, row) => sum + row.count, 0);
+    const recordLatest = recordRows.reduce<Date | null>(
+      (latest, row) => latestOf(latest, row.latest),
+      null,
+    );
+
+    const fileRow = filesResult.rows.find((row) => row.folder_code === definition.folderCode);
+    const exportRow = exportsResult.rows.find((row) => row.ledger_code === definition.code);
+
+    return {
+      code: definition.code,
+      name: definition.name,
+      folderCode: definition.folderCode,
+      source: definition.source.kind,
+      ...(definition.source.kind === 'pending'
+        ? { pendingReason: definition.source.reason }
+        : {}),
+      ...(definition.source.kind === 'records'
+        ? { groupCode: definition.source.groupCode }
+        : {}),
+      subTypes: definition.subTypes,
+      recordCount,
+      fileCount: fileRow?.count ?? 0,
+      latestUpdatedAt: latestOf(recordLatest, fileRow?.latest ?? null),
+      downloadCount: (exportRow?.count ?? 0) + toNumber(fileRow?.downloads ?? 0),
+    };
+  });
+}
+
+export interface LedgerRecord {
+  readonly id: string;
+  readonly groupCode: string;
+  readonly subType: string;
+  readonly recordDate: string;
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly summary: string;
+  readonly status: LedgerRecordStatus;
+  readonly createdByName: string;
+  readonly submittedAt: Date | null;
+  readonly decidedAt: Date | null;
+}
+
+interface LedgerRecordRow {
+  id: string;
+  group_code: string;
+  sub_type: string;
+  record_date: string;
+  content: unknown;
+  summary: string;
+  status: LedgerRecordStatus;
+  created_by_name: string;
+  submitted_at: Date | null;
+  decided_at: Date | null;
+}
+
+export interface ListLedgerRecordsFilter {
+  readonly subType?: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly status?: LedgerRecordStatus;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface ListLedgerRecordsResult {
+  readonly items: readonly LedgerRecord[];
+  readonly total: number;
+}
+
+/** 记录类台账的明细；按填写日期、创建时间倒序。 */
+export async function listLedgerRecords(
+  db: Db,
+  scope: ProjectScope,
+  source: LedgerRecordsSource,
+  filter: ListLedgerRecordsFilter,
+): Promise<ListLedgerRecordsResult> {
+  const params: unknown[] = [
+    scope.tenantId,
+    scope.projectId,
+    source.groupCode,
+    source.subTypes,
+  ];
+  const conditions = [
+    'd.tenant_id = $1',
+    'd.project_id = $2',
+    'd.group_code = $3',
+    'd.sub_type = ANY($4::text[])',
+    'd.status = ANY($5::text[])',
+  ];
+  params.push(LEDGER_RECORD_STATUSES);
+
+  if (filter.subType !== undefined) {
+    params.push(filter.subType);
+    conditions.push(`d.sub_type = $${params.length}`);
+  }
+  if (filter.from !== undefined) {
+    params.push(filter.from);
+    conditions.push(`d.record_date >= $${params.length}::date`);
+  }
+  if (filter.to !== undefined) {
+    params.push(filter.to);
+    conditions.push(`d.record_date <= $${params.length}::date`);
+  }
+  if (filter.status !== undefined) {
+    params.push(filter.status);
+    conditions.push(`d.status = $${params.length}`);
+  }
+
+  const where = conditions.join(' AND ');
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM daily_records d WHERE ${where}`,
+    params,
+  );
+
+  const offset = (filter.page - 1) * filter.pageSize;
+  const listParams = [...params, filter.pageSize, offset];
+  const result = await db.query<LedgerRecordRow>(
+    `SELECT d.id, d.group_code, d.sub_type, d.record_date, d.content, d.summary, d.status,
+            u.display_name AS created_by_name, d.submitted_at, d.decided_at
+     FROM daily_records d
+     INNER JOIN users u ON u.id = d.created_by_user_id
+     WHERE ${where}
+     ORDER BY d.record_date DESC, d.created_at DESC, d.id DESC
+     LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+    listParams,
+  );
+
+  return {
+    items: result.rows.map((row) => ({
+      id: row.id,
+      groupCode: row.group_code,
+      subType: row.sub_type,
+      recordDate: row.record_date,
+      content:
+        typeof row.content === 'object' && row.content !== null && !Array.isArray(row.content)
+          ? (row.content as Record<string, unknown>)
+          : {},
+      summary: row.summary,
+      status: row.status,
+      createdByName: row.created_by_name,
+      submittedAt: row.submitted_at,
+      decidedAt: row.decided_at,
+    })),
+    total: countResult.rows[0]?.total ?? 0,
+  };
+}
+
+/** 记录一次导出并返回新的下载量（导出次数 + 当前用户可见文件下载量）。 */
+export async function recordLedgerExport(
+  db: Db,
+  scope: ProjectScope,
+  definition: LedgerDefinition,
+  exportedByUserId: string,
+  canSeeInternal: boolean,
+): Promise<number> {
+  return db.transaction(async (tx) => {
+    await tx.query(
+      `INSERT INTO ledger_exports (tenant_id, project_id, ledger_code, exported_by_user_id)
+       VALUES ($1, $2, $3, $4)`,
+      [scope.tenantId, scope.projectId, definition.code, exportedByUserId],
+    );
+
+    const exportCount = await tx.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM ledger_exports
+       WHERE tenant_id = $1 AND project_id = $2 AND ledger_code = $3`,
+      [scope.tenantId, scope.projectId, definition.code],
+    );
+
+    const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+    const fileDownloads = await tx.query<{ downloads: string | number }>(
+      `SELECT COALESCE(sum(df.download_count), 0)::bigint AS downloads
+       FROM document_files df
+       WHERE df.tenant_id = $1 AND df.project_id = $2 AND df.folder_code = $3
+         AND ${visibility.sql}`,
+      [scope.tenantId, scope.projectId, definition.folderCode, visibility.value],
+    );
+
+    return (
+      (exportCount.rows[0]?.count ?? 0) + toNumber(fileDownloads.rows[0]?.downloads ?? 0)
+    );
+  });
+}

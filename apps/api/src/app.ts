@@ -17,6 +17,7 @@ import { registerCompanyMemberRoutes } from './routes/company-members.ts';
 import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
+import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
@@ -252,6 +253,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerProjectRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
   registerDailyRecordRoutes(app, { db: appDb, logger });
+  registerLedgerRoutes(app, { db: appDb, logger });
   registerWeeklyReportRoutes(app, { db: appDb, logger });
   registerApprovalRoutes(app, { db: appDb, logger });
   registerArchiveRoutes(app, {

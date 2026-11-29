@@ -8,6 +8,8 @@ import { ArchivePage } from "@/components/archive/archive-page"
 import type { ArchiveApi } from "@/components/archive/types"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
+import { LedgerPage } from "@/components/ledgers/ledger-page"
+import type { LedgersApi } from "@/components/ledgers/types"
 import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
@@ -53,6 +55,8 @@ export interface AppRouterProps {
   approvalsApi?: ApprovalsApi
   /** 资料归档数据源；测试注入假实现，生产走默认接口适配器。 */
   archiveApi?: ArchiveApi
+  /** 台账查询数据源；测试注入假实现，生产走默认接口适配器。 */
+  ledgerApi?: LedgersApi
 }
 
 function readBrowserLocation(): string {
@@ -148,6 +152,7 @@ export function AppRouter({
   weeklyReportsApi,
   approvalsApi,
   archiveApi,
+  ledgerApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -330,6 +335,7 @@ export function AppRouter({
           weeklyReportsApi,
           approvalsApi,
           archiveApi,
+          ledgerApi,
         )}
       </AppShell>
     )
@@ -375,6 +381,7 @@ function renderProjectWorkspacePage(
   weeklyReportsApi?: WeeklyReportsApi,
   approvalsApi?: ApprovalsApi,
   archiveApi?: ArchiveApi,
+  ledgerApi?: LedgersApi,
 ): ReactNode {
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
@@ -392,6 +399,16 @@ function renderProjectWorkspacePage(
   }
   if (section === "archive") {
     return <ArchivePage projectId={pid} permissions={permissions} api={archiveApi} />
+  }
+  if (section === "ledger") {
+    return (
+      <LedgerPage
+        projectId={pid}
+        permissions={permissions}
+        api={ledgerApi}
+        archiveApi={archiveApi}
+      />
+    )
   }
   return <PlaceholderPage title={pageDef.title} subtitle={subtitle} />
 }

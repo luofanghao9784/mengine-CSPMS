@@ -1,0 +1,66 @@
+import { apiRequest, type ApiResult } from "@/lib/api/client"
+
+import type {
+  LedgerExportResult,
+  LedgerList,
+  LedgerRecordsList,
+  LedgerRecordsParams,
+  LedgersApi,
+  LedgersResult,
+} from "./types"
+
+type RequestFn = <T>(
+  path: string,
+  init?: { method?: string; body?: unknown; signal?: AbortSignal },
+) => Promise<ApiResult<T>>
+
+export interface LedgersApiOptions {
+  readonly request?: RequestFn
+}
+
+function ledgerPath(projectId: string, suffix: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/ledgers${suffix}`
+}
+
+function adapt<T>(result: ApiResult<T>): LedgersResult<T> {
+  return result.ok
+    ? { ok: true, data: result.data }
+    : { ok: false, error: { message: result.error.message } }
+}
+
+/** 台账查询接口适配器；文件列表与上传下载继续用 F-44 的 archive-api。 */
+export function createLedgersApi(options: LedgersApiOptions = {}): LedgersApi {
+  const request = options.request ?? apiRequest
+
+  function buildRecordsPath(params: LedgerRecordsParams): string {
+    const search = new URLSearchParams({
+      page: String(params.page),
+      pageSize: String(params.pageSize),
+    })
+    if (params.subType !== undefined && params.subType.length > 0) {
+      search.set("subType", params.subType)
+    }
+    if (params.from !== undefined && params.from.length > 0) search.set("from", params.from)
+    if (params.to !== undefined && params.to.length > 0) search.set("to", params.to)
+    if (params.status !== undefined) search.set("status", params.status)
+    return `${ledgerPath(params.projectId, `/${encodeURIComponent(params.code)}/records`)}?${search.toString()}`
+  }
+
+  return {
+    list: async (projectId, signal) =>
+      adapt(await request<LedgerList>(ledgerPath(projectId, ""), { signal })),
+
+    listRecords: async (params) =>
+      adapt(await request<LedgerRecordsList>(buildRecordsPath(params), { signal: params.signal })),
+
+    recordExport: async (projectId, code) =>
+      adapt(
+        await request<LedgerExportResult>(
+          ledgerPath(projectId, `/${encodeURIComponent(code)}/exports`),
+          { method: "POST" },
+        ),
+      ),
+  }
+}
+
+export const defaultLedgersApi = createLedgersApi()
