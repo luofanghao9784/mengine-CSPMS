@@ -24,6 +24,10 @@ export type BatchAction = {
   requireConfirm?: boolean
   confirmTitle?: string
   confirmDescription?: string
+  /** 二次确认按钮文案；不传时保持「确认删除」。 */
+  confirmLabel?: string
+  /** 二次确认按钮样式；不传时保持 destructive。 */
+  confirmVariant?: "default" | "destructive"
 }
 
 export type BatchBarProps = {
@@ -126,8 +130,11 @@ function BatchBar({
             <Button variant="ghost" onClick={() => setPending(null)}>
               取消
             </Button>
-            <Button variant="destructive" onClick={confirmPending}>
-              确认删除
+            <Button
+              variant={pending?.confirmVariant ?? "destructive"}
+              onClick={confirmPending}
+            >
+              {pending?.confirmLabel ?? "确认删除"}
             </Button>
           </DialogFooter>
         </DialogContent>

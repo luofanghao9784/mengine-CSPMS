@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
+import { ApprovalsPage } from "@/components/approvals/approvals-page"
+import type { ApprovalsApi } from "@/components/approvals/types"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { PartiesPage } from "@/components/company/parties-page"
@@ -45,6 +47,8 @@ export interface AppRouterProps {
   dailyRecordsApi?: DailyRecordsApi
   /** 监理周报数据源；测试注入假实现，生产走默认接口适配器。 */
   weeklyReportsApi?: WeeklyReportsApi
+  /** 总监审批数据源；测试注入假实现，生产走默认接口适配器。 */
+  approvalsApi?: ApprovalsApi
 }
 
 function readBrowserLocation(): string {
@@ -138,6 +142,7 @@ export function AppRouter({
   companyOverviewApi,
   dailyRecordsApi,
   weeklyReportsApi,
+  approvalsApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -318,6 +323,7 @@ export function AppRouter({
           match.page,
           dailyRecordsApi,
           weeklyReportsApi,
+          approvalsApi,
         )}
       </AppShell>
     )
@@ -361,11 +367,15 @@ function renderProjectWorkspacePage(
   page?: "weekly",
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,
+  approvalsApi?: ApprovalsApi,
 ): ReactNode {
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
   if (!permissions.has(pageDef.requires)) {
     return <ForbiddenPage backPath={`/projects/${pid}/home`} />
+  }
+  if (section === "approvals") {
+    return <ApprovalsPage projectId={pid} permissions={permissions} api={approvalsApi} />
   }
   if (section === "records" && page === "weekly") {
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />

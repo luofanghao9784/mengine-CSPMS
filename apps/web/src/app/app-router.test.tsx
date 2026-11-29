@@ -14,6 +14,7 @@ import {
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
+import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
@@ -111,6 +112,19 @@ function demoWeeklyReportsApi(): WeeklyReportsApi {
       throw new Error("用例不需要修改周报")
     },
     batchDelete: async () => ({ ok: true, data: undefined }),
+  }
+}
+
+function demoApprovalsApi(): ApprovalsApi {
+  return {
+    listPending: async () => ({ ok: true, data: { items: [], total: 0, page: 1, pageSize: 10 } }),
+    approve: async () => {
+      throw new Error("用例不需要审批通过")
+    },
+    returnPending: async () => {
+      throw new Error("用例不需要审批退回")
+    },
+    listLogs: async () => ({ ok: true, data: { items: [], total: 0, page: 1, pageSize: 10 } }),
   }
 }
 
@@ -336,10 +350,25 @@ describe("双向权限：project.approval.view", () => {
   it("有权限：菜单可见且可进入审批页", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/projects/demo-pid-001/approvals")
-    render(<AppRouter accessSource={source} initialPathname="/projects/demo-pid-001/approvals" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/approvals"
+        approvalsApi={demoApprovalsApi()}
+      />,
+    )
     const link = within(rail()).getByRole("link", { name: "总监审批" })
     expect(link).toHaveAttribute("href", "/projects/demo-pid-001/approvals")
-    expect(screen.getByRole("status")).toHaveTextContent("总监审批")
+    expect(screen.getByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "每日记录-批量审批" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    expect(screen.getByRole("tab", { name: "监理周报审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /通知单-即时审批/u })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
     expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
   })
 
