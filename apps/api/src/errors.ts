@@ -63,6 +63,10 @@ export const ERROR_CODES = {
   approvalTargetNotFound: 'APPROVAL_TARGET_NOT_FOUND',
   /** 待审批对象当前不是 submitted，或已被并发审批。 */
   approvalStateConflict: 'APPROVAL_STATE_CONFLICT',
+  /** 台账代码不在 33 个台账清单内。 */
+  ledgerNotFound: 'LEDGER_NOT_FOUND',
+  /** 该台账没有每日记录来源（文件类或汇总待接入），不能查询明细或导出。 */
+  ledgerNoRecords: 'LEDGER_NO_RECORDS',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
