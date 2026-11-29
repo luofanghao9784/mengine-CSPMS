@@ -1,0 +1,341 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { ApprovalsPage, formatApprovalDateTime } from "./approvals-page"
+import type {
+  ApprovalLogItem,
+  ApprovalsApi,
+  PendingApprovalItem,
+  PendingApprovalParams,
+} from "./types"
+
+const FULL_PERMISSIONS = new Set(["project.approval.view", "project.approval.decide"])
+const VIEW_ONLY_PERMISSIONS = new Set(["project.approval.view"])
+
+const PROJECT_ID = "demo-pid-001"
+
+function makeDaily(index: number, overrides: Partial<PendingApprovalItem> = {}): PendingApprovalItem {
+  return {
+    id: `11111111-1111-4111-8111-${String(index).padStart(12, "0")}`,
+    targetType: "daily_record",
+    typeLabel: "施工情况 / 工程施工进展情况",
+    groupCode: "construction",
+    subType: "progress",
+    recordDate: "2026-03-01",
+    summary: `演示施工进度记录-${index}（测试）`,
+    content: {
+      constructionPart: `演示施工部位-${index}（测试）`,
+      workName: "主体结构钢筋绑扎（测试）",
+      progressDescription: "形象进度 30%（测试）",
+      labor: [{ type: "木工（测试）", count: 8 }],
+      machines: [],
+    },
+    createdByUserId: "user-inspector",
+    createdByName: "测试-监理员（演示）",
+    submittedAt: "2026-03-01T02:00:00.000Z",
+    ...overrides,
+  } as PendingApprovalItem
+}
+
+function makeWeekly(): PendingApprovalItem {
+  return {
+    id: "22222222-2222-4222-8222-222222222222",
+    targetType: "weekly_report",
+    typeLabel: "监理周报",
+    periodStart: "2026-03-02",
+    periodEnd: "2026-03-08",
+    summary: "2026-03-02 至 2026-03-08",
+    weeklyReport: {
+      progressCompleted: "完成三层结构（测试）",
+      progressNextWeek: "完成四层结构（测试）",
+      progressComparison: null,
+      constructionSafetyReview: null,
+      progressQualityControl: null,
+      safetySupervision: null,
+      issueProgress: null,
+      issueQuality: null,
+      issueSafety: null,
+      issuePayment: null,
+      issueContract: null,
+      supervisionFocus: "模板支撑验收（测试）",
+      internalManagement: null,
+    },
+    createdByUserId: "user-inspector",
+    createdByName: "测试-监理员（演示）",
+    submittedAt: "2026-03-08T09:30:00.000Z",
+  }
+}
+
+function makeLog(index: number): ApprovalLogItem {
+  return {
+    id: `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`,
+    targetType: index % 2 === 0 ? "weekly_report" : "daily_record",
+    typeLabel: index % 2 === 0 ? "监理周报" : "施工情况 / 工程施工进展情况",
+    targetSummary: index === 0 ? null : `演示对象摘要-${index}（测试）`,
+    targetDeleted: index === 0,
+    decision: index === 0 ? "returned" : "approved",
+    reason: index === 0 ? "补充资料（测试）" : null,
+    decidedByUserId: "user-chief",
+    decidedByName: "测试-总监（演示）",
+    decidedAt: "2026-03-02T03:00:00.000Z",
+    batchId: index === 0 ? null : "44444444-4444-4444-8444-444444444444",
+  }
+}
+
+interface ApiHarness {
+  readonly api: ApprovalsApi
+  readonly listPending: ReturnType<typeof vi.fn>
+  readonly approve: ReturnType<typeof vi.fn>
+  readonly returnPending: ReturnType<typeof vi.fn>
+  readonly listLogs: ReturnType<typeof vi.fn>
+}
+
+function createApi(
+  pending: PendingApprovalItem[] = [makeDaily(1)],
+  logs: ApprovalLogItem[] = [makeLog(1)],
+): ApiHarness {
+  const listPending = vi.fn(async (_projectId: string, params: PendingApprovalParams) => {
+    const filtered = pending.filter(
+      (item) =>
+        item.targetType === params.targetType
+        && (params.groupCode === undefined
+          || (item.targetType === "daily_record" && item.groupCode === params.groupCode)),
+    )
+    return {
+      ok: true as const,
+      data: {
+        items: filtered,
+        total: filtered.length,
+        page: params.page,
+        pageSize: params.pageSize,
+      },
+    }
+  })
+  const approve = vi.fn(async (_projectId: string, payload: { ids: readonly string[] }) => ({
+    ok: true as const,
+    data: { approvedCount: payload.ids.length, batchId: "55555555-5555-4555-8555-555555555555" },
+  }))
+  const returnPending = vi.fn(async (_projectId: string, payload: { id: string; reason: string }) => ({
+    ok: true as const,
+    data: { id: payload.id, reason: payload.reason },
+  }))
+  const listLogs = vi.fn(async (_projectId: string, params: { page: number; pageSize: number }) => ({
+    ok: true as const,
+    data: {
+      items: logs.slice((params.page - 1) * params.pageSize, params.page * params.pageSize),
+      total: logs.length,
+      page: params.page,
+      pageSize: params.pageSize,
+    },
+  }))
+  return {
+    api: {
+      listPending: listPending as unknown as ApprovalsApi["listPending"],
+      approve: approve as unknown as ApprovalsApi["approve"],
+      returnPending: returnPending as unknown as ApprovalsApi["returnPending"],
+      listLogs: listLogs as unknown as ApprovalsApi["listLogs"],
+    },
+    listPending,
+    approve,
+    returnPending,
+    listLogs,
+  }
+}
+
+function renderPage(
+  permissions: ReadonlySet<string> = FULL_PERMISSIONS,
+  harness: ApiHarness = createApi(),
+) {
+  render(<ApprovalsPage projectId={PROJECT_ID} permissions={permissions} api={harness.api} />)
+  return harness
+}
+
+describe("ApprovalsPage 页签与列表", () => {
+  it("正向：总监看到三个页签、禁用通知单页签，列表含类型、上传人员与北京时间", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeWeekly()]))
+    expect(screen.getByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "每日记录-批量审批" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    )
+    expect(screen.getByRole("tab", { name: "监理周报审批" })).toBeInTheDocument()
+    const noticeTab = screen.getByRole("tab", { name: /通知单-即时审批/u })
+    expect(noticeTab).toHaveAttribute("aria-disabled", "true")
+    expect(noticeTab).toHaveAttribute("data-disabled")
+    expect(within(noticeTab).getByText("待接入")).toBeInTheDocument()
+
+    await screen.findByText("演示施工进度记录-1（测试）")
+    expect(screen.getByText("施工情况 / 工程施工进展情况")).toBeInTheDocument()
+    expect(screen.getByText("测试-监理员（演示）")).toBeInTheDocument()
+    expect(screen.getByText("2026-03-01 10:00")).toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "全选当前页" })).toBeInTheDocument()
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
+    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByRole("button", { name: "退回" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("tab", { name: "监理周报审批" }))
+    await screen.findByText("2026-03-02 至 2026-03-08")
+    expect(harness.listPending).toHaveBeenLastCalledWith(
+      PROJECT_ID,
+      expect.objectContaining({ targetType: "weekly_report", page: 1 }),
+    )
+    expect(screen.getByText("监理周报")).toBeInTheDocument()
+  })
+
+  it("反向：只有 view 权限时看不到勾选、批量通过与退回，只能查看和打开审批记录", async () => {
+    renderPage(VIEW_ONLY_PERMISSIONS)
+    await screen.findByText("演示施工进度记录-1（测试）")
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "批量通过" })).not.toBeInTheDocument()
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
+    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByRole("button", { name: "退回" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "审批记录" })).toBeInTheDocument()
+  })
+
+  it("按记录分组筛选时带上 groupCode 并回到第一页", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeDaily(2)]))
+    await screen.findByText("演示施工进度记录-1（测试）")
+
+    await user.click(screen.getByRole("combobox", { name: "记录分组" }))
+    await user.click(await screen.findByRole("option", { name: "巡视检查" }))
+
+    await waitFor(() => {
+      expect(harness.listPending).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ targetType: "daily_record", groupCode: "inspection", page: 1 }),
+      )
+    })
+  })
+})
+
+describe("ApprovalsPage 批量通过与退回", () => {
+  it("勾选 3 条后批量通过：确认弹窗显示条数，调用正确接口并刷新提示", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(
+      FULL_PERMISSIONS,
+      createApi([makeDaily(1), makeDaily(2), makeDaily(3), makeWeekly()]),
+    )
+    await screen.findByText("演示施工进度记录-1（测试）")
+
+    await user.click(screen.getByRole("checkbox", { name: "全选当前页" }))
+    expect(document.querySelector('[data-slot="batch-bar-count"]')?.textContent).toBe("3")
+    await user.click(screen.getByRole("button", { name: "批量通过" }))
+    const dialog = screen.getByRole("dialog", { name: "批量通过" })
+    expect(dialog).toHaveTextContent("确认通过所选 3 条每日记录")
+    expect(within(dialog).queryByRole("button", { name: "确认删除" })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "确认通过" }))
+
+    await waitFor(() => {
+      expect(harness.approve).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.approve).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "daily_record",
+      ids: [makeDaily(1).id, makeDaily(2).id, makeDaily(3).id],
+      expectedStatus: "submitted",
+    })
+    expect(await screen.findByText("已通过 3 条每日记录。")).toBeInTheDocument()
+    expect(harness.listPending).toHaveBeenCalledTimes(2)
+  })
+
+  it("退回：空原因与超过 500 字都提示，有效原因调用接口并显示成功提示", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage()
+    await screen.findByText("演示施工进度记录-1（测试）")
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "退回" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "退回审批对象" })
+    await user.click(within(dialog).getByRole("button", { name: "确认退回" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写退回原因")
+
+    fireEvent.change(within(dialog).getByLabelText("退回原因"), {
+      target: { value: "长".repeat(501) },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "确认退回" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("退回原因不能超过 500 字")
+
+    fireEvent.change(within(dialog).getByLabelText("退回原因"), {
+      target: { value: "  请补充现场影像（测试）  " },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "确认退回" }))
+
+    await waitFor(() => {
+      expect(harness.returnPending).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.returnPending).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "daily_record",
+      id: makeDaily(1).id,
+      reason: "请补充现场影像（测试）",
+      expectedStatus: "submitted",
+    })
+    expect(await screen.findByText("已退回 1 条每日记录。")).toBeInTheDocument()
+    expect(screen.queryByRole("dialog", { name: "退回审批对象" })).not.toBeInTheDocument()
+  })
+})
+
+describe("ApprovalsPage 审批记录", () => {
+  it("打开审批记录弹窗、显示已删除对象并翻页", async () => {
+    const user = userEvent.setup()
+    const logs = Array.from({ length: 11 }, (_, index) => makeLog(index))
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1)], logs))
+    await screen.findByText("演示施工进度记录-1（测试）")
+
+    await user.click(screen.getByRole("button", { name: "审批记录" }))
+    const dialog = await screen.findByRole("dialog", { name: "审批记录" })
+    expect(await within(dialog).findByText("对象已删除")).toBeInTheDocument()
+    expect(within(dialog).getByText("已退回")).toBeInTheDocument()
+    expect(within(dialog).getByText("补充资料（测试）")).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("button", { name: "第 2 页" }))
+    await waitFor(() => {
+      expect(harness.listLogs).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ page: 2, pageSize: 10 }),
+      )
+    })
+    expect(await within(dialog).findByText("演示对象摘要-10（测试）")).toBeInTheDocument()
+  })
+})
+
+describe("ApprovalsPage 空状态与错误状态", () => {
+  it("没有待审批对象时显示空状态", async () => {
+    renderPage(FULL_PERMISSIONS, createApi([]))
+    expect(await screen.findByRole("status")).toHaveTextContent("暂无待审批的每日记录")
+  })
+
+  it("加载失败时显示错误状态，重试会再次请求", async () => {
+    const user = userEvent.setup()
+    const harness = createApi()
+    harness.listPending.mockResolvedValue({ ok: false, error: { message: "服务暂不可用" } })
+    renderPage(FULL_PERMISSIONS, harness)
+
+    expect(await screen.findByText("加载失败")).toBeInTheDocument()
+    expect(screen.getByText("服务暂不可用")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "重试" }))
+    await waitFor(() => {
+      expect(harness.listPending).toHaveBeenCalledTimes(2)
+    })
+  })
+})
+
+describe("formatApprovalDateTime", () => {
+  it("TZ=UTC 时输入仍按 Asia/Shanghai 显示", () => {
+    const originalTimeZone = process.env.TZ
+    process.env.TZ = "UTC"
+    try {
+      expect(formatApprovalDateTime("2026-03-01T02:00:00.000Z")).toBe("2026-03-01 10:00")
+      expect(formatApprovalDateTime("2026-03-01T20:30:00.000Z")).toBe("2026-03-02 04:30")
+      expect(formatApprovalDateTime(null)).toBe("—")
+    } finally {
+      if (originalTimeZone === undefined) {
+        delete process.env.TZ
+      } else {
+        process.env.TZ = originalTimeZone
+      }
+    }
+  })
+})

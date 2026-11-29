@@ -51,6 +51,10 @@ export const ERROR_CODES = {
   recordStatusConflict: 'RECORD_STATUS_CONFLICT',
   /** 项目状态不允许新建、修改或删除每日记录或周报。 */
   projectNotWritable: 'PROJECT_NOT_WRITABLE',
+  /** 待审批对象不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
+  approvalTargetNotFound: 'APPROVAL_TARGET_NOT_FOUND',
+  /** 待审批对象当前不是 submitted，或已被并发审批。 */
+  approvalStateConflict: 'APPROVAL_STATE_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

@@ -85,6 +85,33 @@ describe("BatchBar 权限注入", () => {
     expect(onExport).toHaveBeenCalledTimes(1)
   })
 
+  it("正向：自定义确认按钮文案可覆盖默认「确认删除」", async () => {
+    const user = userEvent.setup()
+    const onApprove = vi.fn()
+    render(
+      <BatchBar
+        selectedIds={selected}
+        actions={[
+          {
+            id: "approve",
+            label: "批量通过",
+            visible: true,
+            requireConfirm: true,
+            confirmTitle: "确认通过",
+            confirmLabel: "确认通过",
+            confirmVariant: "default",
+            onAction: onApprove,
+          },
+        ]}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "批量通过" }))
+    expect(screen.getByRole("dialog", { name: "确认通过" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "确认通过" }))
+    expect(onApprove).toHaveBeenCalledWith(selected)
+  })
+
   it("反向：visible=false 时不渲染按钮，用户无法触发回调", () => {
     const onDelete = vi.fn()
     render(

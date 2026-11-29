@@ -1,0 +1,542 @@
+/**
+ * F-39 总监审批仓储。
+ *
+ * 所有导出函数第二个参数均为 `ProjectScope`，SQL 同时带 `tenant_id` 与 `project_id`
+ * 条件，跨项目、跨公司数据一律查不到；审批状态变更与写日志在同一事务内完成。
+ */
+
+import { randomUUID } from 'node:crypto';
+
+import type { ProjectScope } from '../permissions/scope.ts';
+import type { Db } from './db.ts';
+import type { ProjectStatus } from './types.ts';
+import type { WeeklyReportTextFields } from './weekly-reports.ts';
+
+export type ApprovalTargetType = 'daily_record' | 'weekly_report';
+
+export type ApprovalDecision = 'approved' | 'returned';
+
+export const APPROVAL_EXPECTED_STATUS = 'submitted' as const;
+
+export const APPROVAL_ERROR_CODES = {
+  projectNotFound: 'APPROVAL_PROJECT_NOT_FOUND',
+  projectNotWritable: 'APPROVAL_PROJECT_NOT_WRITABLE',
+  targetNotFound: 'APPROVAL_TARGET_NOT_FOUND',
+  stateConflict: 'APPROVAL_STATE_CONFLICT',
+  invalidReason: 'APPROVAL_INVALID_REASON',
+} as const;
+
+export type ApprovalErrorCode =
+  (typeof APPROVAL_ERROR_CODES)[keyof typeof APPROVAL_ERROR_CODES];
+
+export class ApprovalError extends Error {
+  readonly code: ApprovalErrorCode;
+
+  constructor(code: ApprovalErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'ApprovalError';
+    this.code = code;
+  }
+}
+
+const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set([
+  'in_progress',
+  'closing',
+]);
+
+const GROUP_LABELS: Readonly<Record<string, string>> = {
+  construction: '施工情况',
+  inspection: '巡视检查',
+};
+
+const SUB_TYPE_LABELS: Readonly<Record<string, string>> = {
+  'construction:environment': '施工环境情况',
+  'construction:progress': '工程施工进展情况',
+  'construction:safety': '施工现场安全生产状况',
+  'inspection:quality': '质量巡视',
+  'inspection:safety': '安全巡视',
+};
+
+/** 每日记录类型中文名，形如「施工情况 / 工程施工进展情况」；未知代码回退到「每日记录」。 */
+export function dailyRecordTypeLabel(groupCode: string, subType: string): string {
+  const group = GROUP_LABELS[groupCode];
+  const sub = SUB_TYPE_LABELS[`${groupCode}:${subType}`];
+  if (group === undefined || sub === undefined) {
+    return '每日记录';
+  }
+  return `${group} / ${sub}`;
+}
+
+export function approvalTargetTypeLabel(targetType: ApprovalTargetType): string {
+  return targetType === 'weekly_report' ? '监理周报' : '每日记录';
+}
+
+export interface PendingApprovalDailyItem {
+  readonly id: string;
+  readonly targetType: 'daily_record';
+  readonly typeLabel: string;
+  readonly groupCode: string;
+  readonly subType: string;
+  readonly recordDate: string;
+  readonly summary: string;
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly createdByUserId: string;
+  readonly createdByName: string;
+  readonly submittedAt: Date | null;
+}
+
+export interface PendingApprovalWeeklyItem {
+  readonly id: string;
+  readonly targetType: 'weekly_report';
+  readonly typeLabel: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly summary: string;
+  readonly weeklyReport: WeeklyReportTextFields;
+  readonly createdByUserId: string;
+  readonly createdByName: string;
+  readonly submittedAt: Date | null;
+}
+
+export type PendingApprovalItem = PendingApprovalDailyItem | PendingApprovalWeeklyItem;
+
+export interface ListPendingApprovalsInput {
+  readonly targetType: ApprovalTargetType;
+  readonly groupCode?: string;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface ListPendingApprovalsResult {
+  readonly items: readonly PendingApprovalItem[];
+  readonly total: number;
+}
+
+interface DailyPendingRow {
+  id: string;
+  group_code: string;
+  sub_type: string;
+  record_date: string;
+  content: unknown;
+  summary: string;
+  created_by_user_id: string;
+  created_by_name: string;
+  submitted_at: Date | null;
+}
+
+interface WeeklyPendingRow {
+  id: string;
+  period_start: string;
+  period_end: string;
+  progress_completed: string | null;
+  progress_next_week: string | null;
+  progress_comparison: string | null;
+  construction_safety_review: string | null;
+  progress_quality_control: string | null;
+  safety_supervision: string | null;
+  issue_progress: string | null;
+  issue_quality: string | null;
+  issue_safety: string | null;
+  issue_payment: string | null;
+  issue_contract: string | null;
+  supervision_focus: string | null;
+  internal_management: string | null;
+  created_by_user_id: string;
+  created_by_name: string;
+  submitted_at: Date | null;
+}
+
+function contentObject(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function weeklyTextFields(row: WeeklyPendingRow): WeeklyReportTextFields {
+  return {
+    progressCompleted: row.progress_completed,
+    progressNextWeek: row.progress_next_week,
+    progressComparison: row.progress_comparison,
+    constructionSafetyReview: row.construction_safety_review,
+    progressQualityControl: row.progress_quality_control,
+    safetySupervision: row.safety_supervision,
+    issueProgress: row.issue_progress,
+    issueQuality: row.issue_quality,
+    issueSafety: row.issue_safety,
+    issuePayment: row.issue_payment,
+    issueContract: row.issue_contract,
+    supervisionFocus: row.supervision_focus,
+    internalManagement: row.internal_management,
+  };
+}
+
+/** 待审批列表：按最近一次提交时间倒序；每日记录可按分组筛选。 */
+export async function listPendingApprovals(
+  db: Db,
+  scope: ProjectScope,
+  input: ListPendingApprovalsInput,
+): Promise<ListPendingApprovalsResult> {
+  const offset = (input.page - 1) * input.pageSize;
+
+  if (input.targetType === 'daily_record') {
+    const groupCode = input.groupCode ?? null;
+    const countResult = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM daily_records d
+       WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.status = 'submitted'
+         AND ($3::text IS NULL OR d.group_code = $3)`,
+      [scope.tenantId, scope.projectId, groupCode],
+    );
+    const result = await db.query<DailyPendingRow>(
+      `SELECT d.id, d.group_code, d.sub_type, d.record_date, d.content, d.summary,
+              d.created_by_user_id, u.display_name AS created_by_name, d.submitted_at
+       FROM daily_records d
+       INNER JOIN users u ON u.id = d.created_by_user_id
+       WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.status = 'submitted'
+         AND ($3::text IS NULL OR d.group_code = $3)
+       ORDER BY d.submitted_at DESC NULLS LAST, d.id DESC
+       LIMIT $4 OFFSET $5`,
+      [scope.tenantId, scope.projectId, groupCode, input.pageSize, offset],
+    );
+    return {
+      items: result.rows.map((row) => ({
+        id: row.id,
+        targetType: 'daily_record' as const,
+        typeLabel: dailyRecordTypeLabel(row.group_code, row.sub_type),
+        groupCode: row.group_code,
+        subType: row.sub_type,
+        recordDate: row.record_date,
+        summary: row.summary,
+        content: contentObject(row.content),
+        createdByUserId: row.created_by_user_id,
+        createdByName: row.created_by_name,
+        submittedAt: row.submitted_at,
+      })),
+      total: countResult.rows[0]?.total ?? 0,
+    };
+  }
+
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total
+     FROM weekly_reports wr
+     WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'`,
+    [scope.tenantId, scope.projectId],
+  );
+  const result = await db.query<WeeklyPendingRow>(
+    `SELECT wr.id, wr.period_start, wr.period_end,
+            wr.progress_completed, wr.progress_next_week, wr.progress_comparison,
+            wr.construction_safety_review, wr.progress_quality_control, wr.safety_supervision,
+            wr.issue_progress, wr.issue_quality, wr.issue_safety, wr.issue_payment,
+            wr.issue_contract, wr.supervision_focus, wr.internal_management,
+            wr.created_by_user_id, u.display_name AS created_by_name, wr.submitted_at
+     FROM weekly_reports wr
+     INNER JOIN users u ON u.id = wr.created_by_user_id
+     WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'
+     ORDER BY wr.submitted_at DESC NULLS LAST, wr.id DESC
+     LIMIT $3 OFFSET $4`,
+    [scope.tenantId, scope.projectId, input.pageSize, offset],
+  );
+  return {
+    items: result.rows.map((row) => ({
+      id: row.id,
+      targetType: 'weekly_report' as const,
+      typeLabel: '监理周报',
+      periodStart: row.period_start,
+      periodEnd: row.period_end,
+      summary: `${row.period_start} 至 ${row.period_end}`,
+      weeklyReport: weeklyTextFields(row),
+      createdByUserId: row.created_by_user_id,
+      createdByName: row.created_by_name,
+      submittedAt: row.submitted_at,
+    })),
+    total: countResult.rows[0]?.total ?? 0,
+  };
+}
+
+async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
+  const result = await tx.query<{ status: ProjectStatus }>(
+    `SELECT status FROM projects
+     WHERE tenant_id = $1 AND id = $2
+     FOR UPDATE`,
+    [scope.tenantId, scope.projectId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw new ApprovalError(APPROVAL_ERROR_CODES.projectNotFound, '项目不存在');
+  }
+  if (!WRITABLE_PROJECT_STATUSES.has(row.status)) {
+    throw new ApprovalError(
+      APPROVAL_ERROR_CODES.projectNotWritable,
+      '当前项目状态不允许审批',
+    );
+  }
+}
+
+function approvableTable(targetType: ApprovalTargetType): 'daily_records' | 'weekly_reports' {
+  return targetType === 'weekly_report' ? 'weekly_reports' : 'daily_records';
+}
+
+interface LockedTargetRow {
+  id: string;
+  status: string;
+}
+
+async function lockTargets(
+  tx: Db,
+  scope: ProjectScope,
+  targetType: ApprovalTargetType,
+  ids: readonly string[],
+): Promise<readonly LockedTargetRow[]> {
+  const table = approvableTable(targetType);
+  const result = await tx.query<LockedTargetRow>(
+    `SELECT id, status FROM ${table}
+     WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+     FOR UPDATE`,
+    [scope.tenantId, scope.projectId, ids],
+  );
+  if (result.rows.length !== ids.length) {
+    throw new ApprovalError(APPROVAL_ERROR_CODES.targetNotFound, '待审批对象不存在');
+  }
+  if (result.rows.some((row) => row.status !== APPROVAL_EXPECTED_STATUS)) {
+    throw new ApprovalError(
+      APPROVAL_ERROR_CODES.stateConflict,
+      '对象当前状态不允许审批，请刷新后重试',
+    );
+  }
+  return result.rows;
+}
+
+export interface ApproveApprovalsInput {
+  readonly targetType: ApprovalTargetType;
+  readonly ids: readonly string[];
+  readonly expectedStatus: typeof APPROVAL_EXPECTED_STATUS;
+  readonly actorUserId: string;
+}
+
+export interface ApproveApprovalsResult {
+  readonly approvedCount: number;
+  readonly batchId: string;
+}
+
+/**
+ * 批量通过：同一事务内锁行、核对状态、条件更新并写日志；任一条不符整批回滚。
+ */
+export async function approveApprovals(
+  db: Db,
+  scope: ProjectScope,
+  input: ApproveApprovalsInput,
+): Promise<ApproveApprovalsResult> {
+  const ids = [...new Set(input.ids)];
+  if (ids.length === 0) {
+    throw new ApprovalError(APPROVAL_ERROR_CODES.targetNotFound, '待审批对象不存在');
+  }
+
+  return db.transaction(async (tx) => {
+    await lockWritableProject(tx, scope);
+    await lockTargets(tx, scope, input.targetType, ids);
+
+    const table = approvableTable(input.targetType);
+    const updated = await tx.query(
+      `UPDATE ${table}
+       SET status = 'approved', decided_at = NOW(), decided_by_user_id = $4,
+           return_reason = NULL
+       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+         AND status = $5`,
+      [scope.tenantId, scope.projectId, ids, input.actorUserId, input.expectedStatus],
+    );
+    if (updated.rowCount !== ids.length) {
+      throw new ApprovalError(
+        APPROVAL_ERROR_CODES.stateConflict,
+        '对象状态已变化，请刷新后重试',
+      );
+    }
+
+    const batchId = randomUUID();
+    await tx.query(
+      `INSERT INTO approval_logs
+         (tenant_id, project_id, target_type, target_id, decision, reason,
+          decided_by_user_id, batch_id)
+       SELECT $1, $2, $3, targets.target_id, 'approved', NULL, $4, $5
+       FROM unnest($6::uuid[]) AS targets(target_id)`,
+      [scope.tenantId, scope.projectId, input.targetType, input.actorUserId, batchId, ids],
+    );
+
+    return { approvedCount: ids.length, batchId };
+  });
+}
+
+export interface ReturnApprovalInput {
+  readonly targetType: ApprovalTargetType;
+  readonly id: string;
+  readonly reason: string;
+  readonly expectedStatus: typeof APPROVAL_EXPECTED_STATUS;
+  readonly actorUserId: string;
+}
+
+export interface ReturnApprovalResult {
+  readonly id: string;
+  readonly reason: string;
+}
+
+/** 退回：必须填 1～500 字原因；单个对象逐条处理，状态变更与日志同一事务。 */
+export async function returnApproval(
+  db: Db,
+  scope: ProjectScope,
+  input: ReturnApprovalInput,
+): Promise<ReturnApprovalResult> {
+  const reason = input.reason.trim();
+  if (reason.length === 0 || reason.length > 500) {
+    throw new ApprovalError(
+      APPROVAL_ERROR_CODES.invalidReason,
+      '退回原因须为 1～500 字',
+    );
+  }
+
+  return db.transaction(async (tx) => {
+    await lockWritableProject(tx, scope);
+    await lockTargets(tx, scope, input.targetType, [input.id]);
+
+    const table = approvableTable(input.targetType);
+    const updated = await tx.query(
+      `UPDATE ${table}
+       SET status = 'returned', return_reason = $4,
+           decided_at = NOW(), decided_by_user_id = $5
+       WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND status = $6`,
+      [
+        scope.tenantId,
+        scope.projectId,
+        input.id,
+        reason,
+        input.actorUserId,
+        input.expectedStatus,
+      ],
+    );
+    if (updated.rowCount !== 1) {
+      throw new ApprovalError(
+        APPROVAL_ERROR_CODES.stateConflict,
+        '对象状态已变化，请刷新后重试',
+      );
+    }
+
+    await tx.query(
+      `INSERT INTO approval_logs
+         (tenant_id, project_id, target_type, target_id, decision, reason,
+          decided_by_user_id, batch_id)
+       VALUES ($1, $2, $3, $4, 'returned', $5, $6, NULL)`,
+      [scope.tenantId, scope.projectId, input.targetType, input.id, reason, input.actorUserId],
+    );
+
+    return { id: input.id, reason };
+  });
+}
+
+export interface ApprovalLogItem {
+  readonly id: string;
+  readonly targetType: ApprovalTargetType;
+  readonly typeLabel: string;
+  readonly targetSummary: string | null;
+  readonly targetDeleted: boolean;
+  readonly decision: ApprovalDecision;
+  readonly reason: string | null;
+  readonly decidedByUserId: string;
+  readonly decidedByName: string;
+  readonly decidedAt: Date;
+  readonly batchId: string | null;
+}
+
+export interface ListApprovalLogsInput {
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface ListApprovalLogsResult {
+  readonly items: readonly ApprovalLogItem[];
+  readonly total: number;
+}
+
+interface ApprovalLogRow {
+  id: string;
+  target_type: ApprovalTargetType;
+  decision: ApprovalDecision;
+  reason: string | null;
+  decided_by_user_id: string;
+  decided_by_name: string;
+  decided_at: Date;
+  batch_id: string | null;
+  daily_group_code: string | null;
+  daily_sub_type: string | null;
+  daily_summary: string | null;
+  weekly_period_start: string | null;
+  weekly_period_end: string | null;
+}
+
+/** 审批记录：只读、按审批时间倒序；对象已删除时保留日志并标记。 */
+export async function listApprovalLogs(
+  db: Db,
+  scope: ProjectScope,
+  input: ListApprovalLogsInput,
+): Promise<ListApprovalLogsResult> {
+  const offset = (input.page - 1) * input.pageSize;
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total
+     FROM approval_logs al
+     WHERE al.tenant_id = $1 AND al.project_id = $2`,
+    [scope.tenantId, scope.projectId],
+  );
+  const result = await db.query<ApprovalLogRow>(
+    `SELECT al.id, al.target_type, al.decision, al.reason, al.decided_by_user_id,
+            u.display_name AS decided_by_name, al.decided_at, al.batch_id,
+            d.group_code AS daily_group_code, d.sub_type AS daily_sub_type,
+            d.summary AS daily_summary,
+            wr.period_start AS weekly_period_start, wr.period_end AS weekly_period_end
+     FROM approval_logs al
+     INNER JOIN users u ON u.id = al.decided_by_user_id
+     LEFT JOIN daily_records d
+       ON al.target_type = 'daily_record'
+      AND d.tenant_id = al.tenant_id
+      AND d.project_id = al.project_id
+      AND d.id = al.target_id
+     LEFT JOIN weekly_reports wr
+       ON al.target_type = 'weekly_report'
+      AND wr.tenant_id = al.tenant_id
+      AND wr.project_id = al.project_id
+      AND wr.id = al.target_id
+     WHERE al.tenant_id = $1 AND al.project_id = $2
+     ORDER BY al.decided_at DESC, al.id DESC
+     LIMIT $3 OFFSET $4`,
+    [scope.tenantId, scope.projectId, input.pageSize, offset],
+  );
+
+  return {
+    items: result.rows.map((row) => {
+      const deleted =
+        row.target_type === 'daily_record'
+          ? row.daily_summary === null
+          : row.weekly_period_start === null;
+      const targetSummary =
+        row.target_type === 'daily_record'
+          ? row.daily_summary
+          : row.weekly_period_start !== null && row.weekly_period_end !== null
+            ? `${row.weekly_period_start} 至 ${row.weekly_period_end}`
+            : null;
+      const typeLabel =
+        row.target_type === 'daily_record' && row.daily_group_code !== null && row.daily_sub_type !== null
+          ? dailyRecordTypeLabel(row.daily_group_code, row.daily_sub_type)
+          : approvalTargetTypeLabel(row.target_type);
+      return {
+        id: row.id,
+        targetType: row.target_type,
+        typeLabel,
+        targetSummary,
+        targetDeleted: deleted,
+        decision: row.decision,
+        reason: row.reason,
+        decidedByUserId: row.decided_by_user_id,
+        decidedByName: row.decided_by_name,
+        decidedAt: row.decided_at,
+        batchId: row.batch_id,
+      };
+    }),
+    total: countResult.rows[0]?.total ?? 0,
+  };
+}
