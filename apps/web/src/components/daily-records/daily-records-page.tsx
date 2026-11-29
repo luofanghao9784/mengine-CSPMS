@@ -1,0 +1,949 @@
+import { useCallback, useEffect, useMemo, useState } from "react"
+import {
+  CalendarDays,
+  Eye,
+  FileText,
+  NotebookPen,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react"
+
+import { BatchBar, ListPage } from "@/components/list"
+import { FormDialog } from "@/components/form-dialog"
+import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
+import type { ListColumn, ListLoadState } from "@/components/list"
+import { StatusTag } from "@/components/business/status-tag"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { navigateTo } from "@/components/shell/shell-state"
+import type { Tone } from "@/lib/status-tones"
+
+import {
+  DAILY_RECORD_GROUPS,
+  DEFAULT_GROUP_CODE,
+  DEFAULT_SUB_TYPE,
+  RECORD_STATUS_META,
+  findRecordGroup,
+  findRecordSubType,
+  localDateInUtc8,
+  recordStatusLabel,
+  type DailyRecordStatus,
+  type RecordFieldDef,
+  type RecordGroupDef,
+  type RecordRowArrayDef,
+  type RecordSubTypeDef,
+} from "./catalog"
+import { createDailyRecordsApi } from "./daily-records-api"
+import {
+  collectRecordContent,
+  createEmptyArrayRows,
+  createEmptyValues,
+  isValidRecordDate,
+  validateRecordContent,
+  valuesFromContent,
+  type RecordArrayRow,
+} from "./record-content"
+import type { DailyRecordItem, DailyRecordsApi } from "./types"
+
+const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "all", label: "全部状态" },
+  { value: "draft", label: RECORD_STATUS_META.draft.label },
+  { value: "submitted", label: RECORD_STATUS_META.submitted.label },
+  { value: "approved", label: RECORD_STATUS_META.approved.label },
+  { value: "returned", label: RECORD_STATUS_META.returned.label },
+]
+
+interface AppliedFilters {
+  readonly from: string
+  readonly to: string
+  readonly status: "all" | DailyRecordStatus
+}
+
+const EMPTY_FILTERS: AppliedFilters = { from: "", to: "", status: "all" }
+
+export function formatDateTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((item) => item.type === type)?.value ?? ""
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`
+}
+
+function optionLabel(options: readonly { value: string; label: string }[], value: string): string {
+  return options.find((option) => option.value === value)?.label ?? value
+}
+
+function canEditRecord(
+  row: DailyRecordItem,
+  canUpdateOwn: boolean,
+  canUpdateAny: boolean,
+): boolean {
+  if (row.status === "approved") return false
+  const ownSimple = row.createdByMe && (row.status === "draft" || row.status === "returned")
+  return ownSimple ? canUpdateOwn : canUpdateAny
+}
+
+function canDeleteRecord(
+  row: DailyRecordItem,
+  canUpdateOwn: boolean,
+  canUpdateAny: boolean,
+): boolean {
+  if (row.status !== "draft") return false
+  return row.createdByMe ? canUpdateOwn : canUpdateAny
+}
+
+function toFormField(field: RecordFieldDef): FormDialogField {
+  if (field.type === "boolean") {
+    return {
+      id: field.id,
+      groupId: "content",
+      label: field.label,
+      required: field.required,
+      type: "select",
+      options: [
+        { value: "true", label: "是" },
+        { value: "false", label: "否" },
+      ],
+    }
+  }
+  return {
+    id: field.id,
+    groupId: "content",
+    label: field.label,
+    required: field.required,
+    type: field.type,
+    placeholder: field.placeholder,
+  }
+}
+
+function fieldsFor(subType: RecordSubTypeDef): FormDialogField[] {
+  return [
+    {
+      id: "recordDate",
+      groupId: "basic",
+      label: "填写日期",
+      required: true,
+      type: "date",
+    },
+    ...subType.fields.map(toFormField),
+  ]
+}
+
+function arrayLabels(definition: RecordRowArrayDef, index: number): { type: string; count: string } {
+  return {
+    type: `${definition.label}第 ${index + 1} 行${definition.typeLabel}`,
+    count: `${definition.label}第 ${index + 1} 行${definition.countLabel}`,
+  }
+}
+
+interface ArrayRowsEditorProps {
+  readonly definition: RecordRowArrayDef
+  readonly rows: readonly RecordArrayRow[]
+  readonly readOnly: boolean
+  readonly onChange: (rows: RecordArrayRow[]) => void
+}
+
+function ArrayRowsEditor({ definition, rows, readOnly, onChange }: ArrayRowsEditorProps) {
+  const updateRow = (index: number, patch: Partial<RecordArrayRow>) => {
+    onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
+  }
+
+  return (
+    <div className="space-y-2 border-t pt-3" data-slot="record-array-editor">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">{definition.label}</p>
+        {!readOnly ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={rows.length >= definition.maxRows}
+            onClick={() => onChange([...rows, { type: "", count: "0" }])}
+          >
+            <Plus aria-hidden="true" className="size-3.5" />
+            {definition.addLabel}
+          </Button>
+        ) : null}
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">暂无{definition.label}明细。</p>
+      ) : (
+        <div className="space-y-2">
+          {rows.map((row, index) => {
+            const labels = arrayLabels(definition, index)
+            return (
+              <div key={`${definition.id}-${index}`} className="flex items-end gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <Label htmlFor={`${definition.id}-type-${index}`}>{definition.typeLabel}</Label>
+                  <Input
+                    id={`${definition.id}-type-${index}`}
+                    aria-label={labels.type}
+                    value={row.type}
+                    disabled={readOnly}
+                    placeholder="如：木工"
+                    onChange={(event) => updateRow(index, { type: event.target.value })}
+                  />
+                </div>
+                <div className="w-28 space-y-1">
+                  <Label htmlFor={`${definition.id}-count-${index}`}>{definition.countLabel}</Label>
+                  <Input
+                    id={`${definition.id}-count-${index}`}
+                    aria-label={labels.count}
+                    type="number"
+                    min={0}
+                    max={9999}
+                    step={1}
+                    value={row.count}
+                    disabled={readOnly}
+                    onChange={(event) => updateRow(index, { count: event.target.value })}
+                  />
+                </div>
+                {!readOnly ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`删除${labels.type}`}
+                    onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ReportNavigation({
+  projectId,
+  onNavigate,
+}: {
+  readonly projectId: string
+  readonly onNavigate: (path: string) => void
+}) {
+  const weeklyPath = `/projects/${projectId}/records/weekly`
+  return (
+    <nav aria-label="记录类型" className="space-y-1 rounded-xl bg-card p-2 ring-1 ring-foreground/10">
+      <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">记录</p>
+      <span
+        aria-current="page"
+        className="flex h-9 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium"
+      >
+        <NotebookPen aria-hidden="true" className="size-4" />
+        每日记录
+      </span>
+      <a
+        href={weeklyPath}
+        className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        onClick={(event) => {
+          event.preventDefault()
+          onNavigate(weeklyPath)
+        }}
+      >
+        <CalendarDays aria-hidden="true" className="size-4" />
+        监理周报
+      </a>
+      <button
+        type="button"
+        disabled
+        aria-disabled="true"
+        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-muted-foreground opacity-60"
+      >
+        <CalendarDays aria-hidden="true" className="size-4" />
+        监理月报
+        <span className="ml-auto text-[11px]">待接入</span>
+      </button>
+      <button
+        type="button"
+        disabled
+        aria-disabled="true"
+        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-muted-foreground opacity-60"
+      >
+        <FileText aria-hidden="true" className="size-4" />
+        监理期报
+        <span className="ml-auto text-[11px]">待接入</span>
+      </button>
+    </nav>
+  )
+}
+
+function GroupTabs({
+  activeCode,
+  onChange,
+}: {
+  readonly activeCode: string
+  readonly onChange: (group: RecordGroupDef) => void
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="每日记录分组"
+      className="flex flex-wrap gap-1 rounded-xl bg-muted p-1"
+    >
+      {DAILY_RECORD_GROUPS.map((group) => {
+        const active = group.enabled && group.code === activeCode
+        return (
+          <Button
+            key={group.label}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            variant={active ? "default" : "ghost"}
+            size="sm"
+            disabled={!group.enabled}
+            className="gap-1 aria-disabled:opacity-60"
+            onClick={() => {
+              if (group.enabled) onChange(group)
+            }}
+          >
+            {group.label}
+            {!group.enabled ? <span className="text-[11px] font-normal">待接入</span> : null}
+          </Button>
+        )
+      })}
+    </div>
+  )
+}
+
+function statusTone(status: DailyRecordStatus): Tone {
+  return RECORD_STATUS_META[status].tone
+}
+
+export interface DailyRecordsPageProps {
+  readonly projectId: string
+  readonly permissions: ReadonlySet<string>
+  readonly api?: DailyRecordsApi
+  readonly pageSize?: number
+}
+
+export function DailyRecordsPage({
+  projectId,
+  permissions,
+  api: injectedApi,
+  pageSize = 10,
+}: DailyRecordsPageProps) {
+  const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
+
+  const canCreate = permissions.has("project.record.create")
+  const canUpdateOwn = permissions.has("project.record.update_own")
+  const canUpdateAny = permissions.has("project.record.update_any")
+  const canDeleteAny = canUpdateOwn || canUpdateAny
+
+  const [groupCode, setGroupCode] = useState(DEFAULT_GROUP_CODE)
+  const [subType, setSubType] = useState(DEFAULT_SUB_TYPE)
+  const activeGroup = findRecordGroup(groupCode)
+  const activeSubTypes = activeGroup?.subTypes ?? []
+  const activeSubType = activeSubTypes.find((item) => item.code === subType) ?? activeSubTypes[0]
+
+  const [fromInput, setFromInput] = useState("")
+  const [toInput, setToInput] = useState("")
+  const [statusInput, setStatusInput] = useState<"all" | DailyRecordStatus>("all")
+  const [applied, setApplied] = useState<AppliedFilters>(EMPTY_FILTERS)
+  const [filterError, setFilterError] = useState<string | undefined>(undefined)
+  const [page, setPage] = useState(1)
+
+  const [loadState, setLoadState] = useState<ListLoadState>("loading")
+  const [rows, setRows] = useState<DailyRecordItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [loadError, setLoadError] = useState<string | undefined>(undefined)
+  const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [reloadKey, setReloadKey] = useState(0)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+
+  const [formOpen, setFormOpen] = useState(false)
+  const [formSubType, setFormSubType] = useState<RecordSubTypeDef | null>(null)
+  const [editing, setEditing] = useState<DailyRecordItem | null>(null)
+  const [formValues, setFormValues] = useState<FormDialogValues>({})
+  const [arrayRows, setArrayRows] = useState<Record<string, RecordArrayRow[]>>({})
+  const [formDirty, setFormDirty] = useState(false)
+  const [formError, setFormError] = useState<string | undefined>(undefined)
+  const [formBusy, setFormBusy] = useState(false)
+
+  const [detail, setDetail] = useState<DailyRecordItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DailyRecordItem | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+
+  const reload = useCallback(() => {
+    setReloadKey((value) => value + 1)
+  }, [])
+
+  useEffect(() => {
+    if (activeSubType === undefined) return
+    let cancelled = false
+    setLoadState("loading")
+    setLoadError(undefined)
+    const run = async () => {
+      try {
+        const result = await api.list({
+          projectId,
+          groupCode,
+          subType: activeSubType.code,
+          ...(applied.from.length > 0 ? { from: applied.from } : {}),
+          ...(applied.to.length > 0 ? { to: applied.to } : {}),
+          ...(applied.status !== "all" ? { status: applied.status } : {}),
+          page,
+          pageSize,
+        })
+        if (cancelled) return
+        if (!result.ok) {
+          setLoadState("error")
+          setLoadError(result.error.message)
+          return
+        }
+        setRows([...result.data.items])
+        setTotal(result.data.total)
+        setSelectedIds(new Set())
+        setLoadState(result.data.items.length === 0 ? "empty" : "ready")
+      } catch (error) {
+        if (cancelled) return
+        setLoadState("error")
+        setLoadError(error instanceof Error ? error.message : "列表加载失败")
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [api, projectId, groupCode, activeSubType, applied, page, pageSize, reloadKey])
+
+  const changeGroup = (group: RecordGroupDef) => {
+    if (!group.enabled || group.subTypes.length === 0) return
+    setGroupCode(group.code ?? DEFAULT_GROUP_CODE)
+    setSubType(group.subTypes[0]?.code ?? DEFAULT_SUB_TYPE)
+    setPage(1)
+    setSelectedIds(new Set())
+  }
+
+  const changeSubType = (next: string) => {
+    setSubType(next)
+    setPage(1)
+    setSelectedIds(new Set())
+  }
+
+  const applyFilters = () => {
+    const from = fromInput.trim()
+    const to = toInput.trim()
+    if (from.length > 0 && !isValidRecordDate(from)) {
+      setFilterError("开始日期不合法")
+      return
+    }
+    if (to.length > 0 && !isValidRecordDate(to)) {
+      setFilterError("结束日期不合法")
+      return
+    }
+    if (from.length > 0 && to.length > 0 && from > to) {
+      setFilterError("开始日期不能晚于结束日期")
+      return
+    }
+    setFilterError(undefined)
+    setApplied({ from, to, status: statusInput })
+    setPage(1)
+    setSelectedIds(new Set())
+  }
+
+  const resetFilters = () => {
+    setFromInput("")
+    setToInput("")
+    setStatusInput("all")
+    setApplied(EMPTY_FILTERS)
+    setPage(1)
+    setFilterError(undefined)
+    setSelectedIds(new Set())
+  }
+
+  const openCreate = () => {
+    if (activeSubType === undefined) return
+    setEditing(null)
+    setFormSubType(activeSubType)
+    setFormValues(createEmptyValues(activeSubType, localDateInUtc8()))
+    setArrayRows(createEmptyArrayRows(activeSubType))
+    setFormDirty(false)
+    setFormError(undefined)
+    setFormOpen(true)
+  }
+
+  const openEdit = (row: DailyRecordItem) => {
+    const definition = findRecordSubType(row.groupCode, row.subType)
+    if (definition === undefined) return
+    const restored = valuesFromContent(definition, row.content)
+    setEditing(row)
+    setFormSubType(definition)
+    setFormValues({ ...restored.values, recordDate: row.recordDate })
+    setArrayRows(restored.arrays)
+    setFormDirty(false)
+    setFormError(undefined)
+    setFormOpen(true)
+  }
+
+  const openDetail = (row: DailyRecordItem) => {
+    setDetail(row)
+  }
+
+  const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
+    if (formSubType === null || formBusy) return false
+    const recordDate = (formValues.recordDate ?? "").trim()
+    if (!isValidRecordDate(recordDate)) {
+      setFormError("请选择合法的填写日期")
+      return false
+    }
+    const content = collectRecordContent(formSubType, formValues, arrayRows)
+    const validation = validateRecordContent(formSubType, content)
+    if (validation !== null) {
+      setFormError(validation)
+      return false
+    }
+
+    setFormBusy(true)
+    setFormError(undefined)
+    try {
+      const input = {
+        groupCode: editing?.groupCode ?? groupCode,
+        subType: formSubType.code,
+        recordDate,
+        content,
+        action,
+      }
+      const result = editing === null
+        ? await api.create(projectId, input)
+        : await api.update(projectId, editing.id, input)
+      if (!result.ok) {
+        setFormError(result.error.message)
+        return false
+      }
+      setFormOpen(false)
+      setEditing(null)
+      setFormDirty(false)
+      reload()
+      return true
+    } finally {
+      setFormBusy(false)
+    }
+  }
+
+  const deleteRecords = async (ids: readonly string[]) => {
+    setActionError(undefined)
+    setDeleteBusy(true)
+    try {
+      const result = await api.batchDelete(projectId, ids)
+      if (!result.ok) {
+        setActionError(result.error.message)
+        return
+      }
+      setDeleteTarget(null)
+      setSelectedIds(new Set())
+      reload()
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
+  const columns = useMemo<ListColumn<DailyRecordItem>[]>(
+    () => [
+      {
+        id: "id",
+        header: "ID",
+        className: "w-56",
+        render: (row) => <span className="tnum block truncate text-xs" title={row.id}>{row.id}</span>,
+      },
+      {
+        id: "createdByName",
+        header: "上传人员",
+        render: (row) => row.createdByName,
+      },
+      {
+        id: "createdAt",
+        header: "上传时间",
+        className: "whitespace-nowrap",
+        render: (row) => formatDateTime(row.createdAt),
+      },
+      {
+        id: "recordDate",
+        header: "填写日期",
+        className: "tnum whitespace-nowrap",
+        render: (row) => row.recordDate,
+      },
+      {
+        id: "summary",
+        header: "填写内容",
+        className: "max-w-[280px]",
+        render: (row) => <span className="line-clamp-2">{row.summary}</span>,
+      },
+      {
+        id: "status",
+        header: "状态",
+        className: "w-36",
+        render: (row) => (
+          <div className="flex flex-col items-start gap-1">
+            <StatusTag
+              status={recordStatusLabel(row.status)}
+              tone={statusTone(row.status)}
+            />
+            {row.status === "returned" && row.returnReason !== null ? (
+              <span className="text-xs text-destructive">退回原因：{row.returnReason}</span>
+            ) : null}
+          </div>
+        ),
+      },
+      {
+        id: "actions",
+        header: "操作",
+        className: "w-44",
+        render: (row) => {
+          const editable = canEditRecord(row, canUpdateOwn, canUpdateAny)
+          const deletable = canDeleteRecord(row, canUpdateOwn, canUpdateAny)
+          return (
+            <div className="flex flex-wrap items-center gap-1">
+              <Button size="sm" variant="ghost" onClick={() => openDetail(row)}>
+                <Eye className="size-3.5" aria-hidden="true" />
+                查看
+              </Button>
+              {editable ? (
+                <Button size="sm" variant="ghost" onClick={() => openEdit(row)}>
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                  编辑
+                </Button>
+              ) : null}
+              {deletable ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={() => setDeleteTarget(row)}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  删除
+                </Button>
+              ) : null}
+            </div>
+          )
+        },
+      },
+    ],
+    [canUpdateAny, canUpdateOwn],
+  )
+
+  const filters = (
+    <div className="space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-1.5">
+          <Label htmlFor="record-from">开始日期</Label>
+          <Input
+            id="record-from"
+            type="date"
+            value={fromInput}
+            className="w-40"
+            onChange={(event) => setFromInput(event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="record-to">结束日期</Label>
+          <Input
+            id="record-to"
+            type="date"
+            value={toInput}
+            className="w-40"
+            onChange={(event) => setToInput(event.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="record-status">状态</Label>
+          <Select
+            value={statusInput}
+            onValueChange={(value) => {
+              if (value !== null) setStatusInput(value as "all" | DailyRecordStatus)
+            }}
+          >
+            <SelectTrigger id="record-status" className="w-32">
+              <SelectValue>{optionLabel(STATUS_FILTER_OPTIONS, statusInput)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_FILTER_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <Button onClick={applyFilters}>
+          <Search aria-hidden="true" className="size-3.5" />
+          查询
+        </Button>
+        <Button variant="ghost" onClick={resetFilters}>
+          重置
+        </Button>
+        {canCreate ? (
+          <Button className="ml-auto" onClick={openCreate}>
+            <Plus aria-hidden="true" className="size-3.5" />
+            添加记录
+          </Button>
+        ) : null}
+      </div>
+      {filterError !== undefined ? (
+        <p role="alert" className="text-xs text-destructive">
+          {filterError}
+        </p>
+      ) : null}
+      {actionError !== undefined ? (
+        <p role="alert" className="text-xs text-destructive">
+          {actionError}
+        </p>
+      ) : null}
+    </div>
+  )
+
+  const formFields = formSubType === null ? [] : fieldsFor(formSubType)
+  const formGroups = formSubType === null
+    ? []
+    : [
+      { id: "basic", title: "记录信息" },
+      { id: "content", title: formSubType.label },
+    ]
+
+  const detailSubType = detail === null
+    ? undefined
+    : findRecordSubType(detail.groupCode, detail.subType)
+  const detailRestored = detailSubType === undefined || detail === null
+    ? undefined
+    : valuesFromContent(detailSubType, detail.content)
+  const detailValues: FormDialogValues = detailRestored === undefined || detail === null
+    ? {}
+    : { ...detailRestored.values, recordDate: detail.recordDate }
+
+  const deleteTargetSubType = deleteTarget === null
+    ? undefined
+    : findRecordSubType(deleteTarget.groupCode, deleteTarget.subType)
+
+  return (
+    <div className="mx-auto max-w-[1200px] space-y-4">
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <aside className="shrink-0 lg:w-48">
+          <ReportNavigation projectId={projectId} onNavigate={navigateTo} />
+        </aside>
+
+        <div className="min-w-0 flex-1 space-y-4">
+          <div>
+            <h2 className="font-heading text-lg font-semibold">每日记录</h2>
+            <p className="text-xs text-muted-foreground">
+              按分组填写现场记录；保存后进入总监审批，暂存不提交。
+            </p>
+          </div>
+
+          <GroupTabs activeCode={groupCode} onChange={changeGroup} />
+
+          {activeGroup === undefined || activeSubType === undefined ? (
+            <div role="status" className="rounded-xl bg-card p-6 text-sm text-muted-foreground ring-1 ring-foreground/10">
+              该分组暂未接入。
+            </div>
+          ) : (
+            <Tabs value={activeSubType.code} onValueChange={(value) => {
+              if (value !== null) changeSubType(value)
+            }}>
+              <TabsList variant="line" aria-label="子类型" className="h-auto flex-wrap">
+                {activeGroup.subTypes.map((item) => (
+                  <TabsTrigger key={item.code} value={item.code} className="px-2">
+                    {item.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <TabsContent value={activeSubType.code} className="space-y-4">
+                {filters}
+
+                <BatchBar
+                  selectedIds={selectedIds}
+                  actions={[
+                    {
+                      id: "delete",
+                      label: "批量删除",
+                      variant: "destructive",
+                      visible: canDeleteAny,
+                      requireConfirm: true,
+                      confirmTitle: "删除所选记录",
+                      confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
+                      onAction: (ids) => {
+                        void deleteRecords([...ids])
+                      },
+                    },
+                  ]}
+                />
+
+                <ListPage
+                  loadState={loadState}
+                  columns={columns}
+                  rows={rows}
+                  pagination={{ total, page, pageSize, onPageChange: setPage }}
+                  selectable={canDeleteAny}
+                  selectedIds={selectedIds}
+                  onSelectedIdsChange={setSelectedIds}
+                  errorDescription={loadError}
+                  onRetry={reload}
+                  emptyTitle={`还没有${activeSubType.label}记录`}
+                  emptyDescription="当前分组与筛选条件下没有记录，可以调整查询时间后重试。"
+                />
+              </TabsContent>
+            </Tabs>
+          )}
+        </div>
+      </div>
+
+      <FormDialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open)
+          if (!open) {
+            setEditing(null)
+            setFormDirty(false)
+            setFormError(undefined)
+          }
+        }}
+        title={editing === null ? "添加记录" : "编辑记录"}
+        description={formSubType === null ? undefined : `${formSubType.label} · ${groupCode === "construction" ? "施工情况" : "巡视检查"}`}
+        hideDraftAction={
+          editing !== null
+          && (editing.status === "submitted" || editing.status === "returned")
+        }
+        groups={formGroups}
+        fields={formFields}
+        values={formValues}
+        dirty={formDirty}
+        onFieldChange={(fieldId, value) => {
+          setFormValues((previous) => ({ ...previous, [fieldId]: value }))
+          setFormDirty(true)
+        }}
+        onCancel={() => {
+          setEditing(null)
+          setFormDirty(false)
+          setFormError(undefined)
+        }}
+        onDraft={() => {
+          void submitForm("draft")
+        }}
+        onSave={() => submitForm("submit")}
+      >
+        {formSubType?.rowArrays?.map((definition) => (
+          <ArrayRowsEditor
+            key={definition.id}
+            definition={definition}
+            rows={arrayRows[definition.id] ?? []}
+            readOnly={false}
+            onChange={(next) => {
+              setArrayRows((previous) => ({ ...previous, [definition.id]: next }))
+              setFormDirty(true)
+            }}
+          />
+        ))}
+        {formError !== undefined ? (
+          <p role="alert" className="text-xs text-destructive">
+            {formError}
+          </p>
+        ) : null}
+      </FormDialog>
+
+      <FormDialog
+        open={detail !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetail(null)
+        }}
+        readOnly
+        title="查看记录"
+        description={detail === null || detailSubType === undefined
+          ? undefined
+          : `${detailSubType.label} · ${detail.recordDate} · 上传人员 ${detail.createdByName}`}
+        groups={[
+          { id: "basic", title: "记录信息" },
+          { id: "content", title: detailSubType?.label ?? "填写内容" },
+        ]}
+        fields={detailSubType === undefined ? [] : fieldsFor(detailSubType)}
+        values={detailValues}
+        dirty={false}
+        onFieldChange={() => undefined}
+        onCancel={() => setDetail(null)}
+        onDraft={() => undefined}
+        onSave={() => undefined}
+      >
+        {detailSubType?.rowArrays?.map((definition) => (
+          <ArrayRowsEditor
+            key={`detail-${definition.id}`}
+            definition={definition}
+            rows={detailRestored?.arrays[definition.id] ?? []}
+            readOnly
+            onChange={() => undefined}
+          />
+        ))}
+        {detail?.status === "returned" && detail.returnReason !== null ? (
+          <p role="alert" className="rounded-lg bg-tone-rose-bg px-3 py-2 text-xs text-tone-rose-fg">
+            退回原因：{detail.returnReason}
+          </p>
+        ) : null}
+      </FormDialog>
+
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除记录</DialogTitle>
+            <DialogDescription>
+              确认删除「{deleteTargetSubType?.label ?? "所选记录"}」？
+              删除后不可恢复，只有暂存的记录可以删除。
+            </DialogDescription>
+          </DialogHeader>
+          {actionError !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {actionError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button variant="ghost" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteBusy}
+              onClick={() => {
+                if (deleteTarget !== null) void deleteRecords([deleteTarget.id])
+              }}
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

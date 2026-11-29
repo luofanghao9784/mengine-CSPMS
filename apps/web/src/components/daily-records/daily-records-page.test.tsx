@@ -1,0 +1,350 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { DailyRecordsPage, formatDateTime } from "./daily-records-page"
+import { DAILY_RECORD_GROUPS } from "./catalog"
+import type { DailyRecordItem, DailyRecordsApi } from "./types"
+
+const FULL_PERMISSIONS = new Set([
+  "project.record.view",
+  "project.record.create",
+  "project.record.update_own",
+  "project.record.update_any",
+])
+
+const OWN_PERMISSIONS = new Set([
+  "project.record.view",
+  "project.record.create",
+  "project.record.update_own",
+])
+
+const READONLY_PERMISSIONS = new Set(["project.record.view"])
+
+function makeRow(overrides: Partial<DailyRecordItem> = {}): DailyRecordItem {
+  return {
+    id: "r-draft",
+    groupCode: "construction",
+    subType: "environment",
+    recordDate: "2026-03-01",
+    content: { weatherOk: true },
+    summary: "天气良好，不影响施工",
+    status: "draft",
+    createdByUserId: "u-inspector",
+    createdByName: "测试-监理员（演示）",
+    createdByMe: true,
+    createdAt: "2026-03-01T02:00:00.000Z",
+    updatedAt: "2026-03-01T02:00:00.000Z",
+    submittedAt: null,
+    decidedAt: null,
+    decidedByUserId: null,
+    returnReason: null,
+    ...overrides,
+  }
+}
+
+interface ApiHarness {
+  readonly api: DailyRecordsApi
+  readonly list: ReturnType<typeof vi.fn>
+  readonly create: ReturnType<typeof vi.fn>
+  readonly update: ReturnType<typeof vi.fn>
+  readonly batchDelete: ReturnType<typeof vi.fn>
+}
+
+function createApi(items: DailyRecordItem[] = [makeRow()]): ApiHarness {
+  const list = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { items, total: items.length, page: 1, pageSize: 10 },
+  })
+  const create = vi.fn().mockResolvedValue({ ok: true, data: items[0] ?? makeRow() })
+  const update = vi.fn().mockResolvedValue({ ok: true, data: items[0] ?? makeRow() })
+  const batchDelete = vi.fn().mockResolvedValue({ ok: true, data: null })
+  return {
+    api: { list, create, update, batchDelete },
+    list,
+    create,
+    update,
+    batchDelete,
+  }
+}
+
+async function renderPage(
+  permissions: ReadonlySet<string> = FULL_PERMISSIONS,
+  harness: ApiHarness = createApi(),
+) {
+  render(
+    <DailyRecordsPage projectId="demo-pid-001" permissions={permissions} api={harness.api} />,
+  )
+  return harness
+}
+
+describe("DailyRecordsPage 正向与反向权限", () => {
+  it("正向：有权限时显示分组、子类型页签与添加按钮，本人暂存记录可查看/编辑/删除", async () => {
+    const harness = createApi([makeRow()])
+    await renderPage(FULL_PERMISSIONS, harness)
+
+    expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    expect(screen.getByRole("tablist", { name: "每日记录分组" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "施工情况" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("tab", { name: "巡视检查" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "施工环境情况" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
+
+    await waitFor(() => {
+      expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
+    })
+    const row = screen.getByText("天气良好，不影响施工").closest("tr")
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByRole("button", { name: "删除" })).toBeInTheDocument()
+  })
+
+  it("反向：只读角色看不到添加、编辑、删除与勾选，只能查看", async () => {
+    const harness = createApi([makeRow()])
+    await renderPage(READONLY_PERMISSIONS, harness)
+
+    await waitFor(() => {
+      expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
+    })
+    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    const row = screen.getByText("天气良好，不影响施工").closest("tr")
+    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+  })
+
+  it("他人已提交记录只有 update_any 才可编辑；已通过记录任何人不可编辑、不可删除", async () => {
+    const othersSubmitted = makeRow({
+      id: "r-other-submitted",
+      createdByMe: false,
+      status: "submitted",
+      summary: "他人提交的巡视记录",
+      submittedAt: "2026-03-02T02:00:00.000Z",
+    })
+    const approved = makeRow({
+      id: "r-approved",
+      createdByMe: true,
+      status: "approved",
+      summary: "已通过的施工记录",
+    })
+    const harness = createApi([othersSubmitted, approved])
+    await renderPage(FULL_PERMISSIONS, harness)
+
+    await waitFor(() => {
+      expect(screen.getByText("他人提交的巡视记录")).toBeInTheDocument()
+    })
+    const otherRow = screen.getByText("他人提交的巡视记录").closest("tr")
+    expect(within(otherRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(within(otherRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+
+    const approvedRow = screen.getByText("已通过的施工记录").closest("tr")
+    expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+  })
+})
+
+describe("DailyRecordsPage 表单与批量操作", () => {
+  it("暂存调用 action=draft，保存调用 action=submit，并带上选中的子类型与内容", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "巡视检查" }))
+    await user.click(screen.getByRole("tab", { name: "质量巡视" }))
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-03-10" } })
+    fireEvent.change(screen.getByLabelText(/巡查部位/u), { target: { value: "演示巡查部位（测试）" } })
+    fireEvent.change(screen.getByLabelText(/施工工作名称/u), { target: { value: "演示工作（测试）" } })
+    fireEvent.change(screen.getByLabelText(/主要巡查内容/u), { target: { value: "主要巡查内容（测试）" } })
+    fireEvent.change(screen.getByLabelText(/存在问题及处理情况/u), { target: { value: "无问题（测试）" } })
+    fireEvent.change(screen.getByLabelText(/整改要求/u), { target: { value: "无需整改（测试）" } })
+    await user.click(screen.getByRole("button", { name: "暂存" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.create).toHaveBeenLastCalledWith(
+      "demo-pid-001",
+      expect.objectContaining({
+        groupCode: "inspection",
+        subType: "quality",
+        recordDate: "2026-03-10",
+        action: "draft",
+        content: expect.objectContaining({
+          inspectionPart: "演示巡查部位（测试）",
+          workName: "演示工作（测试）",
+          inspectionContent: "主要巡查内容（测试）",
+        }),
+      }),
+    )
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-03-11" } })
+    fireEvent.change(screen.getByLabelText(/巡查部位/u), { target: { value: "演示巡查部位二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/施工工作名称/u), { target: { value: "演示工作二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/主要巡查内容/u), { target: { value: "主要巡查内容二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/存在问题及处理情况/u), { target: { value: "无问题（测试）" } })
+    fireEvent.change(screen.getByLabelText(/整改要求/u), { target: { value: "无需整改（测试）" } })
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(2)
+    })
+    expect(harness.create).toHaveBeenLastCalledWith(
+      "demo-pid-001",
+      expect.objectContaining({ action: "submit", recordDate: "2026-03-11" }),
+    )
+  })
+
+  it("批量删除需勾选并确认，确认后调用接口并刷新列表", async () => {
+    const user = userEvent.setup()
+    const draft = makeRow({ id: "r-batch-draft" })
+    const harness = createApi([draft])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await waitFor(() => {
+      expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
+    })
+    const listCallsBefore = harness.list.mock.calls.length
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${draft.id}` }))
+    await user.click(screen.getByRole("button", { name: "批量删除" }))
+    expect(screen.getByRole("dialog", { name: "删除所选记录" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "确认删除" }))
+
+    await waitFor(() => {
+      expect(harness.batchDelete).toHaveBeenCalledWith("demo-pid-001", [draft.id])
+    })
+    await waitFor(() => {
+      expect(harness.list.mock.calls.length).toBeGreaterThan(listCallsBefore)
+    })
+  })
+})
+
+describe("DailyRecordsPage 暂存按钮显隐", () => {
+  it("编辑已提交/已退回记录时无暂存；新建与编辑暂存记录时有暂存", async () => {
+    const user = userEvent.setup()
+    const submitted = makeRow({
+      id: "r-submitted",
+      status: "submitted",
+      summary: "本人已提交记录",
+      submittedAt: "2026-03-02T02:00:00.000Z",
+    })
+    const returned = makeRow({
+      id: "r-returned",
+      status: "returned",
+      summary: "本人已退回记录",
+      submittedAt: "2026-03-03T02:00:00.000Z",
+      returnReason: "请补充整改要求（测试）",
+    })
+    const draft = makeRow({ id: "r-draft-edit", status: "draft", summary: "本人暂存记录" })
+    const harness = createApi([submitted, returned, draft])
+    await renderPage(FULL_PERMISSIONS, harness)
+
+    await waitFor(() => {
+      expect(screen.getByText("本人已提交记录")).toBeInTheDocument()
+    })
+
+    for (const summary of ["本人已提交记录", "本人已退回记录"]) {
+      const row = screen.getByText(summary).closest("tr")
+      await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+      const dialog = screen.getByRole("dialog", { name: "编辑记录" })
+      expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
+      await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    }
+
+    const draftRow = screen.getByText("本人暂存记录").closest("tr")
+    await user.click(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" }))
+    const draftDialog = screen.getByRole("dialog", { name: "编辑记录" })
+    expect(within(draftDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+    await user.click(within(draftDialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    const createDialog = screen.getByRole("dialog", { name: "添加记录" })
+    expect(within(createDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+  })
+})
+
+describe("DailyRecordsPage 正式占位文案", () => {
+  it("目录内所有占位文字不含测试、演示、假等字样", () => {
+    const placeholders = DAILY_RECORD_GROUPS.flatMap((group) =>
+      group.subTypes.flatMap((subType) =>
+        subType.fields.flatMap((field) =>
+          field.placeholder === undefined ? [] : [field.placeholder],
+        ),
+      ),
+    )
+    expect(placeholders.length).toBeGreaterThan(0)
+    for (const placeholder of placeholders) {
+      expect(placeholder).not.toMatch(/测试|演示|假/u)
+    }
+  })
+})
+
+describe("formatDateTime 固定上海时区", () => {
+  it("UTC 2026-11-29T16:30:00Z 显示为上海时间 2026-11-30 00:30", () => {
+    expect(formatDateTime("2026-11-29T16:30:00Z")).toBe("2026-11-30 00:30")
+  })
+})
+
+describe("DailyRecordsPage 导航、空状态与错误状态", () => {
+  it("监理周报链接地址正确；月报、期报与其余 10 个分组禁用并标待接入", async () => {
+    await renderPage(READONLY_PERMISSIONS, createApi([]))
+
+    expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
+      "href",
+      "/projects/demo-pid-001/records/weekly",
+    )
+    expect(screen.getByRole("button", { name: /监理月报.*待接入/u })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /监理期报.*待接入/u })).toBeDisabled()
+
+    const disabledGroups = [
+      "旁站",
+      "报验记录",
+      "见证取样和平行检验",
+      "审查审核",
+      "验收情况",
+      "检查",
+      "会议情况",
+      "工程款支付及索赔",
+      "工程单据",
+      "其他/工作记录及总结",
+    ]
+    for (const label of disabledGroups) {
+      expect(screen.getByRole("tab", { name: `${label}待接入` })).toBeDisabled()
+    }
+  })
+
+  it("空状态显示当前子类型的空提示", async () => {
+    await renderPage(READONLY_PERMISSIONS, createApi([]))
+    expect(await screen.findByRole("status")).toHaveTextContent("还没有施工环境情况记录")
+  })
+
+  it("列表请求失败时显示错误状态与重试按钮", async () => {
+    const list = vi.fn().mockResolvedValue({
+      ok: false,
+      error: { message: "网络不可用（测试）" },
+    })
+    const harness: ApiHarness = {
+      api: {
+        list,
+        create: vi.fn().mockResolvedValue({ ok: false, error: { message: "未实现" } }),
+        update: vi.fn().mockResolvedValue({ ok: false, error: { message: "未实现" } }),
+        batchDelete: vi.fn().mockResolvedValue({ ok: false, error: { message: "未实现" } }),
+      },
+      list,
+      create: vi.fn(),
+      update: vi.fn(),
+      batchDelete: vi.fn(),
+    }
+    await renderPage(READONLY_PERMISSIONS, harness)
+    expect(await screen.findByText("网络不可用（测试）")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument()
+  })
+})

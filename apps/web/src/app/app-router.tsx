@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
+import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
+import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
@@ -37,6 +39,8 @@ export interface AppRouterProps {
   companyMembersApi?: CompanyMembersApi
   /** 公司首页总览数据源；测试注入假实现，生产走默认接口适配器。 */
   companyOverviewApi?: CompanyOverviewPageApi
+  /** 每日记录数据源；测试注入假实现，生产走默认接口适配器。 */
+  dailyRecordsApi?: DailyRecordsApi
 }
 
 function readBrowserLocation(): string {
@@ -128,6 +132,7 @@ export function AppRouter({
   initialPathname,
   companyMembersApi,
   companyOverviewApi,
+  dailyRecordsApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -300,7 +305,7 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle)}
+        {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle, dailyRecordsApi)}
       </AppShell>
     )
   }
@@ -340,11 +345,15 @@ function renderProjectWorkspacePage(
   permissions: Set<string>,
   pid: string,
   subtitle?: string,
+  dailyRecordsApi?: DailyRecordsApi,
 ): ReactNode {
   const page = PROJECT_PAGES[section]
   if (!page) return <NotFoundPage />
   if (!permissions.has(page.requires)) {
     return <ForbiddenPage backPath={`/projects/${pid}/home`} />
+  }
+  if (section === "records") {
+    return <DailyRecordsPage projectId={pid} permissions={permissions} api={dailyRecordsApi} />
   }
   return <PlaceholderPage title={page.title} subtitle={subtitle} />
 }

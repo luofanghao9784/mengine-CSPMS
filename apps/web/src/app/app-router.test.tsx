@@ -14,6 +14,7 @@ import {
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
+import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
 
 function demoOverviewApi(): CompanyOverviewPageApi {
@@ -57,6 +58,18 @@ function demoOverviewApi(): CompanyOverviewPageApi {
         pageSize: 10,
       },
     }),
+  }
+}
+
+function demoDailyRecordsApi(): DailyRecordsApi {
+  return {
+    list: async () => ({
+      ok: true,
+      data: { items: [], total: 0, page: 1, pageSize: 10 },
+    }),
+    create: async () => ({ ok: false, error: { message: "用例未实现创建" } }),
+    update: async () => ({ ok: false, error: { message: "用例未实现修改" } }),
+    batchDelete: async () => ({ ok: false, error: { message: "用例未实现删除" } }),
   }
 }
 
@@ -384,11 +397,25 @@ describe("菜单导航与历史", () => {
 })
 
 describe("深链项目 records", () => {
-  it("直接打开 records 渲染每日记录占位", () => {
+  it("直接打开 records 渲染每日记录页面、分组与子类型页签", async () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/projects/demo-pid-001/records")
-    render(<AppRouter accessSource={source} initialPathname="/projects/demo-pid-001/records" />)
-    expect(screen.getByRole("status")).toHaveTextContent("每日记录")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records"
+        dailyRecordsApi={demoDailyRecordsApi()}
+      />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "施工情况" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("tab", { name: /巡视检查/u })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "施工环境情况" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
+      "href",
+      "/projects/demo-pid-001/records/weekly",
+    )
+    expect(await screen.findByRole("status")).toHaveTextContent("还没有施工环境情况记录")
   })
 })
 

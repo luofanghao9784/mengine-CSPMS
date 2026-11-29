@@ -102,6 +102,30 @@ export type ProjectPosition =
   | 'inspector'
   | 'external';
 
+export type DailyRecordStatus = 'draft' | 'submitted' | 'approved' | 'returned';
+
+/** F-37 每日记录：content 由后端按分组/子类型校验后原样落库。 */
+export interface DailyRecordRecord {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly projectId: string;
+  readonly groupCode: string;
+  readonly subType: string;
+  readonly recordDate: string;
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly summary: string;
+  readonly status: DailyRecordStatus;
+  readonly createdByUserId: string;
+  readonly createdByName: string;
+  readonly createdByMe: boolean;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly submittedAt: Date | null;
+  readonly decidedAt: Date | null;
+  readonly decidedByUserId: string | null;
+  readonly returnReason: string | null;
+}
+
 export interface ProjectMemberRecord {
   readonly id: string;
   readonly tenantId: string;
