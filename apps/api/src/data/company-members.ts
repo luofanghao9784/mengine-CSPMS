@@ -3,12 +3,14 @@ import { TENANT_ROLE_DISPLAY_NAMES, type TenantRoleCode, redactPhone } from '@me
 import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
-import { findRoleIdByCode } from './tenant-members.ts';
+import { findRoleIdByCode, lockTenantMemberForUpdate } from './tenant-members.ts';
+import { bumpTokenVersion } from './users.ts';
 
 /**
  * 公司成员列表的展示编号：内部员工按创建顺序生成 `YG` + 4 位序号。
- * 成员表目前没有员工编号列，这里用窗口函数保证同一公司内编号稳定且不重复；
- * 序号基于全量内部员工（先编号、后筛选），筛选不会改变某个人的编号。
+ * 成员表目前没有员工编号列，这里按 `created_at, id` 排序的窗口函数生成展示编号：
+ * 编号基于全量内部员工（先编号、后筛选），所以筛选不会改变本次查询内的编号；
+ * 成员只停用不物理删除，正常运营下编号保持不变；若回填或删除历史成员，编号可能变化。
  */
 const COMPANY_MEMBER_RANKED = `WITH ranked AS (
   SELECT m.id, m.tenant_id, m.user_id, m.kind, m.party_id, m.role_id,
@@ -71,6 +73,11 @@ function roleNameOf(roleCode: string | null): string {
   return roleCode;
 }
 
+/** 姓名筛选按字面匹配 `%`、`_`，避免用户输入的通配符扩大结果集。 */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/gu, (char) => `!${char}`);
+}
+
 function toSummary(row: CompanyMemberRow, currentUserId: string): CompanyMemberSummary {
   const roleCode = row.role_code ?? '';
   const active = row.is_active && row.user_is_active;
@@ -95,7 +102,7 @@ export async function listCompanyMembers(
   query: CompanyMemberListQuery,
   currentUserId: string,
 ): Promise<CompanyMemberListResult> {
-  const filterSql = `WHERE ($2::text IS NULL OR display_name ILIKE '%' || $2 || '%')
+  const filterSql = `WHERE ($2::text IS NULL OR display_name ILIKE '%' || $2 || '%' ESCAPE '!')
        AND ($3::text IS NULL OR role_code = $3)
        AND (
          $4::text IS NULL
@@ -104,7 +111,7 @@ export async function listCompanyMembers(
        )`;
   const params = [
     scope.tenantId,
-    query.name ?? null,
+    query.name !== undefined ? escapeLikePattern(query.name) : null,
     query.roleCode ?? null,
     query.status ?? null,
   ];
@@ -184,4 +191,54 @@ export async function setCompanyMemberRole(
   if (result.rowCount !== 1) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
   }
+}
+
+/**
+ * 停用/启用本公司内部成员，并在同一事务内决定是否吊销用户令牌：
+ * 只有该用户在所有公司都不再有活跃成员关系时才递增 token_version。
+ * 仅停用本租户关系时，用户访问本租户由 `findActiveTenantMemberForUser` 拒绝（403），
+ * 在其他公司的令牌保持有效。
+ */
+export async function setCompanyMemberActive(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+  isActive: boolean,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const current = await lockTenantMemberForUpdate(tx, scope, memberId);
+    if (current === null || current.kind !== 'staff' || current.partyId !== null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    if (!isActive && current.isOwner) {
+      throw new DataError(DATA_ERROR_CODES.cannotDeactivateOwner, '不能停用主管理员');
+    }
+
+    const updated = await tx.query(
+      `UPDATE tenant_members SET is_active = $3
+       WHERE tenant_id = $1 AND id = $2 AND kind = 'staff' AND party_id IS NULL
+       RETURNING id`,
+      [scope.tenantId, memberId, isActive],
+    );
+    if (updated.rowCount !== 1) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+
+    if (!isActive) {
+      await tx.query(
+        `UPDATE project_members SET is_active = FALSE
+         WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
+        [scope.tenantId, memberId],
+      );
+      const remaining = await tx.query<{ has_active: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1 FROM tenant_members WHERE user_id = $1 AND is_active = TRUE
+         ) AS has_active`,
+        [current.userId],
+      );
+      if (remaining.rows[0]?.has_active !== true) {
+        await bumpTokenVersion(tx, current.userId);
+      }
+    }
+  });
 }

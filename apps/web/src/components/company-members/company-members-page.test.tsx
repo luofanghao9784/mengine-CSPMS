@@ -199,7 +199,7 @@ describe("CompanyMembersPage 新增与停用确认", () => {
 
     const row = screen.getByText("测试-普通成员（演示）").closest("tr")
     await user.click(within(row as HTMLElement).getByRole("button", { name: "停用" }))
-    expect(screen.getByRole("dialog", { name: "停用成员（演示）" })).toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "停用成员" })).toBeInTheDocument()
     expect(harness.setActive).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole("button", { name: "确认停用" }))

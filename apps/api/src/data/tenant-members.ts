@@ -69,6 +69,8 @@ export interface AddTenantMemberInput {
   readonly roleId?: string | null;
   readonly isOwner?: boolean;
   readonly partyId?: string | null;
+  /** 创建时直接指定启用状态；默认启用。 */
+  readonly isActive?: boolean;
 }
 
 /** 添加普通成员；不得直接创建 `company_admin`（开租户走 `provisionTenantOwnerMember`）。 */
@@ -94,11 +96,18 @@ export async function addTenantMember(
   }
 
   const result = await db.query<MemberRow>(
-    `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id, is_owner, party_id)
-     VALUES ($1, $2, $3, $4, FALSE, $5)
+    `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id, is_owner, party_id, is_active)
+     VALUES ($1, $2, $3, $4, FALSE, $5, COALESCE($6, TRUE))
      RETURNING id, tenant_id, user_id, kind, role_id, NULL::text AS role_code,
                is_owner, party_id, is_active, created_at, updated_at`,
-    [scope.tenantId, input.userId, input.kind, input.roleId ?? null, input.partyId ?? null],
+    [
+      scope.tenantId,
+      input.userId,
+      input.kind,
+      input.roleId ?? null,
+      input.partyId ?? null,
+      input.isActive ?? null,
+    ],
   );
   const row = result.rows[0];
   if (row === undefined) {

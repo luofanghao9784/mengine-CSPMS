@@ -13,6 +13,7 @@ import {
   findCompanyMemberByUser,
   findCompanyMemberDetail,
   listCompanyMembers,
+  setCompanyMemberActive,
   setCompanyMemberRole,
   type CompanyMemberSummary,
 } from '../data/company-members.ts';
@@ -23,10 +24,8 @@ import {
   addTenantMember,
   findRoleIdByCode,
   findTenantMemberById,
-  setTenantMemberActive,
 } from '../data/tenant-members.ts';
 import {
-  bumpTokenVersion,
   createUser,
   findUserByPhone,
 } from '../data/users.ts';
@@ -107,6 +106,19 @@ function getScope(request: FastifyRequest, reply: FastifyReply): TenantScope | n
   return scope;
 }
 
+function memberAlreadyExists(reply: FastifyReply, requestId: string): void {
+  sendError(reply, requestId, 409, ERROR_CODES.memberAlreadyExists, '该用户已是本公司成员');
+}
+
+function isUniqueViolationError(error: unknown): error is { readonly code: '23505' } {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { readonly code?: unknown }).code === '23505'
+  );
+}
+
 async function handleDbError(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -121,9 +133,22 @@ async function handleDbError(
     databaseUnavailable(reply, request.id);
     return true;
   }
+  if (isUniqueViolationError(error)) {
+    // 只记录错误类型与约束码，不写 pg 的 DETAIL（可能含电话等业务值）。
+    deps.logger.warn(
+      { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown', dbCode: '23505' },
+      'unique constraint violation',
+    );
+    memberAlreadyExists(reply, request.id);
+    return true;
+  }
   if (error instanceof DataError) {
     if (error.code === DATA_ERROR_CODES.memberNotFound) {
       memberNotFound(reply, request.id);
+      return true;
+    }
+    if (error.code === DATA_ERROR_CODES.memberAlreadyExists) {
+      memberAlreadyExists(reply, request.id);
       return true;
     }
     if (error.code === DATA_ERROR_CODES.cannotDeactivateOwner) {
@@ -251,55 +276,64 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           return;
         }
 
-        let user = await findUserByPhone(deps.db, input.phone);
-        if (user === null) {
-          if (Buffer.byteLength(input.password, 'utf8') > MAX_PASSWORD_BYTES) {
-            sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码过长');
-            return;
-          }
-          let passwordHash: string;
-          try {
-            passwordHash = await hashPassword(input.password, passwordHashPolicyFrom(deps.env));
-          } catch (error) {
-            if (error instanceof PasswordError) {
-              sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码不合法');
-              return;
+        const outcome = await deps.db.transaction(async (tx) => {
+          let user = await findUserByPhone(tx, input.phone);
+          if (user === null) {
+            if (Buffer.byteLength(input.password, 'utf8') > MAX_PASSWORD_BYTES) {
+              return { kind: 'passwordTooLong' } as const;
             }
-            throw error;
+            let passwordHash: string;
+            try {
+              passwordHash = await hashPassword(input.password, passwordHashPolicyFrom(deps.env));
+            } catch (error) {
+              if (error instanceof PasswordError) {
+                return { kind: 'invalidPassword' } as const;
+              }
+              throw error;
+            }
+            user = await createUser(tx, {
+              phone: input.phone,
+              displayName: input.name,
+              passwordHash,
+            });
+          } else {
+            const existing = await findCompanyMemberByUser(tx, scope, user.id);
+            if (existing !== null) {
+              throw new DataError(DATA_ERROR_CODES.memberAlreadyExists, '该用户已是本公司成员');
+            }
           }
-          user = await createUser(deps.db, {
-            phone: input.phone,
-            displayName: input.name,
-            passwordHash,
-          });
-        } else {
-          const existing = await findCompanyMemberByUser(deps.db, scope, user.id);
-          if (existing !== null) {
-            sendError(reply, request.id, 409, ERROR_CODES.memberAlreadyExists, '该用户已是本公司成员');
-            return;
-          }
-        }
 
-        const effectiveRole: MemberManageableRoleCode =
-          input.roleCode === 'company_admin' ? 'company_user' : input.roleCode;
-        const roleId = await findRoleIdByCode(deps.db, effectiveRole);
-        const added = await addTenantMember(deps.db, scope, {
-          userId: user.id,
-          kind: 'staff',
-          roleId,
+          const effectiveRole: MemberManageableRoleCode =
+            input.roleCode === 'company_admin' ? 'company_user' : input.roleCode;
+          const roleId = await findRoleIdByCode(tx, effectiveRole);
+          const added = await addTenantMember(tx, scope, {
+            userId: user.id,
+            kind: 'staff',
+            roleId,
+            isActive: input.isActive,
+          });
+          if (input.roleCode === 'company_admin') {
+            await setCompanyMemberRole(tx, scope, added.id, 'company_admin');
+          }
+          const member = await findCompanyMemberDetail(tx, scope, added.id, request.access!.userId);
+          if (member === null) {
+            throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+          }
+          return { kind: 'created', member } as const;
         });
-        if (input.roleCode === 'company_admin') {
-          await setCompanyMemberRole(deps.db, scope, added.id, 'company_admin');
-        }
-        if (!input.isActive) {
-          await setTenantMemberActive(deps.db, scope, added.id, false);
-        }
-        const member = await findCompanyMemberDetail(deps.db, scope, added.id, request.access!.userId);
-        if (member === null) {
-          memberNotFound(reply, request.id);
+
+        if (outcome.kind === 'passwordTooLong') {
+          sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码过长');
           return;
         }
-        reply.code(201).type('application/json; charset=utf-8').send(memberResponse(member));
+        if (outcome.kind === 'invalidPassword') {
+          sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码不合法');
+          return;
+        }
+        reply
+          .code(201)
+          .type('application/json; charset=utf-8')
+          .send(memberResponse(outcome.member));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -414,22 +448,7 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能停用公司管理员');
         return;
       }
-      await setTenantMemberActive(deps.db, scope, target.id, active);
-      if (!active) {
-        const detail = await findCompanyMemberDetail(deps.db, scope, target.id, request.access!.userId);
-        if (detail === null) {
-          memberNotFound(reply, request.id);
-          return;
-        }
-        const userId = await deps.db.query<{ user_id: string }>(
-          `SELECT user_id FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
-          [scope.tenantId, target.id],
-        );
-        const targetUserId = userId.rows[0]?.user_id;
-        if (targetUserId !== undefined) {
-          await bumpTokenVersion(deps.db, targetUserId);
-        }
-      }
+      await setCompanyMemberActive(deps.db, scope, target.id, active);
       const updated = await findCompanyMemberDetail(deps.db, scope, target.id, request.access!.userId);
       if (updated === null) {
         memberNotFound(reply, request.id);

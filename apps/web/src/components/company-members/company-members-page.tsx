@@ -59,7 +59,7 @@ const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
 
 const CREATE_FIELDS: FormDialogField[] = [
   { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "1990000xxxx" },
-  { id: "name", groupId: "account", label: "姓名", required: true, placeholder: "测试-成员（演示）" },
+  { id: "name", groupId: "account", label: "姓名", required: true, placeholder: "测试-成员" },
   { id: "password", groupId: "account", label: "初始密码", required: true, type: "password" },
 ]
 
@@ -301,7 +301,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           <Input
             id="member-name-filter"
             value={nameInput}
-            placeholder="搜索员工姓名（演示）"
+            placeholder="搜索员工姓名"
             className="w-48"
             onChange={(event) => setNameInput(event.target.value)}
             onKeyDown={(event) => {
@@ -375,7 +375,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     <div className="mx-auto max-w-[1080px] space-y-4">
       <div>
         <h2 className="font-heading text-lg font-semibold">公司成员</h2>
-        <p className="text-xs text-muted-foreground">管理本公司内部员工账号与角色（演示）。</p>
+        <p className="text-xs text-muted-foreground">管理本公司内部员工账号与角色。</p>
       </div>
 
       <ListPage
@@ -387,15 +387,15 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle="暂无公司成员"
-        emptyDescription="当前筛选条件下没有成员，可以调整筛选条件后重试（演示）。"
+        emptyDescription="当前筛选条件下没有成员，可以调整筛选条件后重试。"
       />
 
       <FormDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
-        title="添加账号（演示）"
+        title="添加账号"
         description="新增公司内部成员；电话已存在时只追加成员关系，不修改原密码。"
-        groups={[{ id: "account", title: "账号信息（演示）" }]}
+        groups={[{ id: "account", title: "账号信息" }]}
         fields={CREATE_FIELDS}
         values={createValues}
         dirty={createDirty}
@@ -464,7 +464,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{pendingActive?.active === false ? "停用成员（演示）" : "启用成员（演示）"}</DialogTitle>
+            <DialogTitle>{pendingActive?.active === false ? "停用成员" : "启用成员"}</DialogTitle>
             <DialogDescription>
               {pendingActive?.active === false
                 ? `确认停用「${pendingActive.row.name}」？停用后该账号立即无法访问公司接口。`
