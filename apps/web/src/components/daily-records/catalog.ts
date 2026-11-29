@@ -79,7 +79,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: false,
             maxLength: TEXT_LIMIT,
-            placeholder: "天气影响施工时填写，如：降雨导致停工（测试）",
+            placeholder: "天气影响施工时填写，如：降雨导致停工",
           },
         ],
       },
@@ -93,7 +93,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：演示楼座三层（测试）",
+            placeholder: "如：3# 楼 5 层",
           },
           {
             id: "workName",
@@ -101,7 +101,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：模板安装（测试）",
+            placeholder: "如：主体结构钢筋绑扎",
           },
           {
             id: "progressDescription",
@@ -109,7 +109,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：完成 30%（测试）",
+            placeholder: "如：混凝土浇筑完成 60%",
           },
         ],
         rowArrays: [
@@ -141,7 +141,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：演示楼座三层（测试）",
+            placeholder: "如：3# 楼 5 层",
           },
           {
             id: "workName",
@@ -149,7 +149,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：临边防护检查（测试）",
+            placeholder: "如：临边防护检查",
           },
           {
             id: "safetyManagerPresent",
@@ -178,7 +178,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：无（测试）",
+            placeholder: "如：现场安全防护到位",
           },
         ],
       },
@@ -199,7 +199,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：演示楼座三层（测试）",
+            placeholder: "如：3# 楼 5 层",
           },
           {
             id: "workName",
@@ -207,7 +207,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：钢筋绑扎（测试）",
+            placeholder: "如：主体结构钢筋绑扎",
           },
           {
             id: "inspectionContent",
@@ -215,7 +215,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: LONG_TEXT_LIMIT,
-            placeholder: "如：检查钢筋间距与保护层（测试）",
+            placeholder: "如：检查钢筋间距与保护层",
           },
           {
             id: "issues",
@@ -223,7 +223,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: LONG_TEXT_LIMIT,
-            placeholder: "如：一处保护层偏小，已要求整改（测试）",
+            placeholder: "如：一处保护层偏小，已要求整改",
           },
           {
             id: "rectification",
@@ -231,7 +231,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：复查并留存照片（测试）",
+            placeholder: "如：复查并留存照片",
           },
         ],
       },
@@ -245,7 +245,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：演示楼座三层（测试）",
+            placeholder: "如：3# 楼 5 层",
           },
           {
             id: "workName",
@@ -253,7 +253,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "text",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：临边作业（测试）",
+            placeholder: "如：临边作业",
           },
           {
             id: "inspectionContent",
@@ -261,7 +261,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: LONG_TEXT_LIMIT,
-            placeholder: "如：检查临边防护与安全帽佩戴（测试）",
+            placeholder: "如：检查临边防护与安全帽佩戴",
           },
           {
             id: "issues",
@@ -269,7 +269,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: LONG_TEXT_LIMIT,
-            placeholder: "如：一处防护缺失，已当场整改（测试）",
+            placeholder: "如：一处防护缺失，已当场整改",
           },
           {
             id: "rectification",
@@ -277,7 +277,7 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
             type: "textarea",
             required: true,
             maxLength: TEXT_LIMIT,
-            placeholder: "如：复查防护恢复情况（测试）",
+            placeholder: "如：复查防护恢复情况",
           },
         ],
       },

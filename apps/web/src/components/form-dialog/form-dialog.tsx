@@ -45,6 +45,8 @@ export type FormDialogProps = {
   onSave: (values: FormDialogValues) => void | boolean | Promise<void | boolean>
   /** 查看模式：字段只读，底部只保留关闭按钮。 */
   readOnly?: boolean
+  /** 隐藏「暂存」按钮（如编辑已提交/已退回记录时只能保存），默认显示。 */
+  hideDraftAction?: boolean
   /** 追加在字段之后的自定义内容（如角色、状态等非文本控件）。 */
   children?: ReactNode
   className?: string
@@ -89,6 +91,7 @@ function FormDialog({
   onDraft,
   onSave,
   readOnly = false,
+  hideDraftAction = false,
   children,
   className,
 }: FormDialogProps) {
@@ -265,9 +268,11 @@ function FormDialog({
                 <Button variant="ghost" type="button" onClick={requestClose}>
                   取消
                 </Button>
-                <Button variant="outline" type="button" onClick={handleDraft}>
-                  暂存
-                </Button>
+                {hideDraftAction ? null : (
+                  <Button variant="outline" type="button" onClick={handleDraft}>
+                    暂存
+                  </Button>
+                )}
                 <Button type="button" onClick={handleSave}>
                   保存
                 </Button>

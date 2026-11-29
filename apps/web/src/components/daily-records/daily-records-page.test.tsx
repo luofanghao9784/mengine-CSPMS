@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
-import { DailyRecordsPage } from "./daily-records-page"
+import { DailyRecordsPage, formatDateTime } from "./daily-records-page"
+import { DAILY_RECORD_GROUPS } from "./catalog"
 import type { DailyRecordItem, DailyRecordsApi } from "./types"
 
 const FULL_PERMISSIONS = new Set([
@@ -221,6 +222,74 @@ describe("DailyRecordsPage 表单与批量操作", () => {
     await waitFor(() => {
       expect(harness.list.mock.calls.length).toBeGreaterThan(listCallsBefore)
     })
+  })
+})
+
+describe("DailyRecordsPage 暂存按钮显隐", () => {
+  it("编辑已提交/已退回记录时无暂存；新建与编辑暂存记录时有暂存", async () => {
+    const user = userEvent.setup()
+    const submitted = makeRow({
+      id: "r-submitted",
+      status: "submitted",
+      summary: "本人已提交记录",
+      submittedAt: "2026-03-02T02:00:00.000Z",
+    })
+    const returned = makeRow({
+      id: "r-returned",
+      status: "returned",
+      summary: "本人已退回记录",
+      submittedAt: "2026-03-03T02:00:00.000Z",
+      returnReason: "请补充整改要求（测试）",
+    })
+    const draft = makeRow({ id: "r-draft-edit", status: "draft", summary: "本人暂存记录" })
+    const harness = createApi([submitted, returned, draft])
+    await renderPage(FULL_PERMISSIONS, harness)
+
+    await waitFor(() => {
+      expect(screen.getByText("本人已提交记录")).toBeInTheDocument()
+    })
+
+    for (const summary of ["本人已提交记录", "本人已退回记录"]) {
+      const row = screen.getByText(summary).closest("tr")
+      await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+      const dialog = screen.getByRole("dialog", { name: "编辑记录" })
+      expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
+      await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    }
+
+    const draftRow = screen.getByText("本人暂存记录").closest("tr")
+    await user.click(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" }))
+    const draftDialog = screen.getByRole("dialog", { name: "编辑记录" })
+    expect(within(draftDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+    await user.click(within(draftDialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    const createDialog = screen.getByRole("dialog", { name: "添加记录" })
+    expect(within(createDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+  })
+})
+
+describe("DailyRecordsPage 正式占位文案", () => {
+  it("目录内所有占位文字不含测试、演示、假等字样", () => {
+    const placeholders = DAILY_RECORD_GROUPS.flatMap((group) =>
+      group.subTypes.flatMap((subType) =>
+        subType.fields.flatMap((field) =>
+          field.placeholder === undefined ? [] : [field.placeholder],
+        ),
+      ),
+    )
+    expect(placeholders.length).toBeGreaterThan(0)
+    for (const placeholder of placeholders) {
+      expect(placeholder).not.toMatch(/测试|演示|假/u)
+    }
+  })
+})
+
+describe("formatDateTime 固定上海时区", () => {
+  it("UTC 2026-11-29T16:30:00Z 显示为上海时间 2026-11-30 00:30", () => {
+    expect(formatDateTime("2026-11-29T16:30:00Z")).toBe("2026-11-30 00:30")
   })
 })
 

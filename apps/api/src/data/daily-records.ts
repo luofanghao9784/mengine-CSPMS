@@ -281,6 +281,15 @@ export async function updateDailyRecord(
     if (current.status === 'approved') {
       throw new DataError(DATA_ERROR_CODES.recordLocked, '记录已审批通过，不能修改');
     }
+    if (
+      (current.status === 'submitted' || current.status === 'returned')
+      && input.action === 'draft'
+    ) {
+      throw new DataError(
+        DATA_ERROR_CODES.recordStatusConflict,
+        '已提交或已退回的记录不能改回暂存',
+      );
+    }
 
     const ownSimple = current.created_by_user_id === input.actorUserId
       && (current.status === 'draft' || current.status === 'returned');
@@ -290,15 +299,18 @@ export async function updateDailyRecord(
     }
 
     const nextStatus: DailyRecordStatus = input.action === 'submit' ? 'submitted' : 'draft';
-    await tx.query(
+    const updated = await tx.query(
       `UPDATE daily_records
        SET record_date = $4,
            content = $5::jsonb,
            summary = $6,
            status = $7,
-           submitted_at = CASE WHEN $7 = 'submitted' THEN NOW() ELSE NULL END,
+           submitted_at = CASE
+             WHEN $7 = 'submitted' THEN COALESCE(submitted_at, NOW())
+             ELSE NULL
+           END,
            return_reason = CASE WHEN $7 = 'submitted' THEN NULL ELSE return_reason END
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+       WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND status = $8`,
       [
         scope.tenantId,
         scope.projectId,
@@ -307,8 +319,15 @@ export async function updateDailyRecord(
         JSON.stringify(input.content),
         input.summary,
         nextStatus,
+        current.status,
       ],
     );
+    if (updated.rowCount !== 1) {
+      throw new DataError(
+        DATA_ERROR_CODES.recordStatusConflict,
+        '记录状态已变化，请刷新后重试',
+      );
+    }
 
     const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);
     if (record === null) {

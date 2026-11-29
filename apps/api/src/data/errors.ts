@@ -23,6 +23,7 @@ export const DATA_ERROR_CODES = {
   permissionDenied: 'DATA_PERMISSION_DENIED',
   recordNotFound: 'DATA_RECORD_NOT_FOUND',
   recordLocked: 'DATA_RECORD_LOCKED',
+  recordStatusConflict: 'DATA_RECORD_STATUS_CONFLICT',
   projectNotWritable: 'DATA_PROJECT_NOT_WRITABLE',
 } as const;
 

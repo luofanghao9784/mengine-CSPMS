@@ -152,6 +152,15 @@ function handleKnownError(
     case DATA_ERROR_CODES.recordLocked:
       sendError(reply, requestId, 409, ERROR_CODES.recordLocked, '记录当前状态不允许该操作');
       return true;
+    case DATA_ERROR_CODES.recordStatusConflict:
+      sendError(
+        reply,
+        requestId,
+        409,
+        ERROR_CODES.recordStatusConflict,
+        '已提交或已退回的记录不能改回暂存，请修改后重新保存',
+      );
+      return true;
     case DATA_ERROR_CODES.projectNotWritable:
       sendError(
         reply,

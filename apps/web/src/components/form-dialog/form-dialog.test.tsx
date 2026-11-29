@@ -111,6 +111,35 @@ describe("FormDialog 保存与暂存", () => {
     expect(onSave).not.toHaveBeenCalled()
   })
 
+  it("正向：默认显示暂存；hideDraftAction 时只保留取消与保存", () => {
+    function Harness({ hide }: { hide?: boolean }) {
+      return (
+        <FormDialog
+          open
+          onOpenChange={() => undefined}
+          title="测试表单（演示）"
+          groups={groups}
+          fields={fields}
+          values={{ title: "标题（演示）", code: "C-2（演示）", note: "" }}
+          dirty={false}
+          onFieldChange={() => undefined}
+          hideDraftAction={hide}
+          onCancel={() => undefined}
+          onDraft={() => undefined}
+          onSave={() => undefined}
+        />
+      )
+    }
+
+    const { rerender } = render(<Harness />)
+    expect(screen.getByRole("button", { name: "暂存" })).toBeInTheDocument()
+
+    rerender(<Harness hide />)
+    expect(screen.queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
+  })
+
   it("正向：必填通过后保存并关闭", async () => {
     const user = userEvent.setup()
     render(<Demo defaultOpen />)

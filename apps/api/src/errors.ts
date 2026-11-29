@@ -39,6 +39,8 @@ export const ERROR_CODES = {
   recordNotFound: 'RECORD_NOT_FOUND',
   /** 每日记录已审批通过（或非暂存记录被删除），当前不允许写操作。 */
   recordLocked: 'RECORD_LOCKED',
+  /** 已提交/已退回的记录不允许改回暂存，只能修改后重新提交。 */
+  recordStatusConflict: 'RECORD_STATUS_CONFLICT',
   /** 项目状态不允许新建、修改或删除每日记录。 */
   projectNotWritable: 'PROJECT_NOT_WRITABLE',
 } as const;

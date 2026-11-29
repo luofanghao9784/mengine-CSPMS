@@ -417,6 +417,7 @@ async function readRecordRow(
   summary: string;
   return_reason: string | null;
   submitted_at: Date | null;
+  updated_at: Date;
 }> {
   const result = await db.query<{
     status: string;
@@ -424,8 +425,9 @@ async function readRecordRow(
     summary: string;
     return_reason: string | null;
     submitted_at: Date | null;
+    updated_at: Date;
   }>(
-    `SELECT status, content, summary, return_reason, submitted_at
+    `SELECT status, content, summary, return_reason, submitted_at, updated_at
      FROM daily_records WHERE project_id = $1 AND id = $2`,
     [projectId, recordId],
   );
@@ -732,6 +734,151 @@ describe('F-37 每日记录接口', () => {
           expect(locked.statusCode).toBe(409);
           expect(locked.json()).toMatchObject({ code: 'RECORD_LOCKED' });
         }
+      });
+    });
+
+    it('验收4b：已提交/已退回记录暂存一律 409 且不改，再保存保留原 submitted_at', async () => {
+      await withRecordsApp(database, 'status_conflict', async (ctx) => {
+        const projectId = ctx.fixture.tenantA.projectAId;
+
+        const ownSubmitted = await createViaApi(ctx.handle, ctx.tokens.chief, projectId, {
+          groupCode: 'construction',
+          subType: 'environment',
+          recordDate: '2026-06-01',
+          content: ENVIRONMENT_CONTENT,
+          action: 'submit',
+        });
+        expect(ownSubmitted.submittedAt).not.toBeNull();
+        const ownSubmittedAt = ownSubmitted.submittedAt as string;
+        const ownUpdatedAt = ownSubmitted.updatedAt;
+        const ownDraftAttempt = await ctx.handle.app.inject({
+          method: 'PATCH',
+          url: recordPath(projectId, ownSubmitted.id),
+          headers: auth(ctx.tokens.chief),
+          payload: {
+            recordDate: '2026-06-02',
+            content: { ...ENVIRONMENT_CONTENT, weatherOk: false, impactReason: '降雨停工（测试）' },
+            action: 'draft',
+          },
+        });
+        expect(ownDraftAttempt.statusCode).toBe(409);
+        expect(ownDraftAttempt.json()).toMatchObject({ code: 'RECORD_STATUS_CONFLICT' });
+        const ownRow = await readRecordRow(ctx.db, projectId, ownSubmitted.id);
+        expect(ownRow.status).toBe('submitted');
+        expect(ownRow.content).toEqual(ENVIRONMENT_CONTENT);
+        expect(ownRow.return_reason).toBeNull();
+        expect(ownRow.submitted_at?.toISOString()).toBe(new Date(ownSubmittedAt).toISOString());
+        expect(ownRow.updated_at.toISOString()).toBe(new Date(ownUpdatedAt).toISOString());
+
+        const otherSubmitted = await createViaApi(ctx.handle, ctx.tokens.prof, projectId, {
+          groupCode: 'construction',
+          subType: 'environment',
+          recordDate: '2026-06-03',
+          content: ENVIRONMENT_CONTENT,
+          action: 'submit',
+        });
+        expect(otherSubmitted.submittedAt).not.toBeNull();
+        const otherSubmittedAt = otherSubmitted.submittedAt as string;
+        const otherUpdatedAt = otherSubmitted.updatedAt;
+        const otherDraftAttempt = await ctx.handle.app.inject({
+          method: 'PATCH',
+          url: recordPath(projectId, otherSubmitted.id),
+          headers: auth(ctx.tokens.chief),
+          payload: {
+            recordDate: '2026-06-04',
+            content: ENVIRONMENT_CONTENT,
+            action: 'draft',
+          },
+        });
+        expect(otherDraftAttempt.statusCode).toBe(409);
+        expect(otherDraftAttempt.json()).toMatchObject({ code: 'RECORD_STATUS_CONFLICT' });
+        const otherRow = await readRecordRow(ctx.db, projectId, otherSubmitted.id);
+        expect(otherRow.status).toBe('submitted');
+        expect(otherRow.content).toEqual(ENVIRONMENT_CONTENT);
+        expect(otherRow.submitted_at?.toISOString()).toBe(new Date(otherSubmittedAt).toISOString());
+        expect(otherRow.updated_at.toISOString()).toBe(new Date(otherUpdatedAt).toISOString());
+
+        const deleteAttempt = await ctx.handle.app.inject({
+          method: 'POST',
+          url: `${recordsPath(projectId)}/batch-delete`,
+          headers: auth(ctx.tokens.chief),
+          payload: { ids: [ownSubmitted.id, otherSubmitted.id] },
+        });
+        expect(deleteAttempt.statusCode).toBe(409);
+        expect(deleteAttempt.json()).toMatchObject({ code: 'RECORD_LOCKED' });
+        const stillThere = await ctx.db.query<{ id: string }>(
+          `SELECT id FROM daily_records WHERE project_id = $1 AND id = ANY($2::uuid[])`,
+          [projectId, [ownSubmitted.id, otherSubmitted.id]],
+        );
+        expect(stillThere.rows.map((row) => row.id).sort())
+          .toEqual([ownSubmitted.id, otherSubmitted.id].sort());
+
+        const returned = await createViaApi(ctx.handle, ctx.tokens.inspector, projectId, {
+          groupCode: 'inspection',
+          subType: 'quality',
+          recordDate: '2026-06-05',
+          content: INSPECTION_CONTENT,
+          action: 'submit',
+        });
+        expect(returned.submittedAt).not.toBeNull();
+        const returnedSubmittedAt = returned.submittedAt as string;
+        await markRecordStatus(
+          ctx.db,
+          projectId,
+          returned.id,
+          'returned',
+          '测试退回原因：请补充整改要求',
+          ctx.fixture.users.chief.id,
+        );
+        const returnedDraftAttempt = await ctx.handle.app.inject({
+          method: 'PATCH',
+          url: recordPath(projectId, returned.id),
+          headers: auth(ctx.tokens.inspector),
+          payload: {
+            recordDate: '2026-06-05',
+            content: INSPECTION_CONTENT,
+            action: 'draft',
+          },
+        });
+        expect(returnedDraftAttempt.statusCode).toBe(409);
+        expect(returnedDraftAttempt.json()).toMatchObject({ code: 'RECORD_STATUS_CONFLICT' });
+        const returnedRow = await readRecordRow(ctx.db, projectId, returned.id);
+        expect(returnedRow.status).toBe('returned');
+        expect(returnedRow.return_reason).toBe('测试退回原因：请补充整改要求');
+        expect(returnedRow.submitted_at?.toISOString()).toBe(new Date(returnedSubmittedAt).toISOString());
+
+        const chiefResave = await ctx.handle.app.inject({
+          method: 'PATCH',
+          url: recordPath(projectId, otherSubmitted.id),
+          headers: auth(ctx.tokens.chief),
+          payload: {
+            recordDate: '2026-06-06',
+            content: { ...ENVIRONMENT_CONTENT, weatherOk: false, impactReason: '高温停工（测试）' },
+            action: 'submit',
+          },
+        });
+        expect(chiefResave.statusCode).toBe(200);
+        expect(chiefResave.json<RecordBody>().status).toBe('submitted');
+        expect(chiefResave.json<RecordBody>().submittedAt).toBe(otherSubmittedAt);
+
+        const resubmitted = await ctx.handle.app.inject({
+          method: 'PATCH',
+          url: recordPath(projectId, returned.id),
+          headers: auth(ctx.tokens.inspector),
+          payload: {
+            recordDate: '2026-06-07',
+            content: { ...INSPECTION_CONTENT, rectification: '整改要求：复查并留存照片（测试）' },
+            action: 'submit',
+          },
+        });
+        expect(resubmitted.statusCode).toBe(200);
+        expect(resubmitted.json<RecordBody>().status).toBe('submitted');
+        expect(resubmitted.json<RecordBody>().returnReason).toBeNull();
+        expect(resubmitted.json<RecordBody>().submittedAt).toBe(returnedSubmittedAt);
+        const resubmittedRow = await readRecordRow(ctx.db, projectId, returned.id);
+        expect(resubmittedRow.status).toBe('submitted');
+        expect(resubmittedRow.return_reason).toBeNull();
+        expect(resubmittedRow.submitted_at?.toISOString()).toBe(new Date(returnedSubmittedAt).toISOString());
       });
     });
 

@@ -80,10 +80,21 @@ interface AppliedFilters {
 
 const EMPTY_FILTERS: AppliedFilters = { from: "", to: "", status: "all" }
 
-function formatDateTime(value: string): string {
+export function formatDateTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString("zh-CN", { hour12: false })
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((item) => item.type === type)?.value ?? ""
+  return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")}`
 }
 
 function optionLabel(options: readonly { value: string; label: string }[], value: string): string {
@@ -197,7 +208,7 @@ function ArrayRowsEditor({ definition, rows, readOnly, onChange }: ArrayRowsEdit
                     aria-label={labels.type}
                     value={row.type}
                     disabled={readOnly}
-                    placeholder="如：木工（测试）"
+                    placeholder="如：木工"
                     onChange={(event) => updateRow(index, { type: event.target.value })}
                   />
                 </div>
@@ -819,6 +830,10 @@ export function DailyRecordsPage({
         }}
         title={editing === null ? "添加记录" : "编辑记录"}
         description={formSubType === null ? undefined : `${formSubType.label} · ${groupCode === "construction" ? "施工情况" : "巡视检查"}`}
+        hideDraftAction={
+          editing !== null
+          && (editing.status === "submitted" || editing.status === "returned")
+        }
         groups={formGroups}
         fields={formFields}
         values={formValues}
