@@ -27,7 +27,7 @@ import {
   registerDatabaseSuite,
   runCli,
 } from '../db/test-support.ts';
-import type { ApiEnv } from '../env.ts';
+import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 import type { ProjectStatus } from '../data/types.ts';
 import { loginToken, seedAccessFixture, type AccessFixture } from './access-test-seed.ts';
 
@@ -50,6 +50,9 @@ const BASE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
   TRUST_PROXY: '127.0.0.1',
+  FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+  FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+  FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
 const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];

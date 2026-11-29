@@ -22,7 +22,7 @@ import {
 } from '../db/test-support.ts';
 import { createDb } from '../data/db.ts';
 import { createUser, deactivateUser, findCredentialByPhone } from '../data/users.ts';
-import type { ApiEnv } from '../env.ts';
+import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
 const TEST_PASSWORD_NEW = '测试-新口令-仅用例';
@@ -52,6 +52,9 @@ const BASE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
   TRUST_PROXY: '127.0.0.1',
+  FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+  FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+  FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from './app.ts';
 import type { DatabaseCheckResult, DatabaseProbe } from './db/probe.ts';
-import type { ApiEnv } from './env.ts';
+import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from './env.ts';
 
 // 全部为编造的测试值，带「测试-」标记。
 const FAKE_AUTH_HEADER = 'Bearer 测试-假令牌-不得出现在日志里';
@@ -31,6 +31,9 @@ const TEST_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
   TRUST_PROXY: '127.0.0.1',
+  FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+  FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+  FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
 interface Harness {
