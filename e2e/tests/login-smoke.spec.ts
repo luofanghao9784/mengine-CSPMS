@@ -17,7 +17,12 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, owner.phone, owner.password)
 
     await expect(page).toHaveURL(/\/company\/overview$/)
-    await expect(page.getByRole("status")).toContainText("项目总览")
+    await expect(page.getByRole("heading", { level: 2, name: "项目总览" })).toBeVisible()
+    const countCards = page.getByRole("region", { name: "项目状态计数" })
+    await expect(countCards).toBeVisible()
+    for (const label of ["三态项目合计", "商议中", "进行中", "结束申请中"]) {
+      await expect(countCards.getByText(label, { exact: true })).toBeVisible()
+    }
     const nav = companyNav(page)
     await expect(nav.getByRole("link")).toHaveCount(6)
     for (const label of COMPANY_NAV_LINK_LABELS) {

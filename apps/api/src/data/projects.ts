@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
-import type { ProjectRecord, ProjectStatus } from './types.ts';
+import type { ProjectPosition, ProjectRecord, ProjectStatus } from './types.ts';
 
 interface ProjectRow {
   id: string;
@@ -263,6 +263,308 @@ export async function listProjectsPage(
   return {
     items: itemsResult.rows.map(toProjectListItem),
     total: totalResult.rows[0]?.total ?? 0,
+  };
+}
+
+/** 公司首页项目总览固定的「待接入」指标键；顺序即前端展示顺序。 */
+export const OVERVIEW_PENDING_METRIC_KEYS = [
+  'siteLocation',
+  'supervisionLog',
+  'safetyLog',
+  'hazardousWorks',
+  'eventHandling',
+  'investmentProgress',
+  'contractAmount',
+  'constructionProgress',
+  'feeProgress',
+  'workerCount',
+] as const;
+
+export type OverviewPendingMetricKey = (typeof OVERVIEW_PENDING_METRIC_KEYS)[number];
+
+/** 无数据来源的指标一律返回 null，不以 0 或假数字代替。 */
+export type OverviewPendingMetrics = Readonly<Record<OverviewPendingMetricKey, null>>;
+
+const OVERVIEW_PENDING_METRICS: OverviewPendingMetrics = {
+  siteLocation: null,
+  supervisionLog: null,
+  safetyLog: null,
+  hazardousWorks: null,
+  eventHandling: null,
+  investmentProgress: null,
+  contractAmount: null,
+  constructionProgress: null,
+  feeProgress: null,
+  workerCount: null,
+};
+
+export interface OverviewProjectPosition {
+  readonly position: ProjectPosition;
+  readonly displayName: string;
+}
+
+export type CompanyOverviewProject = {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly status: ProjectStatus;
+  readonly startDate: string;
+  readonly endDate: string | null;
+  /** 按 UTC+8 的自然日计算，未开始为 0。 */
+  readonly daysSinceStart: number;
+  readonly memberCount: number;
+  readonly chiefSupervisor: ChiefSupervisorSummary | null;
+  readonly positions: readonly OverviewProjectPosition[];
+  readonly partyCount: number;
+  /** 前端据此渲染「待接入」，与下方各 null 字段一一对应。 */
+  readonly pendingMetrics: readonly OverviewPendingMetricKey[];
+} & OverviewPendingMetrics;
+
+export interface CompanyOverviewCounts {
+  readonly negotiating: number;
+  readonly inProgress: number;
+  readonly closing: number;
+  readonly total: number;
+}
+
+export interface CompanyOverviewQuery {
+  readonly page: number;
+  readonly pageSize: number;
+  /** 项目名称筛选，按字面量匹配（`%`、`_` 不放宽匹配范围）。 */
+  readonly q?: string;
+  readonly status?: Extract<ProjectStatus, 'negotiating' | 'in_progress' | 'closing'>;
+}
+
+export interface CompanyOverviewResult {
+  readonly tenant: { readonly id: string; readonly name: string };
+  readonly counts: CompanyOverviewCounts;
+  readonly projects: readonly CompanyOverviewProject[];
+  /** 当前筛选条件下的项目总数（分页用）。 */
+  readonly total: number;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+const OVERVIEW_TIMEZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const OVERVIEW_VISIBLE_WHERE = `
+  WHERE p.tenant_id = $1
+    AND p.status IN ('negotiating', 'in_progress', 'closing')
+    AND (
+      $2::boolean OR EXISTS (
+        SELECT 1
+        FROM project_members pm
+        INNER JOIN tenant_members tm
+          ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+        INNER JOIN users u ON u.id = tm.user_id
+        WHERE pm.tenant_id = p.tenant_id
+          AND pm.project_id = p.id
+          AND tm.user_id = $3
+          AND pm.is_active = TRUE
+          AND tm.is_active = TRUE
+          AND u.is_active = TRUE
+      )
+    )
+`;
+
+/**
+ * UTC+8 自然日差：未开始（含开始日在今天之后）为 0。
+ * 用 UTC 零点表示两个日历日再相减，避免运行进程所在时区影响结果。
+ */
+export function daysSinceStart(startDate: string, now: Date = new Date()): number {
+  const start = Date.parse(`${startDate}T00:00:00Z`);
+  if (!Number.isFinite(start)) {
+    return 0;
+  }
+  const todayKey = new Date(now.getTime() + OVERVIEW_TIMEZONE_OFFSET_MS)
+    .toISOString()
+    .slice(0, 10);
+  const today = Date.parse(`${todayKey}T00:00:00Z`);
+  return Math.max(0, Math.floor((today - start) / DAY_MS));
+}
+
+interface OverviewCountsRow {
+  negotiating: number;
+  in_progress: number;
+  closing: number;
+}
+
+interface OverviewProjectRow extends ProjectRow {
+  member_count: number;
+  chief_member_id: string | null;
+  chief_display_name: string | null;
+  party_count: number;
+  positions: OverviewProjectPosition[] | null;
+}
+
+function toCompanyOverviewProject(
+  row: OverviewProjectRow,
+  now: Date,
+): CompanyOverviewProject {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    status: row.status,
+    startDate: row.start_date,
+    endDate: row.end_date,
+    daysSinceStart: daysSinceStart(row.start_date, now),
+    memberCount: row.member_count,
+    chiefSupervisor:
+      row.chief_member_id === null || row.chief_display_name === null
+        ? null
+        : { memberId: row.chief_member_id, displayName: row.chief_display_name },
+    positions: row.positions ?? [],
+    partyCount: row.party_count,
+    pendingMetrics: OVERVIEW_PENDING_METRIC_KEYS,
+    ...OVERVIEW_PENDING_METRICS,
+  };
+}
+
+/**
+ * 公司首页项目总览：只读聚合本公司商议中 / 进行中 / 结束申请中三类项目。
+ *
+ * 固定四次查询（租户、计数、当页项目、筛选总数），不随页大小产生 N+1：
+ * 计数始终统计全部可见的三态项目，不受名称与状态筛选影响。
+ */
+export async function getCompanyOverview(
+  db: Db,
+  scope: TenantScope,
+  query: CompanyOverviewQuery,
+  visibility: ProjectListVisibility,
+  now: Date = new Date(),
+): Promise<CompanyOverviewResult> {
+  const q =
+    query.q === undefined || query.q.trim().length === 0
+      ? null
+      : escapeLikePattern(query.q.trim());
+  const status = query.status ?? null;
+  const visibilityParams = [
+    scope.tenantId,
+    isCompanyAdminVisibility(visibility),
+    visibility.userId,
+  ] as const;
+
+  const tenantResult = await db.query<{ id: string; name: string }>(
+    `SELECT id, name FROM tenants WHERE id = $1`,
+    [scope.tenantId],
+  );
+  const tenant = tenantResult.rows[0];
+  if (tenant === undefined) {
+    throw new Error('租户不存在');
+  }
+
+  const countsResult = await db.query<OverviewCountsRow>(
+    `SELECT
+       COUNT(*) FILTER (WHERE p.status = 'negotiating')::int AS negotiating,
+       COUNT(*) FILTER (WHERE p.status = 'in_progress')::int AS in_progress,
+       COUNT(*) FILTER (WHERE p.status = 'closing')::int AS closing
+     FROM projects p
+     ${OVERVIEW_VISIBLE_WHERE}`,
+    [...visibilityParams],
+  );
+  const countsRow = countsResult.rows[0] ?? { negotiating: 0, in_progress: 0, closing: 0 };
+  const counts: CompanyOverviewCounts = {
+    negotiating: countsRow.negotiating,
+    inProgress: countsRow.in_progress,
+    closing: countsRow.closing,
+    total: countsRow.negotiating + countsRow.in_progress + countsRow.closing,
+  };
+
+  const offset = (query.page - 1) * query.pageSize;
+  const itemsResult = await db.query<OverviewProjectRow>(
+    `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
+            p.created_at, p.updated_at,
+            COALESCE(mc.member_count, 0)::int AS member_count,
+            chief.member_id AS chief_member_id,
+            chief.display_name AS chief_display_name,
+            COALESCE(parties.party_count, 0)::int AS party_count,
+            positions.positions
+     FROM projects p
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS member_count
+       FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
+       WHERE pm.tenant_id = p.tenant_id
+         AND pm.project_id = p.id
+         AND pm.is_active = TRUE
+         AND tm.is_active = TRUE
+         AND u.is_active = TRUE
+     ) mc ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT tm.id AS member_id, u.display_name
+       FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
+       WHERE pm.tenant_id = p.tenant_id
+         AND pm.project_id = p.id
+         AND pm.position = 'chief_supervisor'
+         AND pm.is_active = TRUE
+         AND tm.is_active = TRUE
+         AND u.is_active = TRUE
+       ORDER BY pm.created_at, pm.id
+       LIMIT 1
+     ) chief ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS party_count
+       FROM project_parties pp
+       WHERE pp.tenant_id = p.tenant_id AND pp.project_id = p.id
+     ) parties ON TRUE
+     LEFT JOIN LATERAL (
+       SELECT json_agg(
+                json_build_object('position', ranked.position, 'displayName', ranked.display_name)
+                ORDER BY ranked.position_order, ranked.display_name, ranked.member_id
+              ) AS positions
+       FROM (
+         SELECT pm.position, u.display_name, pm.tenant_member_id AS member_id,
+                CASE pm.position
+                  WHEN 'chief_supervisor' THEN 1
+                  WHEN 'prof_supervisor' THEN 2
+                  WHEN 'safety_supervisor' THEN 3
+                  WHEN 'inspector' THEN 4
+                  ELSE 5
+                END AS position_order
+         FROM project_members pm
+         INNER JOIN tenant_members tm
+           ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+         INNER JOIN users u ON u.id = tm.user_id
+         WHERE pm.tenant_id = p.tenant_id
+           AND pm.project_id = p.id
+           AND pm.is_active = TRUE
+           AND tm.is_active = TRUE
+           AND u.is_active = TRUE
+         ORDER BY position_order, u.display_name, pm.tenant_member_id
+         LIMIT 8
+       ) ranked
+     ) positions ON TRUE
+     ${OVERVIEW_VISIBLE_WHERE}
+       AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
+       AND ($5::text IS NULL OR p.status = $5)
+     ORDER BY p.created_at, p.id
+     LIMIT $6 OFFSET $7`,
+    [...visibilityParams, q, status, query.pageSize, offset],
+  );
+
+  const countResult = await db.query<{ total: number }>(
+    `SELECT COUNT(*)::int AS total
+     FROM projects p
+     ${OVERVIEW_VISIBLE_WHERE}
+       AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
+       AND ($5::text IS NULL OR p.status = $5)`,
+    [...visibilityParams, q, status],
+  );
+
+  return {
+    tenant,
+    counts,
+    projects: itemsResult.rows.map((row) => toCompanyOverviewProject(row, now)),
+    total: countResult.rows[0]?.total ?? 0,
+    page: query.page,
+    pageSize: query.pageSize,
   };
 }
 
