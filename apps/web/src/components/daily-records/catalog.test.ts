@@ -8,7 +8,7 @@ import {
 } from "./catalog"
 
 describe("F-40 前端每日记录分组注册表", () => {
-  it("12 个分组按固定顺序排列，已启用 10 个、其余 2 个占位", () => {
+  it("12 个分组按固定顺序排列，12 个已全部启用", () => {
     expect(DAILY_RECORD_GROUPS.map((group) => group.code)).toEqual([
       "construction",
       "inspection",
@@ -29,7 +29,9 @@ describe("F-40 前端每日记录分组注册表", () => {
       "side_station",
       "material_inspection",
       "sampling",
+      "review",
       "acceptance",
+      "check",
       "meeting",
       "payment_claim",
       "document",

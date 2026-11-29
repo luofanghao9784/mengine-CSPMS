@@ -9,11 +9,13 @@
 import type { Tone } from "@/lib/status-tones"
 
 import { constructionGroup } from "./catalog-groups/construction"
+import { checkGroup } from "./catalog-groups/check"
 import { documentGroup } from "./catalog-groups/document"
 import { inspectionGroup } from "./catalog-groups/inspection"
 import { materialInspectionGroup } from "./catalog-groups/material-inspection"
 import { otherGroup } from "./catalog-groups/other"
 import { paymentClaimGroup } from "./catalog-groups/payment-claim"
+import { reviewGroup } from "./catalog-groups/review"
 import { samplingGroup } from "./catalog-groups/sampling"
 import { sideStationGroup } from "./catalog-groups/side-station"
 import { acceptanceGroup } from "./catalog-groups/acceptance"
@@ -58,9 +60,9 @@ export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
   sideStationGroup,
   materialInspectionGroup,
   samplingGroup,
-  { code: "review", label: "审查审核", enabled: false, subTypes: [] },
+  reviewGroup,
   acceptanceGroup,
-  { code: "check", label: "检查", enabled: false, subTypes: [] },
+  checkGroup,
   meetingGroup,
   paymentClaimGroup,
   documentGroup,

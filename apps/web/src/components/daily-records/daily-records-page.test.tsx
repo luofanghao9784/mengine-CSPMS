@@ -702,7 +702,7 @@ describe("formatDateTime 固定上海时区", () => {
 })
 
 describe("DailyRecordsPage 导航、空状态与错误状态", () => {
-  it("监理周报链接地址正确；月报、期报与其余 2 个分组禁用并标待接入", async () => {
+  it("监理周报链接地址正确；月报、期报禁用并标待接入，12 个分组全部可用", async () => {
     await renderPage(READONLY_PERMISSIONS, createApi([]))
 
     expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
@@ -717,18 +717,36 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
     expect(screen.getByRole("tab", { name: "工程款支付及索赔" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "工程单据" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "其他/工作记录及总结" })).toBeEnabled()
+    expect(screen.getByRole("tab", { name: "审查审核" })).toBeEnabled()
+    expect(screen.getByRole("tab", { name: "检查" })).toBeEnabled()
     fireEvent.click(screen.getByRole("tab", { name: "巡视检查" }))
     expect(screen.getByRole("tab", { name: /危大巡视.*待接入/u })).toHaveAttribute(
       "aria-disabled",
       "true",
     )
 
-    const disabledGroups = [
+    fireEvent.click(screen.getByRole("tab", { name: "审查审核" }))
+    expect(screen.getByRole("tab", { name: /施工人员管理.*待接入/u })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+
+    const allGroups = [
+      "施工情况",
+      "巡视检查",
+      "旁站",
+      "报验记录",
+      "见证取样和平行检验",
       "审查审核",
+      "验收情况",
       "检查",
+      "会议情况",
+      "工程款支付及索赔",
+      "工程单据",
+      "其他/工作记录及总结",
     ]
-    for (const label of disabledGroups) {
-      expect(screen.getByRole("tab", { name: `${label}待接入` })).toBeDisabled()
+    for (const label of allGroups) {
+      expect(screen.getByRole("tab", { name: label })).toBeEnabled()
     }
   })
 

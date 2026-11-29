@@ -8,11 +8,13 @@
  */
 
 import { constructionGroup } from './daily-record-groups/construction.ts';
+import { checkGroup } from './daily-record-groups/check.ts';
 import { documentGroup } from './daily-record-groups/document.ts';
 import { inspectionGroup } from './daily-record-groups/inspection.ts';
 import { materialInspectionGroup } from './daily-record-groups/material-inspection.ts';
 import { otherGroup } from './daily-record-groups/other.ts';
 import { paymentClaimGroup } from './daily-record-groups/payment-claim.ts';
+import { reviewGroup } from './daily-record-groups/review.ts';
 import { samplingGroup } from './daily-record-groups/sampling.ts';
 import { sideStationGroup } from './daily-record-groups/side-station.ts';
 import { acceptanceGroup } from './daily-record-groups/acceptance.ts';
@@ -33,28 +35,9 @@ export const DAILY_RECORD_GROUP_MODULES = [
   sideStationGroup,
   materialInspectionGroup,
   samplingGroup,
-  {
-    code: 'review',
-    label: '审查审核',
-    pending: true,
-    subTypes: [
-      { code: 'company_qualification', label: '公司资质审查' },
-      { code: 'personnel_qualification', label: '人员资格审查' },
-      { code: 'construction_plan', label: '非危大施工方案审查' },
-    ],
-  },
+  reviewGroup,
   acceptanceGroup,
-  {
-    code: 'check',
-    label: '检查',
-    pending: true,
-    subTypes: [
-      { code: 'periodic', label: '周期检查' },
-      { code: 'special', label: '专项检查' },
-      { code: 'external', label: '外部检查' },
-      { code: 'migrant_worker', label: '农民工专项检查' },
-    ],
-  },
+  checkGroup,
   meetingGroup,
   paymentClaimGroup,
   documentGroup,
