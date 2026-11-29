@@ -11,6 +11,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { MIGRATIONS_DIR } from './commands.ts';
+import { findHardcodedRoleGrants } from './migration-role-grants.ts';
 import { isCommentOnly, readMigrations } from './migrations.ts';
 
 describe('仓库里的迁移目录', () => {
@@ -35,5 +36,18 @@ describe('仓库里的迁移目录', () => {
     for (const migration of migrations) {
       expect(migration.sql.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it('迁移 SQL 不写死具体应用角色名做授权/回收/改属主（F-31b）', async () => {
+    const migrations = await readMigrations(MIGRATIONS_DIR);
+
+    const violations = migrations.flatMap((migration) =>
+      findHardcodedRoleGrants(migration.sql).map((violation) => ({
+        migration: migration.name,
+        ...violation,
+      })),
+    );
+
+    expect(violations).toEqual([]);
   });
 });
