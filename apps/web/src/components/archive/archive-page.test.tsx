@@ -220,7 +220,7 @@ describe("ArchivePage 资料归档页", () => {
     expect(screen.getByText(/上传时间由系统记录/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("combobox", { name: "公开方式" }))
-    const specificOption = screen.getByRole("option", { name: "特定（待接入）" })
+    const specificOption = await screen.findByRole("option", { name: "特定（待接入）" })
     expect(specificOption).toHaveAttribute("aria-disabled", "true")
     await user.keyboard("{Escape}")
 
