@@ -195,7 +195,7 @@ describe("ApprovalsPage 页签与列表", () => {
     expect(screen.getByRole("button", { name: "审批记录" })).toBeInTheDocument()
   })
 
-  it("分组筛选只列已启用的 7 个分组，新分组记录按注册表显示类型与只读内容", async () => {
+  it("分组筛选只列已启用的 10 个分组，新分组记录按注册表显示类型与只读内容", async () => {
     const user = userEvent.setup()
     const materialSummary = "材料｜演示钢筋（测试）｜3# 楼 5 层（测试）｜12.50吨｜同意进场：是"
     const material = makeDaily(9, {
@@ -230,6 +230,9 @@ describe("ApprovalsPage 页签与列表", () => {
       "见证取样和平行检验",
       "验收情况",
       "会议情况",
+      "工程款支付及索赔",
+      "工程单据",
+      "其他/工作记录及总结",
     ])
     await user.keyboard("{Escape}")
 
