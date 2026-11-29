@@ -1,0 +1,418 @@
+/**
+ * F-37 每日记录接口（项目级）。
+ *
+ * 路由声明 `project.record.view / create / update_own`；「他人记录」和
+ * 「本人已提交记录」所需的 `project.record.update_any` 由业务层按记录归属二次校验。
+ */
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+
+import '../session/session-types.ts';
+
+import type { Db } from '../data/db.ts';
+import {
+  DAILY_RECORD_GROUP_CODES,
+  DAILY_RECORD_STATUSES,
+  buildDailyRecordSummary,
+  isDailyRecordSubType,
+  parseDailyRecordContent,
+} from '../data/daily-records-catalog.ts';
+import {
+  createDailyRecord,
+  deleteDailyRecords,
+  findDailyRecordById,
+  listDailyRecords,
+  updateDailyRecord,
+} from '../data/daily-records.ts';
+import { isDbUnavailableError } from '../data/db-unavailable.ts';
+import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import type { DailyRecordRecord } from '../data/types.ts';
+import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
+import type { AppLogger } from '../logging.ts';
+import type { ProjectScope } from '../permissions/scope.ts';
+import { scopeFromAccess } from '../permissions/scope.ts';
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+
+function isCalendarDate(value: string): boolean {
+  if (!DATE_PATTERN.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+const dateSchema = z
+  .string()
+  .regex(DATE_PATTERN, '日期格式应为 YYYY-MM-DD')
+  .refine(isCalendarDate, '日期不存在');
+
+const actionSchema = z.enum(['draft', 'submit']);
+const subTypeSchema = z.string().trim().min(1).max(50);
+
+const listQuerySchema = z
+  .object({
+    groupCode: z.enum(DAILY_RECORD_GROUP_CODES),
+    subType: subTypeSchema.optional(),
+    from: dateSchema.optional(),
+    to: dateSchema.optional(),
+    status: z.enum(DAILY_RECORD_STATUSES).optional(),
+    page: z.coerce.number().int().min(1).default(1),
+    pageSize: z.coerce.number().int().min(1).max(50).default(10),
+  })
+  .strict();
+
+const createBodySchema = z
+  .object({
+    groupCode: z.enum(DAILY_RECORD_GROUP_CODES),
+    subType: subTypeSchema,
+    recordDate: dateSchema,
+    content: z.unknown(),
+    action: actionSchema,
+  })
+  .strict();
+
+const updateBodySchema = z
+  .object({
+    groupCode: z.enum(DAILY_RECORD_GROUP_CODES).optional(),
+    subType: subTypeSchema.optional(),
+    recordDate: dateSchema,
+    content: z.unknown(),
+    action: actionSchema,
+  })
+  .strict();
+
+const batchDeleteBodySchema = z
+  .object({
+    ids: z.array(z.string().uuid()).min(1).max(50),
+  })
+  .strict();
+
+const recordIdParamSchema = z.object({ rid: z.string().uuid() });
+
+export interface DailyRecordRoutesDeps {
+  readonly db: Db | null;
+  readonly logger: AppLogger;
+}
+
+interface RequestScope {
+  readonly scope: ProjectScope;
+  readonly userId: string;
+  readonly permissions: readonly string[];
+}
+
+function databaseUnavailable(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(503)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
+}
+
+function sendError(
+  reply: FastifyReply,
+  requestId: string,
+  status: number,
+  code: ErrorCode,
+  message: string,
+): void {
+  reply
+    .code(status)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(code, message, requestId));
+}
+
+function requestScopeOf(
+  request: FastifyRequest,
+  reply: FastifyReply,
+): RequestScope | null {
+  const access = request.access;
+  if (access === undefined) {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  const scope = scopeFromAccess(access);
+  if (scope.kind !== 'project') {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  return { scope, userId: access.userId, permissions: access.permissions };
+}
+
+function handleKnownError(
+  error: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): boolean {
+  if (!(error instanceof DataError)) {
+    return false;
+  }
+  switch (error.code) {
+    case DATA_ERROR_CODES.recordNotFound:
+      sendError(reply, requestId, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
+      return true;
+    case DATA_ERROR_CODES.recordLocked:
+      sendError(reply, requestId, 409, ERROR_CODES.recordLocked, '记录当前状态不允许该操作');
+      return true;
+    case DATA_ERROR_CODES.projectNotWritable:
+      sendError(
+        reply,
+        requestId,
+        409,
+        ERROR_CODES.projectNotWritable,
+        '当前项目状态不允许写入每日记录',
+      );
+      return true;
+    case DATA_ERROR_CODES.projectNotFound:
+      sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
+      return true;
+    case DATA_ERROR_CODES.permissionDenied:
+      sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权操作该记录');
+      return true;
+    default:
+      return false;
+  }
+}
+
+function parseOrReply<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): T | undefined {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    return undefined;
+  }
+  return parsed.data;
+}
+
+/** 对外响应不返回 tenant_id / project_id；记录已按项目范围校验。 */
+function presentDailyRecord(record: DailyRecordRecord) {
+  return {
+    id: record.id,
+    groupCode: record.groupCode,
+    subType: record.subType,
+    recordDate: record.recordDate,
+    content: record.content,
+    summary: record.summary,
+    status: record.status,
+    createdByUserId: record.createdByUserId,
+    createdByName: record.createdByName,
+    createdByMe: record.createdByMe,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    submittedAt: record.submittedAt,
+    decidedAt: record.decidedAt,
+    decidedByUserId: record.decidedByUserId,
+    returnReason: record.returnReason,
+  };
+}
+
+export function registerDailyRecordRoutes(
+  app: FastifyInstance,
+  deps: DailyRecordRoutesDeps,
+): void {
+  async function runWithDb<T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    fn: (db: Db) => Promise<T | 'unavailable'>,
+  ): Promise<T | undefined> {
+    if (deps.db === null) {
+      databaseUnavailable(reply, request.id);
+      return undefined;
+    }
+    try {
+      const result = await fn(deps.db);
+      if (result === 'unavailable') {
+        databaseUnavailable(reply, request.id);
+        return undefined;
+      }
+      return result;
+    } catch (error) {
+      if (isDbUnavailableError(error)) {
+        deps.logger.warn(
+          { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+          'database query failed',
+        );
+        databaseUnavailable(reply, request.id);
+        return undefined;
+      }
+      if (handleKnownError(error, reply, request.id)) {
+        return undefined;
+      }
+      throw error;
+    }
+  }
+
+  app.get(
+    '/projects/:pid/records',
+    { config: { access: { permission: 'project.record.view', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const query = parseOrReply(listQuerySchema, request.query, reply, request.id);
+      if (query === undefined) return;
+      if (
+        query.subType !== undefined
+        && !isDailyRecordSubType(query.groupCode, query.subType)
+      ) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '子类型不属于该分组');
+        return;
+      }
+      if (query.from !== undefined && query.to !== undefined && query.from > query.to) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '开始日期不能晚于结束日期');
+        return;
+      }
+
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const result = await runWithDb(request, reply, async (db) =>
+        listDailyRecords(
+          db,
+          context.scope,
+          {
+            groupCode: query.groupCode,
+            subType: query.subType,
+            from: query.from,
+            to: query.to,
+            status: query.status,
+            page: query.page,
+            pageSize: query.pageSize,
+          },
+          context.userId,
+        ));
+      if (result === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send({
+        items: result.items.map(presentDailyRecord),
+        total: result.total,
+        page: query.page,
+        pageSize: query.pageSize,
+      });
+    },
+  );
+
+  app.get(
+    '/projects/:pid/records/:rid',
+    { config: { access: { permission: 'project.record.view', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const params = parseOrReply(recordIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) return;
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const record = await runWithDb(request, reply, async (db) =>
+        findDailyRecordById(db, context.scope, params.rid, context.userId));
+      if (record === undefined) return;
+      if (record === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
+        return;
+      }
+
+      reply.type('application/json; charset=utf-8').send(presentDailyRecord(record));
+    },
+  );
+
+  app.post(
+    '/projects/:pid/records',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const body = parseOrReply(createBodySchema, request.body, reply, request.id);
+      if (body === undefined) return;
+      if (!isDailyRecordSubType(body.groupCode, body.subType)) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '未知的分组或子类型');
+        return;
+      }
+      const parsed = parseDailyRecordContent(body.groupCode, body.subType, body.content);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '填写内容不合法');
+        return;
+      }
+
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const record = await runWithDb(request, reply, async (db) =>
+        createDailyRecord(db, context.scope, {
+          groupCode: body.groupCode,
+          subType: body.subType,
+          recordDate: body.recordDate,
+          content: parsed.content,
+          summary: buildDailyRecordSummary(body.groupCode, body.subType, parsed.content),
+          status: body.action === 'draft' ? 'draft' : 'submitted',
+          createdByUserId: context.userId,
+        }));
+      if (record === undefined) return;
+
+      reply.code(201).type('application/json; charset=utf-8').send(presentDailyRecord(record));
+    },
+  );
+
+  app.patch(
+    '/projects/:pid/records/:rid',
+    { config: { access: { permission: 'project.record.update_own', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const params = parseOrReply(recordIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) return;
+      const body = parseOrReply(updateBodySchema, request.body, reply, request.id);
+      if (body === undefined) return;
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const existing = await runWithDb(request, reply, async (db) =>
+        findDailyRecordById(db, context.scope, params.rid, context.userId));
+      if (existing === undefined) return;
+      if (existing === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
+        return;
+      }
+
+      const groupCode = body.groupCode ?? existing.groupCode;
+      const subType = body.subType ?? existing.subType;
+      if (groupCode !== existing.groupCode || subType !== existing.subType) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '分组与子类型不可修改');
+        return;
+      }
+      const parsed = parseDailyRecordContent(groupCode, subType, body.content);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '填写内容不合法');
+        return;
+      }
+
+      const record = await runWithDb(request, reply, async (db) =>
+        updateDailyRecord(db, context.scope, params.rid, {
+          recordDate: body.recordDate,
+          content: parsed.content,
+          summary: buildDailyRecordSummary(groupCode, subType, parsed.content),
+          action: body.action,
+          actorUserId: context.userId,
+          actorPermissions: context.permissions,
+        }));
+      if (record === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send(presentDailyRecord(record));
+    },
+  );
+
+  app.post(
+    '/projects/:pid/records/batch-delete',
+    { config: { access: { permission: 'project.record.update_own', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const body = parseOrReply(batchDeleteBodySchema, request.body, reply, request.id);
+      if (body === undefined) return;
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const result = await runWithDb(request, reply, async (db) => {
+        await deleteDailyRecords(db, context.scope, {
+          ids: body.ids,
+          actorUserId: context.userId,
+          actorPermissions: context.permissions,
+        });
+        return true;
+      });
+      if (result === undefined) return;
+
+      reply.code(204).send();
+    },
+  );
+}

@@ -1,0 +1,375 @@
+/**
+ * F-37 每日记录仓储。
+ *
+ * 所有导出函数第一个参数之后的 `scope` 均为 `ProjectScope`，
+ * SQL 同时带 `tenant_id` 与 `project_id` 条件，跨项目/跨公司数据一律查不到。
+ */
+
+import type { ProjectScope } from '../permissions/scope.ts';
+import type { Db } from './db.ts';
+import { DataError, DATA_ERROR_CODES } from './errors.ts';
+import {
+  DAILY_RECORD_WRITABLE_PROJECT_STATUSES,
+  type DailyRecordStatus,
+} from './daily-records-catalog.ts';
+import type { DailyRecordRecord, ProjectStatus } from './types.ts';
+
+interface DailyRecordRow {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  group_code: string;
+  sub_type: string;
+  record_date: string;
+  content: unknown;
+  summary: string;
+  status: DailyRecordStatus;
+  created_by_user_id: string;
+  created_by_name: string;
+  created_at: Date;
+  updated_at: Date;
+  submitted_at: Date | null;
+  decided_at: Date | null;
+  decided_by_user_id: string | null;
+  return_reason: string | null;
+}
+
+interface LockedRecordRow {
+  id: string;
+  status: DailyRecordStatus;
+  created_by_user_id: string;
+}
+
+const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, d.group_code, d.sub_type,
+                              d.record_date, d.content, d.summary, d.status,
+                              d.created_by_user_id, u.display_name AS created_by_name,
+                              d.created_at, d.updated_at, d.submitted_at, d.decided_at,
+                              d.decided_by_user_id, d.return_reason
+                       FROM daily_records d
+                       INNER JOIN users u ON u.id = d.created_by_user_id`;
+
+const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set(
+  DAILY_RECORD_WRITABLE_PROJECT_STATUSES,
+);
+
+function toDailyRecordRecord(
+  row: DailyRecordRow,
+  viewerUserId: string,
+): DailyRecordRecord {
+  const content =
+    typeof row.content === 'object' && row.content !== null && !Array.isArray(row.content)
+      ? (row.content as Record<string, unknown>)
+      : {};
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    projectId: row.project_id,
+    groupCode: row.group_code,
+    subType: row.sub_type,
+    recordDate: row.record_date,
+    content,
+    summary: row.summary,
+    status: row.status,
+    createdByUserId: row.created_by_user_id,
+    createdByName: row.created_by_name,
+    createdByMe: row.created_by_user_id === viewerUserId,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    submittedAt: row.submitted_at,
+    decidedAt: row.decided_at,
+    decidedByUserId: row.decided_by_user_id,
+    returnReason: row.return_reason,
+  };
+}
+
+function hasPermission(permissions: readonly string[], code: string): boolean {
+  return permissions.includes(code);
+}
+
+function assertWritableProjectStatus(status: ProjectStatus): void {
+  if (!WRITABLE_PROJECT_STATUSES.has(status)) {
+    throw new DataError(
+      DATA_ERROR_CODES.projectNotWritable,
+      '当前项目状态不允许写入每日记录',
+    );
+  }
+}
+
+/** 项目行加锁并校验可写状态；项目不存在或越权由范围条件统一返回 not found。 */
+async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
+  const result = await tx.query<{ status: ProjectStatus }>(
+    `SELECT status FROM projects
+     WHERE tenant_id = $1 AND id = $2
+     FOR UPDATE`,
+    [scope.tenantId, scope.projectId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
+  }
+  assertWritableProjectStatus(row.status);
+}
+
+export interface ListDailyRecordsFilter {
+  readonly groupCode: string;
+  readonly subType?: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly status?: DailyRecordStatus;
+  readonly page: number;
+  readonly pageSize: number;
+}
+
+export interface ListDailyRecordsResult {
+  readonly items: readonly DailyRecordRecord[];
+  readonly total: number;
+}
+
+/** 项目内某分组的每日记录列表；按填写日期、创建时间倒序。 */
+export async function listDailyRecords(
+  db: Db,
+  scope: ProjectScope,
+  filter: ListDailyRecordsFilter,
+  viewerUserId: string,
+): Promise<ListDailyRecordsResult> {
+  const params: unknown[] = [scope.tenantId, scope.projectId, filter.groupCode];
+  const conditions = [
+    'd.tenant_id = $1',
+    'd.project_id = $2',
+    'd.group_code = $3',
+  ];
+
+  if (filter.subType !== undefined) {
+    params.push(filter.subType);
+    conditions.push(`d.sub_type = $${params.length}`);
+  }
+  if (filter.from !== undefined) {
+    params.push(filter.from);
+    conditions.push(`d.record_date >= $${params.length}::date`);
+  }
+  if (filter.to !== undefined) {
+    params.push(filter.to);
+    conditions.push(`d.record_date <= $${params.length}::date`);
+  }
+  if (filter.status !== undefined) {
+    params.push(filter.status);
+    conditions.push(`d.status = $${params.length}`);
+  }
+
+  const where = conditions.join(' AND ');
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM daily_records d WHERE ${where}`,
+    params,
+  );
+
+  const offset = (filter.page - 1) * filter.pageSize;
+  const listParams = [...params, filter.pageSize, offset];
+  const result = await db.query<DailyRecordRow>(
+    `${RECORD_SELECT}
+     WHERE ${where}
+     ORDER BY d.record_date DESC, d.created_at DESC, d.id DESC
+     LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+    listParams,
+  );
+
+  return {
+    items: result.rows.map((row) => toDailyRecordRecord(row, viewerUserId)),
+    total: countResult.rows[0]?.total ?? 0,
+  };
+}
+
+/** 项目内单条记录；跨项目、跨公司均返回 null（路由统一报 404）。 */
+export async function findDailyRecordById(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  viewerUserId: string,
+): Promise<DailyRecordRecord | null> {
+  const result = await db.query<DailyRecordRow>(
+    `${RECORD_SELECT}
+     WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.id = $3`,
+    [scope.tenantId, scope.projectId, recordId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toDailyRecordRecord(row, viewerUserId);
+}
+
+export interface CreateDailyRecordInput {
+  readonly groupCode: string;
+  readonly subType: string;
+  readonly recordDate: string;
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly summary: string;
+  readonly status: Extract<DailyRecordStatus, 'draft' | 'submitted'>;
+  readonly createdByUserId: string;
+}
+
+/** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
+export async function createDailyRecord(
+  db: Db,
+  scope: ProjectScope,
+  input: CreateDailyRecordInput,
+): Promise<DailyRecordRecord> {
+  return db.transaction(async (tx) => {
+    await lockWritableProject(tx, scope);
+    const inserted = await tx.query<{ id: string }>(
+      `INSERT INTO daily_records
+         (tenant_id, project_id, group_code, sub_type, record_date, content, summary,
+          status, created_by_user_id, submitted_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9,
+               CASE WHEN $8 = 'submitted' THEN NOW() ELSE NULL END)
+       RETURNING id`,
+      [
+        scope.tenantId,
+        scope.projectId,
+        input.groupCode,
+        input.subType,
+        input.recordDate,
+        JSON.stringify(input.content),
+        input.summary,
+        input.status,
+        input.createdByUserId,
+      ],
+    );
+    const id = inserted.rows[0]?.id;
+    if (id === undefined) {
+      throw new Error('新建每日记录失败：没有返回行');
+    }
+    const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
+    if (record === null) {
+      throw new Error('新建每日记录后未能读回');
+    }
+    return record;
+  });
+}
+
+export interface UpdateDailyRecordInput {
+  readonly recordDate: string;
+  readonly content: Readonly<Record<string, unknown>>;
+  readonly summary: string;
+  readonly action: 'draft' | 'submit';
+  readonly actorUserId: string;
+  readonly actorPermissions: readonly string[];
+}
+
+/**
+ * 修改记录。
+ * - approved 一律 409 RECORD_LOCKED；
+ * - 本人 draft/returned 需 update_own；本人 submitted 与他人记录需 update_any；
+ * - returned 重新保存为 submitted 时清空 return_reason。
+ */
+export async function updateDailyRecord(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  input: UpdateDailyRecordInput,
+): Promise<DailyRecordRecord> {
+  return db.transaction(async (tx) => {
+    await lockWritableProject(tx, scope);
+
+    const locked = await tx.query<LockedRecordRow>(
+      `SELECT id, status, created_by_user_id
+       FROM daily_records
+       WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+       FOR UPDATE`,
+      [scope.tenantId, scope.projectId, recordId],
+    );
+    const current = locked.rows[0];
+    if (current === undefined) {
+      throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
+    }
+    if (current.status === 'approved') {
+      throw new DataError(DATA_ERROR_CODES.recordLocked, '记录已审批通过，不能修改');
+    }
+
+    const ownSimple = current.created_by_user_id === input.actorUserId
+      && (current.status === 'draft' || current.status === 'returned');
+    const required = ownSimple ? 'project.record.update_own' : 'project.record.update_any';
+    if (!hasPermission(input.actorPermissions, required)) {
+      throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权修改该记录');
+    }
+
+    const nextStatus: DailyRecordStatus = input.action === 'submit' ? 'submitted' : 'draft';
+    await tx.query(
+      `UPDATE daily_records
+       SET record_date = $4,
+           content = $5::jsonb,
+           summary = $6,
+           status = $7,
+           submitted_at = CASE WHEN $7 = 'submitted' THEN NOW() ELSE NULL END,
+           return_reason = CASE WHEN $7 = 'submitted' THEN NULL ELSE return_reason END
+       WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+      [
+        scope.tenantId,
+        scope.projectId,
+        recordId,
+        input.recordDate,
+        JSON.stringify(input.content),
+        input.summary,
+        nextStatus,
+      ],
+    );
+
+    const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);
+    if (record === null) {
+      throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
+    }
+    return record;
+  });
+}
+
+export interface DeleteDailyRecordsInput {
+  readonly ids: readonly string[];
+  readonly actorUserId: string;
+  readonly actorPermissions: readonly string[];
+}
+
+/**
+ * 批量删除：同一事务内先锁行并逐条校验，全部通过后才删除。
+ * 任一条不是 draft、任一条无权，整批失败且一条都不删。
+ */
+export async function deleteDailyRecords(
+  db: Db,
+  scope: ProjectScope,
+  input: DeleteDailyRecordsInput,
+): Promise<void> {
+  const uniqueIds = [...new Set(input.ids)];
+  if (uniqueIds.length === 0) {
+    return;
+  }
+
+  await db.transaction(async (tx) => {
+    await lockWritableProject(tx, scope);
+
+    const locked = await tx.query<LockedRecordRow>(
+      `SELECT id, status, created_by_user_id
+       FROM daily_records
+       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+       FOR UPDATE`,
+      [scope.tenantId, scope.projectId, uniqueIds],
+    );
+    if (locked.rows.length !== uniqueIds.length) {
+      throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
+    }
+
+    for (const row of locked.rows) {
+      if (row.status !== 'draft') {
+        throw new DataError(DATA_ERROR_CODES.recordLocked, '只有暂存的记录可以删除');
+      }
+      const required = row.created_by_user_id === input.actorUserId
+        ? 'project.record.update_own'
+        : 'project.record.update_any';
+      if (!hasPermission(input.actorPermissions, required)) {
+        throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权删除该记录');
+      }
+    }
+
+    for (const id of uniqueIds) {
+      await tx.query(
+        `DELETE FROM daily_records
+         WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+        [scope.tenantId, scope.projectId, id],
+      );
+    }
+  });
+}

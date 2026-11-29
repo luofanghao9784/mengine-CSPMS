@@ -70,3 +70,14 @@ describe("StatusTag 状态 → 颜色映射（表驱动）", () => {
     expect(tag).toHaveTextContent("")
   })
 })
+
+describe("StatusTag 显式语义色", () => {
+  it("同名状态可按业务显式指定语义色，不影响全局映射", () => {
+    render(<StatusTag status="待审批" tone="sky" />)
+
+    const tag = screen.getByText("待审批")
+    expect(tag).toHaveAttribute("data-tone", "sky")
+    expect(tag.className).toContain("bg-tone-sky-bg")
+    expect(toneForStatus("待审批")).toBe("amber")
+  })
+})

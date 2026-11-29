@@ -153,3 +153,35 @@ describe("FormDialog 脏数据关闭", () => {
     expect(visited.size).toBeGreaterThanOrEqual(2)
   })
 })
+describe("FormDialog 只读查看", () => {
+  it("只读时字段禁用，底部只保留关闭按钮", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn()
+    const onDraft = vi.fn()
+    render(
+      <FormDialog
+        open
+        onOpenChange={() => undefined}
+        readOnly
+        title="查看记录（演示）"
+        groups={groups}
+        fields={fields}
+        values={{ title: "只读标题（演示）", code: "R-1（演示）", note: "只读备注（演示）" }}
+        dirty={false}
+        onFieldChange={() => undefined}
+        onCancel={() => undefined}
+        onDraft={onDraft}
+        onSave={onSave}
+      />,
+    )
+
+    expect(screen.getByRole("textbox", { name: /标题（演示）/u })).toBeDisabled()
+    expect(screen.getByRole("textbox", { name: /编码（演示）/u })).toBeDisabled()
+    expect(screen.getByRole("textbox", { name: /备注（演示）/u })).toBeDisabled()
+    expect(screen.queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
+    expect(onDraft).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "关闭" }))
+  })
+})
