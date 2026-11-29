@@ -28,3 +28,7 @@ DATABASE_URL
 
 # 迁移用连接串（F-13 / F-26 db:migrate）；可与应用角色相同或单独 migrator，只比对键名。
 MIGRATION_DATABASE_URL
+
+# production 必填。资料文件存储根目录（绝对路径，F-44）；测试环境为 /opt/jianli/data/files
+# （API 单元 ProtectSystem=strict 只放行 /opt/jianli/data 可写；备份时与数据目录一并打包）。
+FILE_STORAGE_DIR

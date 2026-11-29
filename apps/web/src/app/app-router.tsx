@@ -4,6 +4,8 @@ import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
 import { ApprovalsPage } from "@/components/approvals/approvals-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
+import { ArchivePage } from "@/components/archive/archive-page"
+import type { ArchiveApi } from "@/components/archive/types"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { PartiesPage } from "@/components/company/parties-page"
@@ -49,6 +51,8 @@ export interface AppRouterProps {
   weeklyReportsApi?: WeeklyReportsApi
   /** 总监审批数据源；测试注入假实现，生产走默认接口适配器。 */
   approvalsApi?: ApprovalsApi
+  /** 资料归档数据源；测试注入假实现，生产走默认接口适配器。 */
+  archiveApi?: ArchiveApi
 }
 
 function readBrowserLocation(): string {
@@ -143,6 +147,7 @@ export function AppRouter({
   dailyRecordsApi,
   weeklyReportsApi,
   approvalsApi,
+  archiveApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -324,6 +329,7 @@ export function AppRouter({
           dailyRecordsApi,
           weeklyReportsApi,
           approvalsApi,
+          archiveApi,
         )}
       </AppShell>
     )
@@ -368,6 +374,7 @@ function renderProjectWorkspacePage(
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,
   approvalsApi?: ApprovalsApi,
+  archiveApi?: ArchiveApi,
 ): ReactNode {
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
@@ -382,6 +389,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "records") {
     return <DailyRecordsPage projectId={pid} permissions={permissions} api={dailyRecordsApi} />
+  }
+  if (section === "archive") {
+    return <ArchivePage projectId={pid} permissions={permissions} api={archiveApi} />
   }
   return <PlaceholderPage title={pageDef.title} subtitle={subtitle} />
 }

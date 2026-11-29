@@ -32,6 +32,9 @@ const DEFAULT_BASE =
     ? import.meta.env.VITE_API_BASE
     : "/api"
 
+/** 资料文件上传/下载需要直接 fetch（FormData / blob），复用同一 API 基址。 */
+export const API_BASE_URL = DEFAULT_BASE
+
 const DEFAULT_TIMEOUT_MS = 15_000
 
 let unauthorizedHandler: (() => void) | null = null

@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
 import { z } from 'zod';
 
 import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RANGES } from './auth/constants.ts';
@@ -26,6 +29,12 @@ const LOGIN_RATE_LIMIT_RANGES = {
   windowSeconds: { min: 60, max: 86_400 },
   lockSeconds: { min: 60, max: 86_400 },
 } as const;
+
+/** development / test 缺省存储根目录；production 必须显式配置。 */
+export const DEFAULT_FILE_STORAGE_DIR = path.join(tmpdir(), 'mengine-cspms-files');
+
+/** 单文件上限默认 50 MiB（立达上限未获取，这是我方口径）。 */
+export const DEFAULT_FILE_MAX_BYTES = 52_428_800;
 
 const envSchema = z.object({
   APP_ENV: z.enum(APP_ENVS),
@@ -118,6 +127,15 @@ const envSchema = z.object({
     }),
 
   /**
+   * 资料文件存储根目录（F-44）。必须是绝对路径；production 必填。
+   * development/test 缺省用系统临时目录下的子目录，便于本地直接启动。
+   */
+  FILE_STORAGE_DIR: z.string().min(1).optional(),
+
+  /** 单文件上限（字节），默认 50 MiB。立达上限未获取，这是我方口径。 */
+  FILE_MAX_BYTES: z.coerce.number().int().min(1).max(1_073_741_824).default(DEFAULT_FILE_MAX_BYTES),
+
+  /**
    * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
    * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
    * 校验失败时错误信息只报变量名与原因，不回显连接串内容。
@@ -129,6 +147,21 @@ const envSchema = z.object({
       message: '协议必须是 postgresql://',
     })
     .optional(),
+}).superRefine((value, ctx) => {
+  if (value.FILE_STORAGE_DIR !== undefined && !path.isAbsolute(value.FILE_STORAGE_DIR)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['FILE_STORAGE_DIR'],
+      message: '必须是绝对路径',
+    });
+  }
+  if (value.APP_ENV === 'production' && value.FILE_STORAGE_DIR === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['FILE_STORAGE_DIR'],
+      message: '生产环境必填',
+    });
+  }
 });
 
 export type AppEnv = (typeof APP_ENVS)[number];
@@ -153,6 +186,13 @@ export interface ApiEnv {
   readonly LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: number;
   readonly TRUST_PROXY: TrustProxySetting;
   readonly DATABASE_URL?: string | undefined;
+  /**
+   * 资料文件存储根目录；production 必填，其他环境缺省落到系统临时目录。
+   * 类型标为可选只是兼容测试里直接构造 ApiEnv；`loadEnv` 总会补齐，
+   * production 缺该项会在启动前拒绝。
+   */
+  readonly FILE_STORAGE_DIR?: string | undefined;
+  readonly FILE_MAX_BYTES?: number | undefined;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */
@@ -200,5 +240,8 @@ export function loadEnv(source: Record<string, string | undefined>): ApiEnv {
       throw new EnvError([`DATABASE_URL：${message}`]);
     }
   }
-  return data;
+  return {
+    ...data,
+    FILE_STORAGE_DIR: data.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
+  };
 }
