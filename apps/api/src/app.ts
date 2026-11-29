@@ -4,12 +4,7 @@ import type { Readable } from 'node:stream';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import {
-  DEFAULT_FILE_BATCH_MAX_BYTES,
-  DEFAULT_FILE_MAX_BYTES,
-  DEFAULT_FILE_STORAGE_DIR,
-  type ApiEnv,
-} from './env.ts';
+import type { ApiEnv } from './env.ts';
 import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
@@ -269,14 +264,14 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerArchiveRoutes(app, {
     db: appDb,
     logger,
-    fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
-    fileMaxBytes: options.env.FILE_MAX_BYTES ?? DEFAULT_FILE_MAX_BYTES,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
   });
   registerArchiveBatchRoutes(app, {
     db: appDb,
     logger,
-    fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
-    batchMaxBytes: options.env.FILE_BATCH_MAX_BYTES ?? DEFAULT_FILE_BATCH_MAX_BYTES,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    batchMaxBytes: options.env.FILE_BATCH_MAX_BYTES,
     ...(options.archiveBatchOpenReadStream === undefined
       ? {}
       : { openReadStream: options.archiveBatchOpenReadStream }),

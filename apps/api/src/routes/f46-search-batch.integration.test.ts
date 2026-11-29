@@ -26,7 +26,7 @@ import { searchArchiveFiles } from '../data/archive-search.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
-import type { ApiEnv } from '../env.ts';
+import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 import * as storage from '../files/storage.ts';
 import { type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
 
@@ -49,6 +49,9 @@ const BASE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
   TRUST_PROXY: '127.0.0.1',
+  FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+  FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+  FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
 const PDF_A = Buffer.from('%PDF-1.4\n演示-甲文件内容（测试）\n%%EOF\n', 'utf8');

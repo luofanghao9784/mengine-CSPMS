@@ -199,12 +199,11 @@ export interface ApiEnv {
   readonly DATABASE_URL?: string | undefined;
   /**
    * 资料文件存储根目录；production 必填，其他环境缺省落到系统临时目录。
-   * 类型标为可选只是兼容测试里直接构造 ApiEnv；`loadEnv` 总会补齐，
-   * production 缺该项会在启动前拒绝。
+   * `loadEnv` 总会补齐，production 缺该项会在启动前拒绝。
    */
-  readonly FILE_STORAGE_DIR?: string | undefined;
-  readonly FILE_MAX_BYTES?: number | undefined;
-  readonly FILE_BATCH_MAX_BYTES?: number | undefined;
+  readonly FILE_STORAGE_DIR: string;
+  readonly FILE_MAX_BYTES: number;
+  readonly FILE_BATCH_MAX_BYTES: number;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */
