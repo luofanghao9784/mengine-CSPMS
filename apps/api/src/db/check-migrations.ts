@@ -1,8 +1,9 @@
 /**
  * `db:check`：迁移可在空库重放的检查（F-13）。
  *
- * 两层检查：
- *   1. **离线层**（永远执行）：迁移目录结构合法、空基线迁移只含注释、时间戳不重复。
+ * 三层检查：
+ *   1. **离线层**（永远执行）：迁移目录结构合法、空基线迁移只含注释、时间戳不重复，
+ *      且迁移 SQL 不写死具体应用角色名做 GRANT / REVOKE / ALTER OWNER（F-31b）。
  *      这一层不连数据库，因此在现有 `test` job 里也能真实跑。
  *   2. **在线层**（有测试库时执行）：新建一个空 schema → 跑迁移 → 断言
  *      `_prisma_migrations` 里记录的数量与迁移文件数一致 → 再跑一次，断言幂等
@@ -10,8 +11,10 @@
  *
  * 在线层需要真实 PostgreSQL。F-13 阶段 CI 还没有数据库（由 F-14 接入），
  * 所以没有可用连接串时打印原因并以 0 退出：离线层已经生效，不算跳过断言。
+ * 角色授权检查在离线层，因而没有数据库时也会执行（F-31b）。
  */
 
+import { findHardcodedRoleGrants } from './migration-role-grants.ts';
 import { readMigrations } from './migrations.ts';
 import { type CommandIo, MIGRATIONS_DIR, PROCESS_IO, runPrisma } from './commands.ts';
 import {
@@ -35,6 +38,26 @@ export async function runMigrationCheck(
   for (const migration of migrations) {
     io.out(`  - ${migration.name}`);
   }
+
+  // F-31b：迁移里写死应用角色名会让没有该角色的部署（如测试机的 jianli_demo）整批失败。
+  let roleGrantViolations = 0;
+  for (const migration of migrations) {
+    for (const violation of findHardcodedRoleGrants(migration.sql)) {
+      roleGrantViolations += 1;
+      io.err(
+        `${migration.name}/migration.sql:${violation.line} 对具体角色「${violation.role}」执行授权/回收/改属主：${violation.statement}`,
+      );
+    }
+  }
+  if (roleGrantViolations > 0) {
+    io.err(
+      `迁移 SQL 角色授权检查未通过：共 ${roleGrantViolations} 处。` +
+        '应用角色权限请交给建库时的 ALTER DEFAULT PRIVILEGES；确需在迁移里按角色授权时，' +
+        '必须放进 DO 块并用 IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = …) 判存在性。',
+    );
+    return { exitCode: 1 };
+  }
+  io.out(`迁移 SQL 角色授权检查通过：没有写死具体应用角色名（${migrations.length} 个迁移）`);
 
   const decision = resolveTestDatabase(env);
   if (decision.config === null) {
