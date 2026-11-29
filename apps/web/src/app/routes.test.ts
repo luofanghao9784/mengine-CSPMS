@@ -33,11 +33,18 @@ describe("matchRoute", () => {
       pid: "demo-pid-001",
       section: "records",
     })
+    expect(matchRoute("/projects/demo-pid-001/records/weekly")).toEqual({
+      kind: "project",
+      pid: "demo-pid-001",
+      section: "records",
+      page: "weekly",
+    })
   })
 
   it("非法 pid 与多余路径段", () => {
     expect(matchRoute("/projects/x/records")).toEqual({ kind: "not-found" })
     expect(matchRoute("/projects/demo-pid-001/records/extra")).toEqual({ kind: "not-found" })
+    expect(matchRoute("/projects/demo-pid-001/records/weekly/extra")).toEqual({ kind: "not-found" })
   })
 
   it("403 与未知顶级路径", () => {

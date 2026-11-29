@@ -17,6 +17,7 @@ import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts'
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
 import {
   type AppLogger,
   type LogSink,
@@ -249,6 +250,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerProjectRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
   registerDailyRecordRoutes(app, { db: appDb, logger });
+  registerWeeklyReportRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };
 }
