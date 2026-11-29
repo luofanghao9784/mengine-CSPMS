@@ -12,7 +12,10 @@ async function enterPassword(page: Page, password: string): Promise<void> {
  * 等待登录页就绪后填表并只点一次提交。
  */
 export interface SubmitLoginOptions {
-  /** 勾选后令牌写入 localStorage，关浏览器后再打开仍保持登录（7 天）。 */
+  /**
+   * 勾选后令牌写入 localStorage，关浏览器后再打开仍保持登录（7 天）。
+   * 不勾选时令牌写入 sessionStorage，同一标签页刷新仍保持登录，关闭标签即失效。
+   */
   readonly remember?: boolean
 }
 

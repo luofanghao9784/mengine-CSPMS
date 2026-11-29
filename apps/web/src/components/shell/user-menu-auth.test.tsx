@@ -190,7 +190,7 @@ describe("登录页记住登录", () => {
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
   })
 
-  it("不勾选时令牌只在内存，localStorage 无令牌，两种存储都不含密码", async () => {
+  it("不勾选时令牌写入 sessionStorage，localStorage 无令牌，退出后两处都清空且都不含密码", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/login")) {
         return Promise.resolve(
@@ -202,6 +202,7 @@ describe("登录页记住登录", () => {
         )
       }
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }))
       if (url.includes("/projects/") && url.includes("/access")) {
         return Promise.resolve(jsonResponse(projectAccess))
       }
@@ -228,8 +229,8 @@ describe("登录页记住登录", () => {
     expect(JSON.parse(String(loginInit?.body))).toMatchObject({ remember: false })
 
     expect(getToken()).toBe(DEMO_TOKEN)
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
-    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     for (const storage of [window.localStorage, window.sessionStorage]) {
       for (let index = 0; index < storage.length; index += 1) {
         const key = storage.key(index)
@@ -237,6 +238,16 @@ describe("登录页记住登录", () => {
         expect(storage.getItem(key)).not.toContain(LOGIN_PASSWORD)
       }
     }
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
   })
 })
 
@@ -358,9 +369,9 @@ describe("UserMenu 修改密码", () => {
 
     const user = userEvent.setup()
     await mountProjectHome(fetchMock)
-    // 两处存储各放一份令牌：改密成功后都应清掉。
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, DEMO_TOKEN)
-    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, DEMO_TOKEN)
+    // mountProjectHome 以「不勾选」登录，令牌应在 sessionStorage；改密成功后清空。
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
 
     await submitChangePasswordForm(user)
 

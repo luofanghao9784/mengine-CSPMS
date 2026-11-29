@@ -3,8 +3,9 @@ import { redactForLog } from "@mengine/shared"
 /**
  * 令牌存储（F-32）。
  *
- * - 勾选「记住登录」：令牌写入 `localStorage`，关浏览器后再打开仍保持登录，直到令牌/会话过期；
- * - 不勾选：令牌只放内存，沿用关闭标签即失效的现有行为；
+ * - 勾选「记住登录」：令牌写入 `localStorage`，有效期 7 天，关浏览器后再打开仍保持登录；
+ * - 不勾选：令牌写入 `sessionStorage`，同一标签页刷新仍保持登录，关闭标签即失效；
+ * - `localStorage` 写入失败时退化为 `sessionStorage`；两者都写入失败时才只放内存；
  * - 任何情况下都不存密码；退出登录、改密成功、请求返回 401 时两种存储一起清空。
  */
 export const TOKEN_STORAGE_KEY = "mengine-auth-token"
@@ -36,7 +37,7 @@ export type TokenRemoveResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly kind: TokenStorageFailureKind }
 
-/** 「记住登录」因本地存储写入失败而退化为仅内存时，供 UI 提示。 */
+/** 因浏览器存储写入失败而降低持久化能力（退化为 sessionStorage 或仅内存）时，供 UI 提示。 */
 export type RememberPersistHint = {
   readonly kind: "remember_not_persisted"
   readonly message: string
@@ -115,13 +116,22 @@ function readSessionToken(): TokenReadResult {
   return readToken(sessionStorage, "session_read_failed")
 }
 
+function writeSessionToken(token: string): TokenWriteResult {
+  return writeToken(sessionStorage, token, "session_write_failed")
+}
+
 function removeSessionToken(): TokenRemoveResult {
   return removeToken(sessionStorage, "session_remove_failed")
 }
 
+/** 令牌最终存放的位置：localStorage（记住登录）、sessionStorage（本标签页）或仅内存。 */
+export type TokenStorageLocation = "local" | "session" | "memory"
+
 export interface SetTokenOutcome {
-  /** 是否写入了 localStorage（「记住登录」）。 */
+  /** 是否写入了浏览器存储（localStorage 或 sessionStorage）；false 表示仅内存。 */
   readonly persisted: boolean
+  /** 令牌实际写入的位置。 */
+  readonly storage: TokenStorageLocation
   readonly storageIssue?: TokenStorageFailureKind
 }
 
@@ -131,7 +141,7 @@ export interface ClearTokenOutcome {
 }
 
 /**
- * 模块加载时恢复令牌：优先 localStorage（记住登录），其次兼容旧的 sessionStorage 令牌。
+ * 模块加载时恢复令牌：优先 localStorage（记住登录），其次 sessionStorage（不勾选，本标签页有效）。
  */
 export function bootstrapTokenFromStorage(): void {
   const local = readLocalToken()
@@ -157,7 +167,8 @@ export function getToken(): string | null {
 }
 
 /**
- * @param remember 为 true 时写入 localStorage（7 天记住登录）；为 false 时仅内存。
+ * @param remember 为 true 时写入 localStorage（7 天记住登录）；为 false 时写入 sessionStorage
+ *   （同一标签页刷新仍有效，关闭标签即失效）。localStorage 写入失败时退化为 sessionStorage。
  */
 export function setToken(token: string, remember: boolean): SetTokenOutcome {
   clearRememberPersistHint()
@@ -165,30 +176,47 @@ export function setToken(token: string, remember: boolean): SetTokenOutcome {
   advanceTokenGeneration()
 
   if (remember) {
-    const written = writeLocalToken(token)
-    if (!written.ok) {
+    const local = writeLocalToken(token)
+    if (local.ok) {
+      // 只保留一处令牌，避免同一浏览器里两份令牌各自过期。
+      removeSessionToken()
+      return { persisted: true, storage: "local" }
+    }
+
+    // localStorage 不可用时退化为 sessionStorage：本次仍能刷新保持登录，但关标签后失效。
+    removeLocalToken()
+    const session = writeSessionToken(token)
+    if (session.ok) {
       rememberPersistHint = {
         kind: "remember_not_persisted",
-        message: "无法写入浏览器本地存储，本次仅在内存中保持登录",
+        message: "无法写入浏览器本地存储，本次在标签页内保持登录，关闭标签后需重新登录",
       }
-      removeLocalToken()
-      removeSessionToken()
-      return { persisted: false, storageIssue: written.kind }
+      return { persisted: true, storage: "session", storageIssue: local.kind }
     }
-    // 只保留一处令牌，避免同一浏览器里两份令牌各自过期。
+
     removeSessionToken()
-    return { persisted: true }
+    rememberPersistHint = {
+      kind: "remember_not_persisted",
+      message: "无法写入浏览器存储，本次仅在内存中保持登录",
+    }
+    return { persisted: false, storage: "memory", storageIssue: session.kind }
+  }
+
+  const session = writeSessionToken(token)
+  if (!session.ok) {
+    removeLocalToken()
+    rememberPersistHint = {
+      kind: "remember_not_persisted",
+      message: "无法写入浏览器存储，本次仅在内存中保持登录",
+    }
+    return { persisted: false, storage: "memory", storageIssue: session.kind }
   }
 
   const local = removeLocalToken()
-  const session = removeSessionToken()
   if (!local.ok) {
-    return { persisted: false, storageIssue: local.kind }
+    return { persisted: true, storage: "session", storageIssue: local.kind }
   }
-  if (!session.ok) {
-    return { persisted: false, storageIssue: session.kind }
-  }
-  return { persisted: false }
+  return { persisted: true, storage: "session" }
 }
 
 export function clearToken(): ClearTokenOutcome {
