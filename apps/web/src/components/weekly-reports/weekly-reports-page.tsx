@@ -545,7 +545,7 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
         onCancel={closeForm}
         onDraft={handleDraft}
         onSave={handleSave}
-        showDraft={editing === null || editing.status === "draft"}
+        hideDraftAction={editing !== null && editing.status !== "draft"}
         className="sm:max-w-2xl"
       >
         <div className="space-y-1.5">
