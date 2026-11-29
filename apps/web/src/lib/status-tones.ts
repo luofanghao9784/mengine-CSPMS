@@ -1,7 +1,9 @@
 /**
- * 状态 → 语义色映射（F-06）。
+ * 状态 → 语义色映射（F-06，F-35 增补公司成员启用状态）。
  *
- * 只收录本批次验收表要求的两组状态：项目状态五种、审批状态两种。
+ * 收录项目状态五种、审批状态两种，以及公司成员启用/停用两种。
+ * 公司成员的「启用/停用」也会进入全局 `STATUS_TONE` 映射：启用=emerald、停用=gray；
+ * 后续若有其它模块复用同名文案但需要不同语义，应另建独立映射，不要改这里的全局结果。
  * 未收录的状态一律落到中性色 gray，调用方不需要自己兜底，也不会抛错。
  */
 
@@ -12,6 +14,10 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number]
 
 export const APPROVAL_STATUSES = ['已通过', '已退回'] as const
 export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
+
+/** 公司成员启用状态（F-35）。 */
+export const MEMBER_STATUSES = ['启用', '停用'] as const
+export type MemberStatus = (typeof MEMBER_STATUSES)[number]
 
 /** 未知状态使用的中性色。 */
 export const NEUTRAL_TONE: Tone = 'gray'
@@ -29,9 +35,15 @@ export const approvalStatusTone: Record<ApprovalStatus, Tone> = {
   已退回: 'rose',
 }
 
+export const memberStatusTone: Record<MemberStatus, Tone> = {
+  启用: 'emerald',
+  停用: 'gray',
+}
+
 const STATUS_TONE = new Map<string, Tone>([
   ...Object.entries(projectStatusTone),
   ...Object.entries(approvalStatusTone),
+  ...Object.entries(memberStatusTone),
 ])
 
 export function isKnownStatus(status: string): boolean {

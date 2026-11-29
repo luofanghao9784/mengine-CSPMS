@@ -11,6 +11,7 @@ import { ERROR_CODES, buildErrorBody } from './errors.ts';
 import { registerPermissionGuard } from './permissions/guard.ts';
 import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
+import { registerCompanyMemberRoutes } from './routes/company-members.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import {
@@ -225,6 +226,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   });
 
   registerAuthRoutes(app, { env: options.env, db: appDb, logger, tokenService });
+
+  registerCompanyMemberRoutes(app, { db: appDb, logger, env: options.env });
 
   registerAccessRoutes(app, {
     db: appDb,

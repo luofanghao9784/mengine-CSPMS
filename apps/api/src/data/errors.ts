@@ -10,6 +10,7 @@ export const DATA_ERROR_CODES = {
   userInactive: 'DATA_USER_INACTIVE',
   memberNotFound: 'DATA_MEMBER_NOT_FOUND',
   memberInactive: 'DATA_MEMBER_INACTIVE',
+  memberAlreadyExists: 'DATA_MEMBER_ALREADY_EXISTS',
   cannotAssignCompanyAdminDirectly: 'DATA_CANNOT_ASSIGN_COMPANY_ADMIN_DIRECTLY',
   tenantExists: 'DATA_TENANT_EXISTS',
   memberKindPositionMismatch: 'DATA_MEMBER_KIND_POSITION_MISMATCH',
