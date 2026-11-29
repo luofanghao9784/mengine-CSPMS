@@ -59,6 +59,8 @@ export const ERROR_CODES = {
   fileTypeNotAllowed: 'FILE_TYPE_NOT_ALLOWED',
   /** 只有 PDF、JPG 支持在线预览。 */
   previewNotSupported: 'PREVIEW_NOT_SUPPORTED',
+  /** 批量下载的文件总大小超过上限（我方口径 500 MiB）。 */
+  batchTooLarge: 'BATCH_TOO_LARGE',
   /** 待审批对象不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   approvalTargetNotFound: 'APPROVAL_TARGET_NOT_FOUND',
   /** 待审批对象当前不是 submitted，或已被并发审批。 */

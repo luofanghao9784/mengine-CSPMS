@@ -36,6 +36,9 @@ export const DEFAULT_FILE_STORAGE_DIR = path.join(tmpdir(), 'mengine-cspms-files
 /** 单文件上限默认 50 MiB（立达上限未获取，这是我方口径）。 */
 export const DEFAULT_FILE_MAX_BYTES = 52_428_800;
 
+/** 资料归档批量下载的单次总大小上限默认 500 MiB（我方口径）。 */
+export const DEFAULT_FILE_BATCH_MAX_BYTES = 524_288_000;
+
 const envSchema = z.object({
   APP_ENV: z.enum(APP_ENVS),
   PORT: z.coerce.number().int().min(1).max(65535),
@@ -135,6 +138,14 @@ const envSchema = z.object({
   /** 单文件上限（字节），默认 50 MiB。立达上限未获取，这是我方口径。 */
   FILE_MAX_BYTES: z.coerce.number().int().min(1).max(1_073_741_824).default(DEFAULT_FILE_MAX_BYTES),
 
+  /** 批量下载单次总大小上限（字节），默认 500 MiB；我方口径，测试里可调小。 */
+  FILE_BATCH_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1_073_741_824)
+    .default(DEFAULT_FILE_BATCH_MAX_BYTES),
+
   /**
    * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
    * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
@@ -193,6 +204,7 @@ export interface ApiEnv {
    */
   readonly FILE_STORAGE_DIR?: string | undefined;
   readonly FILE_MAX_BYTES?: number | undefined;
+  readonly FILE_BATCH_MAX_BYTES?: number | undefined;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */

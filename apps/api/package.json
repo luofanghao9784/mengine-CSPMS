@@ -24,6 +24,7 @@
     "jose": "6.2.18",
     "pg": "8.23.1",
     "prisma": "7.10.1",
+    "yazl": "3.3.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -31,6 +32,9 @@
     "oxlint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
-    "@types/pg": "8.23.1"
+    "@types/pg": "8.23.1",
+    "@types/yauzl": "3.4.0",
+    "@types/yazl": "3.3.1",
+    "yauzl": "3.4.0"
   }
 }

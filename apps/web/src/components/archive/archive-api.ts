@@ -3,6 +3,7 @@ import { getToken } from "@/lib/api/token-store"
 
 import type {
   ArchiveApi,
+  ArchiveBatchBlobResult,
   ArchiveBlobResult,
   ArchiveFileItem,
   ArchiveFilesList,
@@ -37,6 +38,21 @@ function filePath(projectId: string, fileId: string, action: string): string {
 
 function adapt<T>(result: ApiResult<T>): ArchiveResult<T> {
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: { message: result.error.message } }
+}
+
+/** 从 Content-Disposition 读 `filename*`（RFC 5987），缺失时退回 ASCII 文件名。 */
+export function parseContentDispositionFileName(header: string | null): string | undefined {
+  if (header === null || header.length === 0) return undefined
+  const utf8 = /filename\*=UTF-8''([^;]+)/iu.exec(header)?.[1]
+  if (utf8 !== undefined) {
+    try {
+      return decodeURIComponent(utf8.trim())
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error
+      return undefined
+    }
+  }
+  return /filename="([^"]+)"/iu.exec(header)?.[1]
 }
 
 async function errorMessage(response: Response): Promise<string> {
@@ -136,6 +152,29 @@ export function createArchiveApi(options: ArchiveApiOptions = {}): ArchiveApi {
         return { ok: false, error: { message: await errorMessage(loaded.response) } }
       }
       return { ok: true, blob: await loaded.response.blob() }
+    },
+
+    batchDownload: async (projectId, fileIds): Promise<ArchiveBatchBlobResult> => {
+      const token = tokenProvider()
+      if (token === null) return { ok: false, error: { message: "未登录" } }
+      const response = await fetchImpl(buildUrl(archivePath(projectId, "files/batch-download")), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ fileIds: [...fileIds] }),
+      })
+      if (!response.ok) {
+        return { ok: false, error: { message: await errorMessage(response) } }
+      }
+      return {
+        ok: true,
+        blob: await response.blob(),
+        fileName:
+          parseContentDispositionFileName(response.headers.get("content-disposition")) ??
+          "资料归档.zip",
+      }
     },
 
     remove: async (projectId, fileId) => {

@@ -346,6 +346,7 @@ function createArchiveApi(): ArchiveHarness {
       upload,
       download: vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) }),
       preview: vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) }),
+      batchDownload: vi.fn(),
       remove: vi.fn().mockResolvedValue({ ok: true, data: null }),
     },
   }

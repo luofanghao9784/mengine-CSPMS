@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, EnvError, loadEnv } from './env.ts';
+import {
+  DEFAULT_FILE_BATCH_MAX_BYTES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_STORAGE_DIR,
+  EnvError,
+  loadEnv,
+} from './env.ts';
 
 // 测试数据全部编造，带「测试-」标记；下面的值只用来验证「错误信息不回显变量值」。
 const FAKE_PORT_VALUE = '测试-不是端口';
@@ -41,6 +47,7 @@ describe('loadEnv', () => {
       TRUST_PROXY: '127.0.0.1',
       FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
       FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+      FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
     });
   });
 
@@ -82,6 +89,7 @@ describe('loadEnv', () => {
 
     expect(Object.keys(env).sort()).toEqual([
       'APP_ENV',
+      'FILE_BATCH_MAX_BYTES',
       'FILE_MAX_BYTES',
       'FILE_STORAGE_DIR',
       'HOST',
@@ -258,6 +266,7 @@ describe('loadEnv', () => {
     const env = loadEnv(baseSource());
     expect(env.FILE_STORAGE_DIR).toBe(DEFAULT_FILE_STORAGE_DIR);
     expect(env.FILE_MAX_BYTES).toBe(DEFAULT_FILE_MAX_BYTES);
+    expect(env.FILE_BATCH_MAX_BYTES).toBe(DEFAULT_FILE_BATCH_MAX_BYTES);
   });
 
   it.each([

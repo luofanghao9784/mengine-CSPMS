@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import type { Readable } from 'node:stream';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import { DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from './env.ts';
+import {
+  DEFAULT_FILE_BATCH_MAX_BYTES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_STORAGE_DIR,
+  type ApiEnv,
+} from './env.ts';
 import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
@@ -12,6 +18,7 @@ import { registerPermissionGuard } from './permissions/guard.ts';
 import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { registerApprovalRoutes } from './routes/approvals.ts';
+import { registerArchiveBatchRoutes } from './routes/archive-batch.ts';
 import { registerArchiveRoutes } from './routes/archive.ts';
 import { registerCompanyMemberRoutes } from './routes/company-members.ts';
 import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
@@ -20,6 +27,7 @@ import { registerDailyRecordRoutes } from './routes/daily-records.ts';
 import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerSearchRoutes } from './routes/search.ts';
 import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
 import {
   type AppLogger,
@@ -47,6 +55,8 @@ export interface BuildAppOptions {
    * 仅少量不挂业务声明的单元测试场景设为 `false`。
    */
   readonly accessGuardEnabled?: boolean;
+  /** 批量下载的流式打开函数注入点；仅测试使用，默认走 `fs.createReadStream`。 */
+  readonly archiveBatchOpenReadStream?: (absolutePath: string) => Readable;
 }
 
 export interface AppHandle {
@@ -262,6 +272,16 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
     fileMaxBytes: options.env.FILE_MAX_BYTES ?? DEFAULT_FILE_MAX_BYTES,
   });
+  registerArchiveBatchRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
+    batchMaxBytes: options.env.FILE_BATCH_MAX_BYTES ?? DEFAULT_FILE_BATCH_MAX_BYTES,
+    ...(options.archiveBatchOpenReadStream === undefined
+      ? {}
+      : { openReadStream: options.archiveBatchOpenReadStream }),
+  });
+  registerSearchRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };
 }
