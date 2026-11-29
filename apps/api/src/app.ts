@@ -249,7 +249,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerCompanyOverviewRoutes(app, { db: appDb, logger });
   registerProjectRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
-registerDailyRecordRoutes(app, { db: appDb, logger });
+  registerDailyRecordRoutes(app, { db: appDb, logger });
   registerWeeklyReportRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };

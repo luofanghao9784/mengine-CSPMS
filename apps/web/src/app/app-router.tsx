@@ -41,7 +41,7 @@ export interface AppRouterProps {
   companyMembersApi?: CompanyMembersApi
   /** 公司首页总览数据源；测试注入假实现，生产走默认接口适配器。 */
   companyOverviewApi?: CompanyOverviewPageApi
-/** 每日记录数据源；测试注入假实现，生产走默认接口适配器。 */
+  /** 每日记录数据源；测试注入假实现，生产走默认接口适配器。 */
   dailyRecordsApi?: DailyRecordsApi
   /** 监理周报数据源；测试注入假实现，生产走默认接口适配器。 */
   weeklyReportsApi?: WeeklyReportsApi
@@ -136,7 +136,7 @@ export function AppRouter({
   initialPathname,
   companyMembersApi,
   companyOverviewApi,
-dailyRecordsApi,
+  dailyRecordsApi,
   weeklyReportsApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
@@ -310,7 +310,7 @@ dailyRecordsApi,
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-{renderProjectWorkspacePage(
+        {renderProjectWorkspacePage(
           match.section,
           permState,
           match.pid,
@@ -358,7 +358,6 @@ function renderProjectWorkspacePage(
   permissions: Set<string>,
   pid: string,
   subtitle?: string,
-subtitle?: string,
   page?: "weekly",
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,

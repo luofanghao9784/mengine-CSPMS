@@ -435,6 +435,27 @@ describe("深链项目 records", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("还没有施工环境情况记录")
   })
 
+  it("从每日记录页点击监理周报链接后渲染周报页面", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/projects/demo-pid-001/records")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records"
+        dailyRecordsApi={demoDailyRecordsApi()}
+        weeklyReportsApi={demoWeeklyReportsApi()}
+      />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("link", { name: "监理周报" }))
+
+    expect(window.location.pathname).toBe("/projects/demo-pid-001/records/weekly")
+    expect(await screen.findByRole("heading", { level: 2, name: "监理周报" })).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 2, name: "每日记录" })).not.toBeInTheDocument()
+  })
+
   it("records/weekly 渲染监理周报，菜单仍高亮每日记录", async () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/projects/demo-pid-001/records/weekly")

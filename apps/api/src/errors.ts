@@ -35,7 +35,7 @@ export const ERROR_CODES = {
   partyProjectInvalid: 'PARTY_PROJECT_INVALID',
   /** 同公司同类型下单位名称重复。 */
   partyNameExists: 'PARTY_NAME_EXISTS',
-/** 同项目同 period_start 已有周报。 */
+  /** 同项目同 period_start 已有周报。 */
   weeklyReportPeriodExists: 'WEEKLY_REPORT_PERIOD_EXISTS',
   /** 周报已通过审批，不能再修改或删除。 */
   reportLocked: 'REPORT_LOCKED',
