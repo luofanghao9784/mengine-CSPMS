@@ -105,7 +105,7 @@ describe("F-42 审查审核表单", () => {
     await user.click(screen.getByRole("combobox", { name: "结果" }))
     const options = await screen.findAllByRole("option")
     expect(options.map((option) => option.textContent)).toEqual(["符合", "不符合"])
-    await user.click(screen.getByRole("option", { name: "符合" }))
+    await user.click(await screen.findByRole("option", { name: "符合" }))
     fireEvent.change(screen.getByLabelText("说明"), {
       target: { value: "已核验（测试）" },
     })
@@ -339,7 +339,7 @@ describe("F-42 检查表单", () => {
     await user.click(screen.getByRole("combobox", { name: "类别" }))
     const options = await screen.findAllByRole("option")
     expect(options.map((option) => option.textContent)).toEqual(["质量类", "安全类"])
-    await user.click(screen.getByRole("option", { name: "质量类" }))
+    await user.click(await screen.findByRole("option", { name: "质量类" }))
 
     fireEvent.change(screen.getByLabelText(/检查主题/u), {
       target: { value: "演示专项检查（测试）" },

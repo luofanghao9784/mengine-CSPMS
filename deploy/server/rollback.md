@@ -12,7 +12,7 @@
 | 独立 Node 22 | `/opt/jianli/runtime` |
 | 共享 env | `/opt/jianli/shared/.env`（不入库） |
 | 演示种子凭据 | `/opt/jianli/shared/credentials/demo-seed.json`（`0600`，不入库；发布 `--seed` 后生成） |
-| Nginx 独立实例 | 配置 `/opt/jianli/config/nginx-jianli.conf`，前缀 `/opt/jianli/nginx` |
+| Nginx 独立实例 | 配置 `/opt/jianli/config/nginx-jianli.conf`，前缀 `/opt/jianli/nginx`；代理临时目录为 `/opt/jianli/nginx/*_temp`（由 `init-server.sh` 创建，nginx 启动时也会自建） |
 | systemd 单元 | `/etc/systemd/system/jianli-api.service`、`/etc/systemd/system/jianli-proxy.service` |
 | PostgreSQL 数据 | 宿主机卷 `/var/lib/jianli/postgres`，容器 `jianli-postgres` |
 | Compose 文件 | `/opt/jianli/config/docker-compose.jianli.yml` |

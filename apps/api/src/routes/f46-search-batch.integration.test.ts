@@ -743,6 +743,8 @@ describe('F-46 全域搜索与批量下载', () => {
         );
         expect(response.headers['content-disposition']).toContain('.zip');
         expect(response.headers['x-content-type-options']).toBe('nosniff');
+        // F-47：批量 zip 流不让代理缓冲，否则大包会写代理临时文件。
+        expect(response.headers['x-accel-buffering']).toBe('no');
 
         const entries = await readZipEntries(response.body);
         expect(entries).toHaveLength(3);

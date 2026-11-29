@@ -81,7 +81,7 @@ describe("验收 2：切换器只列可进入项目", () => {
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
-    expect(screen.getByRole("option", { name: /测试-监理项目乙/u })).toBeInTheDocument()
+    expect(await screen.findByRole("option", { name: /测试-监理项目乙/u })).toBeInTheDocument()
     expect(screen.getByText("只读进入")).toBeInTheDocument()
   })
 
@@ -132,7 +132,7 @@ describe("验收 5：切换项目后清理离开项目的缓存", () => {
     act(() => intersection.intersectAll())
 
     await user.click(within(rail()).getByRole("button", { name: /测试-监理项目甲/u }))
-    await user.click(screen.getByRole("option", { name: /测试-监理项目乙/u }))
+    await user.click(await screen.findByRole("option", { name: /测试-监理项目乙/u }))
 
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects/demo-pid-002/home")
@@ -207,7 +207,7 @@ describe("验收 P2：切换后面板关闭", () => {
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
     expect(screen.getByRole("listbox", { name: "工作区切换" })).toBeInTheDocument()
-    await user.click(screen.getByRole("option", { name: /测试-监理项目甲/u }))
+    await user.click(await screen.findByRole("option", { name: /测试-监理项目甲/u }))
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
     })
@@ -284,7 +284,7 @@ describe("双向权限：切换器与深链", () => {
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
-    await user.click(screen.getByRole("option", { name: /项目甲/u }))
+    await user.click(await screen.findByRole("option", { name: /项目甲/u }))
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
     })
@@ -314,7 +314,7 @@ describe("验收 4：beforeLeaveProject 用例", () => {
     window.history.pushState({}, "", "/projects/demo-pid-001/home")
     render(<AppRouter accessSource={source} initialPathname="/projects/demo-pid-001/home" />)
     await user.click(within(rail()).getByRole("button", { name: /测试-监理项目甲/u }))
-    await user.click(screen.getByRole("option", { name: /项目乙/u }))
+    await user.click(await screen.findByRole("option", { name: /项目乙/u }))
     expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
     unregister()
   })

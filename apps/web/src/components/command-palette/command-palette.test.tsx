@@ -121,7 +121,7 @@ describe("验收 2：选择与空态", () => {
     render(<Harness defaultOpen />)
 
     await user.type(screen.getByRole("searchbox"), "xm")
-    expect(screen.getByRole("option", { name: /测试-项目甲/ })).toBeInTheDocument()
+    expect(await screen.findByRole("option", { name: /测试-项目甲/ })).toBeInTheDocument()
   })
 })
 

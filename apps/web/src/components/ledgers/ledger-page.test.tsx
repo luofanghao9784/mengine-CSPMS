@@ -462,7 +462,7 @@ describe("LedgerPage 台账查询页", () => {
     fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-03-01" } })
     fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-03-03" } })
     await user.click(screen.getByRole("combobox", { name: "状态" }))
-    await user.click(screen.getByRole("option", { name: "已退回" }))
+    await user.click(await screen.findByRole("option", { name: "已退回" }))
     await user.click(screen.getByRole("button", { name: "查询" }))
     await waitFor(() => {
       expect(harness.listRecords).toHaveBeenLastCalledWith(
