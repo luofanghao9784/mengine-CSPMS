@@ -623,15 +623,14 @@ else
 fi
 
 mkdir -p "$WORK/nginx-prefix/run" "$WORK/nginx-prefix/log" "$WORK/webdist" "$WORK/nginx-mime" \
-  "$WORK/nginx-prefix/client-body" "$WORK/nginx-prefix/proxy" "$WORK/nginx-prefix/fastcgi" \
-  "$WORK/nginx-prefix/uwsgi" "$WORK/nginx-prefix/scgi"
+  "$WORK/nginx-prefix/client_body_temp" "$WORK/nginx-prefix/proxy_temp" "$WORK/nginx-prefix/fastcgi_temp" \
+  "$WORK/nginx-prefix/uwsgi_temp" "$WORK/nginx-prefix/scgi_temp"
 printf 'types { text/html html; text/css css; application/javascript js; }\n' >"$WORK/nginx-mime/mime.types"
 printf '<!doctype html><title>演示</title>\n' >"$WORK/webdist/index.html"
 sed -e "s#/opt/jianli/nginx#$WORK/nginx-prefix#g" \
     -e "s#/opt/jianli/log#$WORK/nginx-prefix/log#g" \
     -e "s#/opt/jianli/current/apps/web/dist#$WORK/webdist#g" \
     -e "s#include /etc/nginx/mime.types;#include $WORK/nginx-mime/mime.types;#g" \
-    -e "s#^http {#http {\n    client_body_temp_path $WORK/nginx-prefix/client-body;\n    proxy_temp_path $WORK/nginx-prefix/proxy;\n    fastcgi_temp_path $WORK/nginx-prefix/fastcgi;\n    uwsgi_temp_path $WORK/nginx-prefix/uwsgi;\n    scgi_temp_path $WORK/nginx-prefix/scgi;#" \
   "$NGINX_CONF" >"$WORK/nginx-ci.conf"
 
 if command -v systemd-analyze >/dev/null 2>&1; then
@@ -723,6 +722,19 @@ if grep -qE 'proxy_pass[[:space:]]+http://jianli_api/;' "$NGINX_CONF"; then
 else
   fail 'Nginx 未使用带尾斜杠的 proxy_pass（无法去掉 /api/ 前缀）'
 fi
+
+# F-47：临时目录必须在 jianli 前缀下，不能退回系统 nginx 的 /var/lib/nginx。
+nginx_temp_ok=1
+for temp_name in client_body proxy fastcgi uwsgi scgi; do
+  if ! grep -qE "^[[:space:]]*${temp_name}_temp_path[[:space:]]+/opt/jianli/nginx/" "$NGINX_CONF"; then
+    fail "Nginx 缺少 ${temp_name}_temp_path，或未放在 /opt/jianli/nginx/ 下"
+    nginx_temp_ok=0
+  fi
+done
+if [ "$nginx_temp_ok" -eq 1 ]; then
+  pass 'Nginx 5 个临时目录均声明在 /opt/jianli/nginx/ 下'
+fi
+refute "$NGINX_CONF" '/var/lib/nginx' 'Nginx 配置不含系统临时目录 /var/lib/nginx'
 
 section '11. F-26 备份与 release 保留数量'
 BACKUP_STUB="$(deploy_stub_path)/opt/jianli/backups"

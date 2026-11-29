@@ -341,7 +341,9 @@ main() {
 
   plan_or_create_user
 
-  for dir in "$BASE" "$DATA" "$CONFIG_DIR" "$NGINX_PREFIX/run" "$BASE/log" \
+  for dir in "$BASE" "$DATA" "$CONFIG_DIR" "$NGINX_PREFIX/run" \
+    "$NGINX_PREFIX/client_body_temp" "$NGINX_PREFIX/proxy_temp" "$NGINX_PREFIX/fastcgi_temp" \
+    "$NGINX_PREFIX/uwsgi_temp" "$NGINX_PREFIX/scgi_temp" "$BASE/log" \
     "$BASE/shared" "$BASE/shared/lib" "$BASE/shared/scripts" \
     "$BASE/incoming" "$BASE/releases" "$BASE/backups" "$BASE/deploy-logs" \
     "$VAR_LIB" "$POSTGRES_DATA" "$RUNTIME_DIR"; do

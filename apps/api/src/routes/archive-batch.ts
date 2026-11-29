@@ -169,6 +169,8 @@ export function registerArchiveBatchRoutes(
         .header('Content-Type', 'application/zip')
         .header('Content-Disposition', batchContentDisposition(displayName, archiveBatchAsciiFallback(now)))
         .header('X-Content-Type-Options', 'nosniff')
+        // 批量 zip 可能超过代理缓冲：让 Nginx 不缓冲，边收边发（F-47）。
+        .header('X-Accel-Buffering', 'no')
         .send(archive.stream);
     },
   );

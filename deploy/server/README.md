@@ -88,7 +88,9 @@ postgresql://jianli_demo:<JIANLI_DB_PASSWORD>@127.0.0.1:15433/jianli_demo_db
 
 与 `mengine-rental-proxy` 同思路：**不修改**系统 `sites-enabled/default`，
 单独指定 `-c /opt/jianli/config/nginx-jianli.conf -p /opt/jianli/nginx`，
-pid 与日志均在 `/opt/jianli` 下。
+pid 与日志均在 `/opt/jianli` 下。代理临时目录为 `/opt/jianli/nginx/*_temp`
+（`client_body_temp`、`proxy_temp`、`fastcgi_temp`、`uwsgi_temp`、`scgi_temp`），
+由 `init-server.sh` 创建，nginx 启动时也会自建；不得落回系统 nginx 的 `/var/lib/nginx`。
 
 ## 端口冲突检查
 
