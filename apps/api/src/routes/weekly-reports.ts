@@ -224,6 +224,15 @@ function handleWeeklyReportError(
     case WEEKLY_REPORT_ERROR_CODES.locked:
       sendError(reply, requestId, 409, ERROR_CODES.reportLocked, '周报已通过审批，不能修改');
       return true;
+    case WEEKLY_REPORT_ERROR_CODES.statusConflict:
+      sendError(
+        reply,
+        requestId,
+        409,
+        ERROR_CODES.reportStatusConflict,
+        '已提交或已退回的周报不能改回暂存，请修改后保存',
+      );
+      return true;
     case WEEKLY_REPORT_ERROR_CODES.forbidden:
       sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
       return true;

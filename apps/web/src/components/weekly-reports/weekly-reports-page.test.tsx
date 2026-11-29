@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
-import { WeeklyReportsPage } from "./weekly-reports-page"
+import { WeeklyReportsPage, formatDateTime } from "./weekly-reports-page"
 import type {
   WeeklyReportDetail,
   WeeklyReportListItem,
@@ -296,5 +296,66 @@ describe("WeeklyReportsPage 表单与状态", () => {
         expect.objectContaining({ action: "submit", periodStart: "2026-03-02", periodEnd: "2026-03-08" }),
       )
     })
+  })
+
+  it("新建和编辑暂存记录显示暂存；编辑已提交、已退回记录不显示暂存", async () => {
+    const user = userEvent.setup()
+    await renderPage(
+      [
+        listItem({ id: "submit-1", status: "submitted", isOwn: false, createdByUserId: "user-2" }),
+        listItem({
+          id: "ret-1",
+          status: "returned",
+          isOwn: true,
+          returnReason: "演示-请补充安全问题（测试）",
+        }),
+        listItem({ id: "draft-1", status: "draft", isOwn: true }),
+      ],
+      CHIEF_PERMISSIONS,
+    )
+
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    const createDialog = await screen.findByRole("dialog", { name: "添加记录" })
+    expect(within(createDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+    await user.click(within(createDialog).getByRole("button", { name: "取消" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "添加记录" })).not.toBeInTheDocument()
+    })
+
+    const draftRow = screen.getByText("draft-1").closest("tr")
+    await user.click(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" }))
+    const draftDialog = await screen.findByRole("dialog", { name: "编辑记录" })
+    expect(within(draftDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
+    await user.click(within(draftDialog).getByRole("button", { name: "取消" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑记录" })).not.toBeInTheDocument()
+    })
+
+    for (const id of ["submit-1", "ret-1"]) {
+      const row = screen.getByText(id).closest("tr")
+      await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+      const dialog = await screen.findByRole("dialog", { name: "编辑记录" })
+      expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
+      await user.click(within(dialog).getByRole("button", { name: "取消" }))
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "编辑记录" })).not.toBeInTheDocument()
+      })
+    }
+  })
+
+  it("时间统一按 Asia/Shanghai 显示，UTC 16:30 为次日 00:30", () => {
+    const originalTimeZone = process.env.TZ
+    process.env.TZ = "UTC"
+    try {
+      expect(formatDateTime("2026-11-29T16:30:00Z")).toBe("2026-11-30 00:30")
+    } finally {
+      if (originalTimeZone === undefined) {
+        delete process.env.TZ
+      } else {
+        process.env.TZ = originalTimeZone
+      }
+    }
   })
 })

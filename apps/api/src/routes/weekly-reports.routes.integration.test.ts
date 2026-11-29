@@ -153,6 +153,28 @@ async function countReports(db: Db, tenantId: string, projectId: string): Promis
   return result.rows[0]?.count ?? 0;
 }
 
+interface ReportStateRow {
+  readonly id: string;
+  readonly status: string;
+  readonly submitted_at: Date | null;
+  readonly return_reason: string | null;
+  readonly issue_quality: string | null;
+}
+
+async function readReportStates(
+  db: Db,
+  tenantId: string,
+  ids: readonly string[],
+): Promise<Map<string, ReportStateRow>> {
+  const result = await db.query<ReportStateRow>(
+    `SELECT id, status, submitted_at, return_reason, issue_quality
+     FROM weekly_reports
+     WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+    [tenantId, ids],
+  );
+  return new Map(result.rows.map((row) => [row.id, row]));
+}
+
 /** 跳过项目状态校验直接落一行，用于构造「项目不可写但已有历史数据」的场景。 */
 async function insertReportBypassingProjectState(
   db: Db,
@@ -456,6 +478,212 @@ describe('F-38 监理周报接口', () => {
           expect(resubmittedBody.status).toBe('submitted');
           expect(resubmittedBody.returnReason).toBeNull();
           expect(resubmittedBody.submittedAt).not.toBeNull();
+        });
+      },
+    );
+
+    it(
+      '复审 1：总监对本人/他人已提交周报暂存 409，状态与提交时间不变，批量删除仍拒绝',
+      async () => {
+        await withHarness('review_submitted_draft_case', async ({ app, db, fixture }) => {
+          const chiefToken = await loginToken(app, fixture.users.chief.phone);
+          const pid = fixture.tenantA.projectAId;
+          const tenantId = fixture.tenantA.tenantId;
+
+          const chiefOwnId = await seedReport(db, {
+            tenantId,
+            projectId: pid,
+            userId: fixture.users.chief.id,
+            periodStart: '2026-06-01',
+            periodEnd: '2026-06-07',
+            status: 'submitted',
+          });
+          const otherSubmittedId = await seedReport(db, {
+            tenantId,
+            projectId: pid,
+            userId: fixture.users.plainUser.id,
+            periodStart: '2026-06-08',
+            periodEnd: '2026-06-14',
+            status: 'submitted',
+          });
+          await db.query(`UPDATE weekly_reports SET submitted_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2`, [
+            chiefOwnId,
+            tenantId,
+            '2026-01-10T08:30:00.456Z',
+          ]);
+          await db.query(`UPDATE weekly_reports SET submitted_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2`, [
+            otherSubmittedId,
+            tenantId,
+            '2026-01-11T09:45:10.789Z',
+          ]);
+          const ids = [chiefOwnId, otherSubmittedId];
+          const before = await readReportStates(db, tenantId, ids);
+
+          // 总监对本人、他人的已提交周报做「暂存」都返回 409，内容和提交时间不变。
+          for (const id of ids) {
+            const response = await app.inject({
+              method: 'PATCH',
+              url: `/projects/${pid}/weekly-reports/${id}`,
+              headers: auth(chiefToken),
+              payload: { action: 'draft', issueQuality: '演示-试图改回暂存（测试）' },
+            });
+            expect(response.statusCode).toBe(409);
+            expect(json<{ code: string }>(response).code).toBe('REPORT_STATUS_CONFLICT');
+          }
+          const after = await readReportStates(db, tenantId, ids);
+          for (const id of ids) {
+            expect(after.get(id)?.status).toBe('submitted');
+            expect(after.get(id)?.issue_quality).toBeNull();
+            expect(after.get(id)?.return_reason).toBeNull();
+            expect(after.get(id)?.submitted_at?.getTime()).toBe(before.get(id)?.submitted_at?.getTime());
+          }
+
+          const batch = await app.inject({
+            method: 'POST',
+            url: `/projects/${pid}/weekly-reports/batch-delete`,
+            headers: auth(chiefToken),
+            payload: { ids },
+          });
+          expect(batch.statusCode).toBe(409);
+          expect(json<{ code: string }>(batch).code).toBe('WEEKLY_REPORT_NOT_DELETABLE');
+          const stillThere = await db.query<{ id: string }>(
+            `SELECT id FROM weekly_reports WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id`,
+            [tenantId, ids],
+          );
+          expect(stillThere.rows.map((row) => row.id).sort()).toEqual([...ids].sort());
+        });
+      },
+    );
+
+    it(
+      '复审 2：填写人对本人已退回周报暂存 409，状态、退回原因与提交时间不变',
+      async () => {
+        await withHarness('review_returned_draft_case', async ({ app, db, fixture }) => {
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const pid = fixture.tenantA.projectAId;
+          const tenantId = fixture.tenantA.tenantId;
+
+          const returnedId = await seedReport(db, {
+            tenantId,
+            projectId: pid,
+            userId: fixture.users.plainUser.id,
+            periodStart: '2026-06-15',
+            periodEnd: '2026-06-21',
+            status: 'returned',
+            returnReason: '演示-请补充安全问题（测试）',
+          });
+          await db.query(`UPDATE weekly_reports SET submitted_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2`, [
+            returnedId,
+            tenantId,
+            '2026-02-01T00:00:00.000Z',
+          ]);
+          const before = await readReportStates(db, tenantId, [returnedId]);
+
+          const response = await app.inject({
+            method: 'PATCH',
+            url: `/projects/${pid}/weekly-reports/${returnedId}`,
+            headers: auth(plainToken),
+            payload: { action: 'draft', issueQuality: '演示-退回后暂存（测试）' },
+          });
+          expect(response.statusCode).toBe(409);
+          expect(json<{ code: string }>(response).code).toBe('REPORT_STATUS_CONFLICT');
+
+          const after = await readReportStates(db, tenantId, [returnedId]);
+          expect(after.get(returnedId)?.status).toBe('returned');
+          expect(after.get(returnedId)?.issue_quality).toBeNull();
+          expect(after.get(returnedId)?.return_reason).toBe('演示-请补充安全问题（测试）');
+          expect(after.get(returnedId)?.submitted_at?.getTime()).toBe(
+            before.get(returnedId)?.submitted_at?.getTime(),
+          );
+        });
+      },
+    );
+
+    it(
+      '复审 3：总监再保存他人已提交周报 200，submitted_at 保持原值',
+      async () => {
+        await withHarness('review_resave_case', async ({ app, db, fixture }) => {
+          const chiefToken = await loginToken(app, fixture.users.chief.phone);
+          const pid = fixture.tenantA.projectAId;
+          const tenantId = fixture.tenantA.tenantId;
+          const originalSubmittedAt = '2026-01-11T09:45:10.789Z';
+
+          const submittedId = await seedReport(db, {
+            tenantId,
+            projectId: pid,
+            userId: fixture.users.plainUser.id,
+            periodStart: '2026-06-08',
+            periodEnd: '2026-06-14',
+            status: 'submitted',
+          });
+          await db.query(`UPDATE weekly_reports SET submitted_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2`, [
+            submittedId,
+            tenantId,
+            originalSubmittedAt,
+          ]);
+
+          const response = await app.inject({
+            method: 'PATCH',
+            url: `/projects/${pid}/weekly-reports/${submittedId}`,
+            headers: auth(chiefToken),
+            payload: { action: 'submit', progressComparison: '演示-总监再保存（测试）' },
+          });
+          expect(response.statusCode).toBe(200);
+          const body = json<{ status: string; submittedAt: string | null }>(response);
+          expect(body.status).toBe('submitted');
+          expect(body.submittedAt).toBe(originalSubmittedAt);
+
+          const after = await readReportStates(db, tenantId, [submittedId]);
+          expect(after.get(submittedId)?.submitted_at?.toISOString()).toBe(originalSubmittedAt);
+        });
+      },
+    );
+
+    it(
+      '复审 4：已退回周报重新提交刷新 submitted_at 并清空退回原因',
+      async () => {
+        await withHarness('review_resubmit_case', async ({ app, db, fixture }) => {
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const pid = fixture.tenantA.projectAId;
+          const tenantId = fixture.tenantA.tenantId;
+          const previousSubmittedAt = '2026-01-01T00:00:00.000Z';
+
+          const returnedId = await seedReport(db, {
+            tenantId,
+            projectId: pid,
+            userId: fixture.users.plainUser.id,
+            periodStart: '2026-06-22',
+            periodEnd: '2026-06-28',
+            status: 'returned',
+            returnReason: '演示-请补充进度说明（测试）',
+          });
+          await db.query(`UPDATE weekly_reports SET submitted_at = $3::timestamptz WHERE id = $1 AND tenant_id = $2`, [
+            returnedId,
+            tenantId,
+            previousSubmittedAt,
+          ]);
+
+          const startedAt = Date.now();
+          const response = await app.inject({
+            method: 'PATCH',
+            url: `/projects/${pid}/weekly-reports/${returnedId}`,
+            headers: auth(plainToken),
+            payload: { action: 'submit' },
+          });
+          expect(response.statusCode).toBe(200);
+          const body = json<{ status: string; returnReason: string | null; submittedAt: string | null }>(response);
+          expect(body.status).toBe('submitted');
+          expect(body.returnReason).toBeNull();
+          if (body.submittedAt === null) throw new Error('重新提交后缺少提交时间');
+          const submittedAt = Date.parse(body.submittedAt);
+          expect(submittedAt).toBeGreaterThan(Date.parse(previousSubmittedAt));
+          expect(submittedAt).toBeGreaterThanOrEqual(startedAt - 5_000);
+          expect(submittedAt).toBeLessThanOrEqual(Date.now() + 5_000);
+
+          const after = await readReportStates(db, tenantId, [returnedId]);
+          expect(after.get(returnedId)?.status).toBe('submitted');
+          expect(after.get(returnedId)?.return_reason).toBeNull();
+          expect(after.get(returnedId)?.submitted_at?.toISOString()).toBe(body.submittedAt);
         });
       },
     );

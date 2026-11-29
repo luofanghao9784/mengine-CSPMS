@@ -39,6 +39,8 @@ export const ERROR_CODES = {
   weeklyReportPeriodExists: 'WEEKLY_REPORT_PERIOD_EXISTS',
   /** 周报已通过审批，不能再修改或删除。 */
   reportLocked: 'REPORT_LOCKED',
+  /** 已提交或已退回的周报不能改回暂存，需按「保存」重新提交。 */
+  reportStatusConflict: 'REPORT_STATUS_CONFLICT',
   /** 只能删除暂存状态的周报。 */
   weeklyReportNotDeletable: 'WEEKLY_REPORT_NOT_DELETABLE',
   /** 每日记录不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */

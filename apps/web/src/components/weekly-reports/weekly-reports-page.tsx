@@ -157,11 +157,22 @@ function canDeleteReport(row: WeeklyReportListItem, permissions: ReadonlySet<str
   return row.isOwn ? canOwn || canAny : canAny
 }
 
-function formatDateTime(value: string | null): string {
+/** 页面统一按北京时间展示，避免不同运行环境的本地时区影响列表时间。 */
+export function formatDateTime(value: string | null): string {
   if (value === null) return "—"
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString("zh-CN", { hour12: false })
+  const parts = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date)
+  const read = (type: string) => parts.find((part) => part.type === type)?.value ?? ""
+  return `${read("year")}-${read("month")}-${read("day")} ${read("hour")}:${read("minute")}`
 }
 
 function errorMessage(error: { readonly message: string }): string {
@@ -534,6 +545,7 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
         onCancel={closeForm}
         onDraft={handleDraft}
         onSave={handleSave}
+        showDraft={editing === null || editing.status === "draft"}
         className="sm:max-w-2xl"
       >
         <div className="space-y-1.5">

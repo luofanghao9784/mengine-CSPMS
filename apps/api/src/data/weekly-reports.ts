@@ -162,6 +162,7 @@ export const WEEKLY_REPORT_ERROR_CODES = {
   projectNotWritable: 'WEEKLY_REPORT_PROJECT_NOT_WRITABLE',
   notFound: 'WEEKLY_REPORT_NOT_FOUND',
   locked: 'WEEKLY_REPORT_LOCKED',
+  statusConflict: 'REPORT_STATUS_CONFLICT',
   forbidden: 'WEEKLY_REPORT_FORBIDDEN',
   notDeletable: 'WEEKLY_REPORT_NOT_DELETABLE',
   periodExists: 'WEEKLY_REPORT_PERIOD_EXISTS',
@@ -553,6 +554,12 @@ export async function updateWeeklyReport(
       if (decision.kind === 'locked') {
         throw new WeeklyReportError(WEEKLY_REPORT_ERROR_CODES.locked, '周报已通过审批，不能修改');
       }
+      if (input.action === 'draft' && (record.status === 'submitted' || record.status === 'returned')) {
+        throw new WeeklyReportError(
+          WEEKLY_REPORT_ERROR_CODES.statusConflict,
+          '已提交或已退回的周报不能改回暂存',
+        );
+      }
       if (decision.kind === 'forbidden') {
         throw new WeeklyReportError(WEEKLY_REPORT_ERROR_CODES.forbidden, '无权修改该周报');
       }
@@ -606,9 +613,12 @@ export async function updateWeeklyReport(
              issue_safety = $14, issue_payment = $15, issue_contract = $16,
              supervision_focus = $17, internal_management = $18,
              status = $19,
-             submitted_at = CASE WHEN $20::text = 'submit' THEN NOW() ELSE submitted_at END,
+             submitted_at = CASE
+               WHEN $20::text = 'submit' AND $21::text <> 'submitted' THEN NOW()
+               ELSE submitted_at
+             END,
              return_reason = CASE WHEN $19 = 'submitted' THEN NULL ELSE return_reason END
-         WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+         WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND status = $21
          RETURNING id`,
         [
           scope.tenantId,
@@ -631,11 +641,15 @@ export async function updateWeeklyReport(
           merged.internalManagement,
           nextStatus,
           input.action ?? null,
+          record.status,
         ],
       );
       const updatedId = updated.rows[0]?.id;
       if (updatedId === undefined) {
-        throw new Error('更新周报失败：没有返回 id');
+        throw new WeeklyReportError(
+          WEEKLY_REPORT_ERROR_CODES.statusConflict,
+          '周报状态已变更，请刷新后重试',
+        );
       }
       const saved = await findWeeklyReportById(tx, scope, updatedId);
       if (saved === null) {
