@@ -15,6 +15,7 @@ import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
+import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
 
 function demoOverviewApi(): CompanyOverviewPageApi {
@@ -94,6 +95,22 @@ function demoMembersApi(): CompanyMembersApi {
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
+  }
+}
+
+function demoWeeklyReportsApi(): WeeklyReportsApi {
+  return {
+    list: async () => ({ ok: true, data: { items: [], total: 0, page: 1, pageSize: 10 } }),
+    detail: async () => {
+      throw new Error("用例不需要查看周报详情")
+    },
+    create: async () => {
+      throw new Error("用例不需要创建周报")
+    },
+    update: async () => {
+      throw new Error("用例不需要修改周报")
+    },
+    batchDelete: async () => ({ ok: true, data: undefined }),
   }
 }
 
@@ -416,6 +433,60 @@ describe("深链项目 records", () => {
       "/projects/demo-pid-001/records/weekly",
     )
     expect(await screen.findByRole("status")).toHaveTextContent("还没有施工环境情况记录")
+  })
+
+  it("records/weekly 渲染监理周报，菜单仍高亮每日记录", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/projects/demo-pid-001/records/weekly")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records/weekly"
+        weeklyReportsApi={demoWeeklyReportsApi()}
+      />,
+    )
+    expect(await screen.findByRole("heading", { level: 2, name: "监理周报" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "每日记录" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "返回每日记录" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+  })
+
+  it("有创建权限的成员看到添加记录按钮", async () => {
+    const source = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      projectPermissionsById: {
+        ...DEMO_COMPANY_ADMIN.projectPermissionsById,
+        "demo-pid-001": [
+          "project.home.view",
+          "project.record.view",
+          "project.record.create",
+          "project.record.update_own",
+        ],
+      },
+    })
+    window.history.pushState({}, "", "/projects/demo-pid-001/records/weekly")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records/weekly"
+        weeklyReportsApi={demoWeeklyReportsApi()}
+      />,
+    )
+    expect(await screen.findByRole("heading", { level: 2, name: "监理周报" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
+  })
+
+  it("没有 record.view 的外部成员深链 403", () => {
+    const source = createDemoAccessSource(DEMO_EXT_CONTRACTOR)
+    window.history.pushState({}, "", "/projects/demo-pid-001/records/weekly")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records/weekly"
+        weeklyReportsApi={demoWeeklyReportsApi()}
+      />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
   })
 })
 

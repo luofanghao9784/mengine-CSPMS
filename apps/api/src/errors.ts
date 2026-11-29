@@ -35,13 +35,19 @@ export const ERROR_CODES = {
   partyProjectInvalid: 'PARTY_PROJECT_INVALID',
   /** 同公司同类型下单位名称重复。 */
   partyNameExists: 'PARTY_NAME_EXISTS',
+/** 同项目同 period_start 已有周报。 */
+  weeklyReportPeriodExists: 'WEEKLY_REPORT_PERIOD_EXISTS',
+  /** 周报已通过审批，不能再修改或删除。 */
+  reportLocked: 'REPORT_LOCKED',
+  /** 只能删除暂存状态的周报。 */
+  weeklyReportNotDeletable: 'WEEKLY_REPORT_NOT_DELETABLE',
   /** 每日记录不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   recordNotFound: 'RECORD_NOT_FOUND',
   /** 每日记录已审批通过（或非暂存记录被删除），当前不允许写操作。 */
   recordLocked: 'RECORD_LOCKED',
   /** 已提交/已退回的记录不允许改回暂存，只能修改后重新提交。 */
   recordStatusConflict: 'RECORD_STATUS_CONFLICT',
-  /** 项目状态不允许新建、修改或删除每日记录。 */
+  /** 项目状态不允许新建、修改或删除每日记录或周报。 */
   projectNotWritable: 'PROJECT_NOT_WRITABLE',
 } as const;
 

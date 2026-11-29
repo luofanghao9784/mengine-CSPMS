@@ -13,6 +13,8 @@ import type { CompanyOverviewPageApi } from "@/components/company/company-overvi
 import { CompanyProjectsPage } from "@/components/company/company-projects-page"
 import { CompanyMembersPage } from "@/components/company-members/company-members-page"
 import type { CompanyMembersApi } from "@/components/company-members/types"
+import { WeeklyReportsPage } from "@/components/weekly-reports/weekly-reports-page"
+import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
 import { ApiError, NetworkError } from "@/lib/api/errors"
 
@@ -39,8 +41,10 @@ export interface AppRouterProps {
   companyMembersApi?: CompanyMembersApi
   /** 公司首页总览数据源；测试注入假实现，生产走默认接口适配器。 */
   companyOverviewApi?: CompanyOverviewPageApi
-  /** 每日记录数据源；测试注入假实现，生产走默认接口适配器。 */
+/** 每日记录数据源；测试注入假实现，生产走默认接口适配器。 */
   dailyRecordsApi?: DailyRecordsApi
+  /** 监理周报数据源；测试注入假实现，生产走默认接口适配器。 */
+  weeklyReportsApi?: WeeklyReportsApi
 }
 
 function readBrowserLocation(): string {
@@ -132,7 +136,8 @@ export function AppRouter({
   initialPathname,
   companyMembersApi,
   companyOverviewApi,
-  dailyRecordsApi,
+dailyRecordsApi,
+  weeklyReportsApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -305,7 +310,15 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        {renderProjectWorkspacePage(match.section, permState, match.pid, subtitle, dailyRecordsApi)}
+{renderProjectWorkspacePage(
+          match.section,
+          permState,
+          match.pid,
+          subtitle,
+          match.page,
+          dailyRecordsApi,
+          weeklyReportsApi,
+        )}
       </AppShell>
     )
   }
@@ -345,15 +358,21 @@ function renderProjectWorkspacePage(
   permissions: Set<string>,
   pid: string,
   subtitle?: string,
+subtitle?: string,
+  page?: "weekly",
   dailyRecordsApi?: DailyRecordsApi,
+  weeklyReportsApi?: WeeklyReportsApi,
 ): ReactNode {
-  const page = PROJECT_PAGES[section]
-  if (!page) return <NotFoundPage />
-  if (!permissions.has(page.requires)) {
+  const pageDef = PROJECT_PAGES[section]
+  if (!pageDef) return <NotFoundPage />
+  if (!permissions.has(pageDef.requires)) {
     return <ForbiddenPage backPath={`/projects/${pid}/home`} />
+  }
+  if (section === "records" && page === "weekly") {
+    return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />
   }
   if (section === "records") {
     return <DailyRecordsPage projectId={pid} permissions={permissions} api={dailyRecordsApi} />
   }
-  return <PlaceholderPage title={page.title} subtitle={subtitle} />
+  return <PlaceholderPage title={pageDef.title} subtitle={subtitle} />
 }
