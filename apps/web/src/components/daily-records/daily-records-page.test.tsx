@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest"
 
 import { DailyRecordsPage, formatDateTime } from "./daily-records-page"
 import { DAILY_RECORD_GROUPS } from "./catalog"
+import { RecordContentView } from "./record-content-view"
+import type { RecordSubTypeDef } from "./catalog"
 import type { DailyRecordItem, DailyRecordsApi } from "./types"
 
 const FULL_PERMISSIONS = new Set([
@@ -632,6 +634,64 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     expect(within(dialog).getByText("质量类")).toBeInTheDocument()
     expect(within(dialog).getByText("演示专题（测试）")).toBeInTheDocument()
     expect(within(dialog).getByText("2026-11-30 09:00")).toBeInTheDocument()
+  })
+})
+
+describe("F-40b 只读查看整数显示", () => {
+  it("工程施工进展情况查看时劳动力数量 3 显示 3、0 显示 0", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([
+      makeRow({
+        id: "r-progress",
+        subType: "progress",
+        summary: "演示施工进度记录（测试）",
+        content: {
+          constructionPart: "3# 楼 5 层（测试）",
+          workName: "钢筋绑扎（测试）",
+          progressDescription: "完成 60%（测试）",
+          labor: [
+            { type: "木工（测试）", count: 3 },
+            { type: "普工（测试）", count: 0 },
+          ],
+          machines: [],
+        },
+      }),
+    ])
+    await renderPage(READONLY_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "工程施工进展情况" }))
+    const summary = await screen.findByText("演示施工进度记录（测试）")
+    const row = summary.closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "查看记录" })
+    const laborTable = within(dialog).getByRole("table", { name: "管理人员及劳动力" })
+    const laborRows = within(laborTable).getAllByRole("row")
+    expect(within(laborRows[1] as HTMLElement).getByRole("cell", { name: "3" })).toBeInTheDocument()
+    expect(within(laborRows[2] as HTMLElement).getByRole("cell", { name: "0" })).toBeInTheDocument()
+  })
+
+  it("顶层 integer 字段只读显示数字，0 不显示为 —", () => {
+    const subType: RecordSubTypeDef = {
+      code: "demo_integer",
+      label: "整数字段演示（测试）",
+      fields: [
+        {
+          id: "meetingCount",
+          label: "会议期数",
+          type: "integer",
+          required: true,
+          min: 0,
+        },
+      ],
+    }
+
+    render(
+      <RecordContentView subType={subType} content={{ meetingCount: 0 }} recordDate="2026-03-01" />,
+    )
+    expect(screen.getByText("会议期数").closest("div")?.querySelector("dd")).toHaveTextContent("0")
+    expect(screen.queryByText("—")).not.toBeInTheDocument()
   })
 })
 

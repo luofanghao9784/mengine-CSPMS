@@ -55,7 +55,7 @@ export type FormDialogProps = {
   hideDraftAction?: boolean
   /** 追加在字段之后的自定义内容（如角色、状态等非文本控件）。 */
   children?: ReactNode
-  /** 覆盖单个字段的控件渲染；返回 undefined 时使用内置控件。 */
+  /** 覆盖单个字段的控件渲染；返回 undefined 或 null 时使用内置控件。 */
   renderField?: (field: FormDialogField, context: FormDialogRenderFieldContext) => ReactNode
   className?: string
 }
