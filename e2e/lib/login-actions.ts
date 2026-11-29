@@ -12,7 +12,7 @@ async function enterPassword(page: Page, password: string): Promise<void> {
  * 等待登录页就绪后填表并只点一次提交。
  */
 export interface SubmitLoginOptions {
-  /** 勾选后令牌写入 sessionStorage，供 `page.goto` 全页刷新后仍保持登录。 */
+  /** 勾选后令牌写入 localStorage，关浏览器后再打开仍保持登录（7 天）。 */
   readonly remember?: boolean
 }
 
@@ -29,7 +29,7 @@ export async function submitLogin(
 
   await page.getByLabel("电话号", { exact: true }).fill(phone)
   if (options.remember === true) {
-    await page.getByRole("checkbox", { name: "记住密码" }).check()
+    await page.getByRole("checkbox", { name: "记住登录（7 天）" }).check()
   }
   await enterPassword(page, password)
   await submit.click()

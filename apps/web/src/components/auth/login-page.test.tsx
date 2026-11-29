@@ -90,7 +90,7 @@ describe("校验：空值、过短、过长、含空格各有提示，合法值�
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it("正向：合法输入触发一次提交回调，携带输入值与默认关闭的「记住密码」", async () => {
+  it("正向：合法输入触发一次提交回调，携带输入值与默认关闭的「记住登录」", async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderPage({ onSubmit })
@@ -270,12 +270,12 @@ describe("无障碍：错误提示与输入框关联、焦点管理", () => {
     expect(passwordBox()).toHaveFocus()
   })
 
-  it("正向：「记住密码」默认关闭，勾选后随提交回调传出 true", async () => {
+  it("正向：「记住登录（7 天）」默认关闭，勾选后随提交回调传出 true", async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     renderPage({ onSubmit })
 
-    const remember = screen.getByRole("checkbox", { name: "记住密码" })
+    const remember = screen.getByRole("checkbox", { name: "记住登录（7 天）" })
     expect(remember).toHaveAttribute("aria-checked", "false")
     await user.click(remember)
     expect(remember).toHaveAttribute("aria-checked", "true")
@@ -285,6 +285,34 @@ describe("无障碍：错误提示与输入框关联、焦点管理", () => {
     await user.click(submitButton())
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...FIXED, remember: true }))
+  })
+})
+
+describe("修改密码入口与提示", () => {
+  it("正向：传入 onChangePassword 后按钮可点并触发回调", async () => {
+    const user = userEvent.setup()
+    const onChangePassword = vi.fn()
+    renderPage({ onChangePassword })
+
+    const trigger = screen.getByRole("button", { name: "修改密码" })
+    expect(trigger).not.toHaveAttribute("aria-disabled")
+    await user.click(trigger)
+    expect(onChangePassword).toHaveBeenCalledTimes(1)
+  })
+
+  it("反向：未接入时入口保持不可操作", () => {
+    renderPage()
+
+    expect(screen.getByRole("button", { name: "修改密码" })).toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("正向：普通提示占用错误提示同一格位，不显示为错误", () => {
+    renderPage({ notice: "密码已修改，请用新密码登录" })
+
+    const status = screen.getByRole("status")
+    expect(status).toHaveTextContent("密码已修改，请用新密码登录")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByText("使用公司分配的账号登录")).toHaveClass("invisible")
   })
 })
 

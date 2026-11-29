@@ -117,7 +117,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     async (phone: string, password: string, remember: boolean): Promise<ApiError | NetworkError | null> => {
       const result = await apiRequest<LoginSuccessBody>("/auth/login", {
         method: "POST",
-        body: { phone, password },
+        body: { phone, password, remember },
         skipAuth: true,
       })
       if (!result.ok) {

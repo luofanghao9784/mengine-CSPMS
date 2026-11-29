@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "@/App"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "@/test/motion-env"
-import { clearToken, getToken, setToken } from "@/lib/api/token-store"
+import { clearToken, getToken, setToken, TOKEN_STORAGE_KEY } from "@/lib/api/token-store"
 import type { MeSuccessBody } from "@/lib/api/types"
 
 const FAKE_PHONE = "00000000001"
@@ -313,7 +313,8 @@ describe("F-23 登录与守卫", () => {
   })
 
   it("401 过期令牌跳转到登录并附带 returnTo", async () => {
-    setToken(DEMO_TOKEN, false)
+    setToken(DEMO_TOKEN, true)
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, DEMO_TOKEN)
     let calledBack = 0
     vi.stubGlobal(
       "fetch",
@@ -337,5 +338,8 @@ describe("F-23 登录与守卫", () => {
     })
     expect(window.location.search).toContain("returnTo=%2Fcompany%2Fprojects")
     expect(calledBack).toBeGreaterThanOrEqual(1)
+    expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
   })
 })

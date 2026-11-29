@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { cssTransition } from "@/components/motion"
 import { apiRequest } from "@/lib/api/client"
 import { ApiError } from "@/lib/api/errors"
+import { validatePasswordChange } from "@/lib/password-policy"
 
 export interface UserMenuProps {
   readonly displayName: string
@@ -16,7 +17,7 @@ export interface UserMenuProps {
   readonly onPasswordChanged: () => void | Promise<void>
 }
 
-const CHANGE_PASSWORD_GROUPS: FormDialogGroup[] = [{ id: "password", title: "修改密码（演示）" }]
+const CHANGE_PASSWORD_GROUPS: FormDialogGroup[] = [{ id: "password", title: "修改密码" }]
 
 const CHANGE_PASSWORD_FIELDS: FormDialogField[] = [
   { id: "oldPassword", groupId: "password", label: "当前密码", required: true, type: "password" },
@@ -75,8 +76,17 @@ export function UserMenu({ displayName, onLogout, onPasswordChanged }: UserMenuP
   const handleSavePassword = useCallback(
     async (nextValues: FormDialogValues): Promise<boolean> => {
       if (submitting) return false
-      setSubmitting(true)
       setSubmitError(undefined)
+      const problem = validatePasswordChange({
+        oldPassword: nextValues.oldPassword ?? "",
+        newPassword: nextValues.newPassword ?? "",
+        confirmPassword: nextValues.confirmPassword ?? "",
+      })
+      if (problem !== undefined) {
+        setSubmitError(problem)
+        return false
+      }
+      setSubmitting(true)
       const result = await apiRequest<undefined>("/auth/change_password", {
         method: "POST",
         body: {

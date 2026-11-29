@@ -1,29 +1,42 @@
 import { redactForLog } from "@mengine/shared"
 
-/** 仅供测试断言存储位置，生产逻辑通过本模块 API 访问令牌。 */
-export const SESSION_TOKEN_STORAGE_KEY = "mengine-auth-token"
-
-const SESSION_TOKEN_KEY = SESSION_TOKEN_STORAGE_KEY
+/**
+ * 令牌存储（F-32）。
+ *
+ * - 勾选「记住登录」：令牌写入 `localStorage`，关浏览器后再打开仍保持登录，直到令牌/会话过期；
+ * - 不勾选：令牌只放内存，沿用关闭标签即失效的现有行为；
+ * - 任何情况下都不存密码；退出登录、改密成功、请求返回 401 时两种存储一起清空。
+ */
+export const TOKEN_STORAGE_KEY = "mengine-auth-token"
+/** 兼容旧引用：令牌在 sessionStorage 里也用同一个键（旧标签页的令牌仍能恢复）。 */
+export const SESSION_TOKEN_STORAGE_KEY = TOKEN_STORAGE_KEY
+export const LOCAL_TOKEN_STORAGE_KEY = TOKEN_STORAGE_KEY
 
 let memoryToken: string | null = null
-/** 每次 setToken / clearToken / 从 session 恢复时递增，用于 401 回调去重。 */
+/** 每次 setToken / clearToken / 从存储恢复时递增，用于 401 回调去重。 */
 let tokenGeneration = 0
 
-export type TokenStorageFailureKind = "session_read_failed" | "session_write_failed" | "session_remove_failed"
+export type TokenStorageFailureKind =
+  | "local_read_failed"
+  | "local_write_failed"
+  | "local_remove_failed"
+  | "session_read_failed"
+  | "session_write_failed"
+  | "session_remove_failed"
 
 export type TokenReadResult =
   | { readonly ok: true; readonly value: string | null }
-  | { readonly ok: false; readonly kind: "session_read_failed" }
+  | { readonly ok: false; readonly kind: TokenStorageFailureKind }
 
 export type TokenWriteResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly kind: "session_write_failed" }
+  | { readonly ok: false; readonly kind: TokenStorageFailureKind }
 
 export type TokenRemoveResult =
   | { readonly ok: true }
-  | { readonly ok: false; readonly kind: "session_remove_failed" }
+  | { readonly ok: false; readonly kind: TokenStorageFailureKind }
 
-/** 「记住我」因 session 写入失败而退化为仅内存时，供 UI 提示。 */
+/** 「记住登录」因本地存储写入失败而退化为仅内存时，供 UI 提示。 */
 export type RememberPersistHint = {
   readonly kind: "remember_not_persisted"
   readonly message: string
@@ -53,63 +66,98 @@ function logTokenStorageFailure(operation: string, error: unknown): void {
   }
 }
 
-function readSessionToken(): TokenReadResult {
+function readToken(storage: Storage, failureKind: TokenStorageFailureKind): TokenReadResult {
   try {
-    return { ok: true, value: sessionStorage.getItem(SESSION_TOKEN_KEY) }
+    return { ok: true, value: storage.getItem(TOKEN_STORAGE_KEY) }
   } catch (error: unknown) {
     logTokenStorageFailure("read", error)
-    return { ok: false, kind: "session_read_failed" }
+    return { ok: false, kind: failureKind }
   }
 }
 
-function writeSessionToken(token: string): TokenWriteResult {
+function writeToken(
+  storage: Storage,
+  token: string,
+  failureKind: TokenStorageFailureKind,
+): TokenWriteResult {
   try {
-    sessionStorage.setItem(SESSION_TOKEN_KEY, token)
+    storage.setItem(TOKEN_STORAGE_KEY, token)
     return { ok: true }
   } catch (error: unknown) {
     logTokenStorageFailure("write", error)
-    return { ok: false, kind: "session_write_failed" }
+    return { ok: false, kind: failureKind }
   }
 }
 
-function removeSessionToken(): TokenRemoveResult {
+function removeToken(storage: Storage, failureKind: TokenStorageFailureKind): TokenRemoveResult {
   try {
-    sessionStorage.removeItem(SESSION_TOKEN_KEY)
+    storage.removeItem(TOKEN_STORAGE_KEY)
     return { ok: true }
   } catch (error: unknown) {
     logTokenStorageFailure("remove", error)
-    return { ok: false, kind: "session_remove_failed" }
+    return { ok: false, kind: failureKind }
   }
 }
 
+function readLocalToken(): TokenReadResult {
+  return readToken(localStorage, "local_read_failed")
+}
+
+function writeLocalToken(token: string): TokenWriteResult {
+  return writeToken(localStorage, token, "local_write_failed")
+}
+
+function removeLocalToken(): TokenRemoveResult {
+  return removeToken(localStorage, "local_remove_failed")
+}
+
+function readSessionToken(): TokenReadResult {
+  return readToken(sessionStorage, "session_read_failed")
+}
+
+function removeSessionToken(): TokenRemoveResult {
+  return removeToken(sessionStorage, "session_remove_failed")
+}
+
 export interface SetTokenOutcome {
-  readonly sessionPersisted: boolean
+  /** 是否写入了 localStorage（「记住登录」）。 */
+  readonly persisted: boolean
   readonly storageIssue?: TokenStorageFailureKind
 }
 
 export interface ClearTokenOutcome {
-  readonly sessionCleared: boolean
+  readonly cleared: boolean
   readonly storageIssue?: TokenStorageFailureKind
 }
 
-/** 模块加载时从 sessionStorage 恢复「记住我」写入的令牌。 */
-export function bootstrapTokenFromSession(): void {
-  const read = readSessionToken()
-  if (!read.ok) {
+/**
+ * 模块加载时恢复令牌：优先 localStorage（记住登录），其次兼容旧的 sessionStorage 令牌。
+ */
+export function bootstrapTokenFromStorage(): void {
+  const local = readLocalToken()
+  if (local.ok && local.value !== null) {
+    memoryToken = local.value
+    advanceTokenGeneration()
+    // 只保留一处令牌：清掉旧版本留在 sessionStorage 里的令牌。
+    removeSessionToken()
     return
   }
-  if (read.value !== null) {
-    memoryToken = read.value
+  const session = readSessionToken()
+  if (session.ok && session.value !== null) {
+    memoryToken = session.value
     advanceTokenGeneration()
   }
 }
+
+/** 兼容旧引用。 */
+export const bootstrapTokenFromSession = bootstrapTokenFromStorage
 
 export function getToken(): string | null {
   return memoryToken
 }
 
 /**
- * @param remember 为 true 时写入 sessionStorage（关闭浏览器标签即失效）；为 false 时仅内存。
+ * @param remember 为 true 时写入 localStorage（7 天记住登录）；为 false 时仅内存。
  */
 export function setToken(token: string, remember: boolean): SetTokenOutcome {
   clearRememberPersistHint()
@@ -117,34 +165,45 @@ export function setToken(token: string, remember: boolean): SetTokenOutcome {
   advanceTokenGeneration()
 
   if (remember) {
-    const written = writeSessionToken(token)
+    const written = writeLocalToken(token)
     if (!written.ok) {
       rememberPersistHint = {
         kind: "remember_not_persisted",
-        message: "无法写入浏览器会话存储，本次仅在内存中保持登录（演示提示）",
+        message: "无法写入浏览器本地存储，本次仅在内存中保持登录",
       }
+      removeLocalToken()
       removeSessionToken()
-      return { sessionPersisted: false, storageIssue: written.kind }
+      return { persisted: false, storageIssue: written.kind }
     }
-    return { sessionPersisted: true }
+    // 只保留一处令牌，避免同一浏览器里两份令牌各自过期。
+    removeSessionToken()
+    return { persisted: true }
   }
 
-  const removed = removeSessionToken()
-  if (!removed.ok) {
-    return { sessionPersisted: false, storageIssue: removed.kind }
+  const local = removeLocalToken()
+  const session = removeSessionToken()
+  if (!local.ok) {
+    return { persisted: false, storageIssue: local.kind }
   }
-  return { sessionPersisted: false }
+  if (!session.ok) {
+    return { persisted: false, storageIssue: session.kind }
+  }
+  return { persisted: false }
 }
 
 export function clearToken(): ClearTokenOutcome {
   memoryToken = null
   advanceTokenGeneration()
   clearRememberPersistHint()
-  const removed = removeSessionToken()
-  if (!removed.ok) {
-    return { sessionCleared: false, storageIssue: removed.kind }
+  const local = removeLocalToken()
+  const session = removeSessionToken()
+  if (!local.ok) {
+    return { cleared: false, storageIssue: local.kind }
   }
-  return { sessionCleared: true }
+  if (!session.ok) {
+    return { cleared: false, storageIssue: session.kind }
+  }
+  return { cleared: true }
 }
 
 /** 测试与诊断：sessionStorage 中是否有令牌条目（不返回令牌值）。 */
@@ -156,4 +215,13 @@ export function hasSessionStoredToken(): boolean {
   return read.value !== null
 }
 
-bootstrapTokenFromSession()
+/** 测试与诊断：localStorage 中是否有令牌条目（不返回令牌值）。 */
+export function hasLocalStoredToken(): boolean {
+  const read = readLocalToken()
+  if (!read.ok) {
+    return false
+  }
+  return read.value !== null
+}
+
+bootstrapTokenFromStorage()
