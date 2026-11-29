@@ -107,6 +107,9 @@ describe("公司项目管理页：双向权限", () => {
     })
 
     expect(screen.getByRole("button", { name: "添加项目" })).toBeInTheDocument()
+    expect(
+      screen.getByText("施工人数待施工人员模块接入后显示实际人数。"),
+    ).toBeInTheDocument()
     const inProgressRow = screen.getByText("演示项目-进行中（测试）").closest("tr")
     const closedRow = screen.getByText("演示项目-已结束（测试）").closest("tr")
     expect(inProgressRow).not.toBeNull()
@@ -153,24 +156,24 @@ describe("公司项目管理页：新建表单校验", () => {
     })
 
     await user.click(screen.getByRole("button", { name: "添加项目" }))
-    const dialog = screen.getByRole("dialog", { name: "添加项目（演示）" })
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
 
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     expect((await within(dialog).findAllByText("请填写此项")).length).toBe(2)
     expect(api.createCompanyProject).not.toHaveBeenCalled()
 
-    fireEvent.change(within(dialog).getByLabelText(/项目名称（演示）/), {
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
       target: { value: "演示项目-新建（测试）" },
     })
-    fireEvent.change(within(dialog).getByLabelText(/开始时间（演示）/), {
+    fireEvent.change(within(dialog).getByLabelText(/开始时间/), {
       target: { value: "2026-02-01" },
     })
-    fireEvent.change(within(dialog).getByLabelText(/结束时间（演示）/), {
+    fireEvent.change(within(dialog).getByLabelText(/结束时间/), {
       target: { value: "2026-01-01" },
     })
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
-    expect(await within(dialog).findByText("结束时间不能早于开始时间（演示）")).toBeInTheDocument()
+    expect(await within(dialog).findByText("结束时间不能早于开始时间")).toBeInTheDocument()
     expect(api.createCompanyProject).not.toHaveBeenCalled()
   })
 })

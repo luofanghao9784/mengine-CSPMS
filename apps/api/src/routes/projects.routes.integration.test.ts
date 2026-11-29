@@ -11,6 +11,7 @@ import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
+import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { listProjectStatusEvents, transitionProjectStatus } from '../data/project-status.ts';
 import { createProject, findProjectById } from '../data/projects.ts';
@@ -65,9 +66,14 @@ interface Fixture {
   readonly tenantBId: string;
   readonly adminBToken: string;
   readonly adminBMemberId: string;
+  readonly adminAMemberId: string;
+  readonly plainMemberId: string;
+  readonly readonlyMemberId: string;
   readonly staffMemberId: string;
   readonly staff2MemberId: string;
   readonly inactiveMemberId: string;
+  readonly externalMemberId: string;
+  readonly externalToken: string;
   readonly projectPendingId: string;
   readonly projectInProgressId: string;
   readonly projectClosedId: string;
@@ -121,14 +127,24 @@ async function advanceTo(
   }
 }
 
+interface SetupOptions {
+  /** 仅包装交给应用的数据库，测试夹具仍用真实连接。 */
+  readonly wrapAppDb?: (db: Db) => Db;
+}
+
 async function setup(
   config: DatabaseSuite['config'],
   suffix: string,
+  options: SetupOptions = {},
 ): Promise<TestContext> {
   const schema = `${config.schema}_${suffix}`;
   const url = await migrateFreshSchema(config.migrationUrl, schema);
   const db = createDb(url);
-  const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+  const handle = buildApp({
+    env: BASE_ENV,
+    db: options.wrapAppDb === undefined ? db : options.wrapAppDb(db),
+    sink: { write: () => {} },
+  });
   await handle.app.ready();
 
   const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
@@ -171,6 +187,11 @@ async function setup(
     displayName: '测试-租户乙管理（演示）',
     passwordHash,
   });
+  const externalUser = await createUser(db, {
+    phone: nextUniqueTestPhone(),
+    displayName: '测试-外部联系人（演示）',
+    passwordHash,
+  });
 
   const tenantA = await createTenant(db, `测试-租户甲F33（演示）-${Date.now()}`);
   const adminA = await provisionTenantOwnerMember(db, {
@@ -205,6 +226,16 @@ async function setup(
   });
   await setTenantMemberActive(db, tScope(tenantA.id), inactiveMember.id, false);
 
+  const externalParty = await createParty(db, tScope(tenantA.id), {
+    type: 'contractor',
+    name: '测试-外部单位F33（演示）',
+  });
+  const externalMember = await addTenantMember(db, tScope(tenantA.id), {
+    userId: externalUser.id,
+    kind: 'external',
+    partyId: externalParty.id,
+  });
+
   const projectPending = await createProject(db, tScope(tenantA.id), {
     code: `测试-A-甲-${suffix}`,
     name: '演示项目-甲（测试）',
@@ -219,6 +250,12 @@ async function setup(
     code: `测试-A-丙-${suffix}`,
     name: '演示项目-丙（测试）',
     startDate: '2026-03-01',
+  });
+
+  await linkPartyToProject(db, pScope(tenantA.id, projectInProgress.id), externalParty.id);
+  await addProjectMember(db, pScope(tenantA.id, projectInProgress.id), {
+    tenantMemberId: externalMember.id,
+    position: 'external',
   });
 
   await addProjectMember(db, pScope(tenantA.id, projectPending.id), {
@@ -253,6 +290,7 @@ async function setup(
   const plainToken = await loginToken(handle.app, plainUser.phone);
   const readonlyToken = await loginToken(handle.app, readonlyUser.phone);
   const adminBToken = await loginToken(handle.app, adminBUser.phone);
+  const externalToken = await loginToken(handle.app, externalUser.phone);
 
   return {
     schema,
@@ -266,9 +304,14 @@ async function setup(
       tenantBId: tenantB.id,
       adminBToken,
       adminBMemberId: adminB.id,
+      adminAMemberId: adminA.id,
+      plainMemberId: plainMember.id,
+      readonlyMemberId: readonlyMember.id,
       staffMemberId: staffMember.id,
       staff2MemberId: staff2Member.id,
       inactiveMemberId: inactiveMember.id,
+      externalMemberId: externalMember.id,
+      externalToken,
       projectPendingId: projectPending.id,
       projectInProgressId: projectInProgress.id,
       projectClosedId: projectClosed.id,
@@ -289,6 +332,29 @@ function auth(token: string, tenantId: string): Record<string, string> {
 
 function projectPath(projectId: string): string {
   return `/company/projects/${projectId}`;
+}
+
+/**
+ * 仅包装交给应用的数据库：让前 `failures` 次插入 projects 模拟编号唯一冲突（23505）。
+ * 测试夹具仍使用真实连接，避免影响准备数据。
+ */
+function projectInsertConflicts(base: Db, failures: number): Db {
+  let remaining = failures;
+  const wrap = (target: Db): Db => ({
+    query: async (sql, params) => {
+      if (remaining > 0 && sql.includes('INSERT INTO projects')) {
+        remaining -= 1;
+        throw Object.assign(
+          new Error('duplicate key value violates unique constraint "projects_tenant_code_key"'),
+          { code: '23505', constraint: 'projects_tenant_code_key' },
+        );
+      }
+      return target.query(sql, params);
+    },
+    transaction: (fn) => target.transaction((tx) => fn(wrap(tx))),
+    close: () => target.close(),
+  });
+  return wrap(base);
 }
 
 async function listBody(
@@ -342,6 +408,42 @@ describe('F-33 公司项目管理接口', () => {
             displayName: '测试-总监甲（演示）',
           },
         });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收1b：名称筛选把 % 与 _ 按字面量处理，不当成 LIKE 通配符', async () => {
+      const ctx = await setup(config, 'like');
+      try {
+        await createProject(ctx.db, tScope(ctx.fixture.tenantAId), {
+          code: '测试-A-百分号-like',
+          name: '演示项目-百分号%测试（测试）',
+          startDate: '2026-06-01',
+        });
+        await createProject(ctx.db, tScope(ctx.fixture.tenantAId), {
+          code: '测试-A-下划线-like',
+          name: '演示项目-下划线_测试（测试）',
+          startDate: '2026-06-02',
+        });
+
+        const percent = await listBody(
+          ctx.app,
+          ctx.fixture.adminAToken,
+          ctx.fixture.tenantAId,
+          '?page=1&pageSize=50&name=%25',
+        );
+        expect(percent.total).toBe(1);
+        expect(percent.items[0]?.name).toBe('演示项目-百分号%测试（测试）');
+
+        const underscore = await listBody(
+          ctx.app,
+          ctx.fixture.adminAToken,
+          ctx.fixture.tenantAId,
+          '?page=1&pageSize=50&name=%5F',
+        );
+        expect(underscore.total).toBe(1);
+        expect(underscore.items[0]?.name).toBe('演示项目-下划线_测试（测试）');
       } finally {
         await ctx.close();
       }
@@ -416,7 +518,7 @@ describe('F-33 公司项目管理接口', () => {
         expect(first.statusCode).toBe(201);
         const firstBody = first.json<{ id: string; code: string; status: string }>();
         expect(firstBody.status).toBe('pending_approval');
-        expect(firstBody.code).toMatch(/^PRJ-\d{8}-[0-9A-F]{6}$/u);
+        expect(firstBody.code).toMatch(/^PRJ-\d{8}-[0-9A-F]{8}$/u);
 
         const second = await ctx.app.inject({
           method: 'POST',
@@ -465,6 +567,56 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(inactiveChief.statusCode).toBe(422);
         expect(inactiveChief.json()).toMatchObject({ code: 'PROJECT_CHIEF_INVALID' });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收3b：编号冲突时有限次重试，后续尝试成功创建', async () => {
+      const ctx = await setup(config, 'code_retry', {
+        wrapAppDb: (db) => projectInsertConflicts(db, 2),
+      });
+      try {
+        const response = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers: auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId),
+          payload: { name: '演示项目-冲突后重试（测试）', startDate: '2026-07-01' },
+        });
+        expect(response.statusCode).toBe(201);
+        expect(response.json<{ status: string; code: string }>()).toMatchObject({
+          status: 'pending_approval',
+        });
+        expect(response.json<{ code: string }>().code).toMatch(/^PRJ-\d{8}-[0-9A-F]{8}$/u);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收3c：编号冲突重试耗尽返回 409 PROJECT_CODE_CONFLICT，且不落库', async () => {
+      const ctx = await setup(config, 'code_conflict', {
+        wrapAppDb: (db) => projectInsertConflicts(db, 5),
+      });
+      try {
+        const response = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers: auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId),
+          payload: { name: '演示项目-编号冲突（测试）', startDate: '2026-07-02' },
+        });
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({
+          code: 'PROJECT_CODE_CONFLICT',
+          message: '项目编号生成冲突，请重试',
+        });
+
+        const list = await listBody(
+          ctx.app,
+          ctx.fixture.adminAToken,
+          ctx.fixture.tenantAId,
+          '?page=1&pageSize=50',
+        );
+        expect(list.total).toBe(3);
       } finally {
         await ctx.close();
       }
@@ -522,6 +674,60 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(closedEdit.statusCode).toBe(409);
         expect(closedEdit.json()).toMatchObject({ code: 'PROJECT_NOT_EDITABLE' });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收4b：已有其他在职岗位的成员不能直接指定为总监；先停用原岗位后成功', async () => {
+      const ctx = await setup(config, 'chief_position');
+      try {
+        await addProjectMember(ctx.db, pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId), {
+          tenantMemberId: ctx.fixture.staff2MemberId,
+          position: 'prof_supervisor',
+        });
+        const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
+
+        const conflict = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(ctx.fixture.projectInProgressId),
+          headers,
+          payload: { chiefMemberId: ctx.fixture.staff2MemberId },
+        });
+        expect(conflict.statusCode).toBe(409);
+        expect(conflict.json()).toMatchObject({
+          code: 'PROJECT_CHIEF_POSITION_CONFLICT',
+          message: '该成员在本项目已有其他岗位，请先停用原岗位后再指定为总监',
+        });
+
+        const kept = await ctx.db.query<{ position: string; is_active: boolean }>(
+          `SELECT position, is_active FROM project_members
+           WHERE tenant_id = $1 AND project_id = $2 AND tenant_member_id = $3`,
+          [ctx.fixture.tenantAId, ctx.fixture.projectInProgressId, ctx.fixture.staff2MemberId],
+        );
+        expect(kept.rows[0]).toMatchObject({ position: 'prof_supervisor', is_active: true });
+
+        await ctx.db.query(
+          `UPDATE project_members SET is_active = FALSE
+           WHERE tenant_id = $1 AND project_id = $2 AND tenant_member_id = $3`,
+          [ctx.fixture.tenantAId, ctx.fixture.projectInProgressId, ctx.fixture.staff2MemberId],
+        );
+        const success = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(ctx.fixture.projectInProgressId),
+          headers,
+          payload: { chiefMemberId: ctx.fixture.staff2MemberId },
+        });
+        expect(success.statusCode).toBe(200);
+
+        const chiefs = await ctx.db.query<{ tenant_member_id: string }>(
+          `SELECT tenant_member_id FROM project_members
+           WHERE tenant_id = $1 AND project_id = $2
+             AND position = 'chief_supervisor' AND is_active = TRUE`,
+          [ctx.fixture.tenantAId, ctx.fixture.projectInProgressId],
+        );
+        expect(chiefs.rows).toHaveLength(1);
+        expect(chiefs.rows[0]?.tenant_member_id).toBe(ctx.fixture.staff2MemberId);
       } finally {
         await ctx.close();
       }
@@ -595,6 +801,13 @@ describe('F-33 公司项目管理接口', () => {
         const failed = body.results.find((item) => item.id === ctx.fixture.projectPendingId);
         expect(ok).toMatchObject({ ok: true, status: 'closing' });
         expect(failed).toMatchObject({ ok: false, code: 'TRANSITION_NOT_ALLOWED' });
+
+        const events = await listProjectStatusEvents(
+          ctx.db,
+          pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId),
+        );
+        const batchEvent = events.find((event) => event.toStatus === 'closing');
+        expect(batchEvent?.reason).toBe('批量结束项目');
 
         const tooMany = await ctx.app.inject({
           method: 'POST',
@@ -699,6 +912,150 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(response.statusCode).toBe(401);
         expect(response.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收10b：负责人候选接口有 manage 仅见本租户在职员工；只读/普通 403；未登录 401；跨租户隔离', async () => {
+      const ctx = await setup(config, 'candidates');
+      try {
+        const admin = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects/chief-candidates',
+          headers: auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId),
+        });
+        expect(admin.statusCode).toBe(200);
+        const adminMembers = admin.json<{ members: { id: string; displayName: string }[] }>().members;
+        const adminIds = adminMembers.map((member) => member.id).sort();
+        expect(adminIds).toEqual(
+          [
+            ctx.fixture.adminAMemberId,
+            ctx.fixture.plainMemberId,
+            ctx.fixture.readonlyMemberId,
+            ctx.fixture.staffMemberId,
+            ctx.fixture.staff2MemberId,
+          ].sort(),
+        );
+        expect(adminIds).not.toContain(ctx.fixture.inactiveMemberId);
+        expect(adminIds).not.toContain(ctx.fixture.externalMemberId);
+        expect(adminIds).not.toContain(ctx.fixture.adminBMemberId);
+
+        for (const token of [ctx.fixture.plainToken, ctx.fixture.readonlyToken]) {
+          const denied = await ctx.app.inject({
+            method: 'GET',
+            url: '/company/projects/chief-candidates',
+            headers: auth(token, ctx.fixture.tenantAId),
+          });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.json()).toMatchObject({ code: 'FORBIDDEN' });
+        }
+
+        const unauthenticated = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects/chief-candidates',
+          headers: { 'x-tenant-id': ctx.fixture.tenantAId },
+        });
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+
+        const crossTenant = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects/chief-candidates',
+          headers: auth(ctx.fixture.adminAToken, ctx.fixture.tenantBId),
+        });
+        expect(crossTenant.statusCode).toBe(403);
+
+        const ownerB = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects/chief-candidates',
+          headers: auth(ctx.fixture.adminBToken, ctx.fixture.tenantBId),
+        });
+        expect(ownerB.statusCode).toBe(200);
+        const ownerBMembers = ownerB.json<{ members: { id: string }[] }>().members;
+        expect(ownerBMembers.map((member) => member.id)).toEqual([ctx.fixture.adminBMemberId]);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收10c：外部联系人对项目列表和所有写接口一律 403，管理员仍可正常查看', async () => {
+      const ctx = await setup(config, 'external');
+      try {
+        const headers = auth(ctx.fixture.externalToken, ctx.fixture.tenantAId);
+
+        const list = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects?page=1&pageSize=10',
+          headers,
+        });
+        expect(list.statusCode).toBe(403);
+        expect(list.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+        const candidates = await ctx.app.inject({
+          method: 'GET',
+          url: '/company/projects/chief-candidates',
+          headers,
+        });
+        expect(candidates.statusCode).toBe(403);
+
+        const create = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: { name: '演示项目-外部创建（测试）', startDate: '2026-08-01' },
+        });
+        expect(create.statusCode).toBe(403);
+
+        const patch = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(ctx.fixture.projectPendingId),
+          headers,
+          payload: { name: '演示项目-外部改名（测试）' },
+        });
+        expect(patch.statusCode).toBe(403);
+
+        const transition = await ctx.app.inject({
+          method: 'POST',
+          url: `${projectPath(ctx.fixture.projectPendingId)}/transitions`,
+          headers,
+          payload: { to: 'negotiating' },
+        });
+        expect(transition.statusCode).toBe(403);
+
+        const batchClose = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects/batch-close',
+          headers,
+          payload: { ids: [ctx.fixture.projectInProgressId] },
+        });
+        expect(batchClose.statusCode).toBe(403);
+
+        const remove = await ctx.app.inject({
+          method: 'DELETE',
+          url: projectPath(ctx.fixture.projectClosedId),
+          headers,
+        });
+        expect(remove.statusCode).toBe(403);
+
+        const unchanged = await findProjectById(
+          ctx.db,
+          tScope(ctx.fixture.tenantAId),
+          ctx.fixture.projectPendingId,
+        );
+        expect(unchanged?.name).toBe('演示项目-甲（测试）');
+        expect(unchanged?.status).toBe('pending_approval');
+        expect(
+          await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectClosedId),
+        ).not.toBeNull();
+
+        const adminList = await listBody(
+          ctx.app,
+          ctx.fixture.adminAToken,
+          ctx.fixture.tenantAId,
+          '?pageSize=50',
+        );
+        expect(adminList.total).toBe(3);
       } finally {
         await ctx.close();
       }

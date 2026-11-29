@@ -13,13 +13,15 @@ import {
   transitionProjectStatus,
 } from '../data/project-status.ts';
 import {
-  createProjectWithChief,
-  generateProjectCode,
+  createProjectWithGeneratedCode,
   listProjectsPage,
   updateProjectWithChief,
 } from '../data/projects.ts';
 import type { ProjectRecord, ProjectStatus } from '../data/types.ts';
-import { listActiveStaffMemberOptions } from '../data/tenant-members.ts';
+import {
+  findTenantMemberById,
+  listActiveStaffMemberOptions,
+} from '../data/tenant-members.ts';
 import { ERROR_CODES, type ErrorCode, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
@@ -55,8 +57,8 @@ function isCalendarDate(value: string): boolean {
 
 const dateSchema = z
   .string()
-  .regex(DATE_PATTERN, '日期格式应为 YYYY-MM-DD（演示）')
-  .refine(isCalendarDate, '日期不存在（演示）');
+  .regex(DATE_PATTERN, '日期格式应为 YYYY-MM-DD')
+  .refine(isCalendarDate, '日期不存在');
 
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -175,6 +177,18 @@ function handleProjectError(
       case DATA_ERROR_CODES.invalidDateRange:
         sendError(reply, requestId, 400, ERROR_CODES.projectDateRangeInvalid, '项目结束时间不能早于开始时间');
         return true;
+      case DATA_ERROR_CODES.projectCodeConflict:
+        sendError(reply, requestId, 409, ERROR_CODES.projectCodeConflict, '项目编号生成冲突，请重试');
+        return true;
+      case DATA_ERROR_CODES.memberHasActiveProjectPosition:
+        sendError(
+          reply,
+          requestId,
+          409,
+          ERROR_CODES.projectChiefPositionConflict,
+          '该成员在本项目已有其他岗位，请先停用原岗位后再指定为总监',
+        );
+        return true;
       case DATA_ERROR_CODES.memberNotFound:
       case DATA_ERROR_CODES.memberInactive:
       case DATA_ERROR_CODES.userNotFound:
@@ -280,6 +294,14 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const query = parsed.data;
       try {
+        const member =
+          access.memberId === undefined
+            ? null
+            : await findTenantMemberById(db, scope, access.memberId);
+        if (member === null) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+          return;
+        }
         const result = await listProjectsPage(
           db,
           scope,
@@ -291,7 +313,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           },
           {
             userId: access.userId,
-            isCompanyAdmin: access.permissions.includes('company.project.manage'),
+            kind: member.kind,
+            roleCode: member.roleCode,
           },
         );
         reply.type('application/json; charset=utf-8').send({
@@ -328,8 +351,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
       }
 
       try {
-        const project = await createProjectWithChief(db, scope, {
-          code: generateProjectCode(),
+        const project = await createProjectWithGeneratedCode(db, scope, {
           name: body.name,
           startDate: body.startDate,
           endDate,
@@ -408,7 +430,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
               toStatus: BATCH_CLOSE_TARGET,
               actorMemberId: access.memberId,
               actorPermissions: access.permissions,
-              reason: '批量结束项目（演示）',
+              reason: '批量结束项目',
             });
             results.push({ id, ok: true, status: project.status });
           } catch (error) {

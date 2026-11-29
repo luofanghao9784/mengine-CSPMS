@@ -41,17 +41,17 @@ function isCalendarDate(value: string): boolean {
 /** 表单校验：名称必填、开始/结束日期格式与先后顺序。 */
 export function validateProjectForm(values: ProjectFormValues): string | null {
   if (values.name.trim().length === 0) {
-    return "请填写项目名称（演示）"
+    return "请填写项目名称"
   }
   if (!isCalendarDate(values.startDate)) {
-    return "请填写有效的开始时间（YYYY-MM-DD，演示）"
+    return "请填写有效的开始时间（YYYY-MM-DD）"
   }
   if (values.endDate.trim().length > 0) {
     if (!isCalendarDate(values.endDate)) {
-      return "请填写有效的结束时间（YYYY-MM-DD，演示）"
+      return "请填写有效的结束时间（YYYY-MM-DD）"
     }
     if (values.endDate < values.startDate) {
-      return "结束时间不能早于开始时间（演示）"
+      return "结束时间不能早于开始时间"
     }
   }
   return null

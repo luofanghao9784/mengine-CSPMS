@@ -19,6 +19,8 @@ export const ERROR_CODES = {
   projectNotFound: 'PROJECT_NOT_FOUND',
   projectNotEditable: 'PROJECT_NOT_EDITABLE',
   projectChiefInvalid: 'PROJECT_CHIEF_INVALID',
+  projectChiefPositionConflict: 'PROJECT_CHIEF_POSITION_CONFLICT',
+  projectCodeConflict: 'PROJECT_CODE_CONFLICT',
   projectDateRangeInvalid: 'PROJECT_DATE_RANGE_INVALID',
   projectTransitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
   projectDeleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',

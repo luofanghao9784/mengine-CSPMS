@@ -121,8 +121,13 @@ export interface ProjectListQuery {
 
 export interface ProjectListVisibility {
   readonly userId: string;
-  /** 公司管理员看本租户全部项目；其他角色只看自己参与的项目。 */
-  readonly isCompanyAdmin: boolean;
+  readonly kind: 'staff' | 'external';
+  readonly roleCode: string | null;
+}
+
+/** 与 `listVisibleProjects` 相同的角色判断：仅公司管理员的在职内部员工可见全部项目。 */
+function isCompanyAdminVisibility(visibility: ProjectListVisibility): boolean {
+  return visibility.kind === 'staff' && visibility.roleCode === 'company_admin';
 }
 
 export interface ChiefSupervisorSummary {
@@ -165,9 +170,17 @@ const PROJECT_LIST_WHERE = `
           AND u.is_active = TRUE
       )
     )
-    AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%')
+    AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
     AND ($5::text IS NULL OR p.status = $5)
 `;
+
+/** 把用户输入中的 LIKE 通配符转义，名称筛选按字面量匹配。 */
+function escapeLikePattern(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('%', '\\%')
+    .replaceAll('_', '\\_');
+}
 
 function toProjectListItem(row: ProjectListRow): ProjectListItem {
   return {
@@ -188,11 +201,12 @@ export async function listProjectsPage(
   query: ProjectListQuery,
   visibility: ProjectListVisibility,
 ): Promise<ProjectListPage> {
-  const name = query.name === undefined || query.name.length === 0 ? null : query.name;
+  const name =
+    query.name === undefined || query.name.length === 0 ? null : escapeLikePattern(query.name);
   const status = query.status ?? null;
   const filterParams = [
     scope.tenantId,
-    visibility.isCompanyAdmin,
+    isCompanyAdminVisibility(visibility),
     visibility.userId,
     name,
     status,
@@ -221,10 +235,15 @@ export async function listProjectsPage(
      LEFT JOIN LATERAL (
        SELECT pm.tenant_member_id
        FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
        WHERE pm.tenant_id = p.tenant_id
          AND pm.project_id = p.id
          AND pm.position = 'chief_supervisor'
          AND pm.is_active = TRUE
+         AND tm.is_active = TRUE
+         AND u.is_active = TRUE
        LIMIT 1
      ) chief ON TRUE
      LEFT JOIN tenant_members chief_member
@@ -247,11 +266,32 @@ export async function listProjectsPage(
   };
 }
 
-/** 项目编号规则：`PRJ-YYYYMMDD-6位随机大写十六进制`；租户内唯一由数据库约束兜底。 */
+const PROJECT_CODE_SUFFIX_LENGTH = 8;
+const PROJECT_CODE_TIMEZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
+const PROJECT_CODE_MAX_ATTEMPTS = 3;
+
+/**
+ * 项目编号规则：`PRJ-YYYYMMDD-8位随机大写十六进制`，日期按 UTC+8 取当天；
+ * 租户内唯一由数据库约束兜底，冲突时由 `createProjectWithGeneratedCode` 有限次重试。
+ */
 export function generateProjectCode(now: Date = new Date()): string {
-  const date = now.toISOString().slice(0, 10).replaceAll('-', '');
-  const suffix = randomUUID().replaceAll('-', '').slice(0, 6).toUpperCase();
+  const date = new Date(now.getTime() + PROJECT_CODE_TIMEZONE_OFFSET_MS)
+    .toISOString()
+    .slice(0, 10)
+    .replaceAll('-', '');
+  const suffix = randomUUID()
+    .replaceAll('-', '')
+    .slice(0, PROJECT_CODE_SUFFIX_LENGTH)
+    .toUpperCase();
   return `PRJ-${date}-${suffix}`;
+}
+
+function isProjectCodeConflict(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  if (code !== '23505') return false;
+  const constraint = (error as { constraint?: unknown }).constraint;
+  return constraint === undefined || constraint === 'projects_tenant_code_key';
 }
 
 export interface CreateProjectWithChiefInput {
@@ -305,6 +345,28 @@ async function assertActiveStaffMember(
   }
 }
 
+/** 项目一人一岗：同一成员在同一项目只能有一个在职岗位；切换岗位须先停用原岗位。 */
+async function assertNoActiveOtherPosition(
+  db: Db,
+  scope: TenantScope,
+  projectId: string,
+  memberId: string,
+): Promise<void> {
+  const existing = await db.query<{ position: string; is_active: boolean }>(
+    `SELECT position, is_active FROM project_members
+     WHERE tenant_id = $1 AND project_id = $2 AND tenant_member_id = $3
+     FOR UPDATE`,
+    [scope.tenantId, projectId, memberId],
+  );
+  const row = existing.rows[0];
+  if (row !== undefined && row.is_active && row.position !== 'chief_supervisor') {
+    throw new DataError(
+      DATA_ERROR_CODES.memberHasActiveProjectPosition,
+      '该成员在本项目已有其他岗位，请先停用原岗位后再指定为总监',
+    );
+  }
+}
+
 /** 事务内设置总监：先停用旧总监，再写入岗位 `chief_supervisor`。 */
 async function setChiefInTransaction(
   db: Db,
@@ -323,6 +385,7 @@ async function setChiefInTransaction(
   }
 
   await assertActiveStaffMember(db, scope, chiefMemberId);
+  await assertNoActiveOtherPosition(db, scope, projectId, chiefMemberId);
 
   const current = await db.query<{ tenant_member_id: string }>(
     `SELECT tenant_member_id FROM project_members
@@ -379,6 +442,36 @@ export async function createProjectWithChief(
     }
     return project;
   });
+}
+
+export interface CreateProjectWithGeneratedCodeInput {
+  readonly name: string;
+  readonly startDate: string;
+  readonly endDate?: string | null;
+  readonly chiefMemberId?: string | null;
+}
+
+/**
+ * 生成项目编号并创建项目；编号与租户内已有项目冲突时有限次重试，
+ * 仍冲突则返回 `DATA_PROJECT_CODE_CONFLICT`（路由转换为 409）。
+ */
+export async function createProjectWithGeneratedCode(
+  db: Db,
+  scope: TenantScope,
+  input: CreateProjectWithGeneratedCodeInput,
+  codeFactory: () => string = generateProjectCode,
+): Promise<ProjectRecord> {
+  for (let attempt = 1; attempt <= PROJECT_CODE_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      return await createProjectWithChief(db, scope, {
+        ...input,
+        code: codeFactory(),
+      });
+    } catch (error) {
+      if (!isProjectCodeConflict(error)) throw error;
+    }
+  }
+  throw new DataError(DATA_ERROR_CODES.projectCodeConflict, '项目编号生成冲突，请重试');
 }
 
 /** 编辑项目基本信息与总监；已结束项目不可编辑。 */

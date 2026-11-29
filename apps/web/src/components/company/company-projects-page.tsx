@@ -100,7 +100,7 @@ function valuesFromProject(project: CompanyProject): ProjectFormValues {
 }
 
 function mutationErrorMessage(error: ApiError | NetworkError): string {
-  return error.message.length > 0 ? error.message : "操作失败，请稍后重试（演示）"
+  return error.message.length > 0 ? error.message : "操作失败，请稍后重试"
 }
 
 export function CompanyProjectsPage({
@@ -210,7 +210,7 @@ export function CompanyProjectsPage({
     }
     setFeedback({
       kind: "success",
-      message: `项目「${project.name}」已更新为${COMPANY_PROJECT_STATUS_LABELS[to]}（演示）`,
+      message: `项目「${project.name}」已更新为${COMPANY_PROJECT_STATUS_LABELS[to]}`,
     })
     refresh()
   }
@@ -221,7 +221,7 @@ export function CompanyProjectsPage({
       setFeedback({ kind: "error", message: mutationErrorMessage(result.error) })
       return
     }
-    setFeedback({ kind: "success", message: `项目「${project.name}」已删除（演示）` })
+    setFeedback({ kind: "success", message: `项目「${project.name}」已删除` })
     refresh()
   }
 
@@ -235,7 +235,7 @@ export function CompanyProjectsPage({
     const failed = result.data.results.length - succeeded
     setFeedback({
       kind: failed === 0 ? "success" : "error",
-      message: `批量结束完成：成功 ${succeeded} 个，失败 ${failed} 个（演示）`,
+      message: `批量结束完成：成功 ${succeeded} 个，失败 ${failed} 个`,
     })
     refresh()
   }
@@ -278,7 +278,7 @@ export function CompanyProjectsPage({
       }
       setFeedback({
         kind: "success",
-        message: editor.project === null ? "项目已创建（演示）" : "项目已更新（演示）",
+        message: editor.project === null ? "项目已创建" : "项目已更新",
       })
       closeEditor()
       refresh()
@@ -289,13 +289,13 @@ export function CompanyProjectsPage({
   }
 
   const formGroups = useMemo<FormDialogGroup[]>(
-    () => [{ id: "basic", title: "项目信息（演示）" }],
+    () => [{ id: "basic", title: "项目信息" }],
     [],
   )
 
   const chiefOptions = useMemo<FormDialogFieldOption[]>(() => {
     const options: FormDialogFieldOption[] = [
-      { value: NO_CHIEF_VALUE, label: "暂不指定（演示）" },
+      { value: NO_CHIEF_VALUE, label: "暂不指定" },
       ...candidates.map((candidate) => ({
         value: candidate.id,
         label: candidate.displayName,
@@ -310,13 +310,13 @@ export function CompanyProjectsPage({
 
   const formFields = useMemo<FormDialogField[]>(
     () => [
-      { id: "name", groupId: "basic", label: "项目名称（演示）", required: true, placeholder: "如：演示项目-甲（测试）" },
-      { id: "startDate", groupId: "basic", label: "开始时间（演示）", type: "date", required: true },
-      { id: "endDate", groupId: "basic", label: "结束时间（演示）", type: "date" },
+      { id: "name", groupId: "basic", label: "项目名称", required: true, placeholder: "如：项目名称" },
+      { id: "startDate", groupId: "basic", label: "开始时间", type: "date", required: true },
+      { id: "endDate", groupId: "basic", label: "结束时间", type: "date" },
       {
         id: "chiefMemberId",
         groupId: "basic",
-        label: "负责人（总监，演示）",
+        label: "负责人（总监）",
         type: "select",
         options: chiefOptions,
       },
@@ -401,7 +401,7 @@ export function CompanyProjectsPage({
           <Input
             id="project-name-filter"
             value={nameInput}
-            placeholder="按项目名称筛选（演示）"
+            placeholder="按项目名称筛选"
             className="w-56"
             onChange={(event) => setNameInput(event.target.value)}
           />
@@ -477,11 +477,15 @@ export function CompanyProjectsPage({
             visible: canManage,
             requireConfirm: true,
             confirmTitle: "结束所选项目？",
-            confirmDescription: "将逐个提交结束申请（演示），不符合状态的项目会单独返回失败。",
+            confirmDescription: "将逐个提交结束申请，不符合状态的项目会单独返回失败。",
             onAction: (ids) => void runBatchClose(ids),
           },
         ]}
       />
+
+      <p className="text-xs text-muted-foreground">
+        施工人数待施工人员模块接入后显示实际人数。
+      </p>
 
       <ListPage
         loadState={loadState}
@@ -498,10 +502,10 @@ export function CompanyProjectsPage({
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         errorTitle="项目列表加载失败"
-        errorDescription={loadError ?? "请稍后重试（演示）。"}
+        errorDescription={loadError ?? "请稍后重试。"}
         onRetry={refresh}
         emptyTitle="暂无项目"
-        emptyDescription="当前筛选条件下没有项目，可调整筛选或新建项目（演示）。"
+        emptyDescription="当前筛选条件下没有项目，可调整筛选或新建项目。"
       />
 
       <FormDialog
@@ -509,12 +513,12 @@ export function CompanyProjectsPage({
         onOpenChange={(open) => {
           if (!open) closeEditor()
         }}
-        title={editor?.project === null ? "添加项目（演示）" : "编辑项目（演示）"}
+        title={editor?.project === null ? "添加项目" : "编辑项目"}
         description={
           formError ??
           (editor?.project === null
-            ? "填写项目信息，创建后状态为待审批（演示）。"
-            : "修改项目名称、时间或负责人（演示）。")
+            ? "填写项目信息，创建后状态为待审批。"
+            : "修改项目名称、时间或负责人。")
         }
         descriptionRole={formError ? "alert" : undefined}
         groups={formGroups}
@@ -531,7 +535,7 @@ export function CompanyProjectsPage({
         }}
         onCancel={closeEditor}
         onDraft={() => {
-          setFeedback({ kind: "success", message: "表单已暂存（演示）。" })
+          setFeedback({ kind: "success", message: "表单已暂存。" })
         }}
         onSave={saveEditor}
         className={saving ? "pointer-events-none opacity-80" : undefined}
