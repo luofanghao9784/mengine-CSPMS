@@ -7,6 +7,7 @@
  */
 
 import { stat } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -49,6 +50,8 @@ export interface ArchiveBatchRoutesDeps {
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
   readonly batchMaxBytes: number;
+  /** 测试注入点：观察批量下载是否按顺序走流式打开。 */
+  readonly openReadStream?: (absolutePath: string) => Readable;
 }
 
 function sendError(
@@ -142,8 +145,18 @@ export function registerArchiveBatchRoutes(
 
       const now = new Date();
       const displayName = archiveBatchFileName(now);
-      const zip = createArchiveZipStream(prepared.entries);
-      zip.on('error', (error) => {
+      const archive = createArchiveZipStream(
+        prepared.entries,
+        deps.openReadStream === undefined ? {} : { openReadStream: deps.openReadStream },
+      );
+      // 客户端在响应完成前断开时，主动销毁 zip 输出流与当前读取流；之后懒加载
+      // 回调不会再打开新的文件句柄。正常结束时 writableEnded 为 true，不做处理。
+      reply.raw.once('close', () => {
+        if (!reply.raw.writableEnded) {
+          archive.destroy();
+        }
+      });
+      archive.stream.on('error', (error) => {
         deps.logger.warn(
           { requestId: request.id, errorName: error.name },
           'archive batch zip stream failed',
@@ -156,7 +169,7 @@ export function registerArchiveBatchRoutes(
         .header('Content-Type', 'application/zip')
         .header('Content-Disposition', batchContentDisposition(displayName, archiveBatchAsciiFallback(now)))
         .header('X-Content-Type-Options', 'nosniff')
-        .send(zip);
+        .send(archive.stream);
     },
   );
 

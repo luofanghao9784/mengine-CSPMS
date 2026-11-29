@@ -6,13 +6,16 @@
  * 整批 404、数量与总大小上限、外部账号 public/internal 可见性。
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 
 import { TENANT_PERMISSION_CODES } from '@mengine/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromBuffer } from 'yauzl';
 
 import { buildApp, type AppHandle } from '../app.ts';
@@ -24,6 +27,7 @@ import { pScope, tScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import type { ApiEnv } from '../env.ts';
+import * as storage from '../files/storage.ts';
 import { type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
@@ -61,6 +65,7 @@ interface Harness {
 interface HarnessOptions {
   readonly fileMaxBytes?: number;
   readonly batchMaxBytes?: number;
+  readonly openReadStream?: (absolutePath: string) => Readable;
 }
 
 function auth(token: string): Record<string, string> {
@@ -331,6 +336,9 @@ describe('F-46 全域搜索与批量下载', () => {
         },
         db,
         sink: { write: () => undefined },
+        ...(options.openReadStream === undefined
+          ? {}
+          : { archiveBatchOpenReadStream: options.openReadStream }),
       });
       await handle.app.ready();
       try {
@@ -768,6 +776,128 @@ describe('F-46 全域搜索与批量下载', () => {
         expect(await readZipEntries(deduped.body)).toHaveLength(1);
         expect((await downloadCounts(db, ids)).get(ids[0] ?? '')).toBe(2);
       });
+    });
+
+    it('验收补充：批量下载调用注入的流式打开函数，不整读文件（readStoredFile 不被调用）', async () => {
+      const opens: string[] = [];
+      await withHarness(
+        'batch_stream',
+        async ({ app, db, fixture }) => {
+          const pid = fixture.tenantA.projectAId;
+          const token = await loginToken(app, fixture.users.plainUser.phone);
+          const first = await upload(app, { token, pid, fileName: '演示-流式甲（测试）', content: PDF_A });
+          const second = await upload(app, { token, pid, fileName: '演示-流式乙（测试）', content: PDF_B });
+          const ids = [String(first.body.id), String(second.body.id)];
+
+          const readStoredFile = vi.spyOn(storage, 'readStoredFile');
+          try {
+            const response = await batchDownload(app, token, pid, ids);
+            expect(response.statusCode).toBe(200);
+            const entries = await readZipEntries(response.body);
+            expect(entries).toHaveLength(2);
+            const byName = new Map(entries.map((entry) => [entry.name, entry.content]));
+            expect(byName.get('演示-流式甲（测试）.pdf')?.equals(PDF_A)).toBe(true);
+            expect(byName.get('演示-流式乙（测试）.pdf')?.equals(PDF_B)).toBe(true);
+
+            // 文件内容只从注入的流式打开函数进入 zip，没有走整读内存的存储函数。
+            expect(opens).toHaveLength(2);
+            expect(new Set(opens).size).toBe(2);
+            expect(readStoredFile).not.toHaveBeenCalled();
+
+            const counts = await downloadCounts(db, ids);
+            expect(counts.get(ids[0] ?? '')).toBe(1);
+            expect(counts.get(ids[1] ?? '')).toBe(1);
+          } finally {
+            readStoredFile.mockRestore();
+          }
+        },
+        {
+          openReadStream: (absolutePath) => {
+            opens.push(absolutePath);
+            return createReadStream(absolutePath);
+          },
+        },
+      );
+    });
+
+    it('验收补充：客户端中途断开时销毁已打开的读取流，未轮到的条目不再打开', async () => {
+      const opened: Readable[] = [];
+      await withHarness(
+        'batch_abort',
+        async ({ app, fixture }) => {
+          const pid = fixture.tenantA.projectAId;
+          const token = await loginToken(app, fixture.users.plainUser.phone);
+          const ids: string[] = [];
+          for (const marker of ['甲', '乙', '丙']) {
+            // 4 MiB 随机内容让第 1 个条目在客户端收到首块数据时仍在读取；
+            // 首尾保留 PDF 头尾以通过上传文件头校验。
+            const largeContent = Buffer.concat([
+              Buffer.from('%PDF-1.4\n', 'utf8'),
+              randomBytes(4 * 1024 * 1024),
+              Buffer.from('\n%%EOF\n', 'utf8'),
+            ]);
+            const uploaded = await upload(app, {
+              token,
+              pid,
+              fileName: `演示-断开${marker}（测试）`,
+              content: largeContent,
+            });
+            expect(uploaded.statusCode).toBe(201);
+            ids.push(String(uploaded.body.id));
+          }
+
+          // 用真实 HTTP 触发 `reply.raw` 的 close；app.close() 在 withHarness 里统一关闭。
+          const address = await app.listen({ host: '127.0.0.1', port: 0 });
+          const port = Number(new URL(address).port);
+          const payload = JSON.stringify({ fileIds: ids });
+
+          await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const req = http.request(
+              {
+                host: '127.0.0.1',
+                port,
+                path: `/projects/${pid}/archive/files/batch-download`,
+                method: 'POST',
+                headers: {
+                  ...auth(token),
+                  'content-type': 'application/json',
+                  'content-length': Buffer.byteLength(payload),
+                },
+              },
+              (res) => {
+                res.once('data', () => {
+                  settled = true;
+                  resolve();
+                  // 收到第一块数据后立即断开，模拟浏览器取消下载。
+                  req.destroy();
+                });
+                res.once('error', () => undefined);
+              },
+            );
+            req.once('error', (error) => {
+              if (!settled) reject(error);
+            });
+            req.end(payload);
+          });
+
+          await vi.waitFor(() => {
+            // 第 2、3 个条目还没轮到就被断开，不能被打开。
+            expect(opened).toHaveLength(1);
+            for (const stream of opened) {
+              expect(stream.destroyed).toBe(true);
+            }
+          });
+        },
+        {
+          fileMaxBytes: 8 * 1024 * 1024,
+          openReadStream: (absolutePath) => {
+            const stream = createReadStream(absolutePath);
+            opened.push(stream);
+            return stream;
+          },
+        },
+      );
     });
 
     it('验收 4：不可见/不存在/他项目任一命中整批 404，下载量都不变；数量与请求体非法 400', async () => {

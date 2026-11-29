@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import type { Readable } from 'node:stream';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
@@ -54,6 +55,8 @@ export interface BuildAppOptions {
    * 仅少量不挂业务声明的单元测试场景设为 `false`。
    */
   readonly accessGuardEnabled?: boolean;
+  /** 批量下载的流式打开函数注入点；仅测试使用，默认走 `fs.createReadStream`。 */
+  readonly archiveBatchOpenReadStream?: (absolutePath: string) => Readable;
 }
 
 export interface AppHandle {
@@ -274,6 +277,9 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
     batchMaxBytes: options.env.FILE_BATCH_MAX_BYTES ?? DEFAULT_FILE_BATCH_MAX_BYTES,
+    ...(options.archiveBatchOpenReadStream === undefined
+      ? {}
+      : { openReadStream: options.archiveBatchOpenReadStream }),
   });
   registerSearchRoutes(app, { db: appDb, logger });
 

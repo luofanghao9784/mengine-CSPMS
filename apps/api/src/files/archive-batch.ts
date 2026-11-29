@@ -4,7 +4,9 @@
  * 安全口径：
  * - zip 内文件名只取库里的显示名，路径分隔符、`..` 与控制字符一律替换，防 zip slip；
  * - 同名文件自动加「（2）」「（3）」后缀；
- * - 用 yazl（纯 JS、流式）打包，避免把整批文件读进内存。
+ * - 用 yazl（纯 JS、流式）打包，避免把整批文件读进内存；
+ * - 用 `addReadStreamLazy` 按顺序懒加载：轮到某个条目时才打开文件流，任何时刻最多
+ *   只有一个文件读取流处于打开状态；中途断开或 zip 出错时销毁当前读取流并停止后续打开。
  */
 
 import { createReadStream } from 'node:fs';
@@ -16,6 +18,20 @@ export interface ArchiveBatchZipEntry {
   readonly entryName: string;
   readonly absolutePath: string;
   readonly mtime: Date;
+}
+
+/** 打开单个条目的读取流；测试里可注入以观察懒加载顺序与句柄释放。 */
+export type ArchiveOpenReadStream = (absolutePath: string) => Readable;
+
+export interface ArchiveZipStreamOptions {
+  readonly openReadStream?: ArchiveOpenReadStream;
+}
+
+export interface ArchiveZipStreamHandle {
+  /** 直接交给响应发送的 zip 输出流。 */
+  readonly stream: Readable;
+  /** 中止打包：销毁当前读取流，并保证之后不再打开新的文件流。 */
+  destroy(error?: Error): void;
 }
 
 /** 去掉会穿越目录或破坏 zip 结构的字符；控制字符也替换成下划线。 */
@@ -53,20 +69,79 @@ export function uniqueZipEntryName(name: string, used: Set<string>): string {
   return candidate;
 }
 
+function defaultOpenReadStream(absolutePath: string): Readable {
+  return createReadStream(absolutePath);
+}
+
 export function createArchiveZipStream(
   entries: readonly ArchiveBatchZipEntry[],
-): Readable {
+  options: ArchiveZipStreamOptions = {},
+): ArchiveZipStreamHandle {
+  const openReadStream = options.openReadStream ?? defaultOpenReadStream;
   const zip = new ZipFile();
+  const output = zip.outputStream as unknown as Readable;
+  let currentReadStream: Readable | null = null;
+  let aborted = false;
+
+  const releaseCurrent = (stream: Readable): void => {
+    if (currentReadStream === stream) currentReadStream = null;
+  };
+
+  const destroyCurrent = (error?: Error): void => {
+    const stream = currentReadStream;
+    currentReadStream = null;
+    if (stream !== null && !stream.destroyed) {
+      stream.destroy(error);
+    }
+  };
+
+  const abort = (error?: Error): void => {
+    aborted = true;
+    destroyCurrent(error);
+    if (!output.destroyed) {
+      output.destroy(error);
+    }
+  };
+
+  // 客户端断开或下游销毁输出流时，释放当前正在读取的文件句柄。
+  output.once('close', () => {
+    aborted = true;
+    destroyCurrent();
+  });
+
   for (const entry of entries) {
-    zip.addReadStream(createReadStream(entry.absolutePath), entry.entryName, {
-      mtime: entry.mtime,
+    zip.addReadStreamLazy(entry.entryName, { mtime: entry.mtime }, (callback) => {
+      if (aborted) {
+        callback(new Error('批量下载已中止，不再打开新的文件流'), undefined as unknown as Readable);
+        return;
+      }
+      let stream: Readable;
+      try {
+        stream = openReadStream(entry.absolutePath);
+      } catch (error) {
+        callback(
+          error instanceof Error ? error : new Error('打开文件失败'),
+          undefined as unknown as Readable,
+        );
+        return;
+      }
+      currentReadStream = stream;
+      stream.once('close', () => releaseCurrent(stream));
+      // yazl 用 pipe 串联读取流，不会自动转发源流错误；这里显式终止输出，
+      // 避免出错后仍继续打开后续条目。
+      stream.once('error', (error) => {
+        releaseCurrent(stream);
+        abort(error);
+      });
+      callback(null, stream);
     });
   }
+
   zip.on('error', (error) => {
-    (zip.outputStream as unknown as Readable).destroy(error);
+    abort(error);
   });
   zip.end();
-  return zip.outputStream as unknown as Readable;
+  return { stream: output, destroy: abort };
 }
 
 /** RFC 5987 编码；括号与星号也转义，避免各家客户端解析不一致。 */
