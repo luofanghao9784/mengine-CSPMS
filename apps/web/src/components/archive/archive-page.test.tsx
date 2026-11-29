@@ -55,6 +55,7 @@ interface ApiHarness {
   readonly upload: ReturnType<typeof vi.fn>
   readonly download: ReturnType<typeof vi.fn>
   readonly preview: ReturnType<typeof vi.fn>
+  readonly batchDownload: ReturnType<typeof vi.fn>
   readonly remove: ReturnType<typeof vi.fn>
 }
 
@@ -72,14 +73,20 @@ function createApi(files: ArchiveFileItem[] = [makeFile()]): ApiHarness {
   const upload = vi.fn().mockResolvedValue({ ok: true, data: makeFile({ id: "99999999-2222-4333-8444-555555555555" }) })
   const download = vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) })
   const preview = vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) })
+  const batchDownload = vi.fn().mockResolvedValue({
+    ok: true,
+    blob: new Blob(["演示-zip"]),
+    fileName: "资料归档-202611301200.zip",
+  })
   const remove = vi.fn().mockResolvedValue({ ok: true, data: null })
   return {
-    api: { listFolders, listFiles, upload, download, preview, remove },
+    api: { listFolders, listFiles, upload, download, preview, batchDownload, remove },
     listFolders,
     listFiles,
     upload,
     download,
     preview,
+    batchDownload,
     remove,
   }
 }
@@ -270,6 +277,68 @@ describe("ArchivePage 资料归档页", () => {
     await waitFor(() => {
       expect(harness.listFolders.mock.calls.length).toBeGreaterThan(1)
     })
+  })
+
+  it("勾选与全选当前页后批量下载，成功后清空选择；无选择时按钮禁用", async () => {
+    const createObjectURL = vi.fn(() => "blob:演示-归档（测试）")
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL })
+
+    const second = makeFile({
+      id: "22222222-2222-4333-8444-555555555555",
+      fileName: "演示-旁站记录（测试）",
+      canDelete: false,
+    })
+    const harness = await renderPage(FULL_PERMISSIONS, createApi([makeFile(), second]))
+    await waitFor(() => {
+      expect(screen.getByText("演示-旁站记录（测试）")).toBeInTheDocument()
+    })
+
+    const batchButton = screen.getByRole("button", { name: /^批量下载/ })
+    expect(batchButton).toBeDisabled()
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole("checkbox", { name: "选择 11111111-2222-4333-8444-555555555555" }))
+    const enabledButton = screen.getByRole("button", { name: "批量下载（1）" })
+    expect(enabledButton).toBeEnabled()
+    await userEvent.setup().click(enabledButton)
+
+    await waitFor(() => {
+      expect(harness.batchDownload).toHaveBeenCalledWith("demo-pid-001", [
+        "11111111-2222-4333-8444-555555555555",
+      ])
+    })
+    expect(createObjectURL).toHaveBeenCalled()
+    expect(revokeObjectURL).toHaveBeenCalled()
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^批量下载/ })).toBeDisabled()
+    })
+
+    await userEvent.setup().click(screen.getByRole("checkbox", { name: "全选当前页" }))
+    expect(screen.getByRole("button", { name: "批量下载（2）" })).toBeEnabled()
+    await userEvent.setup().click(screen.getByRole("button", { name: "批量下载（2）" }))
+    await waitFor(() => {
+      const lastCall = harness.batchDownload.mock.calls.at(-1) as unknown as [
+        string,
+        string[],
+      ]
+      expect(new Set(lastCall[1])).toEqual(
+        new Set([
+          "11111111-2222-4333-8444-555555555555",
+          "22222222-2222-4333-8444-555555555555",
+        ]),
+      )
+    })
+  })
+
+  it("没有查看权限（示例里不可能出现）时不显示批量下载按钮", async () => {
+    const harness = await renderPage(new Set(["project.archive.upload"]), createApi())
+    await waitFor(() => {
+      expect(harness.listFiles).toHaveBeenCalled()
+    })
+    expect(screen.queryByRole("button", { name: /^批量下载/ })).not.toBeInTheDocument()
   })
 
   it("时间格式按 UTC+8 输出 YYYY-MM-DD HH:mm", () => {

@@ -3,7 +3,12 @@ import type { IncomingMessage } from 'node:http';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
-import { DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from './env.ts';
+import {
+  DEFAULT_FILE_BATCH_MAX_BYTES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_STORAGE_DIR,
+  type ApiEnv,
+} from './env.ts';
 import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
 import type { Db } from './data/db.ts';
@@ -12,6 +17,7 @@ import { registerPermissionGuard } from './permissions/guard.ts';
 import './permissions/request-access.ts';
 import { registerAccessRoutes } from './routes/access.ts';
 import { registerApprovalRoutes } from './routes/approvals.ts';
+import { registerArchiveBatchRoutes } from './routes/archive-batch.ts';
 import { registerArchiveRoutes } from './routes/archive.ts';
 import { registerCompanyMemberRoutes } from './routes/company-members.ts';
 import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
@@ -20,6 +26,7 @@ import { registerDailyRecordRoutes } from './routes/daily-records.ts';
 import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerSearchRoutes } from './routes/search.ts';
 import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
 import {
   type AppLogger,
@@ -262,6 +269,13 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
     fileMaxBytes: options.env.FILE_MAX_BYTES ?? DEFAULT_FILE_MAX_BYTES,
   });
+  registerArchiveBatchRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
+    batchMaxBytes: options.env.FILE_BATCH_MAX_BYTES ?? DEFAULT_FILE_BATCH_MAX_BYTES,
+  });
+  registerSearchRoutes(app, { db: appDb, logger });
 
   return { app, logger, database, appDb };
 }

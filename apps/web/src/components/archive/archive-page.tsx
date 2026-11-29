@@ -99,8 +99,11 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
   const [deleteTarget, setDeleteTarget] = useState<ArchiveFileItem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [actionError, setActionError] = useState<string | undefined>()
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [batchDownloading, setBatchDownloading] = useState(false)
 
   const canUpload = permissions.has(UPLOAD_PERMISSION)
+  const canBatchDownload = permissions.has("project.archive.view")
   const leafOptions = useMemo(() => leafFolderOptions(folders), [folders])
   const defaultUploadFolder = useMemo(() => {
     const current = leafOptions.find((option) => option.code === activeFolder)
@@ -151,6 +154,10 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
     return () => controller.abort()
   }, [api, projectId, activeFolder, applied, page, refreshToken])
 
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [activeFolder, page, applied, refreshToken])
+
   const loadState: ListLoadState =
     filesState === "loading"
       ? "loading"
@@ -193,6 +200,24 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
     const url = URL.createObjectURL(result.blob)
     window.open(url, "_blank", "noopener,noreferrer")
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  const handleBatchDownload = async () => {
+    setActionError(undefined)
+    const fileIds = [...selectedIds]
+    if (fileIds.length === 0) return
+    setBatchDownloading(true)
+    try {
+      const result = await api.batchDownload(projectId, fileIds)
+      if (!result.ok) {
+        setActionError(result.error.message)
+        return
+      }
+      saveBlob(result.blob, result.fileName)
+      setSelectedIds(new Set())
+    } finally {
+      setBatchDownloading(false)
+    }
   }
 
   const handleDelete = async () => {
@@ -302,12 +327,25 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
           <h2 className="text-lg font-semibold">资料归档</h2>
           <p className="text-xs text-muted-foreground">按目录归档项目资料，公开方式决定可见范围。</p>
         </div>
-        {canUpload ? (
-          <Button type="button" onClick={() => setUploadOpen(true)}>
-            <Upload aria-hidden="true" />
-            上传资料
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {canBatchDownload ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={selectedIds.size === 0 || batchDownloading}
+              onClick={() => void handleBatchDownload()}
+            >
+              <Download aria-hidden="true" />
+              批量下载{selectedIds.size > 0 ? `（${selectedIds.size}）` : ""}
+            </Button>
+          ) : null}
+          {canUpload ? (
+            <Button type="button" onClick={() => setUploadOpen(true)}>
+              <Upload aria-hidden="true" />
+              上传资料
+            </Button>
+          ) : null}
+        </div>
       </header>
 
       {actionError ? (
@@ -378,6 +416,9 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
             loadState={loadState}
             columns={columns}
             rows={[...files]}
+            selectable={canBatchDownload}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={setSelectedIds}
             pagination={{
               page,
               pageSize: PAGE_SIZE,

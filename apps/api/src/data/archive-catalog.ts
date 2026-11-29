@@ -90,6 +90,16 @@ const LEDGER_CODES = new Set<string>(
   LEDGER_FOLDERS.map((folder) => ledgerFolderCode(folder.code)),
 );
 
+const FOLDER_NAME_BY_CODE = new Map<string, string>([
+  ...ARCHIVE_TOP_FOLDERS.map((folder) => [folder.code, folder.name] as const),
+  ...LEDGER_FOLDERS.map((folder) => [ledgerFolderCode(folder.code), folder.name] as const),
+]);
+
+/** 目录代码 → 中文名（F-46 搜索结果显示所在目录用）；未知代码原样返回。 */
+export function archiveFolderNameOf(code: string): string {
+  return FOLDER_NAME_BY_CODE.get(code) ?? code;
+}
+
 export function isArchiveFolderCode(code: string): boolean {
   return TOP_CODES.has(code) || LEDGER_CODES.has(code);
 }

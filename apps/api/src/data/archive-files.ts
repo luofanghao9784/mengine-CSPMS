@@ -360,6 +360,40 @@ export async function incrementArchiveDownloadCount(
   );
 }
 
+/** 批量下载：按 id 取当前用户可见的文件；不可见、跨项目/跨公司的一律不返回（F-46）。 */
+export async function findArchiveFilesByIds(
+  db: Db,
+  scope: ProjectScope,
+  ids: readonly string[],
+  canSeeInternal: boolean,
+): Promise<readonly ArchiveFileRecord[]> {
+  const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+  const result = await db.query<ArchiveFileRow>(
+    `${FILE_SELECT}
+     WHERE df.tenant_id = $1 AND df.project_id = $2 AND df.id = ANY($3::uuid[])
+       AND ${visibility.sql}
+     ORDER BY df.created_at DESC, df.id`,
+    [scope.tenantId, scope.projectId, ids, visibility.value],
+  );
+  return result.rows.map(toArchiveFileRecord);
+}
+
+/** 批量下载计数 +1：开始写 zip 前在同一个事务里一次更新（F-46）。 */
+export async function incrementArchiveDownloadCounts(
+  db: Db,
+  scope: ProjectScope,
+  ids: readonly string[],
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.query(
+      `UPDATE document_files
+       SET download_count = download_count + 1
+       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])`,
+      [scope.tenantId, scope.projectId, ids],
+    );
+  });
+}
+
 /** 补偿删除：正式文件 rename 失败时把刚插入的元数据行删掉，避免留下无文件的记录。 */
 export async function discardArchiveFileRecord(
   db: Db,

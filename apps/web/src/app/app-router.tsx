@@ -6,6 +6,7 @@ import { ApprovalsPage } from "@/components/approvals/approvals-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import { ArchivePage } from "@/components/archive/archive-page"
 import type { ArchiveApi } from "@/components/archive/types"
+import { SearchPage } from "@/components/search/search-page"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { LedgerPage } from "@/components/ledgers/ledger-page"
@@ -409,6 +410,9 @@ function renderProjectWorkspacePage(
         archiveApi={archiveApi}
       />
     )
+  }
+  if (section === "search") {
+    return <SearchPage projectId={pid} permissions={permissions} />
   }
   return <PlaceholderPage title={pageDef.title} subtitle={subtitle} />
 }
