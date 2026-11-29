@@ -195,6 +195,52 @@ describe("ApprovalsPage 页签与列表", () => {
     expect(screen.getByRole("button", { name: "审批记录" })).toBeInTheDocument()
   })
 
+  it("分组筛选只列已启用的 4 个分组，新分组记录按注册表显示类型与只读内容", async () => {
+    const user = userEvent.setup()
+    const materialSummary = "材料｜演示钢筋（测试）｜3# 楼 5 层（测试）｜12.50吨｜同意进场：是"
+    const material = makeDaily(9, {
+      groupCode: "material_inspection",
+      subType: "entry",
+      typeLabel: "报验记录 / 材料、构配件、设备报验",
+      summary: materialSummary,
+      content: {
+        category: "material",
+        name: "演示钢筋（测试）",
+        usagePart: "3# 楼 5 层（测试）",
+        quantity: "12.50",
+        unit: "吨",
+        meetsDesign: true,
+        entryApproved: true,
+        acceptor: "测试-验收人（演示）",
+        acceptedAt: "2026-11-30T10:30",
+      },
+    })
+    renderPage(FULL_PERMISSIONS, createApi([material]))
+    await screen.findByText(materialSummary)
+    expect(screen.getByText("报验记录 / 材料、构配件、设备报验")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("combobox", { name: "记录分组" }))
+    const options = await screen.findAllByRole("option")
+    expect(options.map((option) => option.textContent)).toEqual([
+      "全部分组",
+      "施工情况",
+      "巡视检查",
+      "报验记录",
+      "见证取样和平行检验",
+    ])
+    await user.keyboard("{Escape}")
+
+    const row = screen.getByText(materialSummary).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
+    expect(within(dialog).getByText("填写日期")).toBeInTheDocument()
+    expect(within(dialog).getByText("类型")).toBeInTheDocument()
+    expect(within(dialog).getByText("材料")).toBeInTheDocument()
+    expect(within(dialog).getByText("12.50")).toBeInTheDocument()
+    expect(within(dialog).getByText("2026-11-30 10:30")).toBeInTheDocument()
+    expect(within(dialog).getByText("是否同意进场")).toBeInTheDocument()
+  })
+
   it("按记录分组筛选时带上 groupCode 并回到第一页", async () => {
     const user = userEvent.setup()
     const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeDaily(2)]))

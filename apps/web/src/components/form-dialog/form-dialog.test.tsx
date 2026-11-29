@@ -182,6 +182,43 @@ describe("FormDialog 脏数据关闭", () => {
     expect(visited.size).toBeGreaterThanOrEqual(2)
   })
 })
+describe("FormDialog 自定义字段", () => {
+  it("renderField 覆盖内置控件，custom 字段的必填校验交给调用方", () => {
+    const customField: FormDialogField = {
+      id: "table",
+      groupId: "basic",
+      label: "明细（演示）",
+      required: true,
+      type: "custom",
+    }
+    expect(validateFormDialogFields([customField], {}).table).toBeUndefined()
+
+    render(
+      <FormDialog
+        open
+        onOpenChange={() => undefined}
+        title="自定义字段（演示）"
+        groups={[{ id: "basic", title: "基本信息（演示）" }]}
+        fields={[customField]}
+        values={{}}
+        dirty={false}
+        onFieldChange={() => undefined}
+        onCancel={() => undefined}
+        onDraft={() => undefined}
+        onSave={() => undefined}
+        renderField={(field, context) => (
+          <button type="button" data-testid="custom-control" data-field-id={context.fieldId}>
+            {field.label}
+          </button>
+        )}
+      />,
+    )
+
+    expect(screen.getByTestId("custom-control").getAttribute("data-field-id")).toContain("table")
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument()
+  })
+})
+
 describe("FormDialog 只读查看", () => {
   it("只读时字段禁用，底部只保留关闭按钮", async () => {
     const user = userEvent.setup()

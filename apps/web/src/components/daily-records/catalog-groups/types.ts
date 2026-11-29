@@ -1,0 +1,125 @@
+/**
+ * F-40 每日记录前端字段与分组类型（判别联合，按字段类型通用处理）。
+ *
+ * 与 `apps/api/src/data/daily-record-groups/` 的字段口径一致；
+ * 后端仍按自己的 zod schema 独立校验。
+ */
+
+export type RecordFieldType =
+  | "text"
+  | "textarea"
+  | "boolean"
+  | "select"
+  | "date"
+  | "datetime"
+  | "integer"
+  | "decimal"
+  | "percent"
+  | "table"
+
+export interface RecordSelectOption {
+  readonly value: string
+  readonly label: string
+}
+
+export interface RecordTableColumnDef {
+  readonly id: string
+  readonly label: string
+  readonly type: Exclude<RecordFieldType, "table">
+  readonly required?: boolean
+  readonly maxLength?: number
+  readonly options?: readonly RecordSelectOption[]
+  readonly min?: number
+  readonly max?: number
+}
+
+interface RecordFieldBase {
+  readonly id: string
+  readonly label: string
+  readonly required: boolean
+  readonly placeholder?: string
+}
+
+export interface RecordTextFieldDef extends RecordFieldBase {
+  readonly type: "text"
+  readonly maxLength?: number
+}
+
+export interface RecordTextareaFieldDef extends RecordFieldBase {
+  readonly type: "textarea"
+  readonly maxLength?: number
+}
+
+export interface RecordBooleanFieldDef extends RecordFieldBase {
+  readonly type: "boolean"
+  readonly defaultBoolean?: boolean
+}
+
+export interface RecordSelectFieldDef extends RecordFieldBase {
+  readonly type: "select"
+  readonly options: readonly RecordSelectOption[]
+}
+
+export interface RecordDateFieldDef extends RecordFieldBase {
+  readonly type: "date"
+}
+
+export interface RecordDatetimeFieldDef extends RecordFieldBase {
+  readonly type: "datetime"
+}
+
+export interface RecordIntegerFieldDef extends RecordFieldBase {
+  readonly type: "integer"
+  readonly min?: number
+  readonly max?: number
+}
+
+export interface RecordDecimalFieldDef extends RecordFieldBase {
+  readonly type: "decimal"
+  /** 金额字段在控件后显示「元」。 */
+  readonly currency?: boolean
+}
+
+export interface RecordPercentFieldDef extends RecordFieldBase {
+  readonly type: "percent"
+}
+
+export interface RecordTableFieldDef extends RecordFieldBase {
+  readonly type: "table"
+  readonly columns: readonly RecordTableColumnDef[]
+  readonly maxRows?: number
+  readonly addLabel?: string
+}
+
+export type RecordFieldDef =
+  | RecordTextFieldDef
+  | RecordTextareaFieldDef
+  | RecordBooleanFieldDef
+  | RecordSelectFieldDef
+  | RecordDateFieldDef
+  | RecordDatetimeFieldDef
+  | RecordIntegerFieldDef
+  | RecordDecimalFieldDef
+  | RecordPercentFieldDef
+  | RecordTableFieldDef
+
+export interface RecordSubTypeDef {
+  readonly code: string
+  readonly label: string
+  readonly fields: readonly RecordFieldDef[]
+  /** 跨字段规则（如送样时间不得早于取样时间），与后端 superRefine 同步。 */
+  readonly validate?: (content: Readonly<Record<string, unknown>>) => string | null
+}
+
+export interface RecordPendingSubTypeDef {
+  readonly label: string
+}
+
+export interface RecordGroupDef {
+  readonly code: string
+  readonly label: string
+  readonly enabled: boolean
+  readonly subTypes: readonly RecordSubTypeDef[]
+  /** 子类型页签末尾显示为禁用并标「待接入」。 */
+  readonly pendingSubTypes?: readonly RecordPendingSubTypeDef[]
+}

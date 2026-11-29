@@ -1,0 +1,100 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  DAILY_RECORD_GROUPS,
+  findRecordGroup,
+  findRecordSubType,
+  recordGroupLabel,
+} from "./catalog"
+
+describe("F-40 前端每日记录分组注册表", () => {
+  it("12 个分组按固定顺序排列，已启用 4 个、其余 8 个占位", () => {
+    expect(DAILY_RECORD_GROUPS.map((group) => group.code)).toEqual([
+      "construction",
+      "inspection",
+      "side_station",
+      "material_inspection",
+      "sampling",
+      "review",
+      "acceptance",
+      "check",
+      "meeting",
+      "payment_claim",
+      "document",
+      "other",
+    ])
+    expect(DAILY_RECORD_GROUPS.filter((group) => group.enabled).map((group) => group.code)).toEqual([
+      "construction",
+      "inspection",
+      "material_inspection",
+      "sampling",
+    ])
+    for (const group of DAILY_RECORD_GROUPS.filter((item) => !item.enabled)) {
+      expect(group.subTypes).toEqual([])
+    }
+  })
+
+  it("巡视检查子类型页签末尾带禁用的危大巡视占位", () => {
+    expect(findRecordGroup("inspection")?.pendingSubTypes).toEqual([{ label: "危大巡视" }])
+    expect(findRecordGroup("construction")?.pendingSubTypes).toBeUndefined()
+  })
+
+  it("两个新分组字段 id、类型与必填符合口径", () => {
+    const entry = findRecordSubType("material_inspection", "entry")
+    expect(entry?.label).toBe("材料、构配件、设备报验")
+    expect(entry?.fields.map((field) => [field.id, field.type, field.required])).toEqual([
+      ["category", "select", true],
+      ["name", "text", true],
+      ["usagePart", "text", true],
+      ["specification", "text", false],
+      ["quantity", "decimal", true],
+      ["unit", "text", true],
+      ["manufacturer", "text", false],
+      ["designRequirement", "textarea", false],
+      ["meetsDesign", "boolean", true],
+      ["entryApproved", "boolean", true],
+      ["acceptor", "text", true],
+      ["acceptedAt", "datetime", true],
+    ])
+    expect(findRecordSubType("material_inspection", "entry")?.fields[0]).toMatchObject({
+      options: [
+        { value: "material", label: "材料" },
+        { value: "component", label: "构配件" },
+        { value: "equipment", label: "设备" },
+      ],
+    })
+
+    const witness = findRecordSubType("sampling", "witness")
+    expect(witness?.fields.map((field) => field.id)).toEqual([
+      "sampleName",
+      "samplingPart",
+      "sampleModel",
+      "quantity",
+      "unit",
+      "manufacturer",
+      "witness",
+      "sampledAt",
+      "sentAt",
+      "reportDueDate",
+      "meetsDesign",
+    ])
+    expect(witness?.fields.find((field) => field.id === "reportDueDate")?.type).toBe("date")
+    expect(witness?.fields.find((field) => field.id === "meetsDesign")?.required).toBe(false)
+
+    const parallel = findRecordSubType("sampling", "parallel")
+    expect(parallel?.fields.find((field) => field.id === "result")).toMatchObject({
+      type: "select",
+      options: [
+        { value: "pass", label: "合格" },
+        { value: "fail", label: "不合格" },
+      ],
+    })
+    expect(parallel?.fields.find((field) => field.id === "testContent")?.type).toBe("textarea")
+  })
+
+  it("分组中文名从注册表取", () => {
+    expect(recordGroupLabel("material_inspection")).toBe("报验记录")
+    expect(recordGroupLabel("sampling")).toBe("见证取样和平行检验")
+    expect(recordGroupLabel("unknown")).toBe("")
+  })
+})
