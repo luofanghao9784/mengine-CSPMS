@@ -8,8 +8,11 @@
  */
 
 import { constructionGroup } from './daily-record-groups/construction.ts';
+import { documentGroup } from './daily-record-groups/document.ts';
 import { inspectionGroup } from './daily-record-groups/inspection.ts';
 import { materialInspectionGroup } from './daily-record-groups/material-inspection.ts';
+import { otherGroup } from './daily-record-groups/other.ts';
+import { paymentClaimGroup } from './daily-record-groups/payment-claim.ts';
 import { samplingGroup } from './daily-record-groups/sampling.ts';
 import { sideStationGroup } from './daily-record-groups/side-station.ts';
 import { acceptanceGroup } from './daily-record-groups/acceptance.ts';
@@ -53,38 +56,9 @@ export const DAILY_RECORD_GROUP_MODULES = [
     ],
   },
   meetingGroup,
-  {
-    code: 'payment_claim',
-    label: '工程款支付及索赔',
-    pending: true,
-    subTypes: [
-      { code: 'construction_payment', label: '施工款项支付情况' },
-      { code: 'other_payment', label: '其他款项支付情况' },
-      { code: 'investment_advice', label: '投资建议书' },
-      { code: 'cost_claim', label: '费用索赔' },
-      { code: 'schedule_claim', label: '工期索赔' },
-    ],
-  },
-  {
-    code: 'document',
-    label: '工程单据',
-    pending: true,
-    subTypes: [
-      { code: 'contact_sheet', label: '工作联系单' },
-      { code: 'design_change', label: '设计变更通知单' },
-      { code: 'site_visa', label: '工程签证' },
-      { code: 'price_inquiry', label: '询价工作' },
-    ],
-  },
-  {
-    code: 'other',
-    label: '其他/工作记录及总结',
-    pending: true,
-    subTypes: [
-      { code: 'other', label: '其他' },
-      { code: 'summary', label: '总结' },
-    ],
-  },
+  paymentClaimGroup,
+  documentGroup,
+  otherGroup,
 ] as const satisfies readonly DailyRecordGroupEntry[];
 
 export type DailyRecordGroupCode = (typeof DAILY_RECORD_GROUP_MODULES)[number]['code'];
