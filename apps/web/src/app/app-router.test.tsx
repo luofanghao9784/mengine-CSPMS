@@ -13,6 +13,52 @@ import {
 } from "./access-source-demo"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
 import type { CompanyMembersApi } from "@/components/company-members/types"
+import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
+import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
+
+function demoOverviewApi(): CompanyOverviewPageApi {
+  return {
+    listCompanyOverview: async () => ({
+      ok: true,
+      data: {
+        tenant: { id: "demo-tenant-01", name: "测试-监理公司（演示）" },
+        counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+        projects: [
+          {
+            id: "demo-pid-001",
+            code: "P-01",
+            name: "测试-监理项目甲（演示）",
+            status: "in_progress",
+            startDate: "2026-01-01",
+            endDate: null,
+            daysSinceStart: 12,
+            memberCount: 2,
+            chiefSupervisor: {
+              memberId: "demo-member-01",
+              displayName: "测试-总监（演示）",
+            },
+            positions: [{ position: "chief_supervisor", displayName: "测试-总监（演示）" }],
+            partyCount: 1,
+            pendingMetrics: [...OVERVIEW_METRIC_KEYS],
+            siteLocation: null,
+            supervisionLog: null,
+            safetyLog: null,
+            hazardousWorks: null,
+            eventHandling: null,
+            investmentProgress: null,
+            contractAmount: null,
+            constructionProgress: null,
+            feeProgress: null,
+            workerCount: null,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    }),
+  }
+}
 
 function demoMembersApi(): CompanyMembersApi {
   const row = {
@@ -131,18 +177,31 @@ describe("公司管理员（演示）", () => {
 
   it("侧栏 6 项可见", () => {
     window.history.pushState({}, "", "/company/overview")
-    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/overview"
+        companyOverviewApi={demoOverviewApi()}
+      />,
+    )
     const links = within(rail()).getAllByRole("link")
     expect(links).toHaveLength(6)
   })
 
   it("已登录访问 /login 跳到落点", async () => {
     window.history.pushState({}, "", "/login")
-    render(<AppRouter accessSource={source} initialPathname="/login" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/login"
+        companyOverviewApi={demoOverviewApi()}
+      />,
+    )
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
-    expect(screen.getByRole("status")).toHaveTextContent("项目总览")
+    expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
+    expect(within(screen.getByRole("main")).getByText("测试-监理公司（演示）")).toBeInTheDocument()
   })
 })
 
@@ -151,7 +210,13 @@ describe("普通用户（演示）", () => {
 
   it("侧栏仅 3 项", () => {
     window.history.pushState({}, "", "/company/overview")
-    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/overview"
+        companyOverviewApi={demoOverviewApi()}
+      />,
+    )
     const links = within(rail()).getAllByRole("link")
     expect(links).toHaveLength(3)
   })
@@ -283,10 +348,11 @@ describe("菜单导航与历史", () => {
         accessSource={source}
         initialPathname="/company/overview"
         companyMembersApi={demoMembersApi()}
+        companyOverviewApi={demoOverviewApi()}
       />,
     )
 
-    expect(screen.getByRole("status")).toHaveTextContent("项目总览")
+    expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
     expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-current", "page")
 
     await user.click(within(rail()).getByRole("link", { name: "公司成员" }))
@@ -300,7 +366,7 @@ describe("菜单导航与历史", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
-    expect(screen.getByRole("status")).toHaveTextContent("项目总览")
+    expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
     expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-current", "page")
   })
 })
@@ -356,5 +422,35 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     render(<AppRouter accessSource={source} initialPathname="/company/parties" />)
     expect(screen.queryByRole("heading", { level: 2, name: "参建单位" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+  })
+})
+
+describe("双向权限：company.overview.view（公司首页）", () => {
+  it("有权限：显示总览页与项目卡片，菜单链接可进入", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/overview"
+        companyOverviewApi={demoOverviewApi()}
+      />,
+    )
+    expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute(
+      "href",
+      "/company/overview",
+    )
+    expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
+    expect(await screen.findByText("测试-监理项目甲（演示）")).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
+  })
+
+  it("外部联系人无权限：菜单不显示且深链 403", () => {
+    const source = createDemoAccessSource(DEMO_EXT_CONTRACTOR)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    expect(within(rail()).queryByRole("link", { name: "项目总览" })).not.toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
   })
 })

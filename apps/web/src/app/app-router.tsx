@@ -5,6 +5,8 @@ import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
+import { CompanyOverviewPage } from "@/components/company/company-overview-page"
+import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
 import { CompanyProjectsPage } from "@/components/company/company-projects-page"
 import { CompanyMembersPage } from "@/components/company-members/company-members-page"
 import type { CompanyMembersApi } from "@/components/company-members/types"
@@ -32,6 +34,8 @@ export interface AppRouterProps {
   initialPathname?: string
   /** 公司成员页数据源；测试注入假实现，生产走默认接口适配器。 */
   companyMembersApi?: CompanyMembersApi
+  /** 公司首页总览数据源；测试注入假实现，生产走默认接口适配器。 */
+  companyOverviewApi?: CompanyOverviewPageApi
 }
 
 function readBrowserLocation(): string {
@@ -122,6 +126,7 @@ export function AppRouter({
   headerActions,
   initialPathname,
   companyMembersApi,
+  companyOverviewApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -250,7 +255,7 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        {renderCompanyPage(match.section, accessSource, companyMembersApi)}
+        {renderCompanyPage(match.section, accessSource, companyMembersApi, companyOverviewApi)}
       </AppShell>
     )
   }
@@ -287,12 +292,16 @@ function renderCompanyPage(
   section: string,
   accessSource: AccessSource,
   companyMembersApi?: CompanyMembersApi,
+  companyOverviewApi?: CompanyOverviewPageApi,
 ): ReactNode {
   const page = COMPANY_PAGES[section]
   if (!page) return <NotFoundPage />
   const perms = accessSource.companyPermissions()
   if (!perms.has(page.requires)) {
     return <ForbiddenPage backPath={accessSource.landingPath} />
+  }
+  if (section === "overview") {
+    return <CompanyOverviewPage api={companyOverviewApi} />
   }
   if (section === "projects") {
     return <CompanyProjectsPage permissions={perms} />

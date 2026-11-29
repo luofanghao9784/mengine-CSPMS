@@ -1,4 +1,9 @@
 import { Skeleton } from "@/components/ui/skeleton"
+import {
+  Card,
+  CardContent,
+  CardHeader,
+} from "@/components/ui/card"
 import { cn } from "cn"
 
 type TableSkeletonProps = {
@@ -37,5 +42,36 @@ function TableSkeleton({
   )
 }
 
-export { TableSkeleton }
-export type { TableSkeletonProps }
+type CardGridSkeletonProps = {
+  /** 卡片数量，默认 3。 */
+  cards?: number
+  className?: string
+}
+
+/** 卡片网格骨架：公司首页等项目卡片的加载占位。 */
+function CardGridSkeleton({ cards = 3, className }: CardGridSkeletonProps) {
+  return (
+    <div
+      data-slot="card-grid-skeleton"
+      aria-busy="true"
+      className={cn("grid gap-4 lg:grid-cols-2 2xl:grid-cols-3", className)}
+    >
+      {Array.from({ length: cards }, (_, index) => (
+        <Card key={index} className="min-h-80">
+          <CardHeader>
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-3 w-24" />
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-5/6" />
+            <Skeleton className="h-20 w-full" />
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  )
+}
+
+export { TableSkeleton, CardGridSkeleton }
+export type { TableSkeletonProps, CardGridSkeletonProps }
