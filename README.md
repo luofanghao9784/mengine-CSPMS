@@ -61,6 +61,9 @@ pnpm --filter web dev
 
 后端（`apps/api`）是 Fastify + TypeScript 骨架：`GET /healthz`（进程存活）与 `GET /readyz`（进程就绪，含数据库连通检查），没有鉴权和业务接口。启动前需要环境变量，键与示例值见 `apps/api/.env.example`（`.env` 不入库）：
 
+- `TOKEN_TTL_SECONDS`：普通登录的令牌有效期，默认 3600 秒；
+- `TOKEN_REMEMBER_TTL_SECONDS`：勾选「记住登录」时的令牌与会话有效期，默认 604800 秒（7 天），不得超过 7 天上限。
+
 ```bash
 cp apps/api/.env.example apps/api/.env
 pnpm dev:api                  # 开发模式：node --conditions=development --watch，直接跑 TS 源码

@@ -10,7 +10,7 @@ import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.t
 const DUMMY_LOGIN_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
-import { createAuthSession, revokeAuthSession } from '../data/auth-sessions.ts';
+import { createAuthSession, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
@@ -38,6 +38,8 @@ const MIN_NEW_PASSWORD_CHARS = 8;
 const loginBodySchema = z.object({
   phone: z.string().min(1).max(MAX_PHONE_CHARS),
   password: z.string().min(1).max(MAX_PASSWORD_CHARS),
+  /** 「记住登录」：签发的令牌与服务端会话使用较长有效期。缺省按不记住处理。 */
+  remember: z.boolean().optional().default(false),
 });
 
 const changePasswordBodySchema = z.object({
@@ -120,7 +122,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
-    const { phone, password } = parsed.data;
+    const { phone, password, remember } = parsed.data;
     const sourceIp = request.ip;
 
     let rateGate;
@@ -242,6 +244,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     const signed = await deps.tokenService.sign(user.id, {
       tokenVersion: user.tokenVersion,
       sessionId,
+      ttlSeconds: remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
     });
     try {
       await createAuthSession(db, {
@@ -349,12 +352,30 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       throw error;
     }
 
-    const changed = await changeUserPassword(db, {
-      userId: request.session.userId,
-      expectedTokenVersion: credential.tokenVersion,
-      expectedPasswordHash: credential.passwordHash,
-      passwordHash: newHash,
-    });
+    const sessionUserId = request.session.userId;
+
+    let changed;
+    try {
+      changed = await db.transaction(async (tx) => {
+        const updated = await changeUserPassword(tx, {
+          userId: sessionUserId,
+          expectedTokenVersion: credential.tokenVersion,
+          expectedPasswordHash: credential.passwordHash,
+          passwordHash: newHash,
+        });
+        if (updated === null) {
+          return null;
+        }
+        // 改密成功后该用户所有旧会话立即失效；与改密写入同事务，失败整体回滚。
+        await revokeAllAuthSessionsForUser(tx, sessionUserId);
+        return updated;
+      });
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
     if (changed === null) {
       reply
         .code(409)

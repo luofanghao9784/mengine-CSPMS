@@ -48,6 +48,11 @@ export interface SignTokenOptions {
   readonly tokenVersion: number;
   /** 登录时新建的 `auth_sessions.id`，写入 `sid`。 */
   readonly sessionId: string;
+  /**
+   * 本次签发的有效期，秒；不传时用服务配置的默认有效期。
+   * 登录按「记住登录」选择较短或较长有效期，会话过期时间随之对齐。
+   */
+  readonly ttlSeconds?: number;
 }
 
 export interface TokenServiceConfig {
@@ -214,8 +219,10 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
       assertSubject(subject);
       assertSessionId(options.sessionId);
       assertIntegerInRange('tokenVersion', options.tokenVersion, 0, Number.MAX_SAFE_INTEGER);
+      const ttlSeconds = options.ttlSeconds ?? config.ttlSeconds;
+      assertIntegerInRange('ttlSeconds', ttlSeconds, MIN_TTL_SECONDS, MAX_TOKEN_TTL_SECONDS);
       const issuedAt = Math.floor(now() / 1000);
-      const expiresAt = issuedAt + config.ttlSeconds;
+      const expiresAt = issuedAt + ttlSeconds;
       let token: string;
       try {
         token = await new SignJWT({ ver: version, tv: options.tokenVersion, sid: options.sessionId })
