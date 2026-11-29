@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { EnvError, loadEnv } from './env.ts';
+import { DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, EnvError, loadEnv } from './env.ts';
 
 // 测试数据全部编造，带「测试-」标记；下面的值只用来验证「错误信息不回显变量值」。
 const FAKE_PORT_VALUE = '测试-不是端口';
@@ -39,6 +39,8 @@ describe('loadEnv', () => {
       LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
       LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
       TRUST_PROXY: '127.0.0.1',
+      FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+      FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
     });
   });
 
@@ -55,6 +57,8 @@ describe('loadEnv', () => {
         PASSWORD_HASH_MEMORY_COST_KIB: '32768',
         PASSWORD_HASH_TIME_COST: '3',
         PASSWORD_HASH_PARALLELISM: '2',
+        FILE_STORAGE_DIR: '/tmp/测试-资料存储',
+        FILE_MAX_BYTES: '1024',
       }),
     );
 
@@ -78,6 +82,8 @@ describe('loadEnv', () => {
 
     expect(Object.keys(env).sort()).toEqual([
       'APP_ENV',
+      'FILE_MAX_BYTES',
+      'FILE_STORAGE_DIR',
       'HOST',
       'LOGIN_RATE_LIMIT_IP_LOCK_SECONDS',
       'LOGIN_RATE_LIMIT_IP_MAX_FAILURES',
@@ -170,6 +176,7 @@ describe('loadEnv', () => {
     const error = catchError(
       baseSource({
         APP_ENV: 'production',
+        FILE_STORAGE_DIR: '/tmp/测试-资料存储',
         DATABASE_URL: 'postgresql://测试_migrator:测试-假口令@127.0.0.1:5432/mengine?schema=public',
       }),
     ) as EnvError;
@@ -217,6 +224,40 @@ describe('loadEnv', () => {
   it('TRUST_PROXY 为 false 时关闭反代信任', () => {
     const env = loadEnv(baseSource({ TRUST_PROXY: 'false' }));
     expect(env.TRUST_PROXY).toBe(false);
+  });
+
+  it('production 缺 FILE_STORAGE_DIR 时拒绝启动，错误信息只提变量名、不回显值', () => {
+    const error = catchError(baseSource({ APP_ENV: 'production' })) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems).toHaveLength(1);
+    expect(error.problems[0]).toContain('FILE_STORAGE_DIR');
+    expect(error.problems[0]).not.toContain(DEFAULT_FILE_STORAGE_DIR);
+    expect(error.message).not.toContain(DEFAULT_FILE_STORAGE_DIR);
+  });
+
+  it('FILE_STORAGE_DIR 不是绝对路径时拒绝启动，且不回显路径值', () => {
+    const relativePath = '测试-相对目录-files';
+    const error = catchError(baseSource({ FILE_STORAGE_DIR: relativePath })) as EnvError;
+
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('FILE_STORAGE_DIR');
+    expect(error.problems.join('\n')).not.toContain(relativePath);
+  });
+
+  it('FILE_MAX_BYTES 为 0 或非数字时拒绝启动', () => {
+    for (const value of ['0', '测试-不是字节数']) {
+      const error = catchError(baseSource({ FILE_MAX_BYTES: value })) as EnvError;
+      expect(error).toBeInstanceOf(EnvError);
+      expect(error.problems[0]).toContain('FILE_MAX_BYTES');
+      expect(error.problems.join('\n')).not.toContain(value);
+    }
+  });
+
+  it('development / test 缺省用系统临时目录下的子目录', () => {
+    const env = loadEnv(baseSource());
+    expect(env.FILE_STORAGE_DIR).toBe(DEFAULT_FILE_STORAGE_DIR);
+    expect(env.FILE_MAX_BYTES).toBe(DEFAULT_FILE_MAX_BYTES);
   });
 
   it.each([

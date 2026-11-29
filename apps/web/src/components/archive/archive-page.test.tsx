@@ -1,0 +1,278 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { ArchivePage, formatArchiveDateTime } from "./archive-page"
+import { createArchiveApi } from "./archive-api"
+import { validateArchiveFile } from "./archive-upload-dialog"
+import type {
+  ArchiveApi,
+  ArchiveFileItem,
+  ArchiveFolderList,
+  ArchiveFilesList,
+} from "./types"
+
+const FULL_PERMISSIONS = new Set(["project.archive.view", "project.archive.upload"])
+const READONLY_PERMISSIONS = new Set(["project.archive.view"])
+
+const FOLDERS: ArchiveFolderList = {
+  folders: [
+    { code: "project_info", name: "项目信息", count: 1 },
+    { code: "compilation", name: "编制类", count: 0 },
+    {
+      code: "ledger",
+      name: "台账类",
+      count: 2,
+      children: [{ code: "ledger.check", name: "周检、专项、外部检查台账", count: 2 }],
+    },
+  ],
+}
+
+function makeFile(overrides: Partial<ArchiveFileItem> = {}): ArchiveFileItem {
+  return {
+    id: "11111111-2222-4333-8444-555555555555",
+    folderCode: "project_info",
+    fileName: "演示-监理通知（测试）",
+    originalName: "演示-监理通知（测试）.pdf",
+    extension: "pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 32,
+    publication: "public",
+    keywords: ["演示"],
+    uploadedByUserId: "u-plain",
+    uploadedByName: "测试-专监（演示）",
+    uploadedAt: "2026-03-01T02:00:00.000Z",
+    downloadCount: 0,
+    canDelete: true,
+    ...overrides,
+  }
+}
+
+interface ApiHarness {
+  readonly api: ArchiveApi
+  readonly listFolders: ReturnType<typeof vi.fn>
+  readonly listFiles: ReturnType<typeof vi.fn>
+  readonly upload: ReturnType<typeof vi.fn>
+  readonly download: ReturnType<typeof vi.fn>
+  readonly preview: ReturnType<typeof vi.fn>
+  readonly remove: ReturnType<typeof vi.fn>
+}
+
+function createApi(files: ArchiveFileItem[] = [makeFile()]): ApiHarness {
+  const listFolders = vi.fn().mockResolvedValue({ ok: true, data: FOLDERS })
+  const listFiles = vi.fn().mockImplementation(async (params: { folder: string }) => {
+    const filtered = files.filter(
+      (file) => file.folderCode === params.folder || params.folder === "ledger",
+    )
+    return {
+      ok: true,
+      data: { items: filtered, total: filtered.length, page: 1, pageSize: 10 } satisfies ArchiveFilesList,
+    }
+  })
+  const upload = vi.fn().mockResolvedValue({ ok: true, data: makeFile({ id: "99999999-2222-4333-8444-555555555555" }) })
+  const download = vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) })
+  const preview = vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) })
+  const remove = vi.fn().mockResolvedValue({ ok: true, data: null })
+  return {
+    api: { listFolders, listFiles, upload, download, preview, remove },
+    listFolders,
+    listFiles,
+    upload,
+    download,
+    preview,
+    remove,
+  }
+}
+
+async function renderPage(
+  permissions: ReadonlySet<string> = FULL_PERMISSIONS,
+  harness: ApiHarness = createApi(),
+) {
+  render(<ArchivePage projectId="demo-pid-001" permissions={permissions} api={harness.api} />)
+  return harness
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe("ArchivePage 资料归档页", () => {
+  it("正向：目录树与计数、列表各列、下载量 0 显示 0、本人文件有删除；上传按钮按权限显示", async () => {
+    const harness = await renderPage()
+
+    expect(screen.getByRole("heading", { level: 2, name: "资料归档" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "上传资料" })).toBeInTheDocument()
+    expect(screen.getByRole("complementary", { name: "资料目录" })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /项目信息/ })).toBeInTheDocument()
+    })
+    expect(screen.getByRole("button", { name: /项目信息/ })).toHaveTextContent("1")
+    expect(screen.getByRole("button", { name: /台账类/ })).toHaveTextContent("2")
+    expect(screen.getByRole("button", { name: /周检、专项、外部检查台账/ })).toHaveTextContent("2")
+
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+    const row = screen.getByText("演示-监理通知（测试）").closest("tr")
+    expect(row).not.toBeNull()
+    const cells = within(row as HTMLElement)
+    expect(cells.getByText("11111111")).toBeInTheDocument()
+    expect(cells.getByText("测试-专监（演示）")).toBeInTheDocument()
+    expect(cells.getByText("2026-03-01 10:00")).toBeInTheDocument()
+    expect(cells.getByText("0")).toBeInTheDocument()
+    expect(cells.getByText("公开")).toBeInTheDocument()
+    expect(cells.getByRole("button", { name: "下载 演示-监理通知（测试）" })).toBeInTheDocument()
+    expect(cells.getByRole("button", { name: "预览 演示-监理通知（测试）" })).toBeInTheDocument()
+    expect(cells.getByRole("button", { name: "删除 演示-监理通知（测试）" })).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: /台账类/ }))
+    await waitFor(() => {
+      expect(harness.listFiles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ folder: "ledger", page: 1 }),
+      )
+    })
+  })
+
+  it("反向：没有上传权限时不显示上传按钮，也不能删除；canDelete=false 的文件没有删除按钮", async () => {
+    const second = makeFile({ id: "22222222-2222-4333-8444-555555555555", fileName: "演示-他人文件（测试）", canDelete: false })
+    const harness = await renderPage(READONLY_PERMISSIONS, createApi([makeFile(), second]))
+
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+    expect(screen.queryByRole("button", { name: "上传资料" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除 演示-监理通知（测试）" })).not.toBeInTheDocument()
+    expect(harness.listFiles).toHaveBeenCalled()
+  })
+
+  it("查询时间与重置会带上起止日期并回到第 1 页", async () => {
+    const harness = await renderPage()
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+
+    fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-03-01" } })
+    fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-03-02" } })
+    fireEvent.click(screen.getByRole("button", { name: "查询" }))
+
+    await waitFor(() => {
+      expect(harness.listFiles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: "2026-03-01", to: "2026-03-02", page: 1 }),
+      )
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "重置" }))
+    await waitFor(() => {
+      expect(harness.listFiles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ from: "", to: "", page: 1 }),
+      )
+    })
+  })
+
+  it("下载与预览走带鉴权的接口适配器，不把令牌放进 URL", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          blob: async () => new Blob(["演示-文件内容（测试）"]),
+        }) as Response,
+    )
+    const api = createArchiveApi({
+      fetchImpl,
+      tokenProvider: () => "test-fake-token-f44",
+      request: async <T,>() => ({ ok: true, data: {} as T }),
+    })
+
+    const result = await api.download("pid-1", "file-1")
+    expect(result.ok).toBe(true)
+    const preview = await api.preview("pid-1", "file-1")
+    expect(preview.ok).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    const firstCall = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
+    const secondCall = fetchImpl.mock.calls[1] as unknown as [string, RequestInit]
+    expect(firstCall[0]).not.toContain("test-fake-token-f44")
+    expect(firstCall[0]).toContain("/projects/pid-1/archive/files/file-1/download")
+    expect(new Headers(firstCall[1].headers).get("authorization")).toBe("Bearer test-fake-token-f44")
+    expect(secondCall[0]).toContain("/projects/pid-1/archive/files/file-1/preview")
+  })
+
+  it("上传弹窗：手动上传字段、客户端校验、关键字、待接入项禁用；提交用 FormData", async () => {
+    const harness = await renderPage()
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "上传资料" }))
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "手动上传" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "智能上传" })).toBeInTheDocument()
+    expect(screen.getByLabelText("文件名称")).toHaveValue("")
+    expect(screen.getByText(/上传时间由系统记录/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole("combobox", { name: "公开方式" }))
+    const specificOption = screen.getByRole("option", { name: "特定（待接入）" })
+    expect(specificOption).toHaveAttribute("aria-disabled", "true")
+    await user.keyboard("{Escape}")
+
+    await user.click(screen.getByRole("tab", { name: "智能上传" }))
+    expect(screen.getByText(/智能上传（待接入）/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "确认上传" })).toBeDisabled()
+
+    await user.click(screen.getByRole("tab", { name: "手动上传" }))
+    const fileInput = screen.getByLabelText("选择文件")
+    const badFile = new File(["演示-文本（测试）"], "演示-说明（测试）.txt", { type: "text/plain" })
+    fireEvent.change(fileInput, { target: { files: [badFile] } })
+    expect(screen.getByRole("alert")).toHaveTextContent("只允许上传 rar、zip、doc、docx、pdf、jpg 文件")
+
+    const oversized = new File(["演示-PDF（测试）"], "演示-超大（测试）.pdf", { type: "application/pdf" })
+    Object.defineProperty(oversized, "size", { value: 52_428_801 })
+    expect(validateArchiveFile(oversized)).toBe("文件超过 50 MiB 上限")
+
+    const pdf = new File(["%PDF-1.4 演示（测试）"], "演示-通知（测试）.pdf", { type: "application/pdf" })
+    fireEvent.change(fileInput, { target: { files: [pdf] } })
+    expect(screen.getByLabelText("文件名称")).toHaveValue("演示-通知（测试）")
+
+    await user.click(screen.getByRole("button", { name: "添加关键词" }))
+    await user.type(screen.getByLabelText("关键词 1"), "演示")
+
+    await user.click(screen.getByRole("button", { name: "确认上传" }))
+    await waitFor(() => {
+      expect(harness.upload).toHaveBeenCalledTimes(1)
+    })
+    const formData = harness.upload.mock.calls[0]?.[1] as FormData
+    expect(formData.get("fileName")).toBe("演示-通知（测试）")
+    expect(formData.get("folderCode")).toBe("project_info")
+    expect(formData.get("publication")).toBe("internal")
+    expect(formData.getAll("keywords")).toEqual(["演示"])
+    expect(formData.get("file")).toBeInstanceOf(File)
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    })
+  })
+
+  it("删除需二次确认，确认后调用删除并刷新列表", async () => {
+    const harness = await renderPage()
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "删除 演示-监理通知（测试）" }))
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByText(/删除后无法恢复/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "确认删除" }))
+    await waitFor(() => {
+      expect(harness.remove).toHaveBeenCalledWith("demo-pid-001", "11111111-2222-4333-8444-555555555555")
+    })
+    await waitFor(() => {
+      expect(harness.listFolders.mock.calls.length).toBeGreaterThan(1)
+    })
+  })
+
+  it("时间格式按 UTC+8 输出 YYYY-MM-DD HH:mm", () => {
+    expect(formatArchiveDateTime("2026-03-01T16:05:00.000Z")).toBe("2026-03-02 00:05")
+  })
+})

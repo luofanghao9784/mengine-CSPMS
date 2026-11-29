@@ -13,6 +13,7 @@
 | 反向代理 | `8090`（独立 Nginx，`jianli-proxy.service`） |
 | PostgreSQL | 容器 `jianli-postgres`，`127.0.0.1:15433` |
 | 数据卷 | `/var/lib/jianli/postgres` |
+| 资料文件 | `/var/lib/jianli/files`（属主 `jianli`，权限 `0700`；备份时一并打包） |
 
 ## 文件
 

@@ -51,6 +51,14 @@ export const ERROR_CODES = {
   recordStatusConflict: 'RECORD_STATUS_CONFLICT',
   /** 项目状态不允许新建、修改或删除每日记录或周报。 */
   projectNotWritable: 'PROJECT_NOT_WRITABLE',
+  /** 资料文件不存在，或当前用户不可见（跨项目/跨公司、内部文件对外部账号一律不泄露存在性）。 */
+  fileNotFound: 'FILE_NOT_FOUND',
+  /** 上传文件超过单文件上限。 */
+  fileTooLarge: 'FILE_TOO_LARGE',
+  /** 扩展名不在白名单，或文件头与扩展名不符。 */
+  fileTypeNotAllowed: 'FILE_TYPE_NOT_ALLOWED',
+  /** 只有 PDF、JPG 支持在线预览。 */
+  previewNotSupported: 'PREVIEW_NOT_SUPPORTED',
   /** 待审批对象不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   approvalTargetNotFound: 'APPROVAL_TARGET_NOT_FOUND',
   /** 待审批对象当前不是 submitted，或已被并发审批。 */

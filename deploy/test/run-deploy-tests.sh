@@ -291,6 +291,7 @@ HOST=127.0.0.1
 TOKEN_SECRET=演示
 DATABASE_URL=postgres://测试
 MIGRATION_DATABASE_URL=postgres://测试
+FILE_STORAGE_DIR=/var/lib/jianli/files
 ENV
   write_stub_seed_credentials "$(deploy_stub_path)"
 }
