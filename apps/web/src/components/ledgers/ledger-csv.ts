@@ -2,12 +2,21 @@
 
 const BOM = "\uFEFF"
 
-/** 含逗号、引号或换行的单元格用双引号包裹，内部双引号翻倍。 */
+const FORMULA_PREFIX = /^[=+\-@\t\r]/u
+const NUMERIC = /^-?\d+(\.\d+)?$/u
+
+/**
+ * 含逗号、引号或换行的单元格用双引号包裹，内部双引号翻倍。
+ * 以公式起始符开头的文本前置单引号，避免 Excel/WPS 当公式执行（CSV 公式注入）；
+ * 纯数字（含负数、小数）不加前缀，保持负数金额原样。
+ */
 export function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/u.test(value)) {
-    return `"${value.replace(/"/gu, '""')}"`
+  const safeValue =
+    FORMULA_PREFIX.test(value) && !NUMERIC.test(value) ? `'${value}` : value
+  if (/[",\r\n]/u.test(safeValue)) {
+    return `"${safeValue.replace(/"/gu, '""')}"`
   }
-  return value
+  return safeValue
 }
 
 export function buildLedgerCsv(
