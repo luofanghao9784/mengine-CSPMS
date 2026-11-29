@@ -155,11 +155,11 @@ describe("DailyRecordsPage 表单与批量操作", () => {
     await user.click(screen.getByRole("tab", { name: "质量巡视" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-03-10" } })
-    await user.type(screen.getByLabelText(/巡查部位/u), "演示巡查部位（测试）")
-    await user.type(screen.getByLabelText(/施工工作名称/u), "演示工作（测试）")
-    await user.type(screen.getByLabelText(/主要巡查内容/u), "主要巡查内容（测试）")
-    await user.type(screen.getByLabelText(/存在问题及处理情况/u), "无问题（测试）")
-    await user.type(screen.getByLabelText(/整改要求/u), "无需整改（测试）")
+    fireEvent.change(screen.getByLabelText(/巡查部位/u), { target: { value: "演示巡查部位（测试）" } })
+    fireEvent.change(screen.getByLabelText(/施工工作名称/u), { target: { value: "演示工作（测试）" } })
+    fireEvent.change(screen.getByLabelText(/主要巡查内容/u), { target: { value: "主要巡查内容（测试）" } })
+    fireEvent.change(screen.getByLabelText(/存在问题及处理情况/u), { target: { value: "无问题（测试）" } })
+    fireEvent.change(screen.getByLabelText(/整改要求/u), { target: { value: "无需整改（测试）" } })
     await user.click(screen.getByRole("button", { name: "暂存" }))
 
     await waitFor(() => {
@@ -185,11 +185,11 @@ describe("DailyRecordsPage 表单与批量操作", () => {
 
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-03-11" } })
-    await user.type(screen.getByLabelText(/巡查部位/u), "演示巡查部位二（测试）")
-    await user.type(screen.getByLabelText(/施工工作名称/u), "演示工作二（测试）")
-    await user.type(screen.getByLabelText(/主要巡查内容/u), "主要巡查内容二（测试）")
-    await user.type(screen.getByLabelText(/存在问题及处理情况/u), "无问题（测试）")
-    await user.type(screen.getByLabelText(/整改要求/u), "无需整改（测试）")
+    fireEvent.change(screen.getByLabelText(/巡查部位/u), { target: { value: "演示巡查部位二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/施工工作名称/u), { target: { value: "演示工作二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/主要巡查内容/u), { target: { value: "主要巡查内容二（测试）" } })
+    fireEvent.change(screen.getByLabelText(/存在问题及处理情况/u), { target: { value: "无问题（测试）" } })
+    fireEvent.change(screen.getByLabelText(/整改要求/u), { target: { value: "无需整改（测试）" } })
     await user.click(screen.getByRole("button", { name: "保存" }))
 
     await waitFor(() => {

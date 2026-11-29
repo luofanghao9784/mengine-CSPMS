@@ -256,7 +256,8 @@ export interface UpdateDailyRecordInput {
  * 修改记录。
  * - approved 一律 409 RECORD_LOCKED；
  * - 本人 draft/returned 需 update_own；本人 submitted 与他人记录需 update_any；
- * - returned 重新保存为 submitted 时清空 return_reason。
+ * - 首次从 draft 提交、以及 returned 重新提交都写入当前 submitted_at；
+ *   submitted 再保存保留原 submitted_at；returned 重新提交时清空 return_reason。
  */
 export async function updateDailyRecord(
   db: Db,
@@ -305,8 +306,11 @@ export async function updateDailyRecord(
            content = $5::jsonb,
            summary = $6,
            status = $7,
+           -- $8 是更新前状态：submitted 再保存保留原提交时间；
+           -- draft 首次提交与 returned 重新提交都按一次新提交写入当前时间。
            submitted_at = CASE
-             WHEN $7 = 'submitted' THEN COALESCE(submitted_at, NOW())
+             WHEN $7 = 'submitted' THEN
+               CASE WHEN $8 = 'submitted' THEN submitted_at ELSE NOW() END
              ELSE NULL
            END,
            return_reason = CASE WHEN $7 = 'submitted' THEN NULL ELSE return_reason END

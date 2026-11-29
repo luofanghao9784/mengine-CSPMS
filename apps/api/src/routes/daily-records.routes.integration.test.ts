@@ -737,7 +737,7 @@ describe('F-37 每日记录接口', () => {
       });
     });
 
-    it('验收4b：已提交/已退回记录暂存一律 409 且不改，再保存保留原 submitted_at', async () => {
+    it('验收4b：已提交/已退回记录暂存一律 409 且不改，submitted 再保存保留原值、returned 重提刷新', async () => {
       await withRecordsApp(database, 'status_conflict', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
 
@@ -847,6 +847,12 @@ describe('F-37 每日记录接口', () => {
         expect(returnedRow.return_reason).toBe('测试退回原因：请补充整改要求');
         expect(returnedRow.submitted_at?.toISOString()).toBe(new Date(returnedSubmittedAt).toISOString());
 
+        const pastSubmittedAt = '2026-01-01T00:00:00.000Z';
+        await ctx.db.query(
+          `UPDATE daily_records SET submitted_at = $3 WHERE project_id = $1 AND id = $2`,
+          [projectId, returned.id, pastSubmittedAt],
+        );
+
         const chiefResave = await ctx.handle.app.inject({
           method: 'PATCH',
           url: recordPath(projectId, otherSubmitted.id),
@@ -874,11 +880,15 @@ describe('F-37 每日记录接口', () => {
         expect(resubmitted.statusCode).toBe(200);
         expect(resubmitted.json<RecordBody>().status).toBe('submitted');
         expect(resubmitted.json<RecordBody>().returnReason).toBeNull();
-        expect(resubmitted.json<RecordBody>().submittedAt).toBe(returnedSubmittedAt);
+        const resubmittedAt = resubmitted.json<RecordBody>().submittedAt as string;
+        expect(resubmittedAt).not.toBeNull();
+        const resubmittedMillis = new Date(resubmittedAt).getTime();
+        expect(resubmittedMillis).toBeGreaterThan(new Date(pastSubmittedAt).getTime());
+        expect(Math.abs(Date.now() - resubmittedMillis)).toBeLessThan(120_000);
         const resubmittedRow = await readRecordRow(ctx.db, projectId, returned.id);
         expect(resubmittedRow.status).toBe('submitted');
         expect(resubmittedRow.return_reason).toBeNull();
-        expect(resubmittedRow.submitted_at?.toISOString()).toBe(new Date(returnedSubmittedAt).toISOString());
+        expect(resubmittedRow.submitted_at?.toISOString()).toBe(resubmittedAt);
       });
     });
 
