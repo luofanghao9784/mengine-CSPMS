@@ -69,7 +69,7 @@ HOST=127.0.0.1
 TOKEN_SECRET=test-only-演示密钥-xxxxxxxxxxxxxxxxxxxxxxxx
 DATABASE_URL=postgresql://jianli_demo:test-only-jianli-demo@127.0.0.1:15433/jianli_demo_db
 MIGRATION_DATABASE_URL=postgresql://jianli_demo:test-only-jianli-demo@127.0.0.1:15433/jianli_demo_db
-FILE_STORAGE_DIR=/var/lib/jianli/files
+FILE_STORAGE_DIR=/opt/jianli/data/files
 ENV
 fi
 
