@@ -15,6 +15,10 @@ export const DATA_ERROR_CODES = {
   memberKindPositionMismatch: 'DATA_MEMBER_KIND_POSITION_MISMATCH',
   invalidPositionRole: 'DATA_INVALID_POSITION_ROLE',
   projectNotFound: 'DATA_PROJECT_NOT_FOUND',
+  projectClosed: 'DATA_PROJECT_CLOSED',
+  invalidDateRange: 'DATA_INVALID_DATE_RANGE',
+  projectCodeConflict: 'DATA_PROJECT_CODE_CONFLICT',
+  memberHasActiveProjectPosition: 'DATA_MEMBER_HAS_ACTIVE_PROJECT_POSITION',
   permissionDenied: 'DATA_PERMISSION_DENIED',
 } as const;
 

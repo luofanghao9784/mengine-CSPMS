@@ -3,6 +3,7 @@ export type { FormDialogProps } from "./form-dialog"
 export type {
   FormDialogField,
   FormDialogFieldErrors,
+  FormDialogFieldOption,
   FormDialogFieldType,
   FormDialogGroup,
   FormDialogValues,
