@@ -1,7 +1,7 @@
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
-import { createParty, linkPartyToProject } from '../data/parties.ts';
+import { createParty, linkPartyToProject, updateParty } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
 import {
@@ -379,6 +379,13 @@ async function seedDemoData(
           contactPhone: def.contactPhone,
         });
         partyId = party.id;
+      } else {
+        // 已有演示单位就地补齐联系人与地区，避免旧库升级后列表缺少演示字段。
+        await updateParty(db, tScope(tenantA.id), partyId, {
+          region: def.region,
+          contactName: def.contactName,
+          contactPhone: def.contactPhone,
+        });
       }
       partyByType.set(def.type, partyId);
     }

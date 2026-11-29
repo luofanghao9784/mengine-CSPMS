@@ -209,6 +209,14 @@ describe('需要真实数据库：F-21 演示种子', () => {
           const db = createDb(url);
           const phone = demoAccountByKey('a_user').phone;
           const hashBefore = (await findCredentialByPhone(db, phone))?.passwordHash;
+          // 模拟旧库升级：已有演示单位缺少联系人/地区，重跑种子应就地补齐。
+          await db.query(
+            `UPDATE parties
+             SET contact_name = NULL, contact_phone = NULL, region = NULL
+             WHERE tenant_id = (SELECT id FROM tenants WHERE name = $1)
+               AND name = $2`,
+            [DEMO_TENANT_A_NAME, '测试-主管部门（演示）'],
+          );
           await db.close();
 
           const second = await seedEnv(url, credentialsPath);
@@ -222,6 +230,21 @@ describe('需要真实数据库：F-21 演示种子', () => {
             expect(hashAfter).toBe(hashBefore);
             const tenants = await db2.query<{ count: string }>(`SELECT count(*)::text AS count FROM tenants`);
             expect(tenants.rows[0]?.count).toBe('2');
+            const party = await db2.query<{
+              contact_name: string | null;
+              contact_phone: string | null;
+              region: string | null;
+            }>(
+              `SELECT contact_name, contact_phone, region FROM parties
+               WHERE tenant_id = (SELECT id FROM tenants WHERE name = $1)
+                 AND name = $2`,
+              [DEMO_TENANT_A_NAME, '测试-主管部门（演示）'],
+            );
+            expect(party.rows[0]).toEqual({
+              contact_name: '测试-联系人甲（演示）',
+              contact_phone: '19900001001',
+              region: '演示省/演示市/演示区',
+            });
           } finally {
             await db2.close();
           }

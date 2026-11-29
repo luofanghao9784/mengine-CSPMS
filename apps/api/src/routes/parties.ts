@@ -100,6 +100,18 @@ function isPgErrorCode(error: unknown, code: string): boolean {
   );
 }
 
+function pgConstraintName(error: unknown): string | null {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'constraint' in error &&
+    typeof (error as { constraint?: unknown }).constraint === 'string'
+  ) {
+    return (error as { constraint: string }).constraint;
+  }
+  return null;
+}
+
 function handleKnownError(
   error: unknown,
   reply: FastifyReply,
@@ -114,7 +126,12 @@ function handleKnownError(
     return true;
   }
   if (isPgErrorCode(error, '23503')) {
-    sendError(reply, requestId, 409, ERROR_CODES.partyProjectInUse, '关联项目仍有成员挂靠，不能移除');
+    // 租户成员（外部联系人）挂靠与项目成员挂靠要返回不同错误码，不能一律报成项目占用。
+    if (pgConstraintName(error) === 'tenant_members_party_fkey') {
+      sendError(reply, requestId, 409, ERROR_CODES.partyInUse, '参建单位仍有成员挂靠，不能删除');
+    } else {
+      sendError(reply, requestId, 409, ERROR_CODES.partyProjectInUse, '关联项目仍有成员挂靠，不能移除');
+    }
     return true;
   }
   return false;

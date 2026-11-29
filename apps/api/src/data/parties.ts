@@ -148,20 +148,28 @@ export interface ListPartiesResult {
   readonly total: number;
 }
 
+/** 名称筛选按字面匹配：转义 LIKE 的通配符，避免用户输入 %/_ 扩大匹配范围。 */
+function toLikePattern(search: string): string | null {
+  if (search.length === 0) {
+    return null;
+  }
+  return `%${search.replace(/[\\%_]/gu, '\\$&')}%`;
+}
+
 /** 公司侧参建单位列表：按类型、名称筛选并分页；返回关联项目以供编辑。 */
 export async function listParties(
   db: Db,
   scope: TenantScope,
   filter: ListPartiesFilter,
 ): Promise<ListPartiesResult> {
-  const search = filter.search.trim();
-  const pattern = search.length === 0 ? null : `%${search}%`;
+  const pattern = toLikePattern(filter.search.trim());
   const offset = (filter.page - 1) * filter.pageSize;
 
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM parties
-     WHERE tenant_id = $1 AND type = $2 AND ($3::text IS NULL OR name ILIKE $3)`,
+     WHERE tenant_id = $1 AND type = $2
+       AND ($3::text IS NULL OR name ILIKE $3 ESCAPE '\\')`,
     [scope.tenantId, filter.type, pattern],
   );
 
@@ -169,7 +177,8 @@ export async function listParties(
     `SELECT ${PARTY_LIST_COLUMNS}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
-     WHERE p.tenant_id = $1 AND p.type = $2 AND ($3::text IS NULL OR p.name ILIKE $3)
+     WHERE p.tenant_id = $1 AND p.type = $2
+       AND ($3::text IS NULL OR p.name ILIKE $3 ESCAPE '\\')
      GROUP BY p.id
      ORDER BY p.created_at, p.id
      LIMIT $4 OFFSET $5`,
@@ -286,47 +295,64 @@ export async function syncPartyProjects(
 
 export type DeletePartyResult = 'deleted' | 'not-found' | 'in-use';
 
+function isForeignKeyViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === '23503'
+  );
+}
+
 /** 删除参建单位：有项目成员或外部联系人挂靠时返回 `in-use`，否则连同项目关联一起清理。 */
 export async function deleteParty(
   db: Db,
   scope: TenantScope,
   partyId: string,
 ): Promise<DeletePartyResult> {
-  return db.transaction(async (tx) => {
-    const exists = await tx.query<{ id: string }>(
-      `SELECT id FROM parties WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-      [scope.tenantId, partyId],
-    );
-    if (exists.rows[0] === undefined) {
-      return 'not-found';
-    }
+  try {
+    return await db.transaction(async (tx) => {
+      const exists = await tx.query<{ id: string }>(
+        `SELECT id FROM parties WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+        [scope.tenantId, partyId],
+      );
+      if (exists.rows[0] === undefined) {
+        return 'not-found';
+      }
 
-    const references = await tx.query<{
-      has_project_member: boolean;
-      has_tenant_member: boolean;
-    }>(
-      `SELECT
-         EXISTS (
-           SELECT 1 FROM project_members WHERE tenant_id = $1 AND party_id = $2
-         ) AS has_project_member,
-         EXISTS (
-           SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND party_id = $2
-         ) AS has_tenant_member`,
-      [scope.tenantId, partyId],
-    );
-    const row = references.rows[0];
-    if (row?.has_project_member === true || row?.has_tenant_member === true) {
+      const references = await tx.query<{
+        has_project_member: boolean;
+        has_tenant_member: boolean;
+      }>(
+        `SELECT
+           EXISTS (
+             SELECT 1 FROM project_members WHERE tenant_id = $1 AND party_id = $2
+           ) AS has_project_member,
+           EXISTS (
+             SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND party_id = $2
+           ) AS has_tenant_member`,
+        [scope.tenantId, partyId],
+      );
+      const row = references.rows[0];
+      if (row?.has_project_member === true || row?.has_tenant_member === true) {
+        return 'in-use';
+      }
+
+      await tx.query(
+        `DELETE FROM project_parties WHERE tenant_id = $1 AND party_id = $2`,
+        [scope.tenantId, partyId],
+      );
+      await tx.query(`DELETE FROM parties WHERE tenant_id = $1 AND id = $2`, [
+        scope.tenantId,
+        partyId,
+      ]);
+      return 'deleted';
+    });
+  } catch (error) {
+    // 预检之后仍可能被外键（如租户成员、项目成员）拦下；删除场景统一视为仍有挂靠。
+    if (isForeignKeyViolation(error)) {
       return 'in-use';
     }
-
-    await tx.query(
-      `DELETE FROM project_parties WHERE tenant_id = $1 AND party_id = $2`,
-      [scope.tenantId, partyId],
-    );
-    await tx.query(`DELETE FROM parties WHERE tenant_id = $1 AND id = $2`, [
-      scope.tenantId,
-      partyId,
-    ]);
-    return 'deleted';
-  });
+    throw error;
+  }
 }

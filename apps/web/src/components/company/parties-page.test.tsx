@@ -166,6 +166,39 @@ describe("F-36 参建单位页面", () => {
     })
   })
 
+  it("编辑保存：载荷不含 type，电话留空时不带 contactPhone", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    const nameInput = within(dialog).getByLabelText(/单位名称/)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-主管部门改名（演示）")
+    // 列表返回的电话是脱敏值，编辑时留空表示不修改，不应出现在载荷里。
+    expect(within(dialog).getByLabelText(/联系电话/)).toHaveValue("")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const call = vi.mocked(updateCompanyParty).mock.calls[0]
+    expect(call?.[0]).toBe("party-authority")
+    const payload = call?.[1]
+    expect(payload).not.toHaveProperty("type")
+    expect(payload).not.toHaveProperty("contactPhone")
+    expect(payload).toMatchObject({
+      name: "测试-主管部门改名（演示）",
+      contactName: "测试-联系人甲（演示）",
+      region: "演示省/演示市/演示区",
+      isActive: true,
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑参建单位" })).not.toBeInTheDocument()
+    })
+  })
+
   it("删除需二次确认，确认后调用删除接口", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)

@@ -121,9 +121,8 @@ function buildWritePayload(
   projectIds: readonly string[],
   isActive: boolean,
   editing: boolean,
-): PartyWritePayload {
-  const payload: PartyWritePayload = {
-    type: tab,
+): Omit<PartyWritePayload, "type"> {
+  const payload: Omit<PartyWritePayload, "type"> = {
     name: values.name?.trim() ?? "",
     region: textOrNull(values.region),
     contactName: textOrNull(values.contactName),
@@ -250,7 +249,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const payload = buildWritePayload(tab, formValues, selectedProjectIds, formActive, editing !== null)
     if (editing === null) {
-      const result = await createCompanyParty(payload)
+      const result = await createCompanyParty({ type: tab, ...payload })
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
@@ -374,7 +373,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       <div>
         <h2 className="text-lg font-semibold text-foreground">参建单位</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          按主管部门、建设单位、施工单位分类维护单位资料与项目关联（演示）。
+          按主管部门、建设单位、施工单位分类维护单位资料与项目关联。
         </p>
       </div>
 
@@ -436,7 +435,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         open={formOpen}
         onOpenChange={setFormOpen}
         title={editing === null ? `新增${TABS.find((item) => item.value === tab)?.label ?? ""}` : "编辑参建单位"}
-        description="单位资料与项目关联（演示）。"
+        description="单位资料与项目关联。"
         groups={formGroups}
         fields={formFields}
         values={values}
@@ -457,7 +456,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
                 <Label>关联项目</Label>
                 <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
                   {projects.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">当前公司暂无可关联项目（演示）。</p>
+                    <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
                   ) : (
                     projects.map((project) => (
                       <label key={project.id} className="flex items-center gap-2 text-sm">
@@ -501,7 +500,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
           <DialogHeader>
             <DialogTitle>删除参建单位？</DialogTitle>
             <DialogDescription>
-              将删除「{deleteTarget?.name ?? ""}」及其项目关联，此操作不可恢复（演示）。
+              将删除「{deleteTarget?.name ?? ""}」及其项目关联，此操作不可恢复。
             </DialogDescription>
           </DialogHeader>
           {deleteError ? (
