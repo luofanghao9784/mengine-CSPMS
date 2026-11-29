@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -8,6 +10,7 @@ import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.t
 const DUMMY_LOGIN_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
+import { createAuthSession, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
@@ -235,7 +238,23 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
     await clearLoginFailuresForPhone(db, phone);
 
-    const signed = await deps.tokenService.sign(user.id, { tokenVersion: user.tokenVersion });
+    const sessionId = randomUUID();
+    const signed = await deps.tokenService.sign(user.id, {
+      tokenVersion: user.tokenVersion,
+      sessionId,
+    });
+    try {
+      await createAuthSession(db, {
+        id: sessionId,
+        userId: user.id,
+        expiresAt: new Date(signed.payload.exp * 1000),
+      });
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
     const expiresAt = new Date(signed.payload.exp * 1000).toISOString();
 
     reply.type('application/json; charset=utf-8').send({
@@ -346,7 +365,33 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     reply.code(204).send();
   });
 
-  app.post('/auth/logout', { config: { access: { authenticated: true } } }, async (_request, reply) => {
+  app.post('/auth/logout', { config: { access: { authenticated: true } } }, async (request, reply) => {
+    const db = await requireDb(request, reply);
+    if (db === null || request.session === undefined) {
+      return;
+    }
+
+    let revoked;
+    try {
+      revoked = await revokeAuthSession(db, {
+        sessionId: request.session.sessionId,
+        userId: request.session.userId,
+      });
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+
+    // 鉴权与吊销之间会话被并发吊销时按未认证处理，重复登出同一令牌即走这里或前置 401。
+    if (!revoked) {
+      reply
+        .code(401)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+      return;
+    }
     reply.code(204).send();
   });
 }

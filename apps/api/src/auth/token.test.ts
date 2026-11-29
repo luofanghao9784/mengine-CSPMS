@@ -11,7 +11,7 @@ import {
   createTokenService,
 } from './token.ts';
 
-const SIGN_OPTS = { tokenVersion: 3 } as const;
+const SIGN_OPTS = { tokenVersion: 3, sessionId: '测试-会话-id-0001' } as const;
 
 // 全部是编造的测试值，带「测试-」标记；密钥只用于本地用例，不指向任何真实环境。
 const FAKE_SECRET = '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz';
@@ -64,6 +64,7 @@ function noneToken(signature: string): string {
       sub: FAKE_SUBJECT,
       ver: CURRENT_TOKEN_PAYLOAD_VERSION,
       tv: 0,
+      sid: SIGN_OPTS.sessionId,
       iat: FIXED_NOW_SECONDS,
       exp: FIXED_NOW_SECONDS + 3600,
     }),
@@ -72,7 +73,7 @@ function noneToken(signature: string): string {
 }
 
 describe('createTokenService：签发', () => {
-  it('签发的令牌能通过同一服务的校验，并带回白名单内的四个字段', async () => {
+  it('签发的令牌能通过同一服务的校验，并带回白名单内的六个字段', async () => {
     const service = createTokenService(BASE_CONFIG);
 
     const { token, payload } = await service.sign(FAKE_SUBJECT, SIGN_OPTS);
@@ -84,6 +85,7 @@ describe('createTokenService：签发', () => {
       exp: FIXED_NOW_SECONDS + 3600,
       ver: CURRENT_TOKEN_PAYLOAD_VERSION,
       tv: SIGN_OPTS.tokenVersion,
+      sid: SIGN_OPTS.sessionId,
     });
     expect(payload).toEqual(verified);
   });
@@ -100,7 +102,7 @@ describe('createTokenService：签发', () => {
     });
   });
 
-  it('令牌载荷只含 sub / iat / exp / ver / tv 五个字段', async () => {
+  it('令牌载荷只含 sub / iat / exp / ver / tv / sid 六个字段', async () => {
     const service = createTokenService(BASE_CONFIG);
 
     const { token } = await service.sign(FAKE_SUBJECT, SIGN_OPTS);
@@ -123,6 +125,7 @@ describe('createTokenService：签发', () => {
 
     expect((await service.verify(token)).ver).toBe(7);
     expect((await service.verify(token)).tv).toBe(SIGN_OPTS.tokenVersion);
+    expect((await service.verify(token)).sid).toBe(SIGN_OPTS.sessionId);
   });
 
   it.each([
@@ -237,6 +240,7 @@ describe('createTokenService：校验失败（双向权限用例的反向）', (
         sub: '测试-伪造用户',
         ver: CURRENT_TOKEN_PAYLOAD_VERSION,
         tv: 0,
+        sid: SIGN_OPTS.sessionId,
         iat: FIXED_NOW_SECONDS,
         exp: FIXED_NOW_SECONDS + 3600,
       }),
@@ -256,6 +260,7 @@ describe('createTokenService：校验失败（双向权限用例的反向）', (
         sub: FAKE_SUBJECT,
         ver: CURRENT_TOKEN_PAYLOAD_VERSION,
         tv: 0,
+        sid: SIGN_OPTS.sessionId,
         iat: FIXED_NOW_SECONDS,
         exp: FIXED_NOW_SECONDS + 3600,
         roles: ['admin'],
@@ -279,6 +284,7 @@ describe('createTokenService：校验失败（双向权限用例的反向）', (
             sub: FAKE_SUBJECT,
             ver: CURRENT_TOKEN_PAYLOAD_VERSION,
             tv: 0,
+            sid: SIGN_OPTS.sessionId,
             iat: FIXED_NOW_SECONDS,
             exp: FIXED_NOW_SECONDS + 3600,
           },
@@ -295,31 +301,39 @@ describe('createTokenService：校验失败（双向权限用例的反向）', (
   it.each([
     [
       '缺 sub',
-      { ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+      { ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       '缺 exp',
-      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, iat: FIXED_NOW_SECONDS },
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS },
     ],
     [
       '缺 iat',
-      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, exp: FIXED_NOW_SECONDS + 3600 },
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, sid: SIGN_OPTS.sessionId, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       '缺 ver',
-      { sub: FAKE_SUBJECT, tv: 0, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+      { sub: FAKE_SUBJECT, tv: 0, sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       '缺 tv',
-      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+    ],
+    [
+      '缺 sid',
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       'ver 是字符串',
-      { sub: FAKE_SUBJECT, ver: '2', tv: 0, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+      { sub: FAKE_SUBJECT, ver: '2', tv: 0, sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       'tv 是字符串',
-      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: '0', iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: '0', sid: SIGN_OPTS.sessionId, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
+    ],
+    [
+      'sid 是空串',
+      { sub: FAKE_SUBJECT, ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0, sid: '', iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       'sub 是空串',
@@ -327,9 +341,14 @@ describe('createTokenService：校验失败（双向权限用例的反向）', (
         sub: '',
         ver: CURRENT_TOKEN_PAYLOAD_VERSION,
         tv: 0,
+        sid: SIGN_OPTS.sessionId,
         iat: FIXED_NOW_SECONDS,
         exp: FIXED_NOW_SECONDS + 3600,
       },
+    ],
+    [
+      'ver 为旧格式 2（无 sid）',
+      { sub: FAKE_SUBJECT, ver: 2, tv: 0, iat: FIXED_NOW_SECONDS, exp: FIXED_NOW_SECONDS + 3600 },
     ],
     [
       'ver 为旧格式 1',
@@ -479,7 +498,7 @@ describe('令牌载荷不含业务字段', () => {
     const { token } = await service.sign(FAKE_SUBJECT, SIGN_OPTS);
     const payload: AccessTokenPayload = await service.verify(token);
 
-    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'sub', 'tv', 'ver']);
+    expect(Object.keys(payload).sort()).toEqual(['exp', 'iat', 'sid', 'sub', 'tv', 'ver']);
     for (const forbidden of ['role', 'roles', 'permissions', 'phone', 'mobile', 'name', 'orgId']) {
       expect(payload).not.toHaveProperty(forbidden);
     }
@@ -493,7 +512,7 @@ describe('令牌载荷不含业务字段', () => {
       Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'),
     ) as Record<string, unknown>;
 
-    expect(Object.keys(rawPayload).sort()).toEqual(['exp', 'iat', 'sub', 'tv', 'ver']);
+    expect(Object.keys(rawPayload).sort()).toEqual(['exp', 'iat', 'sid', 'sub', 'tv', 'ver']);
     expect(JSON.stringify(rawPayload)).not.toMatch(/role|permission|phone|mobile/iu);
   });
 });

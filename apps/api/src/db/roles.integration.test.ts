@@ -59,6 +59,49 @@ describe('需要真实数据库：应用角色权限边界', () => {
       }
     });
 
+    it('正向：应用角色对 auth_sessions 可 SELECT/INSERT/UPDATE；反向：没有 DELETE', async () => {
+      const schema = `${config.schema}_app_sessions`;
+      const migrationUrl = withSchema(config.migrationUrl, schema);
+
+      try {
+        expect((await runCli(['migrate'], { DATABASE_URL: migrationUrl })).code).toBe(0);
+        // 正式环境 public schema 对应用角色已授 USAGE；测试用独立 schema，这里补同样的前提。
+        const admin = new pg.Client({ connectionString: config.migrationUrl });
+        await admin.connect();
+        try {
+          await admin.query(`GRANT USAGE ON SCHEMA "${schema}" TO mengine_app`);
+        } finally {
+          await admin.end();
+        }
+        const client = new pg.Client({ connectionString: withSchema(appUrl, schema) });
+        await client.connect();
+        try {
+          const result = await client.query<{
+            can_select: boolean;
+            can_insert: boolean;
+            can_update: boolean;
+            can_delete: boolean;
+          }>(
+            `SELECT has_table_privilege(current_user, $1, 'SELECT') AS can_select,
+                    has_table_privilege(current_user, $1, 'INSERT') AS can_insert,
+                    has_table_privilege(current_user, $1, 'UPDATE') AS can_update,
+                    has_table_privilege(current_user, $1, 'DELETE') AS can_delete`,
+            [`${schema}.auth_sessions`],
+          );
+          expect(result.rows[0]).toEqual({
+            can_select: true,
+            can_insert: true,
+            can_update: true,
+            can_delete: false,
+          });
+        } finally {
+          await client.end();
+        }
+      } finally {
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it('反向：应用角色不是超级用户', async () => {
       const facts = await readRoleFacts(appUrl, config.target.database);
 

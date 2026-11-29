@@ -6,10 +6,11 @@ import { TokenError } from './errors.ts';
 /**
  * 访问令牌：HS256 签名，密钥由调用方从环境变量取来传入，本模块不读环境变量、不读库。
  *
- * 载荷只放 `sub`、`iat`、`exp`、`ver`、`tv` 五项：
+ * 载荷只放 `sub`、`iat`、`exp`、`ver`、`tv`、`sid` 六项：
  * - 不放角色、权限、手机号等业务字段。JWT 载荷只是 base64url 编码，不是加密，
  *   拿到令牌的人都能解开看；权限必须在服务端按库查，不能信令牌里的声明。
  * - `ver` 为载荷格式版本；`tv` 对应 `users.token_version`，改密/停用后旧令牌失效。
+ * - `sid` 对应 `auth_sessions.id`，登出只吊销当前会话，不影响同一用户的其它令牌。
  *
  * 失败一律抛 `TokenError`，`code` 区分「格式不对 / 过期 / 签名不对 / 算法被改 / 缺字段」，
  * 不返回 `null`，也不把底层库的 message 透出去（它可能带上令牌片段）。
@@ -19,10 +20,10 @@ import { TokenError } from './errors.ts';
 export const TOKEN_ALGORITHM = 'HS256';
 
 /** 载荷字段白名单；签发只写这些键，校验时也按这份列表判断缺字段。 */
-export const TOKEN_CLAIM_KEYS = ['sub', 'iat', 'exp', 'ver', 'tv'] as const;
+export const TOKEN_CLAIM_KEYS = ['sub', 'iat', 'exp', 'ver', 'tv', 'sid'] as const;
 
 /** 当前载荷格式版本；`ver` 低于此值的令牌一律拒绝。 */
-export const CURRENT_TOKEN_PAYLOAD_VERSION = 2;
+export const CURRENT_TOKEN_PAYLOAD_VERSION = 3;
 
 const MAX_SUBJECT_LENGTH = 256;
 const MIN_TTL_SECONDS = 1;
@@ -34,15 +35,19 @@ export interface AccessTokenPayload {
   readonly iat: number;
   /** 过期时间，Unix 秒。 */
   readonly exp: number;
-  /** 载荷格式版本，当前为 2。 */
+  /** 载荷格式版本，当前为 3。 */
   readonly ver: number;
   /** 用户 `users.token_version`，改密或停用后旧令牌失效。 */
   readonly tv: number;
+  /** 服务端会话 id；登出按此吊销当前会话。 */
+  readonly sid: string;
 }
 
 export interface SignTokenOptions {
   /** 写入 `tv` 的用户令牌版本号。 */
   readonly tokenVersion: number;
+  /** 登录时新建的 `auth_sessions.id`，写入 `sid`。 */
+  readonly sessionId: string;
 }
 
 export interface TokenServiceConfig {
@@ -115,6 +120,18 @@ function assertSubject(subject: string): void {
   }
 }
 
+function assertSessionId(sessionId: string): void {
+  if (sessionId.length === 0 || sessionId.length > MAX_SUBJECT_LENGTH) {
+    throw new TokenError('TOKEN_CLAIM_INVALID', '令牌会话 ID 长度不合法');
+  }
+  for (const character of sessionId) {
+    const codePoint = character.codePointAt(0) ?? 0;
+    if (codePoint < 0x20 || codePoint === 0x7f) {
+      throw new TokenError('TOKEN_CLAIM_INVALID', '令牌会话 ID 不能包含控制字符');
+    }
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -140,12 +157,17 @@ function toAccessTokenPayload(payload: unknown): AccessTokenPayload {
   if (typeof sub !== 'string' || sub.length === 0) {
     throw new TokenError('TOKEN_CLAIM_INVALID', '令牌载荷的 sub 必须是非空字符串');
   }
+  const sid = payload['sid'];
+  if (typeof sid !== 'string' || sid.length === 0) {
+    throw new TokenError('TOKEN_CLAIM_INVALID', '令牌载荷的 sid 必须是非空字符串');
+  }
   return {
     sub,
     iat: readIntegerClaim(payload, 'iat'),
     exp: readIntegerClaim(payload, 'exp'),
     ver: readIntegerClaim(payload, 'ver'),
     tv: readIntegerClaim(payload, 'tv'),
+    sid,
   };
 }
 
@@ -190,12 +212,13 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
 
     async sign(subject: string, options: SignTokenOptions): Promise<SignedToken> {
       assertSubject(subject);
+      assertSessionId(options.sessionId);
       assertIntegerInRange('tokenVersion', options.tokenVersion, 0, Number.MAX_SAFE_INTEGER);
       const issuedAt = Math.floor(now() / 1000);
       const expiresAt = issuedAt + config.ttlSeconds;
       let token: string;
       try {
-        token = await new SignJWT({ ver: version, tv: options.tokenVersion })
+        token = await new SignJWT({ ver: version, tv: options.tokenVersion, sid: options.sessionId })
           .setProtectedHeader({ alg: TOKEN_ALGORITHM, typ: 'JWT' })
           .setSubject(subject)
           .setIssuedAt(issuedAt)
@@ -206,7 +229,14 @@ export function createTokenService(config: TokenServiceConfig): TokenService {
       }
       return {
         token,
-        payload: { sub: subject, iat: issuedAt, exp: expiresAt, ver: version, tv: options.tokenVersion },
+        payload: {
+          sub: subject,
+          iat: issuedAt,
+          exp: expiresAt,
+          ver: version,
+          tv: options.tokenVersion,
+          sid: options.sessionId,
+        },
       };
     },
 
