@@ -120,6 +120,18 @@ describe("匿名访问来源", () => {
     })
   })
 
+  it("登录页「修改密码」入口可点并打开弹窗", async () => {
+    window.history.pushState({}, "", "/login")
+    const user = userEvent.setup()
+    render(<AppRouter initialPathname="/login" />)
+    act(() => intersection.intersectAll())
+
+    const trigger = screen.getByRole("button", { name: "修改密码" })
+    expect(trigger).not.toHaveAttribute("aria-disabled")
+    await user.click(trigger)
+    expect(await screen.findByRole("dialog", { name: "修改密码" })).toBeInTheDocument()
+  })
+
   it("短 pid 项目路径同样落到登录", async () => {
     window.history.pushState({}, "", "/projects/x/home")
     render(<AppRouter initialPathname="/projects/x/home" />)

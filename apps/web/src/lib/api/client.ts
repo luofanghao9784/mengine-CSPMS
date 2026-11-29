@@ -15,6 +15,11 @@ export interface ApiRequestInit {
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
   readonly skipAuth?: boolean
+  /**
+   * 一次性令牌：只用于本次请求，不写入也不读取 token-store。
+   * 登录页「修改密码」用刚登录拿到的临时令牌调改密接口，用完即丢弃。
+   */
+  readonly authToken?: string
 }
 
 export interface ApiClientOptions {
@@ -132,7 +137,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
     const requestId = createRequestId()
     const tokenGenerationAtRequest = getTokenGeneration()
 
-    const token = getToken()
+    const token = init.authToken ?? getToken()
     if (!init.skipAuth && token === null) {
       return rejectMissingToken(requestId, tokenGenerationAtRequest) as ApiResult<T>
     }

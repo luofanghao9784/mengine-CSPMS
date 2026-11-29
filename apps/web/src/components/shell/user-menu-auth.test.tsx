@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import App from "@/App"
 import { apiRequest } from "@/lib/api/client"
 import { getProjectAccessCache } from "@/lib/api/project-access-cache"
-import { clearToken, getToken, setToken } from "@/lib/api/token-store"
+import { clearToken, getToken, setToken, TOKEN_STORAGE_KEY } from "@/lib/api/token-store"
 import type { MeSuccessBody, ProjectAccessBody } from "@/lib/api/types"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "@/test/motion-env"
 
@@ -130,6 +130,127 @@ afterEach(() => {
   window.sessionStorage.clear()
 })
 
+describe("登录页记住登录", () => {
+  const LOGIN_PHONE = "00000000009"
+  const LOGIN_PASSWORD = "test-login-1234"
+
+  it("勾选后令牌写 localStorage，退出登录清空两种存储且不存密码", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/login")) {
+        return Promise.resolve(
+          jsonResponse({
+            token: DEMO_TOKEN,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            user: companyAdminMe.user,
+          }),
+        )
+      }
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/login")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await user.type(screen.getByLabelText("电话号"), LOGIN_PHONE)
+    await user.type(screen.getByLabelText("密码"), LOGIN_PASSWORD)
+    await user.click(screen.getByRole("checkbox", { name: "记住登录（7 天）" }))
+    await user.click(screen.getByRole("button", { name: /^登录$/u }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/company/overview")
+    })
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index)
+        if (key === null) continue
+        expect(storage.getItem(key)).not.toContain(LOGIN_PASSWORD)
+      }
+    }
+
+    // 退出前人为放一份 sessionStorage 令牌，验证退出会同时清掉两处存储。
+    window.sessionStorage.setItem(TOKEN_STORAGE_KEY, DEMO_TOKEN)
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+  })
+
+  it("不勾选时令牌写入 sessionStorage，localStorage 无令牌，退出后两处都清空且都不含密码", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/login")) {
+        return Promise.resolve(
+          jsonResponse({
+            token: DEMO_TOKEN,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            user: companyAdminMe.user,
+          }),
+        )
+      }
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/login")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await user.type(screen.getByLabelText("电话号"), LOGIN_PHONE)
+    await user.type(screen.getByLabelText("密码"), LOGIN_PASSWORD)
+    await user.click(screen.getByRole("button", { name: /^登录$/u }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/company/overview")
+    })
+
+    const loginCall = fetchMock.mock.calls.find((call) => String(call[0]).includes("/auth/login"))
+    expect(loginCall).toBeDefined()
+    const loginInit = (loginCall as unknown[])[1] as RequestInit | undefined
+    expect(JSON.parse(String(loginInit?.body))).toMatchObject({ remember: false })
+
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index)
+        if (key === null) continue
+        expect(storage.getItem(key)).not.toContain(LOGIN_PASSWORD)
+      }
+    }
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+  })
+})
+
 describe("UserMenu 退出登录", () => {
   it("正向：退出后清缓存与令牌并跳登录，后续请求不带旧 Authorization", async () => {
     const fetchMock = vi.fn((url: string) => {
@@ -248,6 +369,9 @@ describe("UserMenu 修改密码", () => {
 
     const user = userEvent.setup()
     await mountProjectHome(fetchMock)
+    // mountProjectHome 以「不勾选」登录，令牌应在 sessionStorage；改密成功后清空。
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
 
     await submitChangePasswordForm(user)
 
@@ -258,6 +382,8 @@ describe("UserMenu 修改密码", () => {
       expect(screen.getByText("密码已修改，请重新登录")).toBeInTheDocument()
     })
     expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/change_password"))).toBe(true)
 
     await apiRequest("/auth/me")
@@ -358,6 +484,35 @@ describe("UserMenu 修改密码", () => {
     expect(window.location.pathname).toBe(`/projects/${PID}/home`)
     expect(getToken()).toBe(DEMO_TOKEN)
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(false)
+  })
+
+  it("反向：新密码不满足策略时只提示，不调改密接口也不登出", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    const dialog = await screen.findByRole("dialog", { name: "修改密码" })
+    const inputs = dialog.querySelectorAll<HTMLInputElement>('input[type="password"]')
+    await waitFor(() => expect(inputs.length).toBe(3))
+    await user.type(inputs[0]!, OLD_PWD)
+    await user.type(inputs[1]!, "short")
+    await user.type(inputs[2]!, "short")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("新密码长度不得少于 8 位")
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/change_password"))).toBe(false)
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(window.location.pathname).toBe(`/projects/${PID}/home`)
   })
 
   it("反向：改密成功会调用 logout，失败则不会", async () => {

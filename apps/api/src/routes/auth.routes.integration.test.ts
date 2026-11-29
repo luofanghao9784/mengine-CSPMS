@@ -40,6 +40,7 @@ const BASE_ENV: ApiEnv = {
   LOG_LEVEL: 'trace',
   TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
   TOKEN_TTL_SECONDS: 3600,
+  TOKEN_REMEMBER_TTL_SECONDS: 604_800,
   TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
   PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
   PASSWORD_HASH_TIME_COST: 2,
@@ -136,6 +137,47 @@ describe('F-18a 鉴权路由', () => {
           const payload = await tokenService.verify(body.token);
           expect(payload.tv).toBe(0);
           expect(payload.ver).toBe(CURRENT_TOKEN_PAYLOAD_VERSION);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'remember=true 使用记住登录有效期；缺省或 false 使用普通有效期',
+      async () => {
+        await withUserHarness('login_remember', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-记住登录（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db, tokenService }) => {
+          const cases = [
+            { remember: true, ttl: BASE_ENV.TOKEN_REMEMBER_TTL_SECONDS },
+            { remember: false, ttl: BASE_ENV.TOKEN_TTL_SECONDS },
+            { remember: undefined, ttl: BASE_ENV.TOKEN_TTL_SECONDS },
+          ] as const;
+
+          for (const entry of cases) {
+            const payload =
+              entry.remember === undefined
+                ? { phone, password: TEST_PASSWORD }
+                : { phone, password: TEST_PASSWORD, remember: entry.remember };
+            const response = await app.inject({ method: 'POST', url: '/auth/login', payload });
+            expect(response.statusCode).toBe(200);
+            const body = response.json<{ token: string; expiresAt: string }>();
+            const token = await tokenService.verify(body.token);
+            expect(token.exp - token.iat).toBe(entry.ttl);
+            expect(new Date(body.expiresAt).getTime()).toBe(token.exp * 1000);
+
+            const session = await db.query<{ expires_at: Date }>(
+              `SELECT expires_at FROM auth_sessions WHERE id = $1`,
+              [token.sid],
+            );
+            expect(session.rows[0]?.expires_at.getTime()).toBe(token.exp * 1000);
+          }
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -552,7 +594,7 @@ describe('F-18a 鉴权路由', () => {
     );
 
     it(
-      '改密成功：旧令牌 401，新密码可登录，旧密码 401',
+      '改密成功：本人全部令牌 401 且会话吊销，另一用户会话不受影响；旧密码 401、新密码可登录',
       async () => {
         await withUserHarness('change_ok', async (dbUrl, phone) => {
           const db = createDb(dbUrl);
@@ -562,17 +604,44 @@ describe('F-18a 鉴权路由', () => {
           } finally {
             await db.close();
           }
-        }, async ({ app, phone }) => {
-          const login = await app.inject({
+        }, async ({ app, phone, db, tokenService }) => {
+          const otherPhone = `3000000${Math.floor(10000 + Math.random() * 89999)}`;
+          const otherUser = await createUser(db, {
+            phone: otherPhone,
+            displayName: '测试-另一用户（演示）',
+            passwordHash: await hashPassword(TEST_PASSWORD),
+          });
+
+          const loginA1 = await app.inject({
             method: 'POST',
             url: '/auth/login',
             payload: { phone, password: TEST_PASSWORD },
           });
-          const oldToken = login.json<{ token: string }>().token;
+          const loginA2 = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const loginB = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: otherPhone, password: TEST_PASSWORD },
+          });
+          expect(loginA1.statusCode).toBe(200);
+          expect(loginA2.statusCode).toBe(200);
+          expect(loginB.statusCode).toBe(200);
+
+          const tokenA1 = loginA1.json<{ token: string }>().token;
+          const tokenA2 = loginA2.json<{ token: string }>().token;
+          const tokenB = loginB.json<{ token: string }>().token;
+          const sidA1 = (await tokenService.verify(tokenA1)).sid;
+          const sidA2 = (await tokenService.verify(tokenA2)).sid;
+          const sidB = (await tokenService.verify(tokenB)).sid;
+
           const change = await app.inject({
             method: 'POST',
             url: '/auth/change_password',
-            headers: { authorization: `Bearer ${oldToken}` },
+            headers: { authorization: `Bearer ${tokenA1}` },
             payload: {
               oldPassword: TEST_PASSWORD,
               newPassword: TEST_PASSWORD_NEW,
@@ -580,12 +649,34 @@ describe('F-18a 鉴权路由', () => {
             },
           });
           expect(change.statusCode).toBe(204);
-          const oldUse = await app.inject({
-            method: 'POST',
-            url: '/auth/logout',
-            headers: { authorization: `Bearer ${oldToken}` },
+
+          for (const token of [tokenA1, tokenA2]) {
+            const me = await app.inject({
+              method: 'GET',
+              url: '/auth/me',
+              headers: { authorization: `Bearer ${token}` },
+            });
+            expect(me.statusCode).toBe(401);
+            expect(me.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+          }
+
+          const sessions = await db.query<{ id: string; user_id: string; revoked_at: Date | null }>(
+            `SELECT id, user_id, revoked_at FROM auth_sessions WHERE id = ANY($1::uuid[])`,
+            [[sidA1, sidA2, sidB]],
+          );
+          const byId = new Map(sessions.rows.map((row) => [row.id, row]));
+          expect(byId.get(sidA1)?.revoked_at).not.toBeNull();
+          expect(byId.get(sidA2)?.revoked_at).not.toBeNull();
+          expect(byId.get(sidB)?.revoked_at).toBeNull();
+          expect(byId.get(sidB)?.user_id).toBe(otherUser.id);
+
+          const meB = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tokenB}` },
           });
-          expect(oldUse.statusCode).toBe(401);
+          expect(meB.statusCode).toBe(200);
+
           const oldLogin = await app.inject({
             method: 'POST',
             url: '/auth/login',
@@ -621,14 +712,23 @@ describe('F-18a 鉴权路由', () => {
           } finally {
             await db.close();
           }
-        }, async ({ app, phone }) => {
+        }, async ({ app, phone, db, tokenService }) => {
           const login = await app.inject({
             method: 'POST',
             url: '/auth/login',
             payload: { phone, password: TEST_PASSWORD },
           });
           const token = login.json<{ token: string }>().token;
+          const sid = (await tokenService.verify(token)).sid;
           const auth = { authorization: `Bearer ${token}` };
+          const before = await db.query<{ password_hash: string; token_version: number }>(
+            `SELECT password_hash, token_version FROM users WHERE phone = $1`,
+            [phone],
+          );
+          const sessionBefore = await db.query<{ revoked_at: Date | null }>(
+            `SELECT revoked_at FROM auth_sessions WHERE id = $1`,
+            [sid],
+          );
           const wrongOld = await app.inject({
             method: 'POST',
             url: '/auth/change_password',
@@ -658,6 +758,118 @@ describe('F-18a 鉴权路由', () => {
             payload: { oldPassword: TEST_PASSWORD, newPassword: '测试-短', confirmPassword: '测试-短' },
           });
           expect(short.json<{ code: string }>().code).toBe('PASSWORD_POLICY');
+
+          // 原密码错误等反向用例都不应影响现有会话：旧令牌仍可访问 /auth/me。
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: auth,
+          });
+          expect(me.statusCode).toBe(200);
+
+          const after = await db.query<{ password_hash: string; token_version: number }>(
+            `SELECT password_hash, token_version FROM users WHERE phone = $1`,
+            [phone],
+          );
+          expect(after.rows[0]?.password_hash).toBe(before.rows[0]?.password_hash);
+          expect(after.rows[0]?.token_version).toBe(before.rows[0]?.token_version);
+          const sessionAfter = await db.query<{ revoked_at: Date | null }>(
+            `SELECT revoked_at FROM auth_sessions WHERE id = $1`,
+            [sid],
+          );
+          expect(sessionBefore.rows[0]?.revoked_at).toBeNull();
+          expect(sessionAfter.rows[0]?.revoked_at).toBeNull();
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '改密事务回滚：吊销会话那一步失败时，密码与版本不变、旧密码可登录、旧会话仍有效',
+      async () => {
+        await withUserHarness('change_rollback', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-改密回滚', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db, tokenService }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const sid = (await tokenService.verify(token)).sid;
+          const before = await db.query<{ password_hash: string; token_version: number }>(
+            `SELECT password_hash, token_version FROM users WHERE phone = $1`,
+            [phone],
+          );
+
+          await db.query(
+            `CREATE FUNCTION test_fail_session_revoke() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+               RAISE EXCEPTION '测试-注入吊销失败';
+             END
+             $$`,
+          );
+          await db.query(
+            `CREATE TRIGGER test_fail_session_revoke BEFORE UPDATE ON auth_sessions
+             FOR EACH ROW EXECUTE FUNCTION test_fail_session_revoke()`,
+          );
+          try {
+            const change = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: { authorization: `Bearer ${token}` },
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(change.statusCode).toBe(500);
+            expect(change.json<{ code: string }>().code).toBe('INTERNAL_ERROR');
+          } finally {
+            await db.query('DROP TRIGGER IF EXISTS test_fail_session_revoke ON auth_sessions');
+            await db.query('DROP FUNCTION IF EXISTS test_fail_session_revoke()');
+          }
+
+          const after = await db.query<{ password_hash: string; token_version: number }>(
+            `SELECT password_hash, token_version FROM users WHERE phone = $1`,
+            [phone],
+          );
+          expect(after.rows[0]?.password_hash).toBe(before.rows[0]?.password_hash);
+          expect(after.rows[0]?.token_version).toBe(before.rows[0]?.token_version);
+
+          const session = await db.query<{ revoked_at: Date | null }>(
+            `SELECT revoked_at FROM auth_sessions WHERE id = $1`,
+            [sid],
+          );
+          expect(session.rows[0]?.revoked_at).toBeNull();
+
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(me.statusCode).toBe(200);
+
+          const oldLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(oldLogin.statusCode).toBe(200);
+
+          const newLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD_NEW },
+          });
+          expect(newLogin.statusCode).toBe(401);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -735,13 +947,14 @@ describe('F-18a 鉴权路由', () => {
           } finally {
             await db.close();
           }
-        }, async ({ app, phone, logs }) => {
+        }, async ({ app, phone, logs, tokenService }) => {
           const login = await app.inject({
             method: 'POST',
             url: '/auth/login',
             payload: { phone, password: TEST_PASSWORD },
           });
           const token = login.json<{ token: string }>().token;
+          const sid = (await tokenService.verify(token)).sid;
           await app.inject({
             method: 'POST',
             url: '/auth/change_password',
@@ -756,6 +969,7 @@ describe('F-18a 鉴权路由', () => {
           expect(text).not.toContain(TEST_PASSWORD);
           expect(text).not.toContain(TEST_PASSWORD_NEW);
           expect(text).not.toContain(token);
+          expect(text).not.toContain(sid);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

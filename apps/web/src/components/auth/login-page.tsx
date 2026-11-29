@@ -20,18 +20,20 @@ import {
 } from "@/lib/login-validation"
 
 export interface LoginSubmitPayload extends LoginValues {
-  /** 「记住密码」当前状态；本 PR 只做界面，不回写任何存储。 */
+  /** 「记住登录」当前状态；勾选时服务端签发 7 天令牌，前端写入 localStorage。 */
   remember: boolean
 }
 
 export interface LoginPageProps {
-  /** 校验通过后调用；本 PR 不在这里发任何请求，由后续任务注入。 */
+  /** 校验通过后调用；由会话层发登录请求。 */
   onSubmit?: (payload: LoginSubmitPayload) => void | Promise<void>
   /** 由调用方控制的提交中状态，与内部等待 onSubmit 的状态取并集。 */
   submitting?: boolean
   /** 由调用方注入的提交失败提示，显示在表单顶部错误提示位。 */
   submitError?: string
-  /** 「修改密码」入口；不传时该入口只占位，不可操作。 */
+  /** 由调用方注入的普通提示（如改密成功），与错误提示共用同一格位。 */
+  notice?: string
+  /** 「修改密码」入口；由路由层打开改密弹窗。 */
   onChangePassword?: () => void
   className?: string
 }
@@ -152,7 +154,7 @@ function FieldRow({
 /**
  * 登录页（F-10）。
  *
- * - 只做界面：不发请求、不写 localStorage、不预填任何账号，提交回调由 props 注入；
+ * - 只做界面：不发请求、不写任何令牌存储、不预填任何账号，提交回调由 props 注入；
  * - 校验只用 `@/lib/login-validation` 里的规则（电话号 3–20 位、密码至少 6 位）；
  * - 动效全部来自 `@/components/motion`，开启「减少动态效果」时自动关掉入场动画；
  * - 不含平台级 / 公司级等层级选项，「系统」下拉待层级方案确定后再加。
@@ -161,6 +163,7 @@ export function LoginPage({
   onSubmit,
   submitting = false,
   submitError,
+  notice,
   onChangePassword,
   className,
 }: LoginPageProps) {
@@ -176,6 +179,7 @@ export function LoginPage({
 
   const busy = pending || submitting
   const message = submitError ?? failed
+  const showNotice = message === undefined && notice !== undefined && notice.length > 0
 
   const updateField = (field: LoginField, value: string) => {
     setValues((previous) => ({ ...previous, [field]: value }))
@@ -274,7 +278,7 @@ export function LoginPage({
               <p
                 className={cn(
                   "col-start-1 row-start-1 text-muted-foreground",
-                  message && "invisible",
+                  (message || showNotice) && "invisible",
                 )}
               >
                 使用公司分配的账号登录
@@ -282,6 +286,10 @@ export function LoginPage({
               {message ? (
                 <p role="alert" className="col-start-1 row-start-1 text-destructive">
                   {message}
+                </p>
+              ) : showNotice ? (
+                <p role="status" className="col-start-1 row-start-1 text-brand-700">
+                  {notice}
                 </p>
               ) : null}
             </div>
@@ -349,7 +357,7 @@ export function LoginPage({
                     htmlFor={IDS.remember}
                     className="text-[13px] font-normal text-muted-foreground"
                   >
-                    记住密码
+                    记住登录（7 天）
                   </Label>
                 </div>
                 <button

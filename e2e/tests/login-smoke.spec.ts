@@ -66,7 +66,7 @@ test.describe("登录通路冒烟", () => {
     await expect(page.getByRole("heading", { name: "登录" })).toBeVisible()
   })
 
-  test("记住密码后退出，直接访问受保护页须回到登录", async ({ page }) => {
+  test("记住登录后退出，直接访问受保护页须回到登录", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)
     await submitLogin(page, owner.phone, owner.password, { remember: true })
     await expect(page).toHaveURL(/\/company\/overview$/)

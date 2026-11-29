@@ -18,6 +18,9 @@ const APP_ENVS = ['development', 'test', 'production'] as const;
 /** HS256 密钥的字符数下限；UTF-8 编码后每个字符至少 1 字节，因此字符数达标即字节数达标。 */
 const MIN_TOKEN_SECRET_CHARS = 32;
 
+/** 「记住登录」默认有效期：7 天，与 `MAX_TOKEN_TTL_SECONDS` 上限一致。 */
+const DEFAULT_REMEMBER_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 const LOGIN_RATE_LIMIT_RANGES = {
   maxFailures: { min: 1, max: 100 },
   windowSeconds: { min: 60, max: 86_400 },
@@ -36,6 +39,13 @@ const envSchema = z.object({
     .min(MIN_TOKEN_SECRET_CHARS)
     .refine((value) => value.trim().length > 0, { message: '密钥不能全是空白字符' }),
   TOKEN_TTL_SECONDS: z.coerce.number().int().min(1).max(MAX_TOKEN_TTL_SECONDS).default(3600),
+  // 「记住登录」时使用的有效期，默认 7 天；同样不得超过令牌有效期上限。
+  TOKEN_REMEMBER_TTL_SECONDS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_TOKEN_TTL_SECONDS)
+    .default(DEFAULT_REMEMBER_TTL_SECONDS),
   TOKEN_CLOCK_TOLERANCE_SECONDS: z.coerce.number().int().min(0).max(MAX_CLOCK_TOLERANCE_SECONDS).default(0),
   PASSWORD_HASH_MEMORY_COST_KIB: z.coerce
     .number()
@@ -130,6 +140,7 @@ export interface ApiEnv {
   readonly LOG_LEVEL: (typeof LOG_LEVELS)[number];
   readonly TOKEN_SECRET: string;
   readonly TOKEN_TTL_SECONDS: number;
+  readonly TOKEN_REMEMBER_TTL_SECONDS: number;
   readonly TOKEN_CLOCK_TOLERANCE_SECONDS: number;
   readonly PASSWORD_HASH_MEMORY_COST_KIB: number;
   readonly PASSWORD_HASH_TIME_COST: number;

@@ -89,3 +89,17 @@ export async function revokeAuthSession(db: Db, input: RevokeAuthSessionInput): 
   );
   return result.rowCount === 1;
 }
+
+/**
+ * 改密成功后吊销该用户全部未吊销会话（F-32）。
+ * 调用方须与改密写入放在同一个事务里，任一步失败整体回滚。
+ */
+export async function revokeAllAuthSessionsForUser(db: Db, userId: string): Promise<number> {
+  const result = await db.query(
+    `UPDATE auth_sessions
+     SET revoked_at = NOW()
+     WHERE user_id = $1 AND revoked_at IS NULL`,
+    [userId],
+  );
+  return result.rowCount ?? 0;
+}

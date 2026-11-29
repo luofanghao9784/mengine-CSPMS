@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
+import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
 import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
@@ -156,7 +157,9 @@ export function AppRouter({
     )
   }, [accessSource, headerActions])
   const [loginError, setLoginError] = useState<string | undefined>()
+  const [loginNotice, setLoginNotice] = useState<string | undefined>()
   const [loginSubmitting, setLoginSubmitting] = useState(false)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const loginInFlight = useRef(false)
 
   useEffect(() => {
@@ -178,6 +181,7 @@ export function AppRouter({
       loginInFlight.current = true
       setLoginSubmitting(true)
       setLoginError(undefined)
+      setLoginNotice(undefined)
       try {
         await accessSource.login?.(payload)
       } catch (error) {
@@ -198,11 +202,27 @@ export function AppRouter({
 
   if (match.kind === "login") {
     return (
-      <LoginPage
-        onSubmit={handleLogin}
-        submitting={loginSubmitting}
-        submitError={loginError}
-      />
+      <>
+        <LoginPage
+          onSubmit={handleLogin}
+          submitting={loginSubmitting}
+          submitError={loginError}
+          notice={loginNotice}
+          onChangePassword={() => {
+            setLoginError(undefined)
+            setLoginNotice(undefined)
+            setChangePasswordOpen(true)
+          }}
+        />
+        <ChangePasswordDialog
+          open={changePasswordOpen}
+          onOpenChange={setChangePasswordOpen}
+          onSuccess={(message) => {
+            setLoginError(undefined)
+            setLoginNotice(message)
+          }}
+        />
+      </>
     )
   }
 

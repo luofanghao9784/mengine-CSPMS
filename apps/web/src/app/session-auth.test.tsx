@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "@/App"
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "@/test/motion-env"
-import { clearToken, getToken, setToken } from "@/lib/api/token-store"
+import { clearToken, getToken, setToken, TOKEN_STORAGE_KEY } from "@/lib/api/token-store"
 import type { MeSuccessBody } from "@/lib/api/types"
 
 const FAKE_PHONE = "00000000001"
@@ -48,6 +48,7 @@ let intersection: ReturnType<typeof stubIntersectionObserver>
 
 beforeEach(() => {
   window.localStorage.clear()
+  window.sessionStorage.clear()
   clearToken()
   stubMatchMedia(false)
   intersection = stubIntersectionObserver()
@@ -59,6 +60,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   clearToken()
   window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -290,8 +292,10 @@ describe("F-23 登录与守卫", () => {
     })
   })
 
-  it("记住我关闭时刷新回到登录", async () => {
+  it("不勾选时令牌在 sessionStorage，关闭标签（存储清空）后回到登录", async () => {
     setToken(DEMO_TOKEN, false)
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(companyAdminMe)))
 
     window.history.pushState({}, "", "/company/overview")
@@ -301,6 +305,9 @@ describe("F-23 登录与守卫", () => {
       expect(window.location.pathname).toBe("/company/overview")
     })
     first.unmount()
+
+    // 关闭标签：浏览器清空 sessionStorage，内存里的令牌也随之丢失。
+    window.sessionStorage.clear()
     clearToken()
 
     window.history.pushState({}, "", "/company/overview")
@@ -312,8 +319,10 @@ describe("F-23 登录与守卫", () => {
     })
   })
 
-  it("401 过期令牌跳转到登录并附带 returnTo", async () => {
+  it("401 过期令牌（不勾选）跳转到登录并清空两处存储", async () => {
     setToken(DEMO_TOKEN, false)
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     let calledBack = 0
     vi.stubGlobal(
       "fetch",
@@ -337,5 +346,8 @@ describe("F-23 登录与守卫", () => {
     })
     expect(window.location.search).toContain("returnTo=%2Fcompany%2Fprojects")
     expect(calledBack).toBeGreaterThanOrEqual(1)
+    expect(getToken()).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
   })
 })

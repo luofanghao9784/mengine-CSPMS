@@ -118,6 +118,30 @@ describe('createTokenService：签发', () => {
     expect(decodeJwt(token)['exp']).toBe(FIXED_NOW_SECONDS + 90);
   });
 
+  it('有效期可按次覆盖，exp 使用本次传入的 ttl', async () => {
+    const service = createTokenService(BASE_CONFIG);
+
+    const { token, payload } = await service.sign(FAKE_SUBJECT, { ...SIGN_OPTS, ttlSeconds: 604_800 });
+
+    expect(payload.exp - payload.iat).toBe(604_800);
+    expect(decodeJwt(token)['exp']).toBe(FIXED_NOW_SECONDS + 604_800);
+  });
+
+  it('按次传入的 ttl 越界时抛 TOKEN_CONFIG_INVALID', async () => {
+    const service = createTokenService(BASE_CONFIG);
+
+    expectTokenError(
+      await captureError(() => service.sign(FAKE_SUBJECT, { ...SIGN_OPTS, ttlSeconds: 0 })),
+      'TOKEN_CONFIG_INVALID',
+    );
+    expectTokenError(
+      await captureError(() =>
+        service.sign(FAKE_SUBJECT, { ...SIGN_OPTS, ttlSeconds: MAX_TOKEN_TTL_SECONDS + 1 }),
+      ),
+      'TOKEN_CONFIG_INVALID',
+    );
+  });
+
   it('载荷版本可配置，并写入 ver', async () => {
     const service = createTokenService({ ...BASE_CONFIG, version: 7 });
 
