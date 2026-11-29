@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import { ClipboardCheck, Eye, History, Undo2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
-import { findRecordSubType, type RecordFieldDef } from "@/components/daily-records/catalog"
-import { valuesFromContent } from "@/components/daily-records/record-content"
+import { DAILY_RECORD_GROUPS, findRecordSubType } from "@/components/daily-records/catalog"
+import { RecordContentView } from "@/components/daily-records/record-content-view"
 import { BatchBar, ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
 import type { WeeklyReportTextFields } from "@/components/weekly-reports/types"
@@ -49,8 +49,10 @@ const DECISION_META: Readonly<
 
 const GROUP_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
   { value: "all", label: "全部分组" },
-  { value: "construction", label: "施工情况" },
-  { value: "inspection", label: "巡视检查" },
+  ...DAILY_RECORD_GROUPS.filter((group) => group.enabled).map((group) => ({
+    value: group.code,
+    label: group.label,
+  })),
 ]
 
 const WEEKLY_FIELD_DEFS: readonly {
@@ -95,50 +97,17 @@ function errorMessage(error: { readonly message: string }): string {
   return error.message.length > 0 ? error.message : "操作失败，请稍后再试"
 }
 
-function fieldValue(field: RecordFieldDef, value: string): string {
-  if (field.type === "boolean") return value === "true" ? "是" : "否"
-  return value.trim().length > 0 ? value : "—"
-}
-
 function DailyDetail({ item }: { readonly item: PendingDailyApproval }) {
   const definition = findRecordSubType(item.groupCode, item.subType)
   if (definition === undefined) {
     return <p className="text-sm text-muted-foreground">{item.summary}</p>
   }
-  const restored = valuesFromContent(definition, item.content)
   return (
-    <div className="space-y-4">
-      <dl className="space-y-3">
-        <div className="space-y-1">
-          <dt className="text-xs font-medium text-muted-foreground">填写日期</dt>
-          <dd className="text-sm">{item.recordDate}</dd>
-        </div>
-        {definition.fields.map((field) => (
-          <div key={field.id} className="space-y-1">
-            <dt className="text-xs font-medium text-muted-foreground">{field.label}</dt>
-            <dd className="whitespace-pre-wrap text-sm">
-              {fieldValue(field, restored.values[field.id] ?? "")}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {definition.rowArrays?.map((array) => (
-        <div key={array.id} className="space-y-2">
-          <p className="text-xs font-medium text-muted-foreground">{array.label}</p>
-          {(restored.arrays[array.id] ?? []).length === 0 ? (
-            <p className="text-sm text-muted-foreground">—</p>
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {(restored.arrays[array.id] ?? []).map((row, index) => (
-                <li key={`${array.id}-${index}`}>
-                  {row.type}：{row.count}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ))}
-    </div>
+    <RecordContentView
+      subType={definition}
+      content={item.content}
+      recordDate={item.recordDate}
+    />
   )
 }
 

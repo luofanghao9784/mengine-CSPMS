@@ -45,23 +45,26 @@ import {
   findRecordGroup,
   findRecordSubType,
   localDateInUtc8,
+  recordGroupLabel,
   recordStatusLabel,
   type DailyRecordStatus,
+  type RecordDateFieldDef,
   type RecordFieldDef,
   type RecordGroupDef,
-  type RecordRowArrayDef,
   type RecordSubTypeDef,
 } from "./catalog"
 import { createDailyRecordsApi } from "./daily-records-api"
+import { RecordContentView } from "./record-content-view"
 import {
   collectRecordContent,
-  createEmptyArrayRows,
+  createEmptyTableRows,
   createEmptyValues,
   isValidRecordDate,
   validateRecordContent,
   valuesFromContent,
-  type RecordArrayRow,
+  type RecordTableRow,
 } from "./record-content"
+import { RecordFieldControl } from "./fields"
 import type { DailyRecordItem, DailyRecordsApi } from "./types"
 
 const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
@@ -120,130 +123,54 @@ function canDeleteRecord(
   return row.createdByMe ? canUpdateOwn : canUpdateAny
 }
 
+const RECORD_DATE_DEF: RecordDateFieldDef = {
+  id: "recordDate",
+  label: "填写日期",
+  type: "date",
+  required: true,
+}
+
+const RECORD_DATE_FIELD: FormDialogField = {
+  id: "recordDate",
+  groupId: "basic",
+  label: "填写日期",
+  required: true,
+  type: "date",
+}
+
 function toFormField(field: RecordFieldDef): FormDialogField {
-  if (field.type === "boolean") {
-    return {
-      id: field.id,
-      groupId: "content",
-      label: field.label,
-      required: field.required,
-      type: "select",
-      options: [
-        { value: "true", label: "是" },
-        { value: "false", label: "否" },
-      ],
-    }
-  }
-  return {
+  const base = {
     id: field.id,
     groupId: "content",
     label: field.label,
     required: field.required,
-    type: field.type,
-    placeholder: field.placeholder,
+  }
+  switch (field.type) {
+    case "textarea":
+      return { ...base, type: "textarea", placeholder: field.placeholder }
+    case "boolean":
+      return {
+        ...base,
+        type: "select",
+        options: [
+          { value: "true", label: "是" },
+          { value: "false", label: "否" },
+        ],
+      }
+    case "select":
+      return { ...base, type: "select", options: [...field.options] }
+    case "date":
+      return { ...base, type: "date" }
+    case "table":
+      // 表格由 `renderField` 渲染，必填校验在 `validateRecordContent` 中完成。
+      return { ...base, type: "custom" }
+    default:
+      return { ...base, type: "text", placeholder: field.placeholder }
   }
 }
 
 function fieldsFor(subType: RecordSubTypeDef): FormDialogField[] {
-  return [
-    {
-      id: "recordDate",
-      groupId: "basic",
-      label: "填写日期",
-      required: true,
-      type: "date",
-    },
-    ...subType.fields.map(toFormField),
-  ]
-}
-
-function arrayLabels(definition: RecordRowArrayDef, index: number): { type: string; count: string } {
-  return {
-    type: `${definition.label}第 ${index + 1} 行${definition.typeLabel}`,
-    count: `${definition.label}第 ${index + 1} 行${definition.countLabel}`,
-  }
-}
-
-interface ArrayRowsEditorProps {
-  readonly definition: RecordRowArrayDef
-  readonly rows: readonly RecordArrayRow[]
-  readonly readOnly: boolean
-  readonly onChange: (rows: RecordArrayRow[]) => void
-}
-
-function ArrayRowsEditor({ definition, rows, readOnly, onChange }: ArrayRowsEditorProps) {
-  const updateRow = (index: number, patch: Partial<RecordArrayRow>) => {
-    onChange(rows.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)))
-  }
-
-  return (
-    <div className="space-y-2 border-t pt-3" data-slot="record-array-editor">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium">{definition.label}</p>
-        {!readOnly ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={rows.length >= definition.maxRows}
-            onClick={() => onChange([...rows, { type: "", count: "0" }])}
-          >
-            <Plus aria-hidden="true" className="size-3.5" />
-            {definition.addLabel}
-          </Button>
-        ) : null}
-      </div>
-      {rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">暂无{definition.label}明细。</p>
-      ) : (
-        <div className="space-y-2">
-          {rows.map((row, index) => {
-            const labels = arrayLabels(definition, index)
-            return (
-              <div key={`${definition.id}-${index}`} className="flex items-end gap-2">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <Label htmlFor={`${definition.id}-type-${index}`}>{definition.typeLabel}</Label>
-                  <Input
-                    id={`${definition.id}-type-${index}`}
-                    aria-label={labels.type}
-                    value={row.type}
-                    disabled={readOnly}
-                    placeholder="如：木工"
-                    onChange={(event) => updateRow(index, { type: event.target.value })}
-                  />
-                </div>
-                <div className="w-28 space-y-1">
-                  <Label htmlFor={`${definition.id}-count-${index}`}>{definition.countLabel}</Label>
-                  <Input
-                    id={`${definition.id}-count-${index}`}
-                    aria-label={labels.count}
-                    type="number"
-                    min={0}
-                    max={9999}
-                    step={1}
-                    value={row.count}
-                    disabled={readOnly}
-                    onChange={(event) => updateRow(index, { count: event.target.value })}
-                  />
-                </div>
-                {!readOnly ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`删除${labels.type}`}
-                    onClick={() => onChange(rows.filter((_, rowIndex) => rowIndex !== index))}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </Button>
-                ) : null}
-              </div>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
+  return [RECORD_DATE_FIELD, ...subType.fields.map(toFormField)]
 }
 
 function ReportNavigation({
@@ -316,7 +243,7 @@ function GroupTabs({
         const active = group.enabled && group.code === activeCode
         return (
           <Button
-            key={group.label}
+            key={group.code}
             type="button"
             role="tab"
             aria-selected={active}
@@ -386,7 +313,7 @@ export function DailyRecordsPage({
   const [formSubType, setFormSubType] = useState<RecordSubTypeDef | null>(null)
   const [editing, setEditing] = useState<DailyRecordItem | null>(null)
   const [formValues, setFormValues] = useState<FormDialogValues>({})
-  const [arrayRows, setArrayRows] = useState<Record<string, RecordArrayRow[]>>({})
+  const [arrayRows, setArrayRows] = useState<Record<string, RecordTableRow[]>>({})
   const [formDirty, setFormDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>(undefined)
   const [formBusy, setFormBusy] = useState(false)
@@ -440,7 +367,7 @@ export function DailyRecordsPage({
 
   const changeGroup = (group: RecordGroupDef) => {
     if (!group.enabled || group.subTypes.length === 0) return
-    setGroupCode(group.code ?? DEFAULT_GROUP_CODE)
+    setGroupCode(group.code)
     setSubType(group.subTypes[0]?.code ?? DEFAULT_SUB_TYPE)
     setPage(1)
     setSelectedIds(new Set())
@@ -488,7 +415,7 @@ export function DailyRecordsPage({
     setEditing(null)
     setFormSubType(activeSubType)
     setFormValues(createEmptyValues(activeSubType, localDateInUtc8()))
-    setArrayRows(createEmptyArrayRows(activeSubType))
+    setArrayRows(createEmptyTableRows(activeSubType))
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -735,12 +662,6 @@ export function DailyRecordsPage({
   const detailSubType = detail === null
     ? undefined
     : findRecordSubType(detail.groupCode, detail.subType)
-  const detailRestored = detailSubType === undefined || detail === null
-    ? undefined
-    : valuesFromContent(detailSubType, detail.content)
-  const detailValues: FormDialogValues = detailRestored === undefined || detail === null
-    ? {}
-    : { ...detailRestored.values, recordDate: detail.recordDate }
 
   const deleteTargetSubType = deleteTarget === null
     ? undefined
@@ -775,6 +696,17 @@ export function DailyRecordsPage({
                 {activeGroup.subTypes.map((item) => (
                   <TabsTrigger key={item.code} value={item.code} className="px-2">
                     {item.label}
+                  </TabsTrigger>
+                ))}
+                {(activeGroup.pendingSubTypes ?? []).map((item) => (
+                  <TabsTrigger
+                    key={`pending-${item.label}`}
+                    value={`pending-${item.label}`}
+                    className="px-2"
+                    disabled
+                  >
+                    {item.label}
+                    <span className="text-[11px] font-normal">待接入</span>
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -829,7 +761,7 @@ export function DailyRecordsPage({
           }
         }}
         title={editing === null ? "添加记录" : "编辑记录"}
-        description={formSubType === null ? undefined : `${formSubType.label} · ${groupCode === "construction" ? "施工情况" : "巡视检查"}`}
+        description={formSubType === null ? undefined : `${formSubType.label} · ${recordGroupLabel(groupCode)}`}
         hideDraftAction={
           editing !== null
           && (editing.status === "submitted" || editing.status === "returned")
@@ -851,19 +783,33 @@ export function DailyRecordsPage({
           void submitForm("draft")
         }}
         onSave={() => submitForm("submit")}
+        renderField={(dialogField, context) => {
+          const definition = dialogField.id === "recordDate"
+            ? RECORD_DATE_DEF
+            : formSubType?.fields.find((field) => field.id === dialogField.id)
+          if (definition === undefined) return undefined
+          return (
+            <RecordFieldControl
+              field={definition}
+              inputId={context.fieldId}
+              value={formValues[definition.id] ?? ""}
+              readOnly={context.readOnly}
+              invalid={context.invalid}
+              onChange={(value) => {
+                setFormValues((previous) => ({ ...previous, [definition.id]: value }))
+                setFormDirty(true)
+              }}
+              tableRows={definition.type === "table" ? arrayRows[definition.id] ?? [] : undefined}
+              onTableChange={definition.type === "table"
+                ? (next) => {
+                  setArrayRows((previous) => ({ ...previous, [definition.id]: next }))
+                  setFormDirty(true)
+                }
+                : undefined}
+            />
+          )
+        }}
       >
-        {formSubType?.rowArrays?.map((definition) => (
-          <ArrayRowsEditor
-            key={definition.id}
-            definition={definition}
-            rows={arrayRows[definition.id] ?? []}
-            readOnly={false}
-            onChange={(next) => {
-              setArrayRows((previous) => ({ ...previous, [definition.id]: next }))
-              setFormDirty(true)
-            }}
-          />
-        ))}
         {formError !== undefined ? (
           <p role="alert" className="text-xs text-destructive">
             {formError}
@@ -881,27 +827,22 @@ export function DailyRecordsPage({
         description={detail === null || detailSubType === undefined
           ? undefined
           : `${detailSubType.label} · ${detail.recordDate} · 上传人员 ${detail.createdByName}`}
-        groups={[
-          { id: "basic", title: "记录信息" },
-          { id: "content", title: detailSubType?.label ?? "填写内容" },
-        ]}
-        fields={detailSubType === undefined ? [] : fieldsFor(detailSubType)}
-        values={detailValues}
+        groups={[]}
+        fields={[]}
+        values={{}}
         dirty={false}
         onFieldChange={() => undefined}
         onCancel={() => setDetail(null)}
         onDraft={() => undefined}
         onSave={() => undefined}
       >
-        {detailSubType?.rowArrays?.map((definition) => (
-          <ArrayRowsEditor
-            key={`detail-${definition.id}`}
-            definition={definition}
-            rows={detailRestored?.arrays[definition.id] ?? []}
-            readOnly
-            onChange={() => undefined}
+        {detailSubType !== undefined && detail !== null ? (
+          <RecordContentView
+            subType={detailSubType}
+            content={detail.content}
+            recordDate={detail.recordDate}
           />
-        ))}
+        ) : null}
         {detail?.status === "returned" && detail.returnReason !== null ? (
           <p role="alert" className="rounded-lg bg-tone-rose-bg px-3 py-2 text-xs text-tone-rose-fg">
             退回原因：{detail.returnReason}

@@ -1,4 +1,11 @@
-export type FormDialogFieldType = "text" | "textarea" | "password" | "date" | "select"
+export type FormDialogFieldType =
+  | "text"
+  | "textarea"
+  | "password"
+  | "date"
+  | "select"
+  /** 由调用方通过 `renderField` 渲染；必填校验交给自定义控件。 */
+  | "custom"
 
 export type FormDialogFieldOption = {
   value: string

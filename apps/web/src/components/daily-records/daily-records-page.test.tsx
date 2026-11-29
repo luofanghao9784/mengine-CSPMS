@@ -287,6 +287,151 @@ describe("DailyRecordsPage 正式占位文案", () => {
   })
 })
 
+describe("F-40 新分组表单", () => {
+  it("报验记录：下拉、数量字符串与验收时间按口径提交，暂存 action=draft", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "报验记录" }))
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
+    await user.click(screen.getByRole("combobox", { name: "类型" }))
+    await user.click(await screen.findByRole("option", { name: "材料" }))
+    fireEvent.change(screen.getByLabelText(/名称/u), { target: { value: "演示钢筋（测试）" } })
+    fireEvent.change(screen.getByLabelText(/使用部位/u), { target: { value: "3# 楼 5 层（测试）" } })
+    fireEvent.change(screen.getByLabelText(/^数量/u), { target: { value: "12.50" } })
+    fireEvent.change(screen.getByLabelText(/^单位/u), { target: { value: "吨" } })
+    fireEvent.change(screen.getByLabelText(/监理验收人/u), { target: { value: "测试-验收人（演示）" } })
+    fireEvent.change(screen.getByLabelText(/验收时间/u), { target: { value: "2026-11-30T10:30" } })
+    await user.click(screen.getByRole("button", { name: "暂存" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.create).toHaveBeenLastCalledWith(
+      "demo-pid-001",
+      expect.objectContaining({
+        groupCode: "material_inspection",
+        subType: "entry",
+        recordDate: "2026-11-30",
+        action: "draft",
+        content: expect.objectContaining({
+          category: "material",
+          name: "演示钢筋（测试）",
+          usagePart: "3# 楼 5 层（测试）",
+          quantity: "12.50",
+          unit: "吨",
+          meetsDesign: true,
+          entryApproved: true,
+          acceptor: "测试-验收人（演示）",
+          acceptedAt: "2026-11-30T10:30",
+        }),
+      }),
+    )
+  })
+
+  it("见证取样：送样早于取样时前端提示且不提交，改正后按 action=submit 提交", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "见证取样和平行检验" }))
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/样品名称/u), { target: { value: "演示钢筋（测试）" } })
+    fireEvent.change(screen.getByLabelText(/取样部位/u), { target: { value: "3# 楼 5 层（测试）" } })
+    fireEvent.change(screen.getByLabelText(/^数量/u), { target: { value: "3.00" } })
+    fireEvent.change(screen.getByLabelText(/样品单位/u), { target: { value: "组" } })
+    fireEvent.change(screen.getByLabelText(/见证人/u), { target: { value: "测试-见证人（演示）" } })
+    fireEvent.change(screen.getByLabelText(/取样时间/u), { target: { value: "2026-11-30T10:00" } })
+    fireEvent.change(screen.getByLabelText(/送样时间/u), { target: { value: "2026-11-30T09:00" } })
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    expect(screen.getByRole("alert")).toHaveTextContent("送样时间不得早于取样时间")
+    expect(harness.create).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(/送样时间/u), { target: { value: "2026-11-30T10:30" } })
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.create).toHaveBeenLastCalledWith(
+      "demo-pid-001",
+      expect.objectContaining({
+        groupCode: "sampling",
+        subType: "witness",
+        action: "submit",
+        content: expect.objectContaining({
+          sampleName: "演示钢筋（测试）",
+          sampledAt: "2026-11-30T10:00",
+          sentAt: "2026-11-30T10:30",
+        }),
+      }),
+    )
+  })
+
+  it("平行检验：结果为不合格且未填问题时前端提示且不提交", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "见证取样和平行检验" }))
+    await user.click(screen.getByRole("tab", { name: "平行检验" }))
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/检验部位/u), { target: { value: "3# 楼 5 层（测试）" } })
+    fireEvent.change(screen.getByLabelText(/检验项目/u), { target: { value: "钢筋保护层（测试）" } })
+    fireEvent.change(screen.getByLabelText(/检验人员/u), { target: { value: "测试-检验人（演示）" } })
+    fireEvent.change(screen.getByLabelText(/检验内容/u), { target: { value: "抽测钢筋保护层（测试）" } })
+    await user.click(screen.getByRole("combobox", { name: "检验结果" }))
+    await user.click(await screen.findByRole("option", { name: "不合格" }))
+    await user.click(screen.getByRole("button", { name: "暂存" }))
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "检验结果为不合格时必须填写存在问题及处理情况",
+    )
+    expect(harness.create).not.toHaveBeenCalled()
+  })
+})
+
+describe("F-40 施工情况回归：通用表格提交结构不变", () => {
+  it("工程施工进展情况提交的 labor / machines 结构与 F-37 一致", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    await renderPage(OWN_PERMISSIONS, harness)
+
+    await user.click(screen.getByRole("tab", { name: "施工情况" }))
+    await user.click(screen.getByRole("tab", { name: "工程施工进展情况" }))
+    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
+    fireEvent.change(screen.getByLabelText(/施工部位/u), { target: { value: "3# 楼 5 层（测试）" } })
+    fireEvent.change(screen.getByLabelText(/工作名称/u), { target: { value: "钢筋绑扎（测试）" } })
+    fireEvent.change(screen.getByLabelText(/形象进度/u), { target: { value: "完成 60%（测试）" } })
+    await user.click(screen.getByRole("button", { name: "添加劳动力" }))
+    fireEvent.change(screen.getByLabelText("类型"), { target: { value: "木工（测试）" } })
+    fireEvent.change(screen.getByLabelText("数量"), { target: { value: "8" } })
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.create).toHaveBeenLastCalledWith(
+      "demo-pid-001",
+      expect.objectContaining({
+        groupCode: "construction",
+        subType: "progress",
+        action: "submit",
+        content: {
+          constructionPart: "3# 楼 5 层（测试）",
+          workName: "钢筋绑扎（测试）",
+          progressDescription: "完成 60%（测试）",
+          labor: [{ type: "木工（测试）", count: 8 }],
+          machines: [],
+        },
+      }),
+    )
+  })
+})
+
 describe("formatDateTime 固定上海时区", () => {
   it("UTC 2026-11-29T16:30:00Z 显示为上海时间 2026-11-30 00:30", () => {
     expect(formatDateTime("2026-11-29T16:30:00Z")).toBe("2026-11-30 00:30")
@@ -294,7 +439,7 @@ describe("formatDateTime 固定上海时区", () => {
 })
 
 describe("DailyRecordsPage 导航、空状态与错误状态", () => {
-  it("监理周报链接地址正确；月报、期报与其余 10 个分组禁用并标待接入", async () => {
+  it("监理周报链接地址正确；月报、期报与其余 8 个分组禁用并标待接入", async () => {
     await renderPage(READONLY_PERMISSIONS, createApi([]))
 
     expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
@@ -304,10 +449,16 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
     expect(screen.getByRole("button", { name: /监理月报.*待接入/u })).toBeDisabled()
     expect(screen.getByRole("button", { name: /监理期报.*待接入/u })).toBeDisabled()
 
+    expect(screen.getByRole("tab", { name: "报验记录" })).toBeEnabled()
+    expect(screen.getByRole("tab", { name: "见证取样和平行检验" })).toBeEnabled()
+    fireEvent.click(screen.getByRole("tab", { name: "巡视检查" }))
+    expect(screen.getByRole("tab", { name: /危大巡视.*待接入/u })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+
     const disabledGroups = [
       "旁站",
-      "报验记录",
-      "见证取样和平行检验",
       "审查审核",
       "验收情况",
       "检查",

@@ -9,6 +9,10 @@ import { randomUUID } from 'node:crypto';
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import {
+  dailyRecordGroupLabel,
+  dailyRecordSubTypeLabel,
+} from './daily-records-catalog.ts';
 import type { ProjectStatus } from './types.ts';
 import type { WeeklyReportTextFields } from './weekly-reports.ts';
 
@@ -44,23 +48,10 @@ const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set([
   'closing',
 ]);
 
-const GROUP_LABELS: Readonly<Record<string, string>> = {
-  construction: '施工情况',
-  inspection: '巡视检查',
-};
-
-const SUB_TYPE_LABELS: Readonly<Record<string, string>> = {
-  'construction:environment': '施工环境情况',
-  'construction:progress': '工程施工进展情况',
-  'construction:safety': '施工现场安全生产状况',
-  'inspection:quality': '质量巡视',
-  'inspection:safety': '安全巡视',
-};
-
 /** 每日记录类型中文名，形如「施工情况 / 工程施工进展情况」；未知代码回退到「每日记录」。 */
 export function dailyRecordTypeLabel(groupCode: string, subType: string): string {
-  const group = GROUP_LABELS[groupCode];
-  const sub = SUB_TYPE_LABELS[`${groupCode}:${subType}`];
+  const group = dailyRecordGroupLabel(groupCode);
+  const sub = dailyRecordSubTypeLabel(groupCode, subType);
   if (group === undefined || sub === undefined) {
     return '每日记录';
   }

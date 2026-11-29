@@ -28,6 +28,12 @@ import type {
   FormDialogValues,
 } from "./types"
 
+export type FormDialogRenderFieldContext = {
+  fieldId: string
+  readOnly: boolean
+  invalid: boolean
+}
+
 export type FormDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -49,6 +55,8 @@ export type FormDialogProps = {
   hideDraftAction?: boolean
   /** 追加在字段之后的自定义内容（如角色、状态等非文本控件）。 */
   children?: ReactNode
+  /** 覆盖单个字段的控件渲染；返回 undefined 时使用内置控件。 */
+  renderField?: (field: FormDialogField, context: FormDialogRenderFieldContext) => ReactNode
   className?: string
 }
 
@@ -59,7 +67,7 @@ export function validateFormDialogFields(
 ): FormDialogFieldErrors {
   const errors: FormDialogFieldErrors = {}
   for (const field of fields) {
-    if (!field.required) continue
+    if (!field.required || field.type === "custom") continue
     const value = values[field.id]?.trim() ?? ""
     if (value.length === 0) {
       errors[field.id] = "请填写此项"
@@ -93,6 +101,7 @@ function FormDialog({
   readOnly = false,
   hideDraftAction = false,
   children,
+  renderField,
   className,
 }: FormDialogProps) {
   const formId = useId()
@@ -188,7 +197,11 @@ function FormDialog({
                           </span>
                         ) : null}
                       </Label>
-                      {field.type === "textarea" ? (
+                      {renderField?.(field, {
+                        fieldId,
+                        readOnly,
+                        invalid: Boolean(error),
+                      }) ?? (field.type === "textarea" ? (
                         <Textarea
                           id={fieldId}
                           value={values[field.id] ?? ""}
@@ -244,7 +257,7 @@ function FormDialog({
                           aria-describedby={error ? `${fieldId}-error` : undefined}
                           onChange={(event) => onFieldChange(field.id, event.target.value)}
                         />
-                      )}
+                      ))}
                       {error ? (
                         <p id={`${fieldId}-error`} className="text-xs text-destructive" role="alert">
                           {error}
