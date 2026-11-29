@@ -11,6 +11,9 @@ import { constructionGroup } from './daily-record-groups/construction.ts';
 import { inspectionGroup } from './daily-record-groups/inspection.ts';
 import { materialInspectionGroup } from './daily-record-groups/material-inspection.ts';
 import { samplingGroup } from './daily-record-groups/sampling.ts';
+import { sideStationGroup } from './daily-record-groups/side-station.ts';
+import { acceptanceGroup } from './daily-record-groups/acceptance.ts';
+import { meetingGroup } from './daily-record-groups/meeting.ts';
 import type {
   DailyRecordContent,
   DailyRecordGroupEntry,
@@ -24,15 +27,7 @@ export type { DailyRecordContent } from './daily-record-groups/types.ts';
 export const DAILY_RECORD_GROUP_MODULES = [
   constructionGroup,
   inspectionGroup,
-  {
-    code: 'side_station',
-    label: '旁站',
-    pending: true,
-    subTypes: [
-      { code: 'quality', label: '质量旁站' },
-      { code: 'safety', label: '安全旁站' },
-    ],
-  },
+  sideStationGroup,
   materialInspectionGroup,
   samplingGroup,
   {
@@ -45,18 +40,7 @@ export const DAILY_RECORD_GROUP_MODULES = [
       { code: 'construction_plan', label: '非危大施工方案审查' },
     ],
   },
-  {
-    code: 'acceptance',
-    label: '验收情况',
-    pending: true,
-    subTypes: [
-      { code: 'equipment_entry', label: '施工机械设备进场验收' },
-      { code: 'safety', label: '安全验收' },
-      { code: 'inspection_lot', label: '检验批·分项工程验收' },
-      { code: 'division', label: '分部工程验收' },
-      { code: 'unit', label: '单位工程验收' },
-    ],
-  },
+  acceptanceGroup,
   {
     code: 'check',
     label: '检查',
@@ -68,16 +52,7 @@ export const DAILY_RECORD_GROUP_MODULES = [
       { code: 'migrant_worker', label: '农民工专项检查' },
     ],
   },
-  {
-    code: 'meeting',
-    label: '会议情况',
-    pending: true,
-    subTypes: [
-      { code: 'first_site', label: '第一次工地会议' },
-      { code: 'regular', label: '监理例会' },
-      { code: 'topic', label: '专题会议' },
-    ],
-  },
+  meetingGroup,
   {
     code: 'payment_claim',
     label: '工程款支付及索赔',

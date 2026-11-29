@@ -12,6 +12,9 @@ import { constructionGroup } from "./catalog-groups/construction"
 import { inspectionGroup } from "./catalog-groups/inspection"
 import { materialInspectionGroup } from "./catalog-groups/material-inspection"
 import { samplingGroup } from "./catalog-groups/sampling"
+import { sideStationGroup } from "./catalog-groups/side-station"
+import { acceptanceGroup } from "./catalog-groups/acceptance"
+import { meetingGroup } from "./catalog-groups/meeting"
 import type { RecordGroupDef } from "./catalog-groups/types"
 
 export type {
@@ -49,13 +52,13 @@ export const RECORD_STATUS_META: Readonly<
 export const DAILY_RECORD_GROUPS: readonly RecordGroupDef[] = [
   constructionGroup,
   inspectionGroup,
-  { code: "side_station", label: "旁站", enabled: false, subTypes: [] },
+  sideStationGroup,
   materialInspectionGroup,
   samplingGroup,
   { code: "review", label: "审查审核", enabled: false, subTypes: [] },
-  { code: "acceptance", label: "验收情况", enabled: false, subTypes: [] },
+  acceptanceGroup,
   { code: "check", label: "检查", enabled: false, subTypes: [] },
-  { code: "meeting", label: "会议情况", enabled: false, subTypes: [] },
+  meetingGroup,
   { code: "payment_claim", label: "工程款支付及索赔", enabled: false, subTypes: [] },
   { code: "document", label: "工程单据", enabled: false, subTypes: [] },
   { code: "other", label: "其他/工作记录及总结", enabled: false, subTypes: [] },
