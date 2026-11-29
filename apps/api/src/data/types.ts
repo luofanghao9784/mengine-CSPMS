@@ -81,8 +81,18 @@ export interface PartyRecord {
   readonly name: string;
   readonly creditCode: string | null;
   readonly region: string | null;
+  readonly contactName: string | null;
+  readonly contactPhone: string | null;
+  readonly remark: string | null;
+  readonly isActive: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+}
+
+/** 参建单位列表项：附带关联项目，供公司侧列表与编辑弹窗使用。 */
+export interface PartyListItem extends PartyRecord {
+  readonly projectIds: readonly string[];
+  readonly projectCount: number;
 }
 
 export type ProjectPosition =

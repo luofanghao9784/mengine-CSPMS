@@ -26,6 +26,7 @@ const DEMO_TENANT_ADMIN: TenantSummary = {
     "company.project.view",
     "company.member.view",
     "company.party.view",
+    "company.party.manage",
     "company.worker.view",
     "company.knowledge.view",
   ],

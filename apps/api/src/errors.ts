@@ -27,6 +27,14 @@ export const ERROR_CODES = {
   memberAlreadyExists: 'MEMBER_ALREADY_EXISTS',
   cannotModifySelf: 'CANNOT_MODIFY_SELF',
   cannotModifyOwner: 'CANNOT_MODIFY_OWNER',
+  /** 参建单位仍被项目成员或公司外部联系人挂靠，不能删除。 */
+  partyInUse: 'PARTY_IN_USE',
+  /** 调整关联项目会移除仍有项目成员挂靠的关联。 */
+  partyProjectInUse: 'PARTY_PROJECT_IN_USE',
+  /** 关联项目不存在或不属于当前公司。 */
+  partyProjectInvalid: 'PARTY_PROJECT_INVALID',
+  /** 同公司同类型下单位名称重复。 */
+  partyNameExists: 'PARTY_NAME_EXISTS',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

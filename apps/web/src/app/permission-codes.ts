@@ -28,6 +28,9 @@ export const PERMISSION = {
 
 export type MenuPermissionCode = (typeof PERMISSION)[keyof typeof PERMISSION]
 
+/** 参建单位写操作权限点（菜单不据此显隐，只在页面按钮上使用）。 */
+export const COMPANY_PARTY_MANAGE_PERMISSION = "company.party.manage" satisfies TenantPermissionCode
+
 /** 公司级菜单用到的权限点集合（一致性测试用）。 */
 export const MENU_TENANT_PERMISSION_CODES = [
   PERMISSION.companyOverviewView,

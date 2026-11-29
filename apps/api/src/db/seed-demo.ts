@@ -1,7 +1,7 @@
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
-import { createParty, linkPartyToProject } from '../data/parties.ts';
+import { createParty, linkPartyToProject, updateParty } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
 import {
@@ -333,10 +333,34 @@ async function seedDemoData(
       readonly type: 'authority' | 'owner' | 'contractor';
       readonly name: string;
       readonly credit: string | null;
+      readonly region: string | null;
+      readonly contactName: string;
+      readonly contactPhone: string;
     }> = [
-      { type: 'authority', name: '测试-主管部门（演示）', credit: 'TEST-DEMO-0001' },
-      { type: 'owner', name: '测试-建设单位（演示）', credit: 'TEST-DEMO-0002' },
-      { type: 'contractor', name: '测试-施工单位（演示）', credit: null },
+      {
+        type: 'authority',
+        name: '测试-主管部门（演示）',
+        credit: null,
+        region: '演示省/演示市/演示区',
+        contactName: '测试-联系人甲（演示）',
+        contactPhone: '19900001001',
+      },
+      {
+        type: 'owner',
+        name: '测试-建设单位（演示）',
+        credit: '91350100MA0000000X',
+        region: null,
+        contactName: '测试-联系人乙（演示）',
+        contactPhone: '19900001002',
+      },
+      {
+        type: 'contractor',
+        name: '测试-施工单位（演示）',
+        credit: null,
+        region: null,
+        contactName: '测试-联系人丙（演示）',
+        contactPhone: '19900001003',
+      },
     ];
     for (const def of partyDefs) {
       const existing = await db.query<{ id: string }>(
@@ -350,8 +374,18 @@ async function seedDemoData(
           type: def.type,
           name: def.name,
           creditCode: def.credit,
+          region: def.region,
+          contactName: def.contactName,
+          contactPhone: def.contactPhone,
         });
         partyId = party.id;
+      } else {
+        // 已有演示单位就地补齐联系人与地区，避免旧库升级后列表缺少演示字段。
+        await updateParty(db, tScope(tenantA.id), partyId, {
+          region: def.region,
+          contactName: def.contactName,
+          contactPhone: def.contactPhone,
+        });
       }
       partyByType.set(def.type, partyId);
     }
