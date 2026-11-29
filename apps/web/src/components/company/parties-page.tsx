@@ -444,48 +444,47 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         onCancel={closeForm}
         onDraft={() => undefined}
         onSave={handleSave}
-        extraContent={
-          <div className="space-y-3">
-            {formError ? (
-              <p role="alert" className="text-xs text-destructive">
-                {formError}
-              </p>
-            ) : null}
-            {projectSelectable ? (
-              <div className="space-y-2">
-                <Label>关联项目</Label>
-                <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                  {projects.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
-                  ) : (
-                    projects.map((project) => (
-                      <label key={project.id} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={selectedProjectIds.includes(project.id)}
-                          aria-label={`关联项目 ${project.name}`}
-                          onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
-                        />
-                        <span>{project.name}</span>
-                      </label>
-                    ))
-                  )}
-                </div>
+      >
+        <div className="space-y-3">
+          {formError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {formError}
+            </p>
+          ) : null}
+          {projectSelectable ? (
+            <div className="space-y-2">
+              <Label>关联项目</Label>
+              <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
+                {projects.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
+                ) : (
+                  projects.map((project) => (
+                    <label key={project.id} className="flex items-center gap-2 text-sm">
+                      <Checkbox
+                        checked={selectedProjectIds.includes(project.id)}
+                        aria-label={`关联项目 ${project.name}`}
+                        onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                      />
+                      <span>{project.name}</span>
+                    </label>
+                  ))
+                )}
               </div>
-            ) : null}
-            <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
-              <span className="text-sm">启用该单位</span>
-              <Switch
-                aria-label="启用该单位"
-                checked={formActive}
-                onCheckedChange={(checked) => {
-                  setFormActive(checked)
-                  setDirty(true)
-                }}
-              />
             </div>
+          ) : null}
+          <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
+            <span className="text-sm">启用该单位</span>
+            <Switch
+              aria-label="启用该单位"
+              checked={formActive}
+              onCheckedChange={(checked) => {
+                setFormActive(checked)
+                setDirty(true)
+              }}
+            />
           </div>
-        }
-      />
+        </div>
+      </FormDialog>
 
       <Dialog
         open={deleteTarget !== null}

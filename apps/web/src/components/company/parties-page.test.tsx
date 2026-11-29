@@ -108,7 +108,10 @@ describe("F-36 参建单位页面", () => {
     let dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
     expect(within(dialog).getByLabelText(/地区/)).toBeInTheDocument()
     expect(within(dialog).queryByLabelText(/统一社会信用代码/)).not.toBeInTheDocument()
+    // 主管部门不显示项目多选，但启用开关仍在。
     expect(within(dialog).queryByText("关联项目")).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument()
+    expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
 
     await user.click(screen.getByRole("tab", { name: "建设单位" }))
@@ -118,7 +121,17 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByLabelText(/统一社会信用代码/)).toBeInTheDocument()
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
     expect(within(dialog).getByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
     expect(within(dialog).queryByLabelText(/地区/)).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    dialog = await screen.findByRole("dialog", { name: /新增施工单位/ })
+    expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
+    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
   })
 
   it("验收 9：无 manage 不显示写操作按钮，有 manage 显示新增/编辑/删除", async () => {
@@ -166,6 +179,37 @@ describe("F-36 参建单位页面", () => {
     })
   })
 
+  it("新增施工单位弹窗含项目多选与启用开关，保存载荷带所选项目与启用状态", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增施工单位/ })
+    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-新建施工单位（演示）")
+    const activeSwitch = within(dialog).getByRole("switch", { name: "启用该单位" })
+    expect(activeSwitch).toBeChecked()
+    await user.click(activeSwitch)
+    expect(activeSwitch).not.toBeChecked()
+    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(createCompanyParty).toHaveBeenCalledWith({
+        type: "contractor",
+        name: "测试-新建施工单位（演示）",
+        region: null,
+        contactName: null,
+        contactPhone: null,
+        remark: null,
+        isActive: false,
+        projectIds: [PROJECTS[1]!.id],
+      })
+    })
+  })
+
   it("编辑保存：载荷不含 type，电话留空时不带 contactPhone", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
@@ -196,6 +240,35 @@ describe("F-36 参建单位页面", () => {
     })
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "编辑参建单位" })).not.toBeInTheDocument()
+    })
+  })
+
+  it("编辑施工单位弹窗含项目多选与启用开关，载荷带所选项目与启用状态且不含 type", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    const activeSwitch = within(dialog).getByRole("switch", { name: "启用该单位" })
+    expect(activeSwitch).not.toBeChecked()
+    await user.click(activeSwitch)
+    // 该单位原本关联两个项目，取消乙项目，只保留甲项目。
+    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const call = vi.mocked(updateCompanyParty).mock.calls[0]
+    expect(call?.[0]).toBe("party-contractor")
+    const payload = call?.[1]
+    expect(payload).not.toHaveProperty("type")
+    expect(payload).toMatchObject({
+      isActive: true,
+      projectIds: [PROJECTS[0]!.id],
     })
   })
 
