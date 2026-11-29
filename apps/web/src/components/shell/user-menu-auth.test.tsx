@@ -167,6 +167,32 @@ describe("UserMenu 退出登录", () => {
     expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
   })
 
+  it("网络错误：登出接口失败也清本地令牌并跳回登录页", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      if (url.includes("/auth/logout")) return Promise.reject(new TypeError("测试-网络不可用"))
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+    expect(getToken()).toBe(DEMO_TOKEN)
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(getToken()).toBeNull()
+    expect(getProjectAccessCache(PID)).toBeUndefined()
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(true)
+  })
+
   it("反向：未退出时受保护请求仍带 Bearer 令牌", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import type { TokenService } from '../auth/token.ts';
 import { TokenError } from '../auth/errors.ts';
+import { findAuthSessionForUser } from '../data/auth-sessions.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { findUserById } from '../data/users.ts';
@@ -43,7 +44,7 @@ function authFailureCode(error: unknown, userMissing: boolean, inactive: boolean
 }
 
 /**
- * 从 `Authorization: Bearer` 解析并校验令牌，查库核对 `token_version` 与账号状态。
+ * 从 `Authorization: Bearer` 解析并校验令牌，查库核对 `token_version`、账号状态与服务端会话。
  * 失败对外统一 401 `UNAUTHENTICATED`，内部原因写入日志字段 `authFailureCode`（不含令牌）。
  */
 export async function authenticateRequest(
@@ -120,7 +121,49 @@ export async function authenticateRequest(
     return false;
   }
 
-  request.session = { userId: user.id, tokenVersion: user.tokenVersion };
+  let authSession;
+  try {
+    authSession = await findAuthSessionForUser(deps.db, payload.sid, user.id);
+  } catch (error) {
+    if (isDbUnavailableError(error)) {
+      deps.logger.warn(
+        { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+        'database query failed',
+      );
+      reply
+        .code(503)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', request.id));
+      return false;
+    }
+    throw error;
+  }
+  if (authSession === null) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'SESSION_NOT_FOUND' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+  if (authSession.revokedAt !== null) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'SESSION_REVOKED' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+  if (authSession.expiresAt.getTime() <= Date.now()) {
+    deps.logger.warn({ requestId: request.id, authFailureCode: 'SESSION_EXPIRED' }, 'authentication failed');
+    reply
+      .code(401)
+      .type('application/json; charset=utf-8')
+      .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+    return false;
+  }
+
+  request.session = { userId: user.id, tokenVersion: user.tokenVersion, sessionId: authSession.id };
   return true;
 }
 

@@ -142,6 +142,244 @@ describe('F-18a 鉴权路由', () => {
     );
 
     it(
+      '登录建会话；登出只吊销当前令牌，同用户另一令牌与其他用户不受影响',
+      async () => {
+        await withUserHarness('logout_scope', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-登出范围（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db, tokenService }) => {
+          const otherPhone = `2000000${Math.floor(10000 + Math.random() * 89999)}`;
+          const otherHash = await hashPassword(TEST_PASSWORD);
+          const otherUser = await createUser(db, {
+            phone: otherPhone,
+            displayName: '测试-另一用户（演示）',
+            passwordHash: otherHash,
+          });
+
+          const loginA1 = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const loginA2 = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const loginB = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: otherPhone, password: TEST_PASSWORD },
+          });
+          expect(loginA1.statusCode).toBe(200);
+          expect(loginA2.statusCode).toBe(200);
+          expect(loginB.statusCode).toBe(200);
+
+          const tokenA1 = loginA1.json<{ token: string }>().token;
+          const tokenA2 = loginA2.json<{ token: string }>().token;
+          const tokenB = loginB.json<{ token: string }>().token;
+          expect(tokenA1).not.toBe(tokenA2);
+
+          const sidA1 = (await tokenService.verify(tokenA1)).sid;
+          const stored = await db.query<{ user_id: string; revoked_at: Date | null }>(
+            `SELECT user_id, revoked_at FROM auth_sessions WHERE id = $1`,
+            [sidA1],
+          );
+          expect(stored.rows[0]?.revoked_at).toBeNull();
+          expect(stored.rows[0]?.user_id).not.toBe(otherUser.id);
+
+          const meBefore = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tokenA1}` },
+          });
+          expect(meBefore.statusCode).toBe(200);
+
+          const logoutA1 = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${tokenA1}` },
+          });
+          expect(logoutA1.statusCode).toBe(204);
+
+          const revoked = await db.query<{ revoked_at: Date | null }>(
+            `SELECT revoked_at FROM auth_sessions WHERE id = $1`,
+            [sidA1],
+          );
+          expect(revoked.rows[0]?.revoked_at).not.toBeNull();
+
+          const meA1 = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tokenA1}` },
+          });
+          expect(meA1.statusCode).toBe(401);
+          expect(meA1.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const meA2 = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tokenA2}` },
+          });
+          expect(meA2.statusCode).toBe(200);
+
+          const meB = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tokenB}` },
+          });
+          expect(meB.statusCode).toBe(200);
+
+          const logoutAgain = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${tokenA1}` },
+          });
+          expect(logoutAgain.statusCode).toBe(401);
+          expect(logoutAgain.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '旧版本令牌与缺 sid 的令牌 → 401 UNAUTHENTICATED',
+      async () => {
+        let userId = '';
+        await withUserHarness('token_version_3', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, { phone, displayName: '测试-旧版本（演示）', passwordHash: hash });
+            userId = user.id;
+          } finally {
+            await db.close();
+          }
+        }, async ({ app }) => {
+          const now = Math.floor(Date.now() / 1000);
+          const secret = new TextEncoder().encode(BASE_ENV.TOKEN_SECRET);
+
+          const oldVer2 = await new SignJWT({ ver: 2, tv: 0 })
+            .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+            .setSubject(userId)
+            .setIssuedAt(now)
+            .setExpirationTime(now + 3600)
+            .sign(secret);
+          const missingSid = await new SignJWT({ ver: CURRENT_TOKEN_PAYLOAD_VERSION, tv: 0 })
+            .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+            .setSubject(userId)
+            .setIssuedAt(now)
+            .setExpirationTime(now + 3600)
+            .sign(secret);
+          const oldVer2WithSid = await new SignJWT({
+            ver: 2,
+            tv: 0,
+            sid: '00000000-0000-4000-8000-0000000000b1',
+          })
+            .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+            .setSubject(userId)
+            .setIssuedAt(now)
+            .setExpirationTime(now + 3600)
+            .sign(secret);
+
+          for (const token of [oldVer2, missingSid, oldVer2WithSid]) {
+            const res = await app.inject({
+              method: 'GET',
+              url: '/auth/me',
+              headers: { authorization: `Bearer ${token}` },
+            });
+            expect(res.statusCode).toBe(401);
+            expect(res.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '会话过期 → 401，日志 authFailureCode 为 SESSION_EXPIRED 且不含令牌',
+      async () => {
+        await withUserHarness('session_expired', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-会话过期（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db, tokenService, logs }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const sid = (await tokenService.verify(token)).sid;
+          await db.query(
+            `UPDATE auth_sessions SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`,
+            [sid],
+          );
+
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(me.statusCode).toBe(401);
+          expect(me.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+          const text = logs();
+          expect(text).toContain('"authFailureCode":"SESSION_EXPIRED"');
+          expect(text).not.toContain(token);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '登出后旧令牌失败日志 authFailureCode 为 SESSION_REVOKED 且不含令牌',
+      async () => {
+        await withUserHarness('session_revoked_log', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-登出日志（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, logs }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const logout = await app.inject({
+            method: 'POST',
+            url: '/auth/logout',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(logout.statusCode).toBe(204);
+
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(me.statusCode).toBe(401);
+          const text = logs();
+          expect(text).toContain('"authFailureCode":"SESSION_REVOKED"');
+          expect(text).not.toContain(token);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       '错误密码与不存在账号 → 401，响应体除 requestId 外相同',
       async () => {
         let knownPhone = '';
@@ -246,6 +484,7 @@ describe('F-18a 鉴权路由', () => {
           });
           const expiredSigned = await expiredService.sign('00000000-0000-4000-8000-000000000001', {
             tokenVersion: 0,
+            sessionId: '00000000-0000-4000-8000-0000000000a1',
           });
           const expired = await app.inject({
             method: 'POST',
@@ -268,8 +507,12 @@ describe('F-18a 鉴权路由', () => {
             secret: '测试-另一个假密钥-zyxwvutsrqponmlkjihgfedcba9876543210',
             ttlSeconds: 3600,
           });
-          const wrongKeyToken = (await wrongSecret.sign('00000000-0000-4000-8000-000000000001', { tokenVersion: 0 }))
-            .token;
+          const wrongKeyToken = (
+            await wrongSecret.sign('00000000-0000-4000-8000-000000000001', {
+              tokenVersion: 0,
+              sessionId: '00000000-0000-4000-8000-0000000000a2',
+            })
+          ).token;
           const wrongKey = await app.inject({
             method: 'POST',
             url: '/auth/logout',
@@ -355,6 +598,13 @@ describe('F-18a 鉴权路由', () => {
             payload: { phone, password: TEST_PASSWORD_NEW },
           });
           expect(newLogin.statusCode).toBe(200);
+          const newToken = newLogin.json<{ token: string }>().token;
+          const newMe = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${newToken}` },
+          });
+          expect(newMe.statusCode).toBe(200);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
