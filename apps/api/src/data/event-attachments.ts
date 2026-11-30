@@ -366,8 +366,11 @@ export async function listEventAttachmentsOfEvent(
 /**
  * 运维清理命令读取的已知存储键（全部租户/项目）。
  *
- * 包含事件附件、资料归档（含公司知识库、危大暂存）与 F-64 记录单据图片；
- * 命令只删除存储里在两边都没有库记录的孤儿文件，避免误删仍有效的文件。
+ * F-67：不再写死表名，改为从 `information_schema.columns` 找出当前 schema 下
+ * 所有含 `storage_key` 列的普通表，逐表只读 `SELECT storage_key`。
+ * 以后新增带文件的表无需再改这里，结构用例会验证所有表都被覆盖。
+ * 表名取服务端 `quote_ident` 的结果再拼接，不接受外部输入；一张表都找不到时
+ * 直接抛错中止清理，避免把全部文件误判成孤儿。
  */
 export const STORAGE_CLEANUP_SCOPE = Object.freeze({ kind: 'all-tenants' as const });
 
@@ -380,12 +383,26 @@ export async function listKnownStorageKeys(
   if (scope.kind !== 'all-tenants') {
     throw new Error('存储清理范围不合法');
   }
-  const result = await db.query<{ storage_key: string }>(
-    `SELECT storage_key FROM project_event_attachments
-     UNION
-     SELECT storage_key FROM document_files
-     UNION
-     SELECT storage_key FROM record_attachments`,
+  const tables = await db.query<{ quoted_name: string }>(
+    `SELECT DISTINCT quote_ident(table_name) AS quoted_name
+     FROM information_schema.columns
+     WHERE table_schema = ANY (current_schemas(false))
+       AND column_name = 'storage_key'
+       AND table_name IN (
+         SELECT table_name
+         FROM information_schema.tables
+         WHERE table_schema = ANY (current_schemas(false))
+           AND table_type = 'BASE TABLE'
+       )
+     ORDER BY quoted_name`,
   );
-  return result.rows.map((row) => row.storage_key);
+  if (tables.rows.length === 0) {
+    throw new Error('未找到含 storage_key 的表，已中止清理');
+  }
+  const known = await db.query<{ storage_key: string }>(
+    tables.rows
+      .map((row) => `SELECT storage_key FROM ${row.quoted_name} WHERE storage_key IS NOT NULL`)
+      .join(' UNION '),
+  );
+  return known.rows.map((row) => row.storage_key);
 }

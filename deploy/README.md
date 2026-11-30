@@ -69,6 +69,29 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 | `/opt/jianli/shared/scripts/<commit>/` | 当次上传的 `remote-deploy.sh` 与 `lib/*` |
 | `/opt/jianli/runtime/bin` | Node 22（远端 `PATH` 首位） |
 
+## 文件清理定时任务（F-67）
+
+清理在 **API 服务进程内**执行，不改系统 cron、不加 systemd 单元/定时器、不改 nginx。两个变量都有默认值，
+**不是部署必需键**（`env-keys.txt` 不新增条目）：
+
+| 变量 | 默认 | 含义 |
+| --- | --- | --- |
+| `FILE_ORPHAN_GRACE_MINUTES` | `60` | 孤儿文件宽限，分钟，最小 5。只删最后修改时间早于「当前时间 − 宽限」的孤儿文件，避免误删刚上传、还没入库的文件。手工命令与定时任务共用。 |
+| `FILE_CLEANUP_INTERVAL_MINUTES` | `60` | 定时清理间隔，分钟；`0` 关闭。`APP_ENV=test` 时进程默认不启动定时器。 |
+
+每轮依次执行三项：危大暂存附件清理（超过 24 小时未转正）、记录附件暂存清理（超过 24 小时未转正）、
+事件/文件孤儿清理（库表里没有任何 `storage_key` 记录的文件，且超过宽限）。用 PostgreSQL
+advisory lock 保证同一时刻只有一个进程在清理；服务启动后先等 1–5 分钟再跑第一次。每轮只输出一条 info
+日志（三项删除条数、耗时），错误日志只有错误名，不含文件名、存储键或路径。
+
+手工命令仍然保留，行为除宽限外不变（宽限只作用于孤儿清理）：
+
+```bash
+pnpm --filter @mengine/api hazard:cleanup-uploads
+pnpm --filter @mengine/api record:cleanup-uploads
+pnpm --filter @mengine/api event:cleanup-attachments
+```
+
 ## 弱网分块续传（F-60）
 
 测试机网络只走中继时带宽约 4–7 KB/s，超过约 0.5 MB 的单次 `scp` 可能被远端断开。此时给发布命令设置按块大小（单位 KB）：

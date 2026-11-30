@@ -4,6 +4,7 @@ import { buildApp } from './app.ts';
 import { createDb } from './data/db.ts';
 import { EnvError, loadEnv } from './env.ts';
 import { createLogger } from './logging.ts';
+import { startCleanupFromEnv } from './maintenance/cleanup-scheduler.ts';
 import { installUnhandledRejectionHandler } from './startup.ts';
 
 function describeThrown(error: unknown): string {
@@ -34,14 +35,18 @@ async function main(): Promise<void> {
       : null;
   const { app, logger, database, appDb: injectedDb } = buildApp({ env, db: appDb });
 
+  // F-67 服务内定时清理：拿不到数据库、测试环境或间隔为 0 时不启动，不碰系统 cron。
+  const cleanupScheduler = startCleanupFromEnv({ env, db: injectedDb, logger });
+
   // 复用应用自己的 logger 记录未处理的拒绝；进程随后以非 0 退出码结束，不带着未知状态继续服务。
   installUnhandledRejectionHandler({ logger });
 
   const shutdown = (signal: string): void => {
     logger.info({ signal }, 'shutting down');
-    // 先关应用、再释放数据库连接池；任一步失败都以非 0 退出码结束。
-    app
-      .close()
+    // 先停定时清理并等进行中的一轮结束，再关应用、释放数据库连接池；
+    // 任一步失败都以非 0 退出码结束。
+    (cleanupScheduler === null ? Promise.resolve() : cleanupScheduler.stop())
+      .then(() => app.close())
       .then(() => database.close())
       .then(() => injectedDb?.close())
       .then(
