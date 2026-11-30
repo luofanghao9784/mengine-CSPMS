@@ -1749,7 +1749,9 @@ rc=0
   export DEPLOY_NETWORK_RETRIES=3 DEPLOY_NETWORK_RETRY_DELAY=0
   export F60_RETRY_COUNTER="$WORK/f60-retry-counter"
   : >"$F60_RETRY_COUNTER"
-  # shellcheck disable=SC2317
+  # f60_flaky 只通过 `retry_network f60_flaky` 间接调用，静态检查看不到调用点：
+  # SC2317（不可达命令）与 SC2329（函数从未被调用）都是误报，就地抑制。
+  # shellcheck disable=SC2317,SC2329
   f60_flaky() {
     printf 'x\n' >>"$F60_RETRY_COUNTER"
     [ "$(wc -l <"$F60_RETRY_COUNTER")" -ge 2 ]
