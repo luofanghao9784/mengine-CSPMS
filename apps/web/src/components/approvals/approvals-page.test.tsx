@@ -182,7 +182,7 @@ function renderPage(
 }
 
 describe("ApprovalsPage 页签与列表", () => {
-  it("正向：总监看到三个页签、禁用通知单页签，列表含类型、上传人员与北京时间", async () => {
+  it("正向：总监看到四个页签（通知单-即时审批可用），列表含类型、上传人员与北京时间", async () => {
     const user = userEvent.setup()
     const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeWeekly()]))
     expect(screen.getByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
@@ -192,9 +192,8 @@ describe("ApprovalsPage 页签与列表", () => {
     )
     expect(screen.getByRole("tab", { name: "监理周报审批" })).toBeInTheDocument()
     const noticeTab = screen.getByRole("tab", { name: /通知单-即时审批/u })
-    expect(noticeTab).toHaveAttribute("aria-disabled", "true")
-    expect(noticeTab).toHaveAttribute("data-disabled")
-    expect(within(noticeTab).getByText("待接入")).toBeInTheDocument()
+    expect(noticeTab).not.toHaveAttribute("aria-disabled", "true")
+    expect(within(noticeTab).queryByText("待接入")).not.toBeInTheDocument()
 
     await screen.findByText("演示施工进度记录-1（测试）")
     expect(screen.getByText("施工情况 / 工程施工进展情况")).toBeInTheDocument()
@@ -398,6 +397,29 @@ describe("ApprovalsPage 审批记录", () => {
       )
     })
     expect(await within(dialog).findByText("演示对象摘要-10（测试）")).toBeInTheDocument()
+  })
+
+  it("通知单即时审批日志显示「通知单」类型与「未通过」决定", async () => {
+    const user = userEvent.setup()
+    const log: ApprovalLogItem = {
+      ...makeLog(1),
+      targetType: "notice_contact_form",
+      typeLabel: "通知单",
+      targetSummary: "演示通知事由（测试）",
+      targetDeleted: false,
+      decision: "rejected",
+      reason: null,
+      batchId: null,
+    }
+    renderPage(FULL_PERMISSIONS, createApi([makeDaily(1)], [log]))
+    await screen.findByText("演示施工进度记录-1（测试）")
+
+    await user.click(screen.getByRole("button", { name: "审批记录" }))
+    const dialog = await screen.findByRole("dialog", { name: "审批记录" })
+    expect(await within(dialog).findByText("通知单")).toBeInTheDocument()
+    expect(within(dialog).getByText("未通过")).toBeInTheDocument()
+    expect(within(dialog).getByText("演示通知事由（测试）")).toBeInTheDocument()
+    expect(within(dialog).queryByText("对象已删除")).not.toBeInTheDocument()
   })
 })
 

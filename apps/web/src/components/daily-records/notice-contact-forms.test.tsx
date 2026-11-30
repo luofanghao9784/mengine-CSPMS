@@ -331,4 +331,53 @@ describe("F-56 记录只读详情与编辑回显", () => {
       }),
     )
   })
+
+  it("已审批的通知单在表单里只读并标「已审批」，再保存记录时不提交 notice", async () => {
+    const user = userEvent.setup()
+    const approvedNotice: NoticeContactFormRecord = {
+      ...NOTICE,
+      approvalStatus: "approved",
+      reason: "演示已审批通知事由（测试）",
+    }
+    const row = makeRow({ contactForm: CONTACT, notice: approvedNotice })
+    const harness = createApi([row], row)
+    render(
+      <DailyRecordsPage
+        projectId="demo-pid-001"
+        permissions={PERMISSIONS}
+        api={harness.api}
+        projectName="演示项目-甲（测试）"
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await screen.findByRole("dialog", { name: "编辑记录" })
+
+    const notice = region("通知单")
+    expect(within(notice).getByText("已审批")).toBeInTheDocument()
+    expect(within(notice).getAllByRole("radio", { name: "是" })[0]).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+    expect(within(notice).getByLabelText("处理时间")).toBeDisabled()
+    expect(within(notice).getByLabelText("事由")).toBeDisabled()
+    expect(within(notice).getByLabelText("事由")).toHaveValue("演示已审批通知事由（测试）")
+    expect(within(notice).queryByRole("button", { name: "预览" })).toBeInTheDocument()
+
+    const contact = region("工作联系单")
+    expect(within(contact).queryByText("已审批")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.update).toHaveBeenCalledTimes(1)
+    })
+    const payload = harness.update.mock.calls[0]?.[2] as {
+      notice?: unknown
+      contactForm?: { reason: string } | null
+    }
+    expect(payload.notice).toBeUndefined()
+    expect(payload.contactForm).toMatchObject({ reason: CONTACT.reason })
+  })
 })

@@ -9,6 +9,8 @@ import type { ArchiveApi } from "@/components/archive/types"
 import { SearchPage } from "@/components/search/search-page"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
+import { EventsPage } from "@/components/events/events-page"
+import type { EventsApi } from "@/components/events/types"
 import { HazardsPage } from "@/components/hazards/hazards-page"
 import type { HazardsApi } from "@/components/hazards/types"
 import { LedgerPage } from "@/components/ledgers/ledger-page"
@@ -72,6 +74,8 @@ export interface AppRouterProps {
   ledgerApi?: LedgersApi
   /** 项目首页数据源；测试注入假实现，生产走默认接口适配器。 */
   projectHomeApi?: ProjectHomeApi
+  /** 事件提醒数据源；测试注入假实现，生产走默认接口适配器。 */
+  eventsApi?: EventsApi
 }
 
 function readBrowserLocation(): string {
@@ -171,6 +175,7 @@ export function AppRouter({
   archiveApi,
   ledgerApi,
   projectHomeApi,
+  eventsApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -357,6 +362,7 @@ export function AppRouter({
           archiveApi,
           ledgerApi,
           projectHomeApi,
+          eventsApi,
         )}
       </AppShell>
     )
@@ -412,6 +418,7 @@ function renderProjectWorkspacePage(
   archiveApi?: ArchiveApi,
   ledgerApi?: LedgersApi,
   projectHomeApi?: ProjectHomeApi,
+  eventsApi?: EventsApi,
 ): ReactNode {
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
@@ -426,6 +433,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "hazards") {
     return <HazardsPage projectId={pid} permissions={permissions} api={hazardsApi} />
+  }
+  if (section === "events") {
+    return <EventsPage projectId={pid} permissions={permissions} api={eventsApi} />
   }
   if (section === "records" && page === "weekly") {
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />

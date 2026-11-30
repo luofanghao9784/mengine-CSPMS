@@ -64,9 +64,11 @@ import {
   NoticeContactFormsView,
   createEmptyNoticeContactFormDrafts,
   draftToWriteInput,
+  isNoticeContactFormDecided,
   noticeContactFormDraftsFromRecord,
   validateNoticeContactFormDrafts,
   type NoticeContactFormDrafts,
+  type NoticeContactFormStatuses,
 } from "./notice-contact-forms"
 import { RecordContentView } from "./record-content-view"
 import {
@@ -606,6 +608,19 @@ export function DailyRecordsPage({
     loadRecordDetail(row, setDetail)
   }
 
+  /** 已审批/未通过的单据在表单里只读；新建记录没有历史状态。 */
+  const noticeFormStatuses: NoticeContactFormStatuses | undefined =
+    editing === null
+      ? undefined
+      : {
+        ...(editing.contactForm === null || editing.contactForm === undefined
+          ? {}
+          : { contact_form: editing.contactForm.approvalStatus }),
+        ...(editing.notice === null || editing.notice === undefined
+          ? {}
+          : { notice: editing.notice.approvalStatus }),
+      }
+
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
     if (formSubType === null || formBusy) return false
     const recordDate = (formValues.recordDate ?? "").trim()
@@ -619,7 +634,7 @@ export function DailyRecordsPage({
       setFormError(validation)
       return false
     }
-    const noticeValidation = validateNoticeContactFormDrafts(contactFormDrafts)
+    const noticeValidation = validateNoticeContactFormDrafts(contactFormDrafts, noticeFormStatuses)
     if (noticeValidation !== null) {
       setFormError(noticeValidation)
       return false
@@ -634,8 +649,12 @@ export function DailyRecordsPage({
         recordDate,
         content,
         action,
-        contactForm: draftToWriteInput(contactFormDrafts.contact_form),
-        notice: draftToWriteInput(contactFormDrafts.notice),
+        contactForm: isNoticeContactFormDecided(noticeFormStatuses?.contact_form)
+          ? undefined
+          : draftToWriteInput(contactFormDrafts.contact_form),
+        notice: isNoticeContactFormDecided(noticeFormStatuses?.notice)
+          ? undefined
+          : draftToWriteInput(contactFormDrafts.notice),
       }
       const result = editing === null
         ? await api.create(projectId, input)
@@ -1033,6 +1052,7 @@ export function DailyRecordsPage({
             unitOptions={unitOptions}
             projectName={effectiveProjectName}
             disabled={formBusy}
+            statuses={noticeFormStatuses}
           />
         ) : null}
         {formError !== undefined ? (

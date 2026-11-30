@@ -677,14 +677,23 @@ export interface DailyWorkCounts {
   readonly monthlyReports: number;
   readonly specialChecks: number;
   readonly externalChecks: number;
+  /** 质量/安全监理通知单：总数（y）与事件已完成数（x），首页显示「x/y份」。 */
+  readonly qualityNoticeTotal: number;
+  readonly qualityNoticeCompleted: number;
+  readonly safetyNoticeTotal: number;
+  readonly safetyNoticeCompleted: number;
 }
 
-/** 周报、月报与专项/外部检查只计非暂存（draft 不算）。 */
+/**
+ * 周报、月报与专项/外部检查只计非暂存（draft 不算）。
+ * 通知单口径（我方口径）：y = 所属每日记录不是暂存、且未被「不通过」的通知单；
+ * x = 其中已生成事件且事件状态为「已完成」的条数；联系单不计入。
+ */
 export async function getDailyWorkCounts(
   db: Db,
   scope: ProjectScope,
 ): Promise<DailyWorkCounts> {
-  const [weekly, monthly, checks] = await Promise.all([
+  const [weekly, monthly, checks, notices] = await Promise.all([
     db.query<{ total: number }>(
       `SELECT count(*)::int AS total FROM weekly_reports
        WHERE tenant_id = $1 AND project_id = $2 AND status <> 'draft'`,
@@ -703,13 +712,43 @@ export async function getDailyWorkCounts(
        GROUP BY sub_type`,
       [scope.tenantId, scope.projectId],
     ),
+    db.query<{
+      quality_total: number;
+      quality_completed: number;
+      safety_total: number;
+      safety_completed: number;
+    }>(
+      `SELECT
+         count(*) FILTER (WHERE f.is_quality)::int AS quality_total,
+         count(*) FILTER (WHERE f.is_quality AND e.status = 1)::int AS quality_completed,
+         count(*) FILTER (WHERE f.is_safety)::int AS safety_total,
+         count(*) FILTER (WHERE f.is_safety AND e.status = 1)::int AS safety_completed
+       FROM notice_contact_forms f
+       INNER JOIN daily_records d
+         ON d.tenant_id = f.tenant_id AND d.project_id = f.project_id
+        AND d.id = f.daily_record_id
+       LEFT JOIN project_events e
+         ON e.tenant_id = f.tenant_id AND e.project_id = f.project_id
+        AND e.source_id = f.id
+        AND e.source_type = 'notice'
+       WHERE f.tenant_id = $1 AND f.project_id = $2
+         AND f.kind = 'notice'
+         AND f.approval_status <> 'rejected'
+         AND d.status <> 'draft'`,
+      [scope.tenantId, scope.projectId],
+    ),
   ]);
   const counts = new Map(checks.rows.map((row) => [row.sub_type, row.total] as const));
+  const noticeRow = notices.rows[0];
   return {
     weeklyReports: weekly.rows[0]?.total ?? 0,
     monthlyReports: monthly.rows[0]?.total ?? 0,
     specialChecks: counts.get('special') ?? 0,
     externalChecks: counts.get('external') ?? 0,
+    qualityNoticeTotal: noticeRow?.quality_total ?? 0,
+    qualityNoticeCompleted: noticeRow?.quality_completed ?? 0,
+    safetyNoticeTotal: noticeRow?.safety_total ?? 0,
+    safetyNoticeCompleted: noticeRow?.safety_completed ?? 0,
   };
 }
 

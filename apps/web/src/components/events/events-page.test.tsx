@@ -1,0 +1,238 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { EventsPage } from "./events-page"
+import type { EventsApi, ProjectEventDetail, ProjectEventItem } from "./types"
+
+const PROJECT_ID = "demo-pid-001"
+const MANAGE_PERMISSIONS = new Set(["project.event.view", "project.event.manage"])
+const VIEW_PERMISSIONS = new Set(["project.event.view"])
+
+function makeEvent(overrides: Partial<ProjectEventItem> = {}): ProjectEventItem {
+  return {
+    id: "11111111-1111-4111-8111-111111111111",
+    name: "通知单 2026.11.28",
+    content: "演示通知事由（测试）",
+    isQuality: false,
+    isSafety: true,
+    status: 0,
+    sourceKind: "notice",
+    sourceId: "22222222-2222-4222-8222-222222222222",
+    draftConclusion: null,
+    completedAt: null,
+    createdAt: "2026-11-28T02:00:00.000Z",
+    projectName: "演示项目-甲（测试）",
+    source: {
+      kind: "notice",
+      processingTime: "2026-11-27",
+      recipient: "演示施工单位（测试）",
+      cc: "演示建设单位（测试）",
+      reason: "演示通知事由（测试）",
+      content: "演示通知内容（测试）",
+      archive: true,
+      isQuality: false,
+      isSafety: true,
+    },
+    ...overrides,
+  }
+}
+
+function makeDetail(overrides: Partial<ProjectEventDetail> = {}): ProjectEventDetail {
+  return {
+    ...makeEvent(),
+    currentUserName: "测试-监理员（演示）",
+    records: [
+      {
+        id: "33333333-3333-4333-8333-333333333333",
+        conclusion: "演示复查未通过（测试）",
+        passed: false,
+        handledByUserId: "user-inspector",
+        handledByName: "测试-监理员（演示）",
+        handledAt: "2026-11-29T03:00:00.000Z",
+      },
+    ],
+    ...overrides,
+  }
+}
+
+interface Harness {
+  readonly api: EventsApi
+  readonly list: ReturnType<typeof vi.fn>
+  readonly get: ReturnType<typeof vi.fn>
+  readonly updateType: ReturnType<typeof vi.fn>
+  readonly handle: ReturnType<typeof vi.fn>
+}
+
+function createApi(items: ProjectEventItem[], detail: ProjectEventDetail = makeDetail()): Harness {
+  const list = vi.fn(async (_projectId: string, params: { page: number; pageSize: number }) => ({
+    ok: true as const,
+    data: { items, total: items.length, page: params.page, pageSize: params.pageSize },
+  }))
+  const get = vi.fn(async () => ({ ok: true as const, data: detail }))
+  const updateType = vi.fn(
+    async (_projectId: string, eventId: string, payload: { isQuality: boolean; isSafety: boolean }) => ({
+      ok: true as const,
+      data: { ...items[0]!, id: eventId, ...payload },
+    }),
+  )
+  const handle = vi.fn(async () => ({
+    ok: true as const,
+    data: { id: detail.id, status: 1 as const },
+  }))
+  return {
+    api: {
+      list: list as unknown as EventsApi["list"],
+      get: get as unknown as EventsApi["get"],
+      updateType: updateType as unknown as EventsApi["updateType"],
+      handle: handle as unknown as EventsApi["handle"],
+    },
+    list,
+    get,
+    updateType,
+    handle,
+  }
+}
+
+describe("F-59 事件提醒页", () => {
+  it("列表逐列显示事件名称、内容、原文件、回复文件与处理是否通过", async () => {
+    const first = makeEvent()
+    const second = makeEvent({
+      id: "44444444-4444-4444-8444-444444444444",
+      name: "联系单 2026.11.26",
+      status: 1,
+      isQuality: true,
+      isSafety: false,
+      completedAt: "2026-11-27T02:00:00.000Z",
+      source: { ...first.source, kind: "contact_form", reason: "演示联系事由（测试）" },
+    })
+    const harness = createApi([first, second])
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+
+    expect(await screen.findByText("通知单 2026.11.28")).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "事件名称" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "类别" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "事件内容" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "原文件" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "回复文件" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "处理是否通过" })).toBeInTheDocument()
+    expect(screen.getAllByText("待接入")).toHaveLength(2)
+    expect(screen.getByText("未处理")).toBeInTheDocument()
+    expect(screen.getByText("已完成")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "查看" })).toHaveLength(2)
+  })
+
+  it("类别勾改直接调用接口并回显；筛选与时间查询、重置参数正确", async () => {
+    const user = userEvent.setup()
+    const item = makeEvent()
+    const harness = createApi([item])
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+
+    await screen.findByText("通知单 2026.11.28")
+    const quality = screen.getByRole("checkbox", { name: "通知单 2026.11.28 质量" })
+    const safety = screen.getByRole("checkbox", { name: "通知单 2026.11.28 安全" })
+    expect(safety).toBeChecked()
+    expect(quality).not.toBeChecked()
+
+    await user.click(quality)
+    await waitFor(() => {
+      expect(harness.updateType).toHaveBeenCalledWith(PROJECT_ID, item.id, {
+        isQuality: true,
+        isSafety: true,
+      })
+    })
+    expect(quality).toBeChecked()
+
+    await user.click(screen.getByRole("combobox", { name: "筛选类型：" }))
+    await user.click(await screen.findByRole("option", { name: "未处理" }))
+    await user.click(screen.getByRole("button", { name: "查询" }))
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ filter: "pending", page: 1, pageSize: 10 }),
+      )
+    })
+
+    await fireEvent.change(screen.getByLabelText("查询时间："), { target: { value: "2026-11-28" } })
+    await user.click(screen.getByRole("button", { name: "查询" }))
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ date: "2026-11-28", filter: "pending" }),
+      )
+    })
+
+    await user.click(screen.getByRole("button", { name: "重置" }))
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenLastCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ filter: "all" }),
+      )
+    })
+    const resetCall = harness.list.mock.calls.at(-1)?.[1] as { date?: string }
+    expect(resetCall.date).toBeUndefined()
+    expect(screen.getByLabelText("查询时间：")).toHaveValue("")
+  })
+
+  it("查看弹窗显示详情、处理记录与原文件预览；保存「否」提交结论与 passed", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([makeEvent()])
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+
+    await screen.findByText("通知单 2026.11.28")
+    await user.click(screen.getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+    expect(await within(dialog).findByText("事件名称:")).toBeInTheDocument()
+    expect(within(dialog).getByText("通知单 2026.11.28")).toBeInTheDocument()
+    expect(within(dialog).getByText("演示通知事由（测试）")).toBeInTheDocument()
+    expect(within(dialog).getByText("演示复查未通过（测试）")).toBeInTheDocument()
+    expect(within(dialog).getByRole("cell", { name: "否" })).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("上传人员:")).toHaveValue("测试-监理员（演示）")
+    expect(within(dialog).getByLabelText("上传回复文件:")).toBeDisabled()
+    expect(within(dialog).getByLabelText("上传回复文件:")).toHaveAttribute("placeholder", "待接入")
+    expect(within(dialog).getByLabelText("上传图片:")).toBeDisabled()
+
+    await user.click(within(dialog).getByRole("button", { name: "预览" }))
+    const preview = await screen.findByRole("dialog", { name: "预览" })
+    expect(within(preview).getByRole("heading", { name: "监理通知单" })).toBeInTheDocument()
+    expect(within(preview).getByText("事由:演示通知事由（测试）")).toBeInTheDocument()
+    await user.click(within(preview).getByRole("button", { name: "关闭" }))
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请填写复查结论")
+
+    await user.type(within(dialog).getByLabelText("复查结论:"), "演示复查通过（测试）")
+    await user.click(within(dialog).getByRole("radio", { name: "是" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.handle).toHaveBeenCalledWith(PROJECT_ID, "11111111-1111-4111-8111-111111111111", {
+        conclusion: "演示复查通过（测试）",
+        passed: true,
+        draft: false,
+      })
+    })
+  })
+
+  it("只有查看权限时类别不可勾改，也没有暂存/保存；仍可查看详情与预览", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([makeEvent()])
+    render(<EventsPage projectId={PROJECT_ID} permissions={VIEW_PERMISSIONS} api={harness.api} />)
+
+    await screen.findByText("通知单 2026.11.28")
+    expect(screen.getByRole("checkbox", { name: "通知单 2026.11.28 质量" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+    expect(screen.getByRole("checkbox", { name: "通知单 2026.11.28 安全" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+
+    await user.click(screen.getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+    expect(await within(dialog).findByText("演示复查未通过（测试）")).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "预览" })).toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
+  })
+})

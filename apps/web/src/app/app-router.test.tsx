@@ -444,7 +444,7 @@ describe("双向权限：project.approval.view", () => {
       "true",
     )
     expect(screen.getByRole("tab", { name: "监理周报审批" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: /通知单-即时审批/u })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /通知单-即时审批/u })).not.toHaveAttribute(
       "aria-disabled",
       "true",
     )

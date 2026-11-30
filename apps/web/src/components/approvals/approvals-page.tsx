@@ -29,11 +29,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import type { Tone } from "@/lib/status-tones"
 
-import { createApprovalsApi } from "./approvals-api"
+import { createApprovalsApi, createInstantApprovalsApi } from "./approvals-api"
+import { InstantApprovalPanel } from "./instant-approval-panel"
 import type {
   ApprovalDecision,
   ApprovalLogItem,
   ApprovalsApi,
+  InstantApprovalsApi,
   PendingApprovalItem,
   PendingDailyApproval,
   PendingMonthlyApproval,
@@ -47,6 +49,7 @@ const DECISION_META: Readonly<
 > = {
   approved: { label: "已通过", tone: "emerald" },
   returned: { label: "已退回", tone: "rose" },
+  rejected: { label: "未通过", tone: "rose" },
 }
 
 const GROUP_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
@@ -628,10 +631,21 @@ export interface ApprovalsPageProps {
   /** 当前项目有效权限点；按钮按权限点显隐，服务端仍独立校验。 */
   readonly permissions: ReadonlySet<string>
   readonly api?: ApprovalsApi
+  /** 通知单-即时审批数据源；测试注入假实现，生产走默认接口适配器。 */
+  readonly instantApi?: InstantApprovalsApi
 }
 
-export function ApprovalsPage({ projectId, permissions, api: injectedApi }: ApprovalsPageProps) {
+export function ApprovalsPage({
+  projectId,
+  permissions,
+  api: injectedApi,
+  instantApi: injectedInstantApi,
+}: ApprovalsPageProps) {
   const api = useMemo(() => injectedApi ?? createApprovalsApi(), [injectedApi])
+  const instantApi = useMemo(
+    () => injectedInstantApi ?? createInstantApprovalsApi(),
+    [injectedInstantApi],
+  )
   const canDecide = permissions.has("project.approval.decide")
   const [tab, setTab] = useState("daily")
   const [logsOpen, setLogsOpen] = useState(false)
@@ -642,7 +656,7 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
         <div>
           <h2 className="font-heading text-lg font-semibold">总监审批</h2>
           <p className="text-xs text-muted-foreground">
-            审批项目内已提交的每日记录、监理周报与监理月报；通过后锁定，退回后可修改并重新提交。
+            审批项目内已提交的每日记录、监理周报、监理月报与通知单/联系单；通过后锁定，退回或未通过后可修改。
           </p>
         </div>
         <Button variant="outline" onClick={() => setLogsOpen(true)}>
@@ -668,9 +682,8 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
           <TabsTrigger value="monthly" className="px-2">
             监理月报审批
           </TabsTrigger>
-          <TabsTrigger value="notice" className="px-2" disabled>
+          <TabsTrigger value="notice" className="px-2">
             通知单-即时审批
-            <span className="text-[11px] font-normal">待接入</span>
           </TabsTrigger>
         </TabsList>
 
@@ -702,9 +715,11 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
           />
         </TabsContent>
         <TabsContent value="notice">
-          <div role="status" className="rounded-xl bg-card p-6 text-sm text-muted-foreground ring-1 ring-foreground/10">
-            通知单模块尚未接入，即时审批暂不可用。
-          </div>
+          <InstantApprovalPanel
+            projectId={projectId}
+            canDecide={canDecide}
+            api={instantApi}
+          />
         </TabsContent>
       </Tabs>
 

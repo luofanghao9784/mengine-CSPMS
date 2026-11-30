@@ -93,6 +93,10 @@ export const ERROR_CODES = {
   noticeAlreadyDecided: 'NOTICE_ALREADY_DECIDED',
   /** 并发写入同一记录的同一种单据，唯一约束冲突。 */
   noticeConflict: 'NOTICE_CONFLICT',
+  /** 事件不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
+  eventNotFound: 'EVENT_NOT_FOUND',
+  /** 事件已完成，不能再处理。 */
+  eventAlreadyCompleted: 'EVENT_ALREADY_COMPLETED',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
