@@ -53,6 +53,8 @@ export type FormDialogProps = {
   readOnly?: boolean
   /** 隐藏「暂存」按钮（如编辑已提交/已退回记录时只能保存），默认显示。 */
   hideDraftAction?: boolean
+  /** 禁用暂存与保存（如危大工程下拉为空时不允许保存），默认不启用。 */
+  disableSubmit?: boolean
   /** 底部保存按钮文案，默认「保存」；立达部分弹窗用「确认」。 */
   saveLabel?: string
   /** 底部取消按钮文案，默认「取消」；立达部分弹窗用「关闭」。 */
@@ -104,6 +106,7 @@ function FormDialog({
   onSave,
   readOnly = false,
   hideDraftAction = false,
+  disableSubmit = false,
   saveLabel = "保存",
   cancelLabel = "取消",
   children,
@@ -288,11 +291,11 @@ function FormDialog({
                   {cancelLabel}
                 </Button>
                 {hideDraftAction ? null : (
-                  <Button variant="outline" type="button" onClick={handleDraft}>
+                  <Button variant="outline" type="button" onClick={handleDraft} disabled={disableSubmit}>
                     暂存
                   </Button>
                 )}
-                <Button type="button" onClick={handleSave}>
+                <Button type="button" onClick={handleSave} disabled={disableSubmit}>
                   {saveLabel}
                 </Button>
               </>

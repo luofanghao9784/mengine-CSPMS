@@ -435,7 +435,7 @@ describe("F-40 施工情况回归：通用表格提交结构不变", () => {
 })
 
 describe("F-41 旁站、验收情况、会议情况表单", () => {
-  it("旁站：子类型与危大占位正确，结束时间早于开始时拦截，改正后提交", async () => {
+  it("旁站：子类型与危大旁站已启用，结束时间早于开始时拦截，改正后提交", async () => {
     const user = userEvent.setup()
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
@@ -443,9 +443,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     await user.click(screen.getByRole("tab", { name: "旁站" }))
     expect(screen.getByRole("tab", { name: "质量旁站" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "安全旁站" })).toBeEnabled()
-    expect(
-      screen.getByRole("tab", { name: /危大旁站.*待接入/u }),
-    ).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("tab", { name: "危大旁站" })).toBeEnabled()
 
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
@@ -505,9 +503,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
 
     await user.click(screen.getByRole("tab", { name: "验收情况" }))
     await user.click(screen.getByRole("tab", { name: "施工机械设备进场验收" }))
-    expect(
-      screen.getByRole("tab", { name: /危大工程验收.*待接入/u }),
-    ).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("tab", { name: "危大工程验收" })).toBeEnabled()
 
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
@@ -720,10 +716,7 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
     expect(screen.getByRole("tab", { name: "审查审核" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "检查" })).toBeEnabled()
     fireEvent.click(screen.getByRole("tab", { name: "巡视检查" }))
-    expect(screen.getByRole("tab", { name: /危大巡视.*待接入/u })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    )
+    expect(screen.getByRole("tab", { name: "危大巡视" })).toBeEnabled()
 
     fireEvent.click(screen.getByRole("tab", { name: "审查审核" }))
     expect(screen.getByRole("tab", { name: /施工人员管理.*待接入/u })).toHaveAttribute(

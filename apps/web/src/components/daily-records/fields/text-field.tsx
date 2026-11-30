@@ -10,6 +10,8 @@ export interface TextFieldProps {
   readonly placeholder?: string
   readonly maxLength?: number
   readonly invalid?: boolean
+  /** 可选建议（如本项目施工单位），仍允许手填任意值。 */
+  readonly suggestions?: readonly string[]
   readonly onChange: (value: string) => void
 }
 
@@ -22,6 +24,7 @@ export function TextField({
   placeholder,
   maxLength,
   invalid,
+  suggestions,
   onChange,
 }: TextFieldProps) {
   if (multiline) {
@@ -38,16 +41,27 @@ export function TextField({
       />
     )
   }
+  const listId = `${id}-suggestions`
   return (
-    <Input
-      id={id}
-      aria-label={label}
-      value={value}
-      placeholder={placeholder}
-      maxLength={maxLength}
-      disabled={readOnly}
-      aria-invalid={invalid}
-      onChange={(event) => onChange(event.target.value)}
-    />
+    <>
+      <Input
+        id={id}
+        aria-label={label}
+        value={value}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        disabled={readOnly}
+        aria-invalid={invalid}
+        list={suggestions !== undefined && suggestions.length > 0 ? listId : undefined}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {suggestions !== undefined && suggestions.length > 0 ? (
+        <datalist id={listId}>
+          {suggestions.map((suggestion) => (
+            <option key={suggestion} value={suggestion} />
+          ))}
+        </datalist>
+      ) : null}
+    </>
   )
 }

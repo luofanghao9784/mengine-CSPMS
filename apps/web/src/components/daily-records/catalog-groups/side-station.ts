@@ -1,4 +1,4 @@
-import type { RecordGroupDef } from "./types"
+import type { RecordFieldDef, RecordGroupDef } from "./types"
 
 const TEXT_LIMIT = 500
 const LONG_TEXT_LIMIT = 2000
@@ -130,6 +130,132 @@ const validate = (content: Readonly<Record<string, unknown>>): string | null => 
   return null
 }
 
+const hazardSideStationFields: readonly RecordFieldDef[] = [
+  {
+    id: "hazardId",
+    label: "危大工程清单序号",
+    type: "hazard",
+    required: true,
+  },
+  {
+    id: "onsiteSupervisionName",
+    label: "旁站的关键部位、关键工序",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写旁站的关键部位、关键工序",
+  },
+  {
+    id: "siteContractor",
+    label: "施工单位",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写或选择施工单位",
+  },
+  {
+    id: "part",
+    label: "旁站部位",
+    type: "text",
+    required: true,
+    maxLength: TEXT_LIMIT,
+    placeholder: "如：1# 楼基础",
+  },
+  {
+    id: "startTime",
+    label: "旁站开始时间",
+    type: "datetime",
+    required: false,
+  },
+  {
+    id: "endTime",
+    label: "旁站结束时间",
+    type: "datetime",
+    required: false,
+  },
+  {
+    id: "managementPersonnelOnDuty",
+    label: "管理人员到岗情况",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写管理人员到岗情况",
+  },
+  {
+    id: "personnelInputSituation",
+    label: "施工作业人员投入情况",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写施工作业人员投入情况",
+  },
+  {
+    id: "materialComponentsInspectionAcceptanceStatus",
+    label: "安全措施主要材料构配件及检查验收情况",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写材料构配件及检查验收情况",
+  },
+  {
+    id: "equipmentQuantity",
+    label: "施工机械设备种类及数量",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写施工机械设备种类及数量",
+  },
+  {
+    id: "meetConditions",
+    label: "施工与方案、设计的符合情况",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写施工与方案、设计的符合情况",
+  },
+  {
+    id: "safetyTestingAndInspection",
+    label: "安全试验检测",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写安全试验检测情况",
+  },
+  {
+    id: "otherWorkSituations",
+    label: "安全旁站监理其他工作情况",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写安全旁站监理其他工作情况",
+  },
+  {
+    id: "issuesHandlingSituations",
+    label: "发现的问题及处理情况",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写发现的问题及处理情况",
+  },
+  {
+    id: "rectificationRequirements",
+    label: "整改要求",
+    type: "textarea",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写整改要求",
+  },
+]
+
+const validateHazard = (content: Readonly<Record<string, unknown>>): string | null => {
+  const startTime = String(content["startTime"] ?? "")
+  const endTime = String(content["endTime"] ?? "")
+  if (startTime.length > 0 && endTime.length > 0 && endTime < startTime) {
+    return "旁站结束时间不得早于开始时间"
+  }
+  return null
+}
+
 export const sideStationGroup: RecordGroupDef = {
   code: "side_station",
   label: "旁站",
@@ -147,6 +273,11 @@ export const sideStationGroup: RecordGroupDef = {
       fields: sideStationFields,
       validate,
     },
+    {
+      code: "hazard",
+      label: "危大旁站",
+      fields: hazardSideStationFields,
+      validate: validateHazard,
+    },
   ],
-  pendingSubTypes: [{ label: "危大旁站" }],
 }

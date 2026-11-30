@@ -436,7 +436,7 @@ describe('F-40 每日记录新分组', () => {
         expect(await countRecords(db, projectId)).toBe(expected);
 
         for (const [groupCode, subType] of [
-          ['side_station', 'hazard'],
+          ['meeting', 'hazard'],
           ['review', 'workers'],
           ['unknown_group', 'entry'],
         ] as const) {

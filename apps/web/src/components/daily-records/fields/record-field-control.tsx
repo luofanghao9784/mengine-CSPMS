@@ -1,9 +1,12 @@
 import type { RecordFieldDef } from "../catalog-groups/types"
 import type { RecordTableRow } from "../record-content"
+import type { HazardOption } from "../types"
 import { BooleanField } from "./boolean-field"
+import { ChecklistField } from "./checklist-field"
 import { DateField } from "./date-field"
 import { DateTimeField } from "./datetime-field"
 import { DecimalField } from "./decimal-field"
+import { HazardField } from "./hazard-field"
 import { IntegerField } from "./integer-field"
 import { SelectField } from "./select-field"
 import { TableField } from "./table-field"
@@ -18,6 +21,12 @@ export interface RecordFieldControlProps {
   readonly onChange: (value: string) => void
   readonly tableRows?: readonly RecordTableRow[]
   readonly onTableChange?: (rows: RecordTableRow[]) => void
+  /** 危大工程下拉数据；只有危大子类型需要。 */
+  readonly hazardOptions?: readonly HazardOption[]
+  /** 编辑已有记录时的服务端快照，用于选项缺失时仍能显示名称/内容。 */
+  readonly hazardSnapshotLabel?: string
+  /** 文本字段的建议列表（如本项目施工单位），可手填。 */
+  readonly suggestions?: readonly string[]
 }
 
 /** 按字段类型统一渲染编辑控件；表格字段单独走 TableField。 */
@@ -30,6 +39,9 @@ export function RecordFieldControl({
   onChange,
   tableRows,
   onTableChange,
+  hazardOptions,
+  hazardSnapshotLabel,
+  suggestions,
 }: RecordFieldControlProps) {
   switch (field.type) {
     case "text":
@@ -42,6 +54,7 @@ export function RecordFieldControl({
           maxLength={field.maxLength}
           placeholder={field.placeholder}
           invalid={invalid}
+          suggestions={suggestions}
           onChange={onChange}
         />
       )
@@ -152,6 +165,31 @@ export function RecordFieldControl({
           rows={tableRows ?? []}
           readOnly={readOnly}
           onChange={onTableChange ?? (() => undefined)}
+        />
+      )
+    case "hazard":
+      return (
+        <HazardField
+          id={inputId}
+          label={field.label}
+          value={value}
+          readOnly={readOnly}
+          options={hazardOptions ?? []}
+          snapshotLabel={hazardSnapshotLabel}
+          invalid={invalid}
+          onChange={onChange}
+        />
+      )
+    case "checklist":
+      return (
+        <ChecklistField
+          id={inputId}
+          label={field.label}
+          value={value}
+          readOnly={readOnly}
+          items={field.items}
+          invalid={invalid}
+          onChange={onChange}
         />
       )
   }

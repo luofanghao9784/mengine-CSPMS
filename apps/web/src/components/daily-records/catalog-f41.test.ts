@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest"
 import { findRecordGroup, findRecordSubType } from "./catalog"
 
 describe("F-41 前端每日记录分组注册表", () => {
-  it("旁站两个子类型字段一致，危大旁站为待接入占位", () => {
+  it("旁站两个子类型字段一致，危大旁站已启用", () => {
     const group = findRecordGroup("side_station")
     expect(group?.enabled).toBe(true)
-    expect(group?.pendingSubTypes).toEqual([{ label: "危大旁站" }])
+    expect(group?.pendingSubTypes).toBeUndefined()
+    expect(findRecordSubType("side_station", "hazard")?.label).toBe("危大旁站")
 
     const quality = findRecordSubType("side_station", "quality")
     const safety = findRecordSubType("side_station", "safety")
@@ -48,16 +49,17 @@ describe("F-41 前端每日记录分组注册表", () => {
     ).toBeNull()
   })
 
-  it("验收情况五个子类型字段与待接入占位符合口径", () => {
+  it("验收情况六个子类型字段与危大工程验收已启用", () => {
     const group = findRecordGroup("acceptance")
     expect(group?.enabled).toBe(true)
-    expect(group?.pendingSubTypes).toEqual([{ label: "危大工程验收" }])
+    expect(group?.pendingSubTypes).toBeUndefined()
     expect(group?.subTypes.map((subType) => [subType.code, subType.label])).toEqual([
       ["equipment_entry", "施工机械设备进场验收"],
       ["safety", "安全验收"],
       ["inspection_lot", "检验批·分项工程验收"],
       ["division", "分部工程验收"],
       ["unit", "单位工程验收"],
+      ["hazard", "危大工程验收"],
     ])
 
     const equipment = findRecordSubType("acceptance", "equipment_entry")

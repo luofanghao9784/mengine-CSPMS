@@ -99,6 +99,7 @@ interface ApiHarness {
   readonly update: ReturnType<typeof vi.fn>
   readonly updateStatus: ReturnType<typeof vi.fn>
   readonly uploadAttachment: ReturnType<typeof vi.fn>
+  readonly deleteUpload: ReturnType<typeof vi.fn>
 }
 
 function createApi(items: HazardSummary[] = [makeSummary()], detail = makeDetail()): ApiHarness {
@@ -143,8 +144,18 @@ function createApi(items: HazardSummary[] = [makeSummary()], detail = makeDetail
       uploadedAt: "2026-03-01T03:00:00.000Z",
     },
   }))
+  const deleteUpload = vi.fn(async () => ({ ok: true as const, data: undefined }))
   return {
-    api: { listTypes, list, detail: detailFn, create, update, updateStatus, uploadAttachment },
+    api: {
+      listTypes,
+      list,
+      detail: detailFn,
+      create,
+      update,
+      updateStatus,
+      uploadAttachment,
+      deleteUpload,
+    },
     listTypes,
     list,
     detail: detailFn,
@@ -152,6 +163,7 @@ function createApi(items: HazardSummary[] = [makeSummary()], detail = makeDetail
     update,
     updateStatus,
     uploadAttachment,
+    deleteUpload,
   }
 }
 

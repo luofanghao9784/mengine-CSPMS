@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Upload } from "lucide-react"
 
 import { validateArchiveFile } from "@/components/archive/archive-upload-dialog"
@@ -159,15 +159,40 @@ export function HazardFormDialog({
   const [error, setError] = useState<string | undefined>()
   const [uploading, setUploading] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
+  /** 本次弹窗里上传、尚未保存（staging）的文件 id；取消/关闭/替换时删除。 */
+  const pendingUploadIds = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     if (!open) return
+    pendingUploadIds.current = new Set()
     setValues(initialValues)
     setAttachments(initialAttachments)
     setError(undefined)
     setUploading(undefined)
     setSubmitting(false)
   }, [open, initialValues, initialAttachments])
+
+  const deletePendingUpload = async (fileId: string): Promise<void> => {
+    try {
+      const result = await api.deleteUpload(projectId, fileId)
+      if (!result.ok) {
+        console.warn("危大附件暂存清理失败", result.error.message)
+        return
+      }
+      pendingUploadIds.current.delete(fileId)
+    } catch (error) {
+      console.warn("危大附件暂存清理失败", error)
+    }
+  }
+
+  /** 取消/关闭弹窗：逐个删除本次上传但未保存的文件，失败不阻塞关闭。 */
+  const discardPendingUploads = () => {
+    const fileIds = [...pendingUploadIds.current]
+    pendingUploadIds.current.clear()
+    for (const fileId of fileIds) {
+      void deletePendingUpload(fileId)
+    }
+  }
 
   const selectedCategory = categories.find((item) => String(item.value) === values.category)
 
@@ -216,8 +241,14 @@ export function HazardFormDialog({
     setError(undefined)
     setUploading(uploadItem)
     try {
+      const previous = attachments[uploadItem]
       const result = await api.uploadAttachment(projectId, uploadItem, file)
       if (result.ok) {
+        if (previous !== undefined && pendingUploadIds.current.has(previous.fileId)) {
+          // 新文件上传成功后再删本次弹窗里刚上传、尚未保存的旧文件；上传失败时保留旧附件。
+          void deletePendingUpload(previous.fileId)
+        }
+        pendingUploadIds.current.add(result.data.id)
         setAttachments((current) => ({ ...current, [uploadItem]: uploadedToAttachment(result.data) }))
       } else {
         setError(result.error.message)
@@ -277,6 +308,8 @@ export function HazardFormDialog({
         setError(result.error.message)
         return false
       }
+      // 保存成功后 staging 行已转正，本次上传文件不再需要清理。
+      pendingUploadIds.current.clear()
       onSaved(result.data)
       return undefined
     } finally {
@@ -341,6 +374,7 @@ export function HazardFormDialog({
       onFieldChange={handleFieldChange}
       dirty={dirty}
       onCancel={() => {
+        discardPendingUploads()
         setValues(initialValues)
         setAttachments(initialAttachments)
         setError(undefined)

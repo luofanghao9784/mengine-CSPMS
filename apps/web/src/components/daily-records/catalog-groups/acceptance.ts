@@ -13,6 +13,11 @@ export const ACCEPTANCE_RESULT_OPTIONS = [
   { value: "fail", label: "不通过" },
 ] as const
 
+export const HAZARD_ACCEPTANCE_RESULT_OPTIONS = [
+  { value: "pass", label: "验收通过" },
+  { value: "fail", label: "验收不通过" },
+] as const
+
 const equipmentEntryFields: readonly RecordFieldDef[] = [
   {
     id: "equipmentName",
@@ -219,6 +224,68 @@ const validateEquipmentEntry = (content: Readonly<Record<string, unknown>>): str
   return null
 }
 
+const hazardAcceptanceFields: readonly RecordFieldDef[] = [
+  {
+    id: "hazardId",
+    label: "危大工程清单序号",
+    type: "hazard",
+    required: true,
+  },
+  {
+    id: "part",
+    label: "验收部位",
+    type: "text",
+    required: true,
+    maxLength: TEXT_LIMIT,
+    placeholder: "如：1# 楼 3 层",
+  },
+  {
+    id: "inspectionUnit",
+    label: "报验单位",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写或选择报验单位",
+  },
+  {
+    id: "inspector",
+    label: "参加验收人员",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写姓名",
+  },
+  {
+    id: "acceptanceTime",
+    label: "验收时间",
+    type: "datetime",
+    required: false,
+  },
+  {
+    id: "acceptanceResult",
+    label: "验收结果",
+    type: "select",
+    required: false,
+    options: HAZARD_ACCEPTANCE_RESULT_OPTIONS,
+  },
+  {
+    id: "existingProblem",
+    label: "存在问题及处理情况",
+    type: "textarea",
+    required: false,
+    maxLength: LONG_TEXT_LIMIT,
+    placeholder: "填写存在问题及处理情况",
+  },
+  {
+    id: "rectificationRequirements",
+    label: "整改要求",
+    type: "textarea",
+    required: false,
+    maxLength: TEXT_LIMIT,
+    placeholder: "填写整改要求",
+  },
+]
+
 export const acceptanceGroup: RecordGroupDef = {
   code: "acceptance",
   label: "验收情况",
@@ -254,6 +321,10 @@ export const acceptanceGroup: RecordGroupDef = {
       fields: acceptanceFields(),
       validate: validateAcceptance,
     },
+    {
+      code: "hazard",
+      label: "危大工程验收",
+      fields: hazardAcceptanceFields,
+    },
   ],
-  pendingSubTypes: [{ label: "危大工程验收" }],
 }

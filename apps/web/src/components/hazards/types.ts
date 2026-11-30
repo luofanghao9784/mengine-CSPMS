@@ -147,6 +147,8 @@ export interface HazardsApi {
     uploadItem: string,
     file: File,
   ): Promise<HazardResult<HazardUploadedFile>>
+  /** F-52：取消/关闭/替换时删除本次上传但未保存的暂存文件。 */
+  deleteUpload(projectId: string, fileId: string): Promise<HazardResult<void>>
 }
 
 export interface HazardUploadItemDef {

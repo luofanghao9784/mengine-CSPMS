@@ -8,6 +8,7 @@
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { findHazardUploadItem } from './hazard-upload-items.ts';
+import { promoteHazardUploads } from './hazard-upload-staging.ts';
 
 export const HAZARD_ERROR_CODES = {
   notFound: 'HAZARD_NOT_FOUND',
@@ -458,6 +459,11 @@ export async function createHazardProject(
       throw new Error('创建危大工程失败：没有返回 id');
     }
     await replaceAttachments(tx, scope, id, input.attachments);
+    await promoteHazardUploads(
+      tx,
+      scope,
+      input.attachments.map((item) => item.documentFileId),
+    );
     const created = await readHazard(tx, scope, id);
     if (created === null) {
       throw new Error('创建危大工程后未能读回');
@@ -515,6 +521,11 @@ export async function updateHazardProject(
       [scope.tenantId, scope.projectId, id],
     );
     await replaceAttachments(tx, scope, id, input.attachments);
+    await promoteHazardUploads(
+      tx,
+      scope,
+      input.attachments.map((item) => item.documentFileId),
+    );
     const updated = await readHazard(tx, scope, id);
     if (updated === null) {
       throw new Error('修改危大工程后未能读回');

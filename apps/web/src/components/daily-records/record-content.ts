@@ -2,10 +2,12 @@ import type { FormDialogValues } from "@/components/form-dialog"
 
 import type {
   RecordFieldDef,
+  RecordFieldType,
   RecordSubTypeDef,
   RecordTableColumnDef,
   RecordTableFieldDef,
 } from "./catalog"
+import { emptyChecklistValue, parseChecklistValue } from "./fields/checklist-field"
 
 export type RecordTableRow = Readonly<Record<string, string>>
 export type RecordTableRows = Readonly<Record<string, readonly RecordTableRow[]>>
@@ -18,6 +20,10 @@ export function createEmptyValues(subType: RecordSubTypeDef, recordDate: string)
   const values: FormDialogValues = { recordDate }
   for (const field of subType.fields) {
     if (field.type === "table") continue
+    if (field.type === "checklist") {
+      values[field.id] = emptyChecklistValue(field.items)
+      continue
+    }
     values[field.id] =
       field.type === "boolean" && field.required
         ? String(field.defaultBoolean ?? true)
@@ -47,6 +53,14 @@ export function valuesFromContent(
   const values: FormDialogValues = {}
   for (const field of subType.fields) {
     if (field.type === "table") continue
+    if (field.type === "checklist") {
+      const raw = content[field.id]
+      const selections = Array.isArray(raw)
+        ? raw.map((item) => (typeof item === "string" ? item : null))
+        : field.items.map(() => null)
+      values[field.id] = JSON.stringify(selections)
+      continue
+    }
     values[field.id] = cellString(content[field.id])
   }
   const arrays: Record<string, RecordTableRow[]> = {}
@@ -101,6 +115,10 @@ export function collectRecordContent(
       if (parsed !== undefined) content[field.id] = parsed
       continue
     }
+    if (field.type === "checklist") {
+      content[field.id] = parseChecklistValue(values[field.id] ?? "", field.items)
+      continue
+    }
     const value = (values[field.id] ?? "").trim()
     if (value.length === 0 && !field.required) continue
     content[field.id] = field.type === "integer" && value.length > 0
@@ -136,7 +154,7 @@ export function isValidRecordDateTime(value: string): boolean {
 }
 
 interface ScalarRule {
-  readonly type: RecordTableColumnDef["type"]
+  readonly type: RecordFieldType
   readonly label: string
   readonly required: boolean
   readonly maxLength?: number
@@ -215,6 +233,25 @@ function validateTable(field: RecordTableFieldDef, content: Readonly<Record<stri
   return null
 }
 
+function validateChecklist(
+  field: Extract<RecordFieldDef, { type: "checklist" }>,
+  content: Readonly<Record<string, unknown>>,
+): string | null {
+  const raw = content[field.id]
+  if (raw === undefined) return field.required ? `${field.label}不能为空` : null
+  if (!Array.isArray(raw) || raw.length !== field.items.length) {
+    return `${field.label}须包含 ${field.items.length} 项`
+  }
+  for (const [index, item] of field.items.entries()) {
+    const selected = raw[index]
+    if (selected === null) continue
+    if (typeof selected !== "string" || !item.options.includes(selected)) {
+      return `${field.label}第 ${index + 1} 项选项不合法`
+    }
+  }
+  return null
+}
+
 /** 与后端一致的前端校验；返回第一条错误文案，null 表示通过。 */
 export function validateRecordContent(
   subType: RecordSubTypeDef,
@@ -223,6 +260,11 @@ export function validateRecordContent(
   for (const field of subType.fields) {
     if (field.type === "table") {
       const error = validateTable(field, content)
+      if (error !== null) return error
+      continue
+    }
+    if (field.type === "checklist") {
+      const error = validateChecklist(field, content)
       if (error !== null) return error
       continue
     }

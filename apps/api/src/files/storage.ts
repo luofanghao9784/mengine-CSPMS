@@ -148,3 +148,11 @@ export async function readStorageHead(
 export async function readStoredFile(rootDir: string, storageKey: string): Promise<Buffer> {
   return readFile(resolveStoragePath(rootDir, storageKey));
 }
+
+/**
+ * 删除正式存储文件；文件已不存在视为成功。
+ * F-52 危大暂存孤儿清理与取消删除复用；路径仍由 resolveStoragePath 校验在根目录内。
+ */
+export async function removeStoredFile(rootDir: string, storageKey: string): Promise<void> {
+  await rm(resolveStoragePath(rootDir, storageKey), { force: true });
+}

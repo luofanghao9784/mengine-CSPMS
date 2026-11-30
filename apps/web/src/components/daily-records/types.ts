@@ -60,4 +60,15 @@ export interface DailyRecordsApi {
     input: DailyRecordWriteInput,
   ): Promise<DailyRecordsResult<DailyRecordItem>>
   batchDelete(projectId: string, ids: readonly string[]): Promise<DailyRecordsResult<null>>
+  /** F-53 危大工程下拉；旧调用方不实现时页面按「暂无危大工程」处理。 */
+  hazardOptions?(projectId: string): Promise<DailyRecordsResult<readonly HazardOption[]>>
+  /** F-53 本项目施工单位建议名称；旧调用方不实现时不显示建议。 */
+  contractorOptions?(projectId: string): Promise<DailyRecordsResult<readonly string[]>>
+}
+
+export interface HazardOption {
+  readonly id: string
+  readonly label: string
+  readonly name: string
+  readonly content: string
 }
