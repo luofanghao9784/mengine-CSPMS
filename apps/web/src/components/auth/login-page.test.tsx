@@ -316,6 +316,75 @@ describe("修改密码入口与提示", () => {
   })
 })
 
+describe("忘记密码与重置密码提示", () => {
+  it("正向：登录页显示「忘记密码？」文字与「重置密码」按钮", () => {
+    renderPage()
+
+    expect(screen.getByText("忘记密码？")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "重置密码" })).toBeInTheDocument()
+  })
+
+  it("正向：点击「重置密码」只显示提示，不发请求也不提交表单", async () => {
+    const user = userEvent.setup()
+    const fetchSpy = vi.fn()
+    vi.stubGlobal("fetch", fetchSpy)
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    await user.click(screen.getByRole("button", { name: "重置密码" }))
+
+    expect(screen.getByRole("status")).toHaveTextContent("重置密码功能待实现，请联系管理员")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
+  })
+
+  it("正向：键盘 Tab 到「重置密码」再回车，同样只显示提示", async () => {
+    const user = userEvent.setup()
+    const fetchSpy = vi.fn()
+    vi.stubGlobal("fetch", fetchSpy)
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    const reset = screen.getByRole("button", { name: "重置密码" })
+    for (let step = 0; step < 10 && document.activeElement !== reset; step += 1) {
+      await user.tab()
+    }
+    expect(reset).toHaveFocus()
+
+    await user.keyboard("{Enter}")
+
+    expect(screen.getByRole("status")).toHaveTextContent("重置密码功能待实现，请联系管理员")
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("正向：登录失败提示存在时点「重置密码」，仍显示重置提示", async () => {
+    const user = userEvent.setup()
+    renderPage({ submitError: "测试-电话号或密码不正确" })
+
+    await user.click(screen.getByRole("button", { name: "重置密码" }))
+
+    expect(screen.getByRole("status")).toHaveTextContent("重置密码功能待实现，请联系管理员")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("反向：点「重置密码」不影响「修改密码」入口，改密仍打开弹窗", async () => {
+    const user = userEvent.setup()
+    const onChangePassword = vi.fn()
+    renderPage({ onChangePassword })
+
+    await user.click(screen.getByRole("button", { name: "重置密码" }))
+    expect(screen.getByRole("status")).toHaveTextContent("重置密码功能待实现，请联系管理员")
+
+    await user.click(screen.getByRole("button", { name: "修改密码" }))
+
+    expect(onChangePassword).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+})
+
 describe("减少动态效果", () => {
   it("正向：开启后标题、扫光、页面过渡都不进入动画状态", () => {
     stubMatchMedia(true)
