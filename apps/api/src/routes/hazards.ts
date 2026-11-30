@@ -13,6 +13,7 @@ import { z } from 'zod';
 import '../session/session-types.ts';
 
 import {
+  ArchiveFileError,
   createArchiveFile,
   discardArchiveFileRecord,
   type ArchiveFileRecord,
@@ -35,6 +36,11 @@ import {
   type HazardStatus,
 } from '../data/hazard-projects.ts';
 import { findHazardUploadItem } from '../data/hazard-upload-items.ts';
+import {
+  deleteHazardStagedUpload,
+  markHazardUploadStaging,
+  takeExpiredProjectHazardUploads,
+} from '../data/hazard-upload-staging.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
   ARCHIVE_EXTENSION_MIME,
@@ -48,6 +54,7 @@ import {
   FileTooLargeError,
   stageArchiveFile,
   StoragePathError,
+  removeStoredFile,
   type StagedArchiveFile,
 } from '../files/storage.ts';
 import type { AppLogger } from '../logging.ts';
@@ -85,6 +92,11 @@ const projectParamSchema = z.object({ pid: z.string().uuid() });
 const hazardParamSchema = z.object({
   pid: z.string().uuid(),
   hazardId: z.string().uuid(),
+});
+
+const uploadParamSchema = z.object({
+  pid: z.string().uuid(),
+  fileId: z.string().uuid(),
 });
 
 const listQuerySchema = z
@@ -350,6 +362,23 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
     }
   }
 
+  /** 删除过期/取消附件对应的存储文件；失败只记日志，不回滚已提交的库行。 */
+  async function removeHazardUploadFiles(
+    requestId: string,
+    uploads: readonly { readonly storageKey: string }[],
+  ): Promise<void> {
+    for (const upload of uploads) {
+      try {
+        await removeStoredFile(deps.fileStorageDir, upload.storageKey);
+      } catch (error) {
+        deps.logger.warn(
+          { requestId, errorName: error instanceof Error ? error.name : 'unknown' },
+          'hazard upload storage deletion failed',
+        );
+      }
+    }
+  }
+
   app.get('/projects/:pid/hazards/types', { config: { access: VIEW_ACCESS } }, async (request, reply) => {
     const params = parseOrReply(projectParamSchema, request.params, reply, request.id);
     if (params === undefined) return;
@@ -477,6 +506,40 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
     },
   );
 
+  app.delete(
+    '/projects/:pid/hazards/uploads/:fileId',
+    { config: { access: MANAGE_ACCESS } },
+    async (request, reply) => {
+      const params = parseOrReply(uploadParamSchema, request.params, reply, request.id);
+      if (params === undefined) return;
+      const access = request.access;
+      if (access === undefined) {
+        throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
+      }
+
+      const deleted = await runWithDb(request, reply, async (db) => {
+        try {
+          return await deleteHazardStagedUpload(db, projectScopeOf(request), params.fileId, {
+            userId: access.userId,
+            permissions: access.permissions,
+          });
+        } catch (error) {
+          // 非本人上传、已转正、归档页直传等一律 404，不区分原因。
+          if (error instanceof ArchiveFileError) return null;
+          throw error;
+        }
+      });
+      if (deleted === undefined) return;
+      if (deleted === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '资料文件不存在');
+        return;
+      }
+
+      await removeHazardUploadFiles(request.id, [deleted]);
+      reply.code(204).send();
+    },
+  );
+
   void app.register(async (scope) => {
     await scope.register(multipart, {
       limits: {
@@ -509,6 +572,16 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
           return;
         }
         const projectScope = projectScopeOf(request);
+        // F-52：每次上传先清理本项目超过 24 小时的未保存附件；清理失败不阻塞上传。
+        try {
+          const expired = await takeExpiredProjectHazardUploads(db, projectScope);
+          await removeHazardUploadFiles(request.id, expired);
+        } catch (error) {
+          deps.logger.warn(
+            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+            'hazard upload expired cleanup failed',
+          );
+        }
         const storageKey = createStorageKey(projectScope.tenantId, projectScope.projectId);
         let staged: StagedArchiveFile | undefined;
         let committed = false;
@@ -603,20 +676,30 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
           }
 
           const created = await runWithDb(request, reply, async (runDb) =>
-            createArchiveFile(runDb, projectScope, {
-              folderCode: uploadItem.folderCode as string,
-              fileName,
-              originalName,
-              extension,
-              mimeType: ARCHIVE_EXTENSION_MIME[extension],
-              sizeBytes: stagedFile.sizeBytes,
-              sha256: stagedFile.sha256,
-              storageKey,
-              // 我方口径：危大附件公开方式固定「内部」；立达口径未获取。
-              publication: 'internal',
-              keywords: [],
-              uploadedByUserId: access.userId,
-            }),
+            createArchiveFile(
+              runDb,
+              projectScope,
+              {
+                folderCode: uploadItem.folderCode as string,
+                fileName,
+                originalName,
+                extension,
+                mimeType: ARCHIVE_EXTENSION_MIME[extension],
+                sizeBytes: stagedFile.sizeBytes,
+                sha256: stagedFile.sha256,
+                storageKey,
+                // 我方口径：危大附件公开方式固定「内部」；立达口径未获取。
+                publication: 'internal',
+                keywords: [],
+                uploadedByUserId: access.userId,
+              },
+              {
+                // F-52：document_files 与 staging 同一事务，任一失败整体回滚。
+                afterInsert: async (tx, file) => {
+                  await markHazardUploadStaging(tx, projectScope, file.id, access.userId);
+                },
+              },
+            ),
           );
           if (created === undefined) return;
           createdId = created.id;

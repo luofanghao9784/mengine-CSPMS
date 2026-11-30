@@ -14,6 +14,7 @@
     "db:reset": "node --env-file-if-exists=.env src/db/cli.ts reset",
     "db:seed": "node --env-file-if-exists=.env src/db/cli.ts seed",
     "db:check": "node --env-file-if-exists=.env src/db/cli.ts check",
+    "hazard:cleanup-uploads": "node --env-file-if-exists=.env src/db/cli.ts hazard:cleanup-uploads",
     "tenant:create": "node --env-file-if-exists=.env src/db/cli.ts tenant:create"
   },
   "dependencies": {

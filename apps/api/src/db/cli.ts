@@ -6,6 +6,7 @@
  *   node src/db/cli.ts reset     # 清空 schema 并重放迁移，只允许测试库
  *   node src/db/cli.ts seed      # 占位种子，可重复执行
  *   node src/db/cli.ts check     # 检查迁移可在空库重放
+ *   node src/db/cli.ts hazard:cleanup-uploads  # F-52 清理过期危大未保存附件
  *
  * 由 apps/api 的 `db:migrate` / `db:reset` / `db:seed` / `db:check` 脚本调用；
  * Prisma 的 `db seed` 也指向这里，保证只有一套种子实现。
@@ -17,6 +18,7 @@ import process from 'node:process';
 
 import { PROCESS_IO, createDatabaseCommands, runCommand, runPrisma, runSql } from './commands.ts';
 import { runMigrationCheck } from './check-migrations.ts';
+import { runHazardUploadCleanup } from './hazard-cleanup.ts';
 import { runTenantCreate } from './tenant-create.ts';
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -29,6 +31,11 @@ async function main(argv: readonly string[]): Promise<number> {
 
   if (argv[0] === 'tenant:create') {
     const result = await runTenantCreate(argv.slice(1), process.env, PROCESS_IO);
+    return result.exitCode;
+  }
+
+  if (argv[0] === 'hazard:cleanup-uploads') {
+    const result = await runHazardUploadCleanup(process.env, PROCESS_IO);
     return result.exitCode;
   }
 
