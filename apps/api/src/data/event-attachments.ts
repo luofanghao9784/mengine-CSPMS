@@ -366,8 +366,8 @@ export async function listEventAttachmentsOfEvent(
 /**
  * 运维清理命令读取的已知存储键（全部租户/项目）。
  *
- * 包含事件附件与资料归档（含公司知识库、危大暂存）；命令只删除存储里
- * 在两边都没有库记录的孤儿文件，避免误删仍有效的资料文件。
+ * 包含事件附件、资料归档（含公司知识库、危大暂存）与 F-64 记录单据图片；
+ * 命令只删除存储里在两边都没有库记录的孤儿文件，避免误删仍有效的文件。
  */
 export const STORAGE_CLEANUP_SCOPE = Object.freeze({ kind: 'all-tenants' as const });
 
@@ -383,7 +383,9 @@ export async function listKnownStorageKeys(
   const result = await db.query<{ storage_key: string }>(
     `SELECT storage_key FROM project_event_attachments
      UNION
-     SELECT storage_key FROM document_files`,
+     SELECT storage_key FROM document_files
+     UNION
+     SELECT storage_key FROM record_attachments`,
   );
   return result.rows.map((row) => row.storage_key);
 }

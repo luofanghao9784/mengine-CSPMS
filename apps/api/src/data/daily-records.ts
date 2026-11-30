@@ -18,7 +18,7 @@ import { syncQualificationPersonnelFromReview } from './qualification-personnel.
 import {
   findNoticeContactForms,
   saveNoticeContactForms,
-  type NoticeContactFormValues,
+  type NoticeContactFormWriteInput,
 } from './notice-contact-forms.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
@@ -218,9 +218,9 @@ export interface CreateDailyRecordInput {
   readonly summary: string;
   readonly status: Extract<DailyRecordStatus, 'draft' | 'submitted'>;
   readonly createdByUserId: string;
-  /** F-56 公共尾部；缺省或 null 表示不生成。 */
-  readonly contactForm?: NoticeContactFormValues | null;
-  readonly notice?: NoticeContactFormValues | null;
+  /** F-56 公共尾部；缺省或 null 表示不生成。F-64 支持 imageIds。 */
+  readonly contactForm?: NoticeContactFormWriteInput | null;
+  readonly notice?: NoticeContactFormWriteInput | null;
 }
 
 /** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
@@ -285,9 +285,9 @@ export interface UpdateDailyRecordInput {
   readonly action: 'draft' | 'submit';
   readonly actorUserId: string;
   readonly actorPermissions: readonly string[];
-  /** F-56 公共尾部；缺省保持不变，null 删除，对象则新增或更新。 */
-  readonly contactForm?: NoticeContactFormValues | null;
-  readonly notice?: NoticeContactFormValues | null;
+  /** F-56 公共尾部；缺省保持不变，null 删除，对象则新增或更新。F-64 支持 imageIds。 */
+  readonly contactForm?: NoticeContactFormWriteInput | null;
+  readonly notice?: NoticeContactFormWriteInput | null;
 }
 
 /**

@@ -11,18 +11,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 import { DateField } from "./fields/date-field"
 import { TextField } from "./fields/text-field"
+import { NoticeImageWall } from "./record-images"
 import { isValidRecordDate } from "./record-content"
 import type {
+  DailyRecordsBlobResult,
+  DailyRecordsResult,
   NoticeContactFormApprovalStatus,
+  NoticeContactFormImage,
   NoticeContactFormKind,
   NoticeContactFormRecord,
   NoticeContactFormValues,
+  NoticeContactFormWriteValues,
 } from "./types"
 
 /** 各单据的审批状态；已审批/未通过的单据在表单里只读，保存时不提交。 */
@@ -65,6 +69,11 @@ const KIND_META: Readonly<Record<NoticeContactFormKind, KindMeta>> = {
   },
 }
 
+export interface NoticeContactFormImageDraft extends NoticeContactFormImage {
+  /** 本次弹窗新上传、尚未保存；取消弹窗时要删除。 */
+  readonly staged: boolean
+}
+
 export interface NoticeContactFormDraft {
   readonly enabled: boolean
   readonly processingTime: string
@@ -75,6 +84,7 @@ export interface NoticeContactFormDraft {
   readonly archive: boolean
   readonly isQuality: boolean
   readonly isSafety: boolean
+  readonly images: readonly NoticeContactFormImageDraft[]
 }
 
 export interface NoticeContactFormDrafts {
@@ -93,6 +103,7 @@ export function createEmptyNoticeContactFormDraft(): NoticeContactFormDraft {
     archive: false,
     isQuality: false,
     isSafety: false,
+    images: [],
   }
 }
 
@@ -115,6 +126,7 @@ function draftFromRecord(record: NoticeContactFormRecord | null | undefined): No
     archive: record.archive,
     isQuality: record.isQuality,
     isSafety: record.isSafety,
+    images: (record.images ?? []).map((image) => ({ ...image, staged: false })),
   }
 }
 
@@ -131,7 +143,7 @@ export function noticeContactFormDraftsFromRecord(record: {
 /** 只把选「是」的单据提交给后端；选「否」传 null 表示删除或不生成。 */
 export function draftToWriteInput(
   draft: NoticeContactFormDraft,
-): NoticeContactFormValues | null {
+): NoticeContactFormWriteValues | null {
   if (!draft.enabled) return null
   return {
     processingTime: draft.processingTime,
@@ -142,6 +154,7 @@ export function draftToWriteInput(
     archive: draft.archive,
     isQuality: draft.isQuality,
     isSafety: draft.isSafety,
+    imageIds: draft.images.map((image) => image.id),
   }
 }
 
@@ -264,6 +277,16 @@ function YesNoRadio({
   )
 }
 
+/** F-64 图片上传/删除/预览；旧调用方不传时只读显示已有图片。 */
+export interface NoticeContactFormImageApi {
+  readonly upload?: (
+    kind: NoticeContactFormKind,
+    file: File,
+  ) => Promise<DailyRecordsResult<NoticeContactFormImage>>
+  readonly remove?: (imageId: string) => Promise<DailyRecordsResult<null>>
+  readonly preview?: (imageId: string) => Promise<DailyRecordsBlobResult>
+}
+
 function NoticeContactFormEditor({
   kind,
   draft,
@@ -272,6 +295,7 @@ function NoticeContactFormEditor({
   unitOptions,
   projectName,
   disabled,
+  imageApi,
 }: {
   readonly kind: NoticeContactFormKind
   readonly draft: NoticeContactFormDraft
@@ -280,6 +304,7 @@ function NoticeContactFormEditor({
   readonly unitOptions: readonly string[]
   readonly projectName: string
   readonly disabled: boolean
+  readonly imageApi?: NoticeContactFormImageApi
 }) {
   const idRoot = useId()
   const meta = KIND_META[kind]
@@ -287,6 +312,33 @@ function NoticeContactFormEditor({
   const fieldId = (name: string) => `${idRoot}-${kind}-${name}`
   const decided = isNoticeContactFormDecided(status)
   const readOnly = disabled || decided
+  const [imageError, setImageError] = useState<string | undefined>(undefined)
+
+  const upload = imageApi?.upload;
+  const remove = imageApi?.remove;
+
+  const removeImage = (imageId: string) => {
+    const image = draft.images.find((item) => item.id === imageId)
+    const nextImages = draft.images.filter((item) => item.id !== imageId)
+    if (image?.staged === true && remove !== undefined) {
+      void (async () => {
+        try {
+          const result = await remove(imageId)
+          if (!result.ok) {
+            setImageError(result.error.message)
+            return
+          }
+          setImageError(undefined)
+          update({ images: nextImages })
+        } catch {
+          setImageError("图片删除失败，请重试")
+        }
+      })()
+      return
+    }
+    setImageError(undefined)
+    update({ images: nextImages })
+  }
 
   return (
     <section aria-label={meta.sectionLabel} className="space-y-3 rounded-lg border p-3">
@@ -409,11 +461,24 @@ function NoticeContactFormEditor({
               </div>
             </div>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("imgList")}>上传图片：待接入</Label>
-            {/* 图片上传与水印放后续批次（立达 img_list 本任务不做）。 */}
-            <Input id={fieldId("imgList")} type="file" disabled aria-disabled="true" />
-          </div>
+          <NoticeImageWall
+            images={draft.images}
+            editable={!readOnly}
+            upload={upload === undefined ? undefined : (file) => upload(kind, file)}
+            preview={imageApi?.preview}
+            onUploaded={(uploaded) => {
+              setImageError(undefined)
+              update({
+                images: [...draft.images, ...uploaded.map((image) => ({ ...image, staged: true }))],
+              })
+            }}
+            onRemove={removeImage}
+          />
+          {imageError !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {imageError}
+            </p>
+          ) : null}
           <NoticeContactFormPreview
             kind={kind}
             value={draftToWriteInput(draft) ?? {
@@ -442,6 +507,8 @@ export interface NoticeContactFormSectionProps {
   readonly disabled: boolean
   /** 各单据审批状态；已审批/未通过的单据只读。不传时保持原行为。 */
   readonly statuses?: NoticeContactFormStatuses
+  /** F-64 图片上传/删除/预览；不传时只显示已有图片。 */
+  readonly imageApi?: NoticeContactFormImageApi
 }
 
 /** 通用记录表单末尾的「工作联系单 / 通知单」公共尾部；默认选「否」时收起。 */
@@ -452,6 +519,7 @@ export function NoticeContactFormSection({
   projectName,
   disabled,
   statuses,
+  imageApi,
 }: NoticeContactFormSectionProps) {
   return (
     <fieldset className="space-y-3">
@@ -465,6 +533,7 @@ export function NoticeContactFormSection({
           unitOptions={unitOptions}
           projectName={projectName}
           disabled={disabled}
+          imageApi={imageApi}
           onChange={(next) => onChange({ ...drafts, [kind]: next })}
         />
       ))}
@@ -485,6 +554,8 @@ export interface NoticeContactFormsViewProps {
   readonly contactForm?: NoticeContactFormRecord | null
   readonly notice?: NoticeContactFormRecord | null
   readonly projectName: string
+  /** F-64 缩略图预览；不传时只显示文件名占位。 */
+  readonly imageApi?: NoticeContactFormImageApi
 }
 
 /** 记录只读详情里的两个小节；没有单据时不显示该区块。 */
@@ -492,6 +563,7 @@ export function NoticeContactFormsView({
   contactForm,
   notice,
   projectName,
+  imageApi,
 }: NoticeContactFormsViewProps) {
   const records: Array<[NoticeContactFormKind, NoticeContactFormRecord]> = []
   if (contactForm !== null && contactForm !== undefined) records.push(["contact_form", contactForm])
@@ -526,6 +598,13 @@ export function NoticeContactFormsView({
                   .join("、")}
               />
             </dl>
+            <NoticeImageWall
+              images={record.images ?? []}
+              editable={false}
+              preview={imageApi?.preview}
+              onUploaded={() => undefined}
+              onRemove={() => undefined}
+            />
           </section>
         )
       })}

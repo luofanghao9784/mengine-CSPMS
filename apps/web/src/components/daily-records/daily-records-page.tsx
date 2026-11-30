@@ -68,6 +68,7 @@ import {
   noticeContactFormDraftsFromRecord,
   validateNoticeContactFormDrafts,
   type NoticeContactFormDrafts,
+  type NoticeContactFormImageApi,
   type NoticeContactFormStatuses,
 } from "./notice-contact-forms"
 import { RecordContentView } from "./record-content-view"
@@ -81,7 +82,7 @@ import {
   type RecordTableRow,
 } from "./record-content"
 import { RecordFieldControl } from "./fields"
-import type { DailyRecordItem, DailyRecordsApi, HazardOption } from "./types"
+import type { DailyRecordItem, DailyRecordsApi, HazardOption, NoticeContactFormKind } from "./types"
 
 const CONTRACTOR_FIELD_IDS: ReadonlySet<string> = new Set([
   "constructionUnit",
@@ -338,6 +339,31 @@ export function DailyRecordsPage({
   projectName,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
+
+  /** F-64 单据图片：上传/删除/预览都用 adapter 的可选方法；旧调用方没有时只读显示。 */
+  const noticeImageApi = useMemo<NoticeContactFormImageApi>(() => {
+    const uploadRecordAttachment = api.uploadRecordAttachment
+    const deleteRecordAttachment = api.deleteRecordAttachment
+    const previewRecordAttachment = api.previewRecordAttachment
+    return {
+      ...(uploadRecordAttachment === undefined
+        ? {}
+        : {
+          upload: (kind: NoticeContactFormKind, file: File) =>
+            uploadRecordAttachment(projectId, kind, file),
+        }),
+      ...(deleteRecordAttachment === undefined
+        ? {}
+        : {
+          remove: (imageId: string) => deleteRecordAttachment(projectId, imageId),
+        }),
+      ...(previewRecordAttachment === undefined
+        ? {}
+        : {
+          preview: (imageId: string) => previewRecordAttachment(projectId, imageId),
+        }),
+    }
+  }, [api, projectId])
   const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
   const [contractorNames, setContractorNames] = useState<readonly string[]>([])
   const [unitOptions, setUnitOptions] = useState<readonly string[]>([])
@@ -620,6 +646,29 @@ export function DailyRecordsPage({
           ? {}
           : { notice: editing.notice.approvalStatus }),
       }
+
+  /** 弹窗「取消」时删除本次上传但尚未保存的暂存图片；已保存图片不动。 */
+  const discardStagedImages = useCallback(() => {
+    const remove = api.deleteRecordAttachment
+    if (remove === undefined) return
+    const stagedIds = [
+      ...contactFormDrafts.contact_form.images,
+      ...contactFormDrafts.notice.images,
+    ]
+      .filter((image) => image.staged)
+      .map((image) => image.id)
+    if (stagedIds.length === 0) return
+    void (async () => {
+      for (const imageId of stagedIds) {
+        try {
+          const result = await remove(projectId, imageId)
+          if (!result.ok) setActionError(result.error.message)
+        } catch {
+          setActionError("暂存图片清理失败")
+        }
+      }
+    })()
+  }, [api, contactFormDrafts, projectId])
 
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
     if (formSubType === null || formBusy) return false
@@ -997,6 +1046,7 @@ export function DailyRecordsPage({
           setFormDirty(true)
         }}
         onCancel={() => {
+          discardStagedImages()
           setEditing(null)
           setFormDirty(false)
           setFormError(undefined)
@@ -1053,6 +1103,7 @@ export function DailyRecordsPage({
             projectName={effectiveProjectName}
             disabled={formBusy}
             statuses={noticeFormStatuses}
+            imageApi={noticeImageApi}
           />
         ) : null}
         {formError !== undefined ? (
@@ -1093,6 +1144,7 @@ export function DailyRecordsPage({
             contactForm={detail.contactForm}
             notice={detail.notice}
             projectName={effectiveProjectName}
+            imageApi={noticeImageApi}
           />
         ) : null}
         {detail?.status === "returned" && detail.returnReason !== null ? (

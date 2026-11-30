@@ -38,9 +38,24 @@ export interface NoticeContactFormValues {
   readonly isSafety: boolean
 }
 
+/** F-64 保存时携带的图片 id（保存后该单据应有的全部图片）。 */
+export interface NoticeContactFormWriteValues extends NoticeContactFormValues {
+  readonly imageIds?: readonly string[]
+}
+
+/** F-64 详情里的已保存图片；按上传时间升序。 */
+export interface NoticeContactFormImage {
+  readonly id: string
+  readonly fileName: string
+  readonly sizeBytes: number
+  readonly createdAt: string
+}
+
 export interface NoticeContactFormRecord extends NoticeContactFormValues {
   readonly id: string
   readonly approvalStatus: NoticeContactFormApprovalStatus
+  /** 旧接口/旧用例没有该字段时按空数组处理。 */
+  readonly images?: readonly NoticeContactFormImage[]
 }
 
 export interface DailyRecordsList {
@@ -70,12 +85,17 @@ export interface DailyRecordWriteInput {
   readonly content: Readonly<Record<string, unknown>>
   readonly action: DailyRecordAction
   /** F-56 公共尾部；null 表示不生成/删除，缺省表示修改时保持不变。 */
-  readonly contactForm?: NoticeContactFormValues | null
-  readonly notice?: NoticeContactFormValues | null
+  readonly contactForm?: NoticeContactFormWriteValues | null
+  readonly notice?: NoticeContactFormWriteValues | null
 }
 
 export type DailyRecordsResult<T> =
   | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: { readonly message: string } }
+
+/** 预览图片走带令牌的 fetch 取 blob。 */
+export type DailyRecordsBlobResult =
+  | { readonly ok: true; readonly blob: Blob }
   | { readonly ok: false; readonly error: { readonly message: string } }
 
 export interface DailyRecordsApi {
@@ -95,6 +115,19 @@ export interface DailyRecordsApi {
   contractorOptions?(projectId: string): Promise<DailyRecordsResult<readonly string[]>>
   /** F-56 本项目参建单位名称，供联系单/通知单的发文对象与抄送单位建议。 */
   unitOptions?(projectId: string): Promise<DailyRecordsResult<readonly string[]>>
+  /** F-64 上传单据图片到暂存；旧调用方不实现时表单隐藏「+」。 */
+  uploadRecordAttachment?(
+    projectId: string,
+    kind: NoticeContactFormKind,
+    file: File,
+  ): Promise<DailyRecordsResult<NoticeContactFormImage>>
+  /** F-64 删除本次编辑里尚未保存的暂存图片。 */
+  deleteRecordAttachment?(projectId: string, imageId: string): Promise<DailyRecordsResult<null>>
+  /** F-64 缩略图/大图预览（带令牌取 blob）。 */
+  previewRecordAttachment?(
+    projectId: string,
+    imageId: string,
+  ): Promise<DailyRecordsBlobResult>
 }
 
 export interface HazardOption {

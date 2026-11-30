@@ -93,6 +93,14 @@ export const ERROR_CODES = {
   noticeAlreadyDecided: 'NOTICE_ALREADY_DECIDED',
   /** 并发写入同一记录的同一种单据，唯一约束冲突。 */
   noticeConflict: 'NOTICE_CONFLICT',
+  /** 每日记录单据图片不存在，或不属于当前项目/当前用户（跨项目、跨公司一律不泄露存在性）。 */
+  recordAttachmentNotFound: 'RECORD_ATTACHMENT_NOT_FOUND',
+  /** 单据图片的 id 不属于本项目、槽位不符、不是本人暂存行，或不属于这张单据。 */
+  recordAttachmentInvalid: 'RECORD_ATTACHMENT_INVALID',
+  /** 单据图片超过 9 张（我方口径，立达不限）。 */
+  recordAttachmentLimitExceeded: 'RECORD_ATTACHMENT_LIMIT_EXCEEDED',
+  /** 图片存储键冲突，重试即可。 */
+  recordAttachmentConflict: 'RECORD_ATTACHMENT_CONFLICT',
   /** 事件不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   eventNotFound: 'EVENT_NOT_FOUND',
   /** 事件已完成，不能再处理。 */
