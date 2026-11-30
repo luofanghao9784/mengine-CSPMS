@@ -19,6 +19,7 @@ const mainNav = () => screen.getByRole("navigation", { name: "主导航" })
 
 beforeEach(() => {
   window.localStorage.clear()
+  document.documentElement.classList.remove("dark")
   window.history.pushState({}, "", "/")
   stubMatchMedia(false)
 })
@@ -27,6 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.localStorage.clear()
+  document.documentElement.classList.remove("dark")
 })
 
 describe("验收 1：折叠 / 展开", () => {
@@ -106,6 +108,30 @@ describe("顶栏", () => {
 
     expect(screen.getByRole("heading", { level: 1, name: "测试-标题（演示）" })).toBeInTheDocument()
     expect(screen.getByLabelText("用户菜单占位")).toHaveTextContent("测试-用户（演示）")
+  })
+
+  it("正向：顶栏有明暗切换按钮，aria-pressed 随切换变化", async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    const lightToggle = screen.getByRole("button", { name: "切换为深色模式" })
+    expect(lightToggle).toHaveAttribute("aria-pressed", "false")
+    expect(document.documentElement).not.toHaveClass("dark")
+
+    await user.click(lightToggle)
+
+    const darkToggle = screen.getByRole("button", { name: "切换为浅色模式" })
+    expect(darkToggle).toHaveAttribute("aria-pressed", "true")
+    expect(document.documentElement).toHaveClass("dark")
+    expect(window.localStorage.getItem("cspms-theme")).toBe("dark")
+
+    await user.click(darkToggle)
+
+    expect(screen.getByRole("button", { name: "切换为深色模式" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    )
+    expect(document.documentElement).not.toHaveClass("dark")
   })
 })
 

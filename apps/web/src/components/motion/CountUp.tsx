@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react"
 
-import { durationMs } from "./tokens"
+import { durationMs, type MotionDuration } from "./tokens"
 import { useReducedMotion } from "./useReducedMotion"
 
 export interface CountUpProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"> {
@@ -16,6 +16,8 @@ export interface CountUpProps extends Omit<HTMLAttributes<HTMLSpanElement>, "chi
   suffix?: string
   /** 进入视口后才开始计数，默认 true；设为 false 时挂载即开始 */
   startOnView?: boolean
+  /** 计数时长档位，默认 slow；页面里的数据展示传 reveal */
+  duration?: MotionDuration
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
@@ -48,6 +50,7 @@ const CountUp = ({
   prefix = "",
   suffix = "",
   startOnView = true,
+  duration = "slow",
   className = "",
   ...rest
 }: CountUpProps) => {
@@ -88,7 +91,7 @@ const CountUp = ({
       return undefined
     }
 
-    const total = durationMs("slow")
+    const total = durationMs(duration)
     const span = to - from
     let frameId = 0
     let startedAt: number | null = null
@@ -108,7 +111,7 @@ const CountUp = ({
       cancelAnimationFrame(frameId)
       frameId = 0
     }
-  }, [started, reduced, from, to, places, separator, prefix, suffix])
+  }, [started, reduced, from, to, places, separator, prefix, suffix, duration])
 
   return (
     <span ref={rootRef} className={`tabular-nums ${className}`.trim()} {...rest}>

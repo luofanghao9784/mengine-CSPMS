@@ -30,12 +30,13 @@ const componentSources = readdirSync(motionDir)
   .map((name) => ({ name, text: readFileSync(join(motionDir, name), "utf8") }))
 
 describe("动效令牌只有一处定义", () => {
-  it("正向：三档时长恰好是 150 / 200 / 300ms，缓动是 cubic-bezier(0.2, 0.8, 0.2, 1)", () => {
-    expect(MOTION_DURATION_NAMES).toEqual(["fast", "normal", "slow"])
-    expect(MOTION_DURATION_MS).toEqual({ fast: 150, normal: 200, slow: 300 })
+  it("正向：四档时长恰好是 150 / 200 / 300 / 600ms，缓动是 cubic-bezier(0.2, 0.8, 0.2, 1)", () => {
+    expect(MOTION_DURATION_NAMES).toEqual(["fast", "normal", "slow", "reveal"])
+    expect(MOTION_DURATION_MS).toEqual({ fast: 150, normal: 200, slow: 300, reveal: 600 })
     expect(durationMs()).toBe(200)
     expect(durationMs("fast")).toBe(150)
     expect(durationMs("slow")).toBe(300)
+    expect(durationMs("reveal")).toBe(600)
     expect(MOTION_EASING).toBe("cubic-bezier(0.2, 0.8, 0.2, 1)")
     expect([...MOTION_EASING_POINTS]).toEqual([0.2, 0.8, 0.2, 1])
   })

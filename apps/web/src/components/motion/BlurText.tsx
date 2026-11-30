@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ElementType } from "react"
 
 import "./motion.css"
-import { MOTION_STAGGER_MS, motionVars } from "./tokens"
+import { MOTION_STAGGER_MS, motionVars, type MotionDuration } from "./tokens"
 import { useReducedMotion } from "./useReducedMotion"
 
 export type BlurTextSplit = "words" | "letters"
@@ -18,6 +18,8 @@ export interface BlurTextProps {
   distance?: number
   /** 进入视口后才播放，默认 true */
   revealOnView?: boolean
+  /** 时长档位，默认 slow；页面入场标题传 reveal */
+  duration?: MotionDuration
   as?: ElementType
   className?: string
   style?: CSSProperties
@@ -59,6 +61,7 @@ const BlurText = ({
   blur = 8,
   distance = 12,
   revealOnView = true,
+  duration = "slow",
   as: Tag = "span",
   className = "",
   style,
@@ -107,7 +110,7 @@ const BlurText = ({
               animationDelay: `${piece.index * stagger}ms`,
               "--blur-text-blur": `${blur}px`,
               "--blur-text-shift": `${distance}px`,
-              ...motionVars("slow"),
+              ...motionVars(duration),
             } as CSSProperties
           }
         >

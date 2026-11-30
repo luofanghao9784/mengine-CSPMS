@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>梦擎监理管理系统</title>
+    <script>
+      /*
+       * 首屏渲染前恢复明暗主题，避免深色用户先看到一帧白底。
+       * 与 src/lib/theme/theme.ts 使用同一个键与同一套值（light / dark）；
+       * localStorage 被禁用时显式退回浅色，不把异常抛到页面脚本之外。
+       */
+      ;(function () {
+        var theme = "light"
+        try {
+          var stored = window.localStorage.getItem("cspms-theme")
+          if (stored === "dark" || stored === "light") {
+            theme = stored
+          }
+        } catch {
+          theme = "light"
+        }
+        if (theme === "dark") {
+          document.documentElement.classList.add("dark")
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>
