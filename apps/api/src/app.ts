@@ -31,6 +31,7 @@ import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import { registerQualificationPersonnelRoutes } from './routes/qualification-personnel.ts';
+import { registerRecordAttachmentRoutes } from './routes/record-attachments.ts';
 import { registerSearchRoutes } from './routes/search.ts';
 import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
 import {
@@ -277,6 +278,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerInstantApprovalRoutes(app, { db: appDb, logger });
   registerEventRoutes(app, { db: appDb, logger });
   registerEventAttachmentRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
+  registerRecordAttachmentRoutes(app, {
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,

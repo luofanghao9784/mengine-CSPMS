@@ -31,7 +31,7 @@ import {
 } from '../data/daily-record-hazard.ts';
 import {
   listProjectUnitNames,
-  type NoticeContactFormValues,
+  type NoticeContactFormWriteInput,
 } from '../data/notice-contact-forms.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
@@ -71,12 +71,14 @@ const noticeContactFormBodySchema = z
     archive: z.boolean(),
     isQuality: z.boolean(),
     isSafety: z.boolean(),
+    // F-64：保存后该单据应有的全部图片 id；缺省表示不动图片。
+    imageIds: z.array(z.string().uuid()).max(50).optional(),
   })
   .strict();
 
 function toNoticeContactFormValues(
   value: z.infer<typeof noticeContactFormBodySchema> | null | undefined,
-): NoticeContactFormValues | null | undefined {
+): NoticeContactFormWriteInput | null | undefined {
   if (value === null || value === undefined) return value;
   return {
     processingTime: value.processingTime,
@@ -87,6 +89,7 @@ function toNoticeContactFormValues(
     archive: value.archive,
     isQuality: value.isQuality,
     isSafety: value.isSafety,
+    ...(value.imageIds === undefined ? {} : { imageIds: value.imageIds }),
   };
 }
 
@@ -246,6 +249,24 @@ function handleKnownError(
         409,
         ERROR_CODES.noticeConflict,
         '单据已被并发修改，请刷新后重试',
+      );
+      return true;
+    case DATA_ERROR_CODES.recordAttachmentInvalid:
+      sendError(
+        reply,
+        requestId,
+        400,
+        ERROR_CODES.recordAttachmentInvalid,
+        '图片不存在、不属于本项目或与单据类型不符',
+      );
+      return true;
+    case DATA_ERROR_CODES.recordAttachmentLimitExceeded:
+      sendError(
+        reply,
+        requestId,
+        400,
+        ERROR_CODES.recordAttachmentLimitExceeded,
+        '图片最多 9 张',
       );
       return true;
     default:

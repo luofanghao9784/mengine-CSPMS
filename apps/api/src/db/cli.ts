@@ -8,6 +8,7 @@
  *   node src/db/cli.ts check     # 检查迁移可在空库重放
  *   node src/db/cli.ts hazard:cleanup-uploads  # F-52 清理过期危大未保存附件
  *   node src/db/cli.ts event:cleanup-attachments  # F-63 清理事件附件孤儿文件
+ *   node src/db/cli.ts record:cleanup-uploads  # F-64 清理过期单据图片暂存
  *
  * 由 apps/api 的 `db:migrate` / `db:reset` / `db:seed` / `db:check` 脚本调用；
  * Prisma 的 `db seed` 也指向这里，保证只有一套种子实现。
@@ -21,6 +22,7 @@ import { PROCESS_IO, createDatabaseCommands, runCommand, runPrisma, runSql } fro
 import { runMigrationCheck } from './check-migrations.ts';
 import { runEventAttachmentCleanup } from './event-attachment-cleanup.ts';
 import { runHazardUploadCleanup } from './hazard-cleanup.ts';
+import { runRecordUploadCleanup } from './record-upload-cleanup.ts';
 import { runTenantCreate } from './tenant-create.ts';
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -43,6 +45,11 @@ async function main(argv: readonly string[]): Promise<number> {
 
   if (argv[0] === 'event:cleanup-attachments') {
     const result = await runEventAttachmentCleanup(process.env, PROCESS_IO);
+    return result.exitCode;
+  }
+
+  if (argv[0] === 'record:cleanup-uploads') {
+    const result = await runRecordUploadCleanup(process.env, PROCESS_IO);
     return result.exitCode;
   }
 

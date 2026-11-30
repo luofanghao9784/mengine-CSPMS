@@ -138,7 +138,7 @@ describe("F-56 工作联系单 / 通知单表单", () => {
     fireEvent.change(within(contact).getByLabelText("事由"), { target: { value: CONTACT.reason } })
     fireEvent.change(within(contact).getByLabelText("内容"), { target: { value: CONTACT.content } })
     await user.click(within(contact).getByRole("checkbox", { name: "安全" }))
-    expect(within(contact).getByLabelText("上传图片：待接入")).toBeDisabled()
+    expect(within(contact).getByText("上传图片：")).toBeInTheDocument()
 
     await user.click(within(contact).getByRole("button", { name: "预览" }))
     const dialog = await screen.findByRole("dialog", { name: "预览" })

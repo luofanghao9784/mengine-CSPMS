@@ -1,13 +1,17 @@
-import { apiRequest, type ApiResult } from "@/lib/api/client"
+import { apiRequest, API_BASE_URL, type ApiResult } from "@/lib/api/client"
+import { getToken } from "@/lib/api/token-store"
 
 import type {
   DailyRecordItem,
+  DailyRecordsBlobResult,
   DailyRecordWriteInput,
   DailyRecordsApi,
   DailyRecordsList,
   DailyRecordsListParams,
   DailyRecordsResult,
   HazardOption,
+  NoticeContactFormImage,
+  NoticeContactFormKind,
 } from "./types"
 
 function recordsPath(projectId: string): string {
@@ -47,6 +51,41 @@ function unitOptionsPath(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/daily-records/unit-options`
 }
 
+function recordAttachmentsPath(projectId: string, suffix = ""): string {
+  return `/projects/${encodeURIComponent(projectId)}/record-attachments${suffix}`
+}
+
+const SLOT_BY_KIND: Readonly<Record<NoticeContactFormKind, string>> = {
+  contact_form: "contact_form_image",
+  notice: "notice_image",
+}
+
+async function responseErrorMessage(response: Response): Promise<string> {
+  try {
+    const payload: unknown = await response.json()
+    if (typeof payload === "object" && payload !== null && "message" in payload) {
+      const message = (payload as { message?: unknown }).message
+      if (typeof message === "string" && message.length > 0) return message
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  return response.statusText.length > 0 ? response.statusText : "请求失败"
+}
+
+async function fetchBlob(path: string): Promise<DailyRecordsBlobResult> {
+  const token = getToken()
+  if (token === null) return { ok: false, error: { message: "未登录" } }
+  const response = await globalThis.fetch(`${API_BASE_URL.replace(/\/$/u, "")}${path}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) {
+    return { ok: false, error: { message: await responseErrorMessage(response) } }
+  }
+  return { ok: true, blob: await response.blob() }
+}
+
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
 export function createDailyRecordsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
@@ -81,5 +120,37 @@ export function createDailyRecordsApi(
       if (!result.ok) return { ok: false, error: { message: result.error.message } }
       return { ok: true, data: result.data.items }
     },
+    uploadRecordAttachment: async (projectId, kind, file) => {
+      const token = getToken()
+      if (token === null) return { ok: false, error: { message: "未登录" } }
+      const form = new FormData()
+      form.append("file", file)
+      const response = await globalThis.fetch(
+        `${API_BASE_URL.replace(/\/$/u, "")}${recordAttachmentsPath(
+          projectId,
+          `?slot=${encodeURIComponent(SLOT_BY_KIND[kind])}`,
+        )}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        },
+      )
+      if (!response.ok) {
+        return { ok: false, error: { message: await responseErrorMessage(response) } }
+      }
+      return { ok: true, data: (await response.json()) as NoticeContactFormImage }
+    },
+    deleteRecordAttachment: async (projectId, imageId) => {
+      const result = await request<undefined>(
+        recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}`),
+        { method: "DELETE" },
+      )
+      return result.ok
+        ? { ok: true, data: null }
+        : { ok: false, error: { message: result.error.message } }
+    },
+    previewRecordAttachment: async (projectId, imageId) =>
+      fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}/preview`)),
   }
 }

@@ -29,6 +29,8 @@ export const DATA_ERROR_CODES = {
   personnelNotFound: 'DATA_PERSONNEL_NOT_FOUND',
   noticeAlreadyDecided: 'DATA_NOTICE_ALREADY_DECIDED',
   noticeConflict: 'DATA_NOTICE_CONFLICT',
+  recordAttachmentInvalid: 'DATA_RECORD_ATTACHMENT_INVALID',
+  recordAttachmentLimitExceeded: 'DATA_RECORD_ATTACHMENT_LIMIT_EXCEEDED',
 } as const;
 
 export type DataErrorCode = (typeof DATA_ERROR_CODES)[keyof typeof DATA_ERROR_CODES];

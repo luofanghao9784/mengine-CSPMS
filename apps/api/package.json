@@ -16,6 +16,7 @@
     "db:check": "node --env-file-if-exists=.env src/db/cli.ts check",
     "hazard:cleanup-uploads": "node --env-file-if-exists=.env src/db/cli.ts hazard:cleanup-uploads",
     "event:cleanup-attachments": "node --env-file-if-exists=.env src/db/cli.ts event:cleanup-attachments",
+    "record:cleanup-uploads": "node --env-file-if-exists=.env src/db/cli.ts record:cleanup-uploads",
     "tenant:create": "node --env-file-if-exists=.env src/db/cli.ts tenant:create"
   },
   "dependencies": {
