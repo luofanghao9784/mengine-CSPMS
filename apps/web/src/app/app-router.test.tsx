@@ -16,6 +16,7 @@ import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
+import type { HazardsApi } from "@/components/hazards/types"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
 
@@ -112,6 +113,64 @@ function demoWeeklyReportsApi(): WeeklyReportsApi {
       throw new Error("用例不需要修改周报")
     },
     batchDelete: async () => ({ ok: true, data: undefined }),
+  }
+}
+
+function demoHazardsApi(): HazardsApi {
+  return {
+    listTypes: async () => ({
+      ok: true,
+      data: {
+        categories: [
+          {
+            value: 0,
+            name: "基坑工程",
+            items: [
+              {
+                content: "开挖深度超过 3m(含 3m)的基坑(槽)的土方开挖、支护、降水工程。",
+                isSuperDanger: false,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+    list: async () => ({
+      ok: true,
+      data: {
+        items: [
+          {
+            id: "demo-hazard-01",
+            index: 1,
+            category: 0,
+            categoryName: "基坑工程",
+            content: "开挖深度超过 3m(含 3m)的基坑(槽)的土方开挖、支护、降水工程。",
+            part: "演示-基坑东侧（测试）",
+            declarationDate: "2026-03-01",
+            isSuperDanger: false,
+            status: 0 as const,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    }),
+    detail: async () => {
+      throw new Error("用例不需要查看危大工程详情")
+    },
+    create: async () => {
+      throw new Error("用例不需要新增危大工程")
+    },
+    update: async () => {
+      throw new Error("用例不需要修改危大工程")
+    },
+    updateStatus: async () => {
+      throw new Error("用例不需要切换危大工程状态")
+    },
+    uploadAttachment: async () => {
+      throw new Error("用例不需要上传危大工程附件")
+    },
   }
 }
 
@@ -537,6 +596,27 @@ describe("深链项目 records", () => {
       />,
     )
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+  })
+})
+
+describe("深链项目 hazards", () => {
+  it("直接打开 hazards 渲染危大管理页面，不再显示占位页", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/projects/demo-pid-001/hazards")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/hazards"
+        hazardsApi={demoHazardsApi()}
+      />,
+    )
+    expect(await screen.findByRole("heading", { level: 2, name: "危大管理" })).toBeInTheDocument()
+    expect(
+      await screen.findByText("开挖深度超过 3m(含 3m)的基坑(槽)的土方开挖、支护、降水工程。"),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("combobox", { name: "状态 1" })).toHaveTextContent("未进行")
+    // 演示公司管理员只有 hazard.view，不应看到添加记录。
+    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
   })
 })
 
