@@ -172,6 +172,34 @@ describe("公司首页项目总览：内容展示", () => {
   })
 })
 
+describe("公司首页项目总览：装饰层不拦截指针", () => {
+  it("正向（回归）：点阵包裹层、光晕与渐变线全部 pointer-events-none 且 aria-hidden", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
+    await screen.findByText("测试-监理公司甲（演示）")
+
+    const decorative = Array.from(
+      document.querySelectorAll(
+        '[data-slot="overview-hero-backdrop"], [data-slot="overview-backdrop"], ' +
+          '[data-slot="overview-hero-dotgrid-mask"], [data-slot="overview-backdrop-dotgrid-mask"]',
+      ),
+    )
+    expect(decorative).toHaveLength(4)
+    for (const layer of decorative) {
+      expect(layer).toHaveClass("pointer-events-none")
+      expect(layer).toHaveAttribute("aria-hidden", "true")
+    }
+
+    const decorations = document.querySelectorAll(
+      '[data-slot="overview-hero-backdrop"] > span, [data-slot="overview-backdrop"] > span',
+    )
+    expect(decorations).toHaveLength(5)
+    for (const decoration of decorations) {
+      expect(decoration).toHaveClass("pointer-events-none")
+      expect(decoration).toHaveAttribute("aria-hidden", "true")
+    }
+  })
+})
+
 describe("公司首页项目总览：统计与进度", () => {
   it("比例条按状态数 / 三态合计计算，total 为 0 时为 0", async () => {
     render(

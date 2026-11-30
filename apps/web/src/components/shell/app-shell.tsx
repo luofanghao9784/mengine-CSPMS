@@ -343,7 +343,12 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-md dark:bg-ink-950/55">
+        {/* `backdrop-blur` 会形成层叠上下文；没有 z-index 时整个顶栏会被内容区里 z-10 的
+            总览 Hero / DotGrid 盖住，用户菜单下拉因此点不到。固定抬到内容区之上。 */}
+        <header
+          data-slot="shell-header"
+          className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-md dark:bg-ink-950/55"
+        >
           <button
             type="button"
             aria-label="打开导航"

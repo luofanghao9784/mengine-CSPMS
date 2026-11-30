@@ -121,7 +121,11 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         data-slot="overview-backdrop"
         className="pointer-events-none absolute inset-0 z-0 hidden overflow-hidden dark:block"
       >
-        <div className="absolute inset-0 [mask-image:radial-gradient(ellipse_80%_70%_at_40%_30%,black,transparent)]">
+        <div
+          aria-hidden="true"
+          data-slot="overview-backdrop-dotgrid-mask"
+          className="pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_80%_70%_at_40%_30%,black,transparent)]"
+        >
           <DotGrid
             dotSize={3}
             gap={22}
@@ -131,8 +135,14 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
             strength={0.7}
           />
         </div>
-        <span className="absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]" />
-        <span className="absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-600/15 blur-[120px]" />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-600/15 blur-[120px]"
+        />
       </div>
 
       <div className="relative z-10 flex flex-col gap-4">

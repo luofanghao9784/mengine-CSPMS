@@ -67,8 +67,16 @@ export function OverviewHero({ tenantName, counts, loading, reducedMotion }: Ove
       className="relative isolate overflow-hidden rounded-2xl bg-ink-950 px-5 pt-6 pb-5 text-white ring-1 ring-white/10 dark:overflow-visible dark:rounded-none dark:bg-transparent dark:px-1 dark:pt-3 dark:pb-2 dark:ring-0"
     >
       {/* 浅色模式下 Hero 自己就是一块登录页；深色模式交给页面背景，这里不再叠一层点阵。 */}
-      <div aria-hidden="true" className="absolute inset-0 -z-10 dark:hidden">
-        <div className="absolute inset-0 overflow-hidden [mask-image:radial-gradient(ellipse_75%_75%_at_35%_50%,black,transparent)]">
+      <div
+        aria-hidden="true"
+        data-slot="overview-hero-backdrop"
+        className="pointer-events-none absolute inset-0 -z-10 dark:hidden"
+      >
+        <div
+          aria-hidden="true"
+          data-slot="overview-hero-dotgrid-mask"
+          className="pointer-events-none absolute inset-0 overflow-hidden [mask-image:radial-gradient(ellipse_75%_75%_at_35%_50%,black,transparent)]"
+        >
           <DotGrid
             dotSize={3}
             gap={22}
@@ -78,9 +86,18 @@ export function OverviewHero({ tenantName, counts, loading, reducedMotion }: Ove
             strength={0.7}
           />
         </div>
-        <span className="pointer-events-none absolute -bottom-[380px] -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]" />
-        <span className="pointer-events-none absolute -top-[420px] -right-40 size-[520px] rounded-full bg-brand-600/15 blur-[120px]" />
-        <span className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent" />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-[380px] -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-[420px] -right-40 size-[520px] rounded-full bg-brand-600/15 blur-[120px]"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent"
+        />
       </div>
 
       <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs">

@@ -133,6 +133,17 @@ describe("顶栏", () => {
     )
     expect(document.documentElement).not.toHaveClass("dark")
   })
+
+  it("正向（回归）：顶栏相对定位且层级高于内容区，用户菜单不被总览装饰层遮挡", () => {
+    renderShell()
+
+    const header = document.querySelector('[data-slot="shell-header"]')
+    expect(header).not.toBeNull()
+    expect(header).toHaveClass("relative")
+    expect(header).toHaveClass("z-30")
+    // 半透明模糊保留；层级问题靠 z-index 解决，不是把 backdrop-blur 删掉。
+    expect(header).toHaveClass("backdrop-blur-md")
+  })
 })
 
 describe("验收 2：键盘操作、选中高亮与滑动指示器", () => {
