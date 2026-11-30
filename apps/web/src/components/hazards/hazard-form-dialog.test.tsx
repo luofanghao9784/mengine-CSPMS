@@ -218,6 +218,37 @@ describe("F-52 危大表单未保存附件清理", () => {
     ])
   })
 
+  it("替换上传失败时保留旧附件，不提前删除暂存文件", async () => {
+    const user = userEvent.setup()
+    const first = uploadedFile("33333333-3333-4333-8333-333333333333", "演示-保留前（测试）")
+    const harness = createApi([first], makeDetail())
+    harness.uploadAttachment.mockResolvedValueOnce({
+      ok: false,
+      error: { message: "演示-上传失败（测试）" },
+    })
+
+    render(
+      <HazardFormDialog
+        open
+        onOpenChange={() => undefined}
+        projectId={PROJECT_ID}
+        mode="create"
+        categories={CATEGORIES}
+        api={harness.api}
+        onSaved={() => undefined}
+      />,
+    )
+
+    const input = screen.getByLabelText(/专项施工方案上传/)
+    await user.upload(input, file("演示-保留前（测试）.pdf"))
+    expect(await screen.findByText("演示-保留前（测试）.pdf")).toBeInTheDocument()
+    await user.upload(input, file("演示-上传失败（测试）.pdf"))
+
+    expect(await screen.findByText("演示-上传失败（测试）")).toBeInTheDocument()
+    expect(harness.deleteUpload).not.toHaveBeenCalled()
+    expect(screen.getByText("演示-保留前（测试）.pdf")).toBeInTheDocument()
+  })
+
   it("保存成功后不调用删除接口，新上传文件随记录转正", async () => {
     const user = userEvent.setup()
     const upload = uploadedFile("33333333-3333-4333-8333-333333333333", "演示-保存上传（测试）")

@@ -242,12 +242,12 @@ export function HazardFormDialog({
     setUploading(uploadItem)
     try {
       const previous = attachments[uploadItem]
-      if (previous !== undefined && pendingUploadIds.current.has(previous.fileId)) {
-        // 同一上传项重新上传：先删掉本次弹窗里刚上传、尚未保存的旧文件。
-        void deletePendingUpload(previous.fileId)
-      }
       const result = await api.uploadAttachment(projectId, uploadItem, file)
       if (result.ok) {
+        if (previous !== undefined && pendingUploadIds.current.has(previous.fileId)) {
+          // 新文件上传成功后再删本次弹窗里刚上传、尚未保存的旧文件；上传失败时保留旧附件。
+          void deletePendingUpload(previous.fileId)
+        }
         pendingUploadIds.current.add(result.data.id)
         setAttachments((current) => ({ ...current, [uploadItem]: uploadedToAttachment(result.data) }))
       } else {
