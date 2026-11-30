@@ -7,7 +7,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -905,6 +905,12 @@ describe('F-63 事件提醒附件', () => {
         );
         expect(gone.rows[0]?.total).toBe(0);
         expect((await stat(storageFile(ctx, orphanKey))).size).toBe(PDF_CONTENT.length);
+
+        // F-67：孤儿清理默认有 60 分钟宽限，把这份孤儿文件的 mtime 调到 2 小时前，
+        // 才进入可删范围；保留中的两份文件仍是刚写入的，同时验证宽限内不删。
+        const orphanPath = storageFile(ctx, orphanKey);
+        const twoHoursAgo = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+        await utimes(orphanPath, twoHoursAgo, twoHoursAgo);
 
         const command = await runCli(['event:cleanup-attachments'], {
           DATABASE_URL: ctx.url,

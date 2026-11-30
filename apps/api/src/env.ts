@@ -7,6 +7,11 @@ import { MAX_CLOCK_TOLERANCE_SECONDS, MAX_TOKEN_TTL_SECONDS, PASSWORD_POLICY_RAN
 import { assertProductionDatabaseUrlWithoutSchema } from './db/target.ts';
 import { parseTrustProxyString, type TrustProxySetting } from './env/trust-proxy.ts';
 import { LOG_LEVELS } from './logging.ts';
+import {
+  DEFAULT_FILE_CLEANUP_INTERVAL_MINUTES,
+  DEFAULT_FILE_ORPHAN_GRACE_MINUTES,
+  MIN_FILE_ORPHAN_GRACE_MINUTES,
+} from './maintenance/cleanup-config.ts';
 
 /**
  * 环境变量读取与校验。
@@ -147,6 +152,23 @@ const envSchema = z.object({
     .default(DEFAULT_FILE_BATCH_MAX_BYTES),
 
   /**
+   * F-67 孤儿文件宽限（我方口径）：只删「最后修改时间早于 当前时间 − 宽限」的孤儿文件。
+   * 单位分钟，最小 5，默认 60。非法值启动失败，错误信息只有变量名与原因。
+   */
+  FILE_ORPHAN_GRACE_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(MIN_FILE_ORPHAN_GRACE_MINUTES)
+    .default(DEFAULT_FILE_ORPHAN_GRACE_MINUTES),
+
+  /** F-67 服务内定时清理间隔，分钟；0 关闭，默认 60。 */
+  FILE_CLEANUP_INTERVAL_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .default(DEFAULT_FILE_CLEANUP_INTERVAL_MINUTES),
+
+  /**
    * 数据库连接串（F-13），选填：不填时 `/readyz` 判未就绪（503），进程仍可启动，
    * 便于还没接数据库的本地环境跑 `pnpm dev:api`。填了必须是 postgresql:// 形式。
    * 校验失败时错误信息只报变量名与原因，不回显连接串内容。
@@ -204,6 +226,12 @@ export interface ApiEnv {
   readonly FILE_STORAGE_DIR: string;
   readonly FILE_MAX_BYTES: number;
   readonly FILE_BATCH_MAX_BYTES: number;
+  /**
+   * F-67 文件清理参数。`loadEnv` 总会补默认值；直接构造 `ApiEnv` 的测试夹具可以省略，
+   * 定时器与命令按 `maintenance/cleanup-config.ts` 的默认值处理。
+   */
+  readonly FILE_ORPHAN_GRACE_MINUTES?: number | undefined;
+  readonly FILE_CLEANUP_INTERVAL_MINUTES?: number | undefined;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */

@@ -48,6 +48,8 @@ describe('loadEnv', () => {
       FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
       FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
       FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
+      FILE_ORPHAN_GRACE_MINUTES: 60,
+      FILE_CLEANUP_INTERVAL_MINUTES: 60,
     });
   });
 
@@ -90,7 +92,9 @@ describe('loadEnv', () => {
     expect(Object.keys(env).sort()).toEqual([
       'APP_ENV',
       'FILE_BATCH_MAX_BYTES',
+      'FILE_CLEANUP_INTERVAL_MINUTES',
       'FILE_MAX_BYTES',
+      'FILE_ORPHAN_GRACE_MINUTES',
       'FILE_STORAGE_DIR',
       'HOST',
       'LOGIN_RATE_LIMIT_IP_LOCK_SECONDS',
@@ -260,6 +264,27 @@ describe('loadEnv', () => {
       expect(error.problems[0]).toContain('FILE_MAX_BYTES');
       expect(error.problems.join('\n')).not.toContain(value);
     }
+  });
+
+  it.each(['3', '测试-不是分钟数'])(
+    'F-67 孤儿宽限 FILE_ORPHAN_GRACE_MINUTES=%s 时拒绝启动，文案只含变量名与原因',
+    (value) => {
+      const error = catchError(baseSource({ FILE_ORPHAN_GRACE_MINUTES: value })) as EnvError;
+
+      expect(error).toBeInstanceOf(EnvError);
+      expect(error.problems).toHaveLength(1);
+      expect(error.problems[0]).toContain('FILE_ORPHAN_GRACE_MINUTES');
+      expect(error.problems.join('\n')).not.toContain(value);
+    },
+  );
+
+  it('F-67 定时清理间隔为 0 时允许（关闭），负值拒绝', () => {
+    expect(loadEnv(baseSource({ FILE_CLEANUP_INTERVAL_MINUTES: '0' })).FILE_CLEANUP_INTERVAL_MINUTES).toBe(0);
+
+    const error = catchError(baseSource({ FILE_CLEANUP_INTERVAL_MINUTES: '-1' })) as EnvError;
+    expect(error).toBeInstanceOf(EnvError);
+    expect(error.problems[0]).toContain('FILE_CLEANUP_INTERVAL_MINUTES');
+    expect(error.problems.join('\n')).not.toContain('-1');
   });
 
   it('development / test 缺省用系统临时目录下的子目录', () => {
