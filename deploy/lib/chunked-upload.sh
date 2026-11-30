@@ -9,17 +9,51 @@
 
 DEPLOY_CHUNK_RETRIES="${DEPLOY_CHUNK_RETRIES:-20}"
 DEPLOY_CHUNK_RETRY_DELAY="${DEPLOY_CHUNK_RETRY_DELAY:-1}"
+# 单次上传 ssh 调用的挂钟上限（秒）。测试机走中继，会出现连接不断开但不再传数据，
+# 只靠 ConnectTimeout 会永久卡住，重试逻辑永远轮不到（第九批真实遇到）。
+DEPLOY_CHUNK_TIMEOUT="${DEPLOY_CHUNK_TIMEOUT:-90}"
 
 deploy_upload_ssh_timeout() {
   printf '%s' "${SSH_TIMEOUT:-10}"
 }
 
+# 校验 DEPLOY_CHUNK_TIMEOUT 为正整数（秒），合法时输出该值。
+deploy_upload_chunk_timeout() {
+  case "${DEPLOY_CHUNK_TIMEOUT:-}" in
+    '' | *[!0-9]*)
+      deploy_err "DEPLOY_CHUNK_TIMEOUT 必须是正整数（单位秒），当前：${DEPLOY_CHUNK_TIMEOUT:-未设置}"
+      return 1
+      ;;
+  esac
+  if [ "$DEPLOY_CHUNK_TIMEOUT" -le 0 ]; then
+    deploy_err "DEPLOY_CHUNK_TIMEOUT 必须大于 0，当前：$DEPLOY_CHUNK_TIMEOUT"
+    return 1
+  fi
+  printf '%s' "$DEPLOY_CHUNK_TIMEOUT"
+}
+
 # 所有分块相关远端命令都带 MENGINE_UPLOAD 标识（对真实 shell 是空操作，
 # 测试桩据此识别上传类命令）；不使用 eval。
+# 单次调用同时加保活（ServerAliveInterval/ServerAliveCountMax）与 wall clock 上限：
+# 中继链路可能连接不断开但不再传数据，保活让 ssh 自己发现死连接，
+# timeout 保证单次调用有界；超时按失败处理，进入该块的重试。
+# 主机上没有 timeout 命令时退化为不包，只告警一次。
 deploy_upload_ssh() {
   local host=$1
   local script=$2
-  ssh -o BatchMode=yes -o ConnectTimeout="$(deploy_upload_ssh_timeout)" \
+  local limit
+  local -a runner=()
+  if ! limit=$(deploy_upload_chunk_timeout); then
+    return 1
+  fi
+  if command -v timeout >/dev/null 2>&1; then
+    runner=(timeout "$limit")
+  elif [ -z "${DEPLOY_CHUNK_TIMEOUT_WARNED:-}" ]; then
+    DEPLOY_CHUNK_TIMEOUT_WARNED=1
+    deploy_warn "缺少 timeout 命令：单次上传 ssh 调用不加超时（DEPLOY_CHUNK_TIMEOUT=${limit}s 不生效），仅依赖 ServerAlive 保活"
+  fi
+  "${runner[@]+"${runner[@]}"}" ssh -o BatchMode=yes -o ConnectTimeout="$(deploy_upload_ssh_timeout)" \
+    -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
     -o StrictHostKeyChecking=yes "$host" "$script"
 }
 
@@ -240,6 +274,10 @@ deploy_upload_file() {
       return 1
       ;;
   esac
+  # 非法超时值在发起上传前就拒绝，避免每块都失败一次才报错。
+  if ! deploy_upload_chunk_timeout >/dev/null; then
+    return 1
+  fi
 
   deploy_upload_file_chunked "$local_file" "$host" "$remote_path"
 }

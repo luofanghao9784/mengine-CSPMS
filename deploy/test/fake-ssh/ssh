@@ -56,6 +56,14 @@ if [ -n "$upload_mode" ]; then
     exit 0
   fi
 
+  # 模拟「连接已建立但不再传数据」：挂住直到外层 timeout 终止（第九批真实场景）。
+  # exec 让 sleep 成为直接子进程，timeout 发的 TERM 能真正结束它，不留后台进程。
+  if [ "${STUB_UPLOAD_HANG_ONCE:-0}" = "1" ] && [[ $script == *'cat >'* ]] &&
+    [ ! -f "$STUB_SERVER_ROOT/.stub-upload-hanged.once" ]; then
+    : >"$STUB_SERVER_ROOT/.stub-upload-hanged.once"
+    exec sleep "${STUB_UPLOAD_HANG_SECONDS:-60}"
+  fi
+
   # 模拟「某块第一次写入被截断」：只截断第一次带 cat > 的写入，随后放行。
   if [ "${STUB_UPLOAD_TRUNCATE_ONCE:-0}" = "1" ] && [[ $script == *'cat >'* ]] &&
     [ ! -f "$STUB_SERVER_ROOT/.stub-upload-truncated.once" ]; then

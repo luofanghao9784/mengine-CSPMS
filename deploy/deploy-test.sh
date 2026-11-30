@@ -104,6 +104,8 @@ usage() {
   DEPLOY_UPLOAD_CHUNK_KB  正整数（单位 KB，如 64）时按块上传并核对大小后续传；
                           不设则用 scp，行为与原来一致
   DEPLOY_CHUNK_RETRIES    分块上传单块失败的重试次数，默认 20
+  DEPLOY_CHUNK_TIMEOUT    单次上传 ssh 调用的超时（秒，正整数），默认 90；
+                          超时按失败处理，进入该块的重试
 
 退出码：0 成功；1 失败；2 参数错误
 USAGE

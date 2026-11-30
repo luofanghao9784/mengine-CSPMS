@@ -42,6 +42,7 @@
 | `DEPLOY_UPLOAD_CHUNK_KB` | 未设置 | 设为正整数（单位 KB，如 `64`）时按块上传并可续传；不设则用 `scp` |
 | `DEPLOY_CHUNK_RETRIES` | `20` | 分块上传单块失败的重试次数 |
 | `DEPLOY_CHUNK_RETRY_DELAY` | `1` | 分块重试间隔（秒） |
+| `DEPLOY_CHUNK_TIMEOUT` | `90` | 单次上传 ssh 调用的超时（秒，正整数）；超时按失败处理并进入该块重试 |
 
 发布额外 CLI 参数：
 
@@ -77,6 +78,7 @@ DEPLOY_UPLOAD_CHUNK_KB=64 bash deploy/deploy-test.sh
 ```
 
 - 每个文件按块写成 `<远端路径>.partNNNNN`，每块写完立即核对远端大小；单块失败按 `DEPLOY_CHUNK_RETRIES`（默认 20）重试。
+- 单次上传 ssh 调用带保活（`ServerAliveInterval=5`、`ServerAliveCountMax=3`）与超时（`DEPLOY_CHUNK_TIMEOUT`，默认 90 秒，须为正整数）。中继链路会出现「连接不断开但不再传数据」，保活让 ssh 自己发现死连接，`timeout` 保证单次调用有界；超时按失败处理，进入该块的重试。主机上没有 `timeout` 命令时退化为不包，并打一条告警。
 - 已存在且大小正确的分块直接跳过，断线后重新执行即可续传。
 - 全部分块传完后在远端合并、删除分块，并比对远端与本地 `sha256`；不一致即失败。
 - 任一步失败都会返回非 0、尽力删除远端残留分块，本地中止发布（不会触发远端部署）；远端 `remote-deploy.sh` 的 sha256 校验仍是最后一道防线。

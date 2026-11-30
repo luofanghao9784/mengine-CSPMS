@@ -42,7 +42,8 @@ unset STUB_SERVER_ROOT STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_P
   STUB_DIR_BASE STUB_DIR_DATA STUB_DIR_INCOMING STUB_DIR_RELEASES STUB_DIR_BACKUPS \
   STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS DO_REQUIRE_LOGIN_SMOKE \
   STUB_UPLOAD_TRUNCATE_ONCE STUB_UPLOAD_SHA_OVERRIDE STUB_SCP_FAIL_MATCH \
-  DEPLOY_UPLOAD_CHUNK_KB DEPLOY_CHUNK_RETRIES DEPLOY_CHUNK_RETRY_DELAY || true
+  STUB_UPLOAD_HANG_ONCE STUB_UPLOAD_HANG_SECONDS \
+  DEPLOY_UPLOAD_CHUNK_KB DEPLOY_CHUNK_RETRIES DEPLOY_CHUNK_RETRY_DELAY DEPLOY_CHUNK_TIMEOUT || true
 
 STUB_FAKE_PASSWORD='测试-口令-仅桩'
 STUB_FAKE_TOKEN='测试-令牌-仅桩-不可外泄'
@@ -1936,6 +1937,59 @@ else
   fail 'sha 不一致时留下了无效的合并文件'
 fi
 
+# 验收 8：某块第一次写入「挂住」（连接不断开但不再传数据）-> 单次调用被 timeout
+# 终止，该块按失败重试，整体上传成功且总耗时有界。
+# DEPLOY_CHUNK_TIMEOUT 设为 2 秒；桩默认挂 60 秒，临时去掉 timeout 后本用例会因
+# 耗时超过 20 秒的界限而失败（变异自检）。
+init_stub_server
+export STUB_UPLOAD_HANG_ONCE=1 DEPLOY_CHUNK_TIMEOUT=2
+: >"$WORK/chunk-ssh.log"
+f60_hang_start=$(date +%s)
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-hang.bin' || rc=$?
+f60_hang_elapsed=$(($(date +%s) - f60_hang_start))
+unset STUB_UPLOAD_HANG_ONCE DEPLOY_CHUNK_TIMEOUT
+f60_target="$(f60_stub_root)/opt/jianli/incoming/f60-hang.bin"
+if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "$f60_local_sha" ]; then
+  pass '写入挂住后该块重试，整体上传成功且 sha256 一致'
+else
+  fail "写入挂住后的重试用例失败（rc=$rc，耗时 ${f60_hang_elapsed}s）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+if [ "$f60_hang_elapsed" -le 20 ]; then
+  pass "写入挂住时单次上传被超时终止，总耗时有界（${f60_hang_elapsed}s ≤ 20s）"
+else
+  fail "写入挂住时耗时 ${f60_hang_elapsed}s，超过 20s 界限（timeout 未生效）"
+fi
+hang_writes=$(grep -cE 'cat > .*f60-hang\.bin\.part00001' "$WORK/chunk-ssh.log" || true)
+if [ "${hang_writes:-0}" -eq 2 ]; then
+  pass '挂住的第 1 块共写入 2 次（超时失败 + 重试）'
+else
+  fail "挂住的第 1 块应写入 2 次，实际 ${hang_writes:-0} 次"
+fi
+if [ -z "$(f60_no_part_left)" ]; then
+  pass '写入挂住并重试成功后无 .part 残留'
+else
+  fail '写入挂住并重试成功后仍有 .part 残留'
+fi
+
+# 非法单次超时值：发起上传前就拒绝，并说明是哪个环境变量。
+init_stub_server
+export DEPLOY_CHUNK_TIMEOUT=abc
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-bad-timeout.bin' || rc=$?
+unset DEPLOY_CHUNK_TIMEOUT
+if [ "$rc" -ne 0 ] && grep -q 'DEPLOY_CHUNK_TIMEOUT 必须是正整数' "$WORK/chunk-err.txt"; then
+  pass '非法 DEPLOY_CHUNK_TIMEOUT 被拒绝'
+else
+  fail "非法 DEPLOY_CHUNK_TIMEOUT 未被拒绝（rc=$rc）"
+fi
+if [ ! -f "$(f60_stub_root)/opt/jianli/incoming/f60-bad-timeout.bin" ]; then
+  pass '非法 DEPLOY_CHUNK_TIMEOUT 时未发起上传'
+else
+  fail '非法 DEPLOY_CHUNK_TIMEOUT 时仍写了远端文件'
+fi
+
 # 非法分块大小直接拒绝，不发起上传。
 init_stub_server
 F60_CHUNK_KB='abc'
@@ -1972,6 +2026,23 @@ if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "
 else
   fail "默认 scp 上传用例失败（rc=$rc）"
   sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+
+if grep -q 'DEPLOY_CHUNK_TIMEOUT' "$DEPLOY_DIR/README.md"; then
+  pass 'README 说明 DEPLOY_CHUNK_TIMEOUT'
+else
+  fail 'README 缺少 DEPLOY_CHUNK_TIMEOUT'
+fi
+if grep -q 'DEPLOY_CHUNK_TIMEOUT' "$DEPLOY_SH"; then
+  pass 'deploy-test.sh 帮助文本含 DEPLOY_CHUNK_TIMEOUT'
+else
+  fail 'deploy-test.sh 帮助文本缺少 DEPLOY_CHUNK_TIMEOUT'
+fi
+if grep -q 'ServerAliveInterval=5' "$DEPLOY_DIR/lib/chunked-upload.sh" &&
+  grep -q 'ServerAliveCountMax=3' "$DEPLOY_DIR/lib/chunked-upload.sh"; then
+  pass '上传 ssh 调用带保活参数（5s × 3）'
+else
+  fail '上传 ssh 调用缺少保活参数'
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"
