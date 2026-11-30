@@ -317,14 +317,17 @@ export function createCleanupTasks(
 
 /**
  * 是否启动服务内定时器：
- * - `APP_ENV=test` 默认关闭（测试里直接构造调度器并注入时钟、间隔）；
- * - `FILE_CLEANUP_INTERVAL_MINUTES=0` 关闭；
- * - 没有数据库连接串时不启动。
+ * - `APP_ENV=test`：只有原始环境变量显式提供 `FILE_CLEANUP_INTERVAL_MINUTES` 且大于 0 才启动，
+ *   避免 CI、单测、集成测试默默起定时器；
+ * - 其他环境：未设置或设置 0 时关闭，未设置时按默认 60 启动；
+ * - 没有数据库连接串时不启动（由 `startCleanupFromEnv` 判断并记日志）。
  */
 export function cleanupSchedulerEnabled(env: ApiEnv): boolean {
-  if (env.APP_ENV === 'test') return false;
   const interval =
     env.FILE_CLEANUP_INTERVAL_MINUTES ?? DEFAULT_FILE_CLEANUP_INTERVAL_MINUTES;
+  if (env.APP_ENV === 'test') {
+    return env.FILE_CLEANUP_INTERVAL_EXPLICIT === true && interval > 0;
+  }
   return interval > 0;
 }
 
@@ -334,16 +337,38 @@ export interface StartCleanupFromEnvOptions {
   readonly logger: AppLogger;
 }
 
-/** 进程入口的接入点：条件不满足或没有数据库时返回 null，不注册任何定时器。 */
+/**
+ * 进程入口的接入点：条件不满足或没有数据库时返回 null，不注册任何定时器。
+ *
+ * F-69 起，非 test 环境在未启用时记一条 info 日志说明原因（间隔为 0 / 无数据库）；
+ * test 环境保持安静，避免测试噪音。启用时只记间隔与宽限分钟数，不记任何路径。
+ */
 export function startCleanupFromEnv(options: StartCleanupFromEnvOptions): CleanupScheduler | null {
-  if (!cleanupSchedulerEnabled(options.env)) return null;
-  const databaseUrl = options.env.DATABASE_URL;
-  if (databaseUrl === undefined || options.db === null) return null;
-
   const intervalMinutes =
     options.env.FILE_CLEANUP_INTERVAL_MINUTES ?? DEFAULT_FILE_CLEANUP_INTERVAL_MINUTES;
+  const testEnvironment = options.env.APP_ENV === 'test';
+
+  if (!cleanupSchedulerEnabled(options.env)) {
+    if (!testEnvironment) {
+      options.logger.info({ reason: 'interval=0' }, '文件清理定时未启用');
+    }
+    return null;
+  }
+
+  const databaseUrl = options.env.DATABASE_URL;
+  if (databaseUrl === undefined || options.db === null) {
+    if (!testEnvironment) {
+      options.logger.info({ reason: 'no-database' }, '文件清理定时未启用');
+    }
+    return null;
+  }
+
   const graceMinutes =
     options.env.FILE_ORPHAN_GRACE_MINUTES ?? DEFAULT_FILE_ORPHAN_GRACE_MINUTES;
+  options.logger.info(
+    { intervalMinutes, graceMinutes },
+    '文件清理定时已启用',
+  );
   return startCleanupScheduler({
     logger: options.logger,
     // 三个命令共用同一份环境；宽限转成字符串，与 CLI 的解析口径一致。

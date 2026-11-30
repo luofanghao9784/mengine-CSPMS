@@ -50,6 +50,7 @@ describe('loadEnv', () => {
       FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
       FILE_ORPHAN_GRACE_MINUTES: 60,
       FILE_CLEANUP_INTERVAL_MINUTES: 60,
+      FILE_CLEANUP_INTERVAL_EXPLICIT: false,
     });
   });
 
@@ -92,6 +93,7 @@ describe('loadEnv', () => {
     expect(Object.keys(env).sort()).toEqual([
       'APP_ENV',
       'FILE_BATCH_MAX_BYTES',
+      'FILE_CLEANUP_INTERVAL_EXPLICIT',
       'FILE_CLEANUP_INTERVAL_MINUTES',
       'FILE_MAX_BYTES',
       'FILE_ORPHAN_GRACE_MINUTES',
@@ -285,6 +287,20 @@ describe('loadEnv', () => {
     expect(error).toBeInstanceOf(EnvError);
     expect(error.problems[0]).toContain('FILE_CLEANUP_INTERVAL_MINUTES');
     expect(error.problems.join('\n')).not.toContain('-1');
+  });
+
+  it('F-69 记录定时清理间隔是否由原始环境显式提供', () => {
+    expect(loadEnv(baseSource()).FILE_CLEANUP_INTERVAL_EXPLICIT).toBe(false);
+    expect(
+      loadEnv(baseSource({ FILE_CLEANUP_INTERVAL_MINUTES: '60' })).FILE_CLEANUP_INTERVAL_EXPLICIT,
+    ).toBe(true);
+    expect(
+      loadEnv(baseSource({ FILE_CLEANUP_INTERVAL_MINUTES: '0' })).FILE_CLEANUP_INTERVAL_EXPLICIT,
+    ).toBe(true);
+    // 空白值等同于没写，不能因为出现键名就被当成显式配置。
+    expect(
+      loadEnv(baseSource({ FILE_CLEANUP_INTERVAL_MINUTES: '  ' })).FILE_CLEANUP_INTERVAL_EXPLICIT,
+    ).toBe(false);
   });
 
   it('development / test 缺省用系统临时目录下的子目录', () => {

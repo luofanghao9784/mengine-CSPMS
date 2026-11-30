@@ -79,6 +79,8 @@ Compose 启动必须带 `--env-file /opt/jianli/shared/.env`（见 `deploy/serve
 | `FILE_ORPHAN_GRACE_MINUTES` | `60` | 孤儿文件宽限，分钟，最小 5。只删最后修改时间早于「当前时间 − 宽限」的孤儿文件，避免误删刚上传、还没入库的文件。手工命令与定时任务共用。 |
 | `FILE_CLEANUP_INTERVAL_MINUTES` | `60` | 定时清理间隔，分钟；`0` 关闭。`APP_ENV=test` 时进程默认不启动定时器。 |
 
+`APP_ENV=test` 的测试环境需在本项目 `.env` 显式写 `FILE_CLEANUP_INTERVAL_MINUTES=60`（或其它大于 `0` 的分钟数）才会启用定时清理；未显式设置时即使默认值是 60 也不启动。该键仍为选填，`env-keys.txt` 不新增必需键。
+
 每轮依次执行三项：危大暂存附件清理（超过 24 小时未转正）、记录附件暂存清理（超过 24 小时未转正）、
 事件/文件孤儿清理（库表里没有任何 `storage_key` 记录的文件，且超过宽限）。用 PostgreSQL
 advisory lock 保证同一时刻只有一个进程在清理；服务启动后先等 1–5 分钟再跑第一次。每轮只输出一条 info

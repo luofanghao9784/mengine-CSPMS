@@ -13,6 +13,7 @@ import {
   DEFAULT_FILE_STORAGE_DIR,
   loadEnv,
 } from '../env.ts';
+import type { Db } from '../data/db.ts';
 import type { AppLogger } from '../logging.ts';
 import {
   cleanupSchedulerEnabled,
@@ -354,6 +355,118 @@ describe('F-67 清理定时器', () => {
     expect(
       cleanupSchedulerEnabled(loadEnv({ ...productionBase, FILE_CLEANUP_INTERVAL_MINUTES: '0' })),
     ).toBe(false);
+  });
+
+  it('验收1：APP_ENV=test 且未显式设置间隔时不启动，也不记日志', () => {
+    const env = loadEnv({
+      APP_ENV: 'test',
+      PORT: '3100',
+      TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+      DATABASE_URL: 'postgresql://mengine_app:local-fake-app@127.0.0.1:55432/mengine_f69_test',
+    });
+    const { logger, logs } = captureLogger();
+
+    expect(env.FILE_CLEANUP_INTERVAL_EXPLICIT).toBe(false);
+    expect(cleanupSchedulerEnabled(env)).toBe(false);
+    expect(startCleanupFromEnv({ env, db: {} as Db, logger })).toBeNull();
+    expect(logs).toEqual([]);
+  });
+
+  it('验收2、5：APP_ENV=test 显式设置间隔时启动，并记录间隔与宽限（不含路径）', async () => {
+    const env = loadEnv({
+      APP_ENV: 'test',
+      PORT: '3100',
+      TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+      DATABASE_URL: 'postgresql://mengine_app:local-fake-app@127.0.0.1:55432/mengine_f69_test',
+      FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+      FILE_CLEANUP_INTERVAL_MINUTES: '60',
+      FILE_ORPHAN_GRACE_MINUTES: '90',
+    });
+    const { logger, logs } = captureLogger();
+
+    expect(env.FILE_CLEANUP_INTERVAL_EXPLICIT).toBe(true);
+    expect(cleanupSchedulerEnabled(env)).toBe(true);
+    const scheduler = startCleanupFromEnv({ env, db: {} as Db, logger });
+    expect(scheduler).not.toBeNull();
+
+    expect(logs).toEqual([
+      {
+        level: 'info',
+        message: '文件清理定时已启用',
+        fields: { intervalMinutes: 60, graceMinutes: 90 },
+      },
+    ]);
+    // 日志只写分钟数，不写存储根目录。
+    expect(JSON.stringify(logs)).not.toContain(DEFAULT_FILE_STORAGE_DIR);
+
+    await scheduler!.stop();
+  });
+
+  it('验收3：APP_ENV=test 显式设置 0 时不启动，test 环境不记日志', () => {
+    const env = loadEnv({
+      APP_ENV: 'test',
+      PORT: '3100',
+      TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+      DATABASE_URL: 'postgresql://mengine_app:local-fake-app@127.0.0.1:55432/mengine_f69_test',
+      FILE_CLEANUP_INTERVAL_MINUTES: '0',
+    });
+    const { logger, logs } = captureLogger();
+
+    expect(env.FILE_CLEANUP_INTERVAL_EXPLICIT).toBe(true);
+    expect(cleanupSchedulerEnabled(env)).toBe(false);
+    expect(startCleanupFromEnv({ env, db: {} as Db, logger })).toBeNull();
+    expect(logs).toEqual([]);
+  });
+
+  it('验收4：development / production 未设置时按默认 60 启动，0 关闭', () => {
+    const base = {
+      PORT: '3100',
+      TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+      FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+    };
+    for (const appEnv of ['development', 'production'] as const) {
+      const env = loadEnv({ ...base, APP_ENV: appEnv });
+      expect(env.FILE_CLEANUP_INTERVAL_EXPLICIT).toBe(false);
+      expect(env.FILE_CLEANUP_INTERVAL_MINUTES).toBe(60);
+      expect(cleanupSchedulerEnabled(env)).toBe(true);
+      expect(
+        cleanupSchedulerEnabled(loadEnv({ ...base, APP_ENV: appEnv, FILE_CLEANUP_INTERVAL_MINUTES: '0' })),
+      ).toBe(false);
+    }
+  });
+
+  it('验收5：非 test 环境未启用时记一条 info 日志并说明原因', () => {
+    const base = {
+      APP_ENV: 'production',
+      PORT: '3100',
+      TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+      FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+    };
+
+    const intervalZero = captureLogger();
+    expect(
+      startCleanupFromEnv({
+        env: loadEnv({ ...base, FILE_CLEANUP_INTERVAL_MINUTES: '0' }),
+        db: null,
+        logger: intervalZero.logger,
+      }),
+    ).toBeNull();
+    expect(intervalZero.logs).toEqual([
+      { level: 'info', message: '文件清理定时未启用', fields: { reason: 'interval=0' } },
+    ]);
+
+    const noDatabase = captureLogger();
+    expect(
+      startCleanupFromEnv({
+        env: loadEnv(base),
+        db: null,
+        logger: noDatabase.logger,
+      }),
+    ).toBeNull();
+    expect(noDatabase.logs).toEqual([
+      { level: 'info', message: '文件清理定时未启用', fields: { reason: 'no-database' } },
+    ]);
+    expect(JSON.stringify(noDatabase.logs)).not.toContain(DEFAULT_FILE_STORAGE_DIR);
   });
 
   it('锁连接空闲时触发 error 不抛未处理错误，下一轮重新连接并正常执行', async () => {
