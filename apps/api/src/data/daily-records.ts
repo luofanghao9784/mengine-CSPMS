@@ -20,6 +20,10 @@ import {
   saveNoticeContactForms,
   type NoticeContactFormWriteInput,
 } from './notice-contact-forms.ts';
+import {
+  listRecordTailAttachments,
+  syncRecordTailAttachments,
+} from './record-attachments.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
 interface DailyRecordRow {
@@ -41,6 +45,7 @@ interface DailyRecordRow {
   decided_at: Date | null;
   decided_by_user_id: string | null;
   return_reason: string | null;
+  watermark: string | null;
 }
 
 interface LockedRecordRow {
@@ -56,7 +61,7 @@ const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, p.name AS project
                               d.record_date, d.content, d.summary, d.status,
                               d.created_by_user_id, u.display_name AS created_by_name,
                               d.created_at, d.updated_at, d.submitted_at, d.decided_at,
-                              d.decided_by_user_id, d.return_reason
+                              d.decided_by_user_id, d.return_reason, d.watermark
                        FROM daily_records d
                        INNER JOIN users u ON u.id = d.created_by_user_id
                        INNER JOIN projects p ON p.tenant_id = d.tenant_id AND p.id = d.project_id`;
@@ -93,7 +98,25 @@ function toDailyRecordRecord(
     decidedAt: row.decided_at,
     decidedByUserId: row.decided_by_user_id,
     returnReason: row.return_reason,
+    watermark: row.watermark,
   };
+}
+
+/** 我方口径：水印内容最多 100 字（立达长度未获取）。 */
+export const DAILY_RECORD_WATERMARK_MAX_LENGTH = 100;
+
+/** 空串按「未填写」落库，与单据文本字段同一口径。 */
+function normalizeWatermark(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if ([...trimmed].length > DAILY_RECORD_WATERMARK_MAX_LENGTH) {
+    throw new DataError(
+      DATA_ERROR_CODES.watermarkTooLong,
+      `水印内容最多 ${DAILY_RECORD_WATERMARK_MAX_LENGTH} 个字`,
+    );
+  }
+  return trimmed;
 }
 
 function hasPermission(permissions: readonly string[], code: string): boolean {
@@ -207,7 +230,8 @@ export async function findDailyRecordById(
   const row = result.rows[0];
   if (row === undefined) return null;
   const forms = await findNoticeContactForms(db, scope, recordId);
-  return { ...toDailyRecordRecord(row, viewerUserId), ...forms };
+  const tail = await listRecordTailAttachments(db, scope, recordId);
+  return { ...toDailyRecordRecord(row, viewerUserId), ...forms, ...tail };
 }
 
 export interface CreateDailyRecordInput {
@@ -221,6 +245,10 @@ export interface CreateDailyRecordInput {
   /** F-56 公共尾部；缺省或 null 表示不生成。F-64 支持 imageIds。 */
   readonly contactForm?: NoticeContactFormWriteInput | null;
   readonly notice?: NoticeContactFormWriteInput | null;
+  /** F-65 记录尾部；缺省表示没有附件 / 水印。 */
+  readonly fileIds?: readonly string[];
+  readonly imageIds?: readonly string[];
+  readonly watermark?: string | null;
 }
 
 /** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
@@ -238,9 +266,9 @@ export async function createDailyRecord(
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO daily_records
          (tenant_id, project_id, group_code, sub_type, record_date, content, summary,
-          status, created_by_user_id, submitted_at)
+          status, created_by_user_id, submitted_at, watermark)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9,
-               CASE WHEN $8 = 'submitted' THEN NOW() ELSE NULL END)
+               CASE WHEN $8 = 'submitted' THEN NOW() ELSE NULL END, $10)
        RETURNING id`,
       [
         scope.tenantId,
@@ -252,6 +280,7 @@ export async function createDailyRecord(
         summary,
         input.status,
         input.createdByUserId,
+        normalizeWatermark(input.watermark ?? null),
       ],
     );
     const id = inserted.rows[0]?.id;
@@ -269,6 +298,10 @@ export async function createDailyRecord(
     await saveNoticeContactForms(tx, scope, id, input.createdByUserId, {
       contactForm: input.contactForm ?? null,
       notice: input.notice ?? null,
+    });
+    await syncRecordTailAttachments(tx, scope, id, input.createdByUserId, {
+      ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
+      ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
     const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
     if (record === null) {
@@ -288,6 +321,10 @@ export interface UpdateDailyRecordInput {
   /** F-56 公共尾部；缺省保持不变，null 删除，对象则新增或更新。F-64 支持 imageIds。 */
   readonly contactForm?: NoticeContactFormWriteInput | null;
   readonly notice?: NoticeContactFormWriteInput | null;
+  /** F-65 记录尾部；字段缺省表示该类附件 / 水印保持不变。 */
+  readonly fileIds?: readonly string[];
+  readonly imageIds?: readonly string[];
+  readonly watermark?: string | null;
 }
 
 /**
@@ -375,6 +412,15 @@ export async function updateDailyRecord(
       );
     }
 
+    if (input.watermark !== undefined) {
+      await tx.query(
+        `UPDATE daily_records
+         SET watermark = $4
+         WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+        [scope.tenantId, scope.projectId, recordId, normalizeWatermark(input.watermark)],
+      );
+    }
+
     // 仅首次从暂存变为已提交时同步人员；之后再修改该记录不再同步，避免覆盖管理页的修改。
     if (
       nextStatus === 'submitted'
@@ -387,6 +433,10 @@ export async function updateDailyRecord(
     await saveNoticeContactForms(tx, scope, recordId, input.actorUserId, {
       contactForm: input.contactForm,
       notice: input.notice,
+    });
+    await syncRecordTailAttachments(tx, scope, recordId, input.actorUserId, {
+      ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
+      ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
 
     const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);

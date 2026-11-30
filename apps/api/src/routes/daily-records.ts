@@ -19,6 +19,7 @@ import {
   parseDailyRecordContent,
 } from '../data/daily-records-catalog.ts';
 import {
+  DAILY_RECORD_WATERMARK_MAX_LENGTH,
   createDailyRecord,
   deleteDailyRecords,
   findDailyRecordById,
@@ -56,6 +57,17 @@ const dateSchema = z
 
 const actionSchema = z.enum(['draft', 'submit']);
 const subTypeSchema = z.string().trim().min(1).max(50);
+
+/** F-65 记录尾部水印；我方口径最多 100 字，空串按未填写落库。 */
+const watermarkSchema = z
+  .string()
+  .refine(
+    (value) => [...value].length <= DAILY_RECORD_WATERMARK_MAX_LENGTH,
+    `水印内容最多 ${DAILY_RECORD_WATERMARK_MAX_LENGTH} 个字`,
+  );
+
+/** F-65 记录尾部「上传文件 / 上传图片」的 id 列表；具体上限在业务层按槽位校验。 */
+const attachmentIdsSchema = z.array(z.string().uuid()).max(50);
 
 /**
  * F-56 公共尾部单据。选「是」时处理时间与事由必填（我方口径：立达必填规则未获取），
@@ -114,6 +126,9 @@ const createBodySchema = z
     action: actionSchema,
     contactForm: noticeContactFormBodySchema.nullable().optional(),
     notice: noticeContactFormBodySchema.nullable().optional(),
+    fileIds: attachmentIdsSchema.optional(),
+    imageIds: attachmentIdsSchema.optional(),
+    watermark: watermarkSchema.nullable().optional(),
   })
   .strict();
 
@@ -126,6 +141,9 @@ const updateBodySchema = z
     action: actionSchema,
     contactForm: noticeContactFormBodySchema.nullable().optional(),
     notice: noticeContactFormBodySchema.nullable().optional(),
+    fileIds: attachmentIdsSchema.optional(),
+    imageIds: attachmentIdsSchema.optional(),
+    watermark: watermarkSchema.nullable().optional(),
   })
   .strict();
 
@@ -257,7 +275,7 @@ function handleKnownError(
         requestId,
         400,
         ERROR_CODES.recordAttachmentInvalid,
-        '图片不存在、不属于本项目或与单据类型不符',
+        error.message,
       );
       return true;
     case DATA_ERROR_CODES.recordAttachmentLimitExceeded:
@@ -266,8 +284,11 @@ function handleKnownError(
         requestId,
         400,
         ERROR_CODES.recordAttachmentLimitExceeded,
-        '图片最多 9 张',
+        error.message,
       );
+      return true;
+    case DATA_ERROR_CODES.watermarkTooLong:
+      sendError(reply, requestId, 400, ERROR_CODES.recordWatermarkTooLong, error.message);
       return true;
     default:
       return false;
@@ -310,6 +331,16 @@ function presentDailyRecord(record: DailyRecordRecord) {
     returnReason: record.returnReason,
     contactForm: record.contactForm ?? null,
     notice: record.notice ?? null,
+  };
+}
+
+/** F-65 详情/新增/编辑响应额外带上记录尾部文件、图片与水印；列表接口不返回。 */
+function presentDailyRecordDetail(record: DailyRecordRecord) {
+  return {
+    ...presentDailyRecord(record),
+    files: record.files ?? [],
+    images: record.images ?? [],
+    watermark: record.watermark ?? null,
   };
 }
 
@@ -459,7 +490,7 @@ export function registerDailyRecordRoutes(
         return;
       }
 
-      reply.type('application/json; charset=utf-8').send(presentDailyRecord(record));
+      reply.type('application/json; charset=utf-8').send(presentDailyRecordDetail(record));
     },
   );
 
@@ -493,10 +524,13 @@ export function registerDailyRecordRoutes(
           createdByUserId: context.userId,
           contactForm: toNoticeContactFormValues(body.contactForm),
           notice: toNoticeContactFormValues(body.notice),
+          ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
+          ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
+          ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
         }));
       if (record === undefined) return;
 
-      reply.code(201).type('application/json; charset=utf-8').send(presentDailyRecord(record));
+      reply.code(201).type('application/json; charset=utf-8').send(presentDailyRecordDetail(record));
     },
   );
 
@@ -541,10 +575,13 @@ export function registerDailyRecordRoutes(
           actorPermissions: context.permissions,
           contactForm: toNoticeContactFormValues(body.contactForm),
           notice: toNoticeContactFormValues(body.notice),
+          ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
+          ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
+          ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
         }));
       if (record === undefined) return;
 
-      reply.type('application/json; charset=utf-8').send(presentDailyRecord(record));
+      reply.type('application/json; charset=utf-8').send(presentDailyRecordDetail(record));
     },
   );
 

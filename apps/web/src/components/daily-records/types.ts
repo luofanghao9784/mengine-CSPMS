@@ -22,6 +22,11 @@ export interface DailyRecordItem {
   /** F-56 公共尾部；列表接口不返回，详情接口才有值。 */
   readonly contactForm?: NoticeContactFormRecord | null
   readonly notice?: NoticeContactFormRecord | null
+  /** F-65 记录尾部上传文件 / 图片；列表接口不返回，详情接口才有值。 */
+  readonly files?: readonly NoticeContactFormImage[]
+  readonly images?: readonly NoticeContactFormImage[]
+  /** F-65 水印内容；列表接口不返回。 */
+  readonly watermark?: string | null
 }
 
 export type NoticeContactFormKind = "contact_form" | "notice"
@@ -50,6 +55,9 @@ export interface NoticeContactFormImage {
   readonly sizeBytes: number
   readonly createdAt: string
 }
+
+/** F-65 记录尾部槽位：上传文件、上传图片。 */
+export type RecordTailAttachmentSlot = "record_file" | "record_image"
 
 export interface NoticeContactFormRecord extends NoticeContactFormValues {
   readonly id: string
@@ -87,6 +95,11 @@ export interface DailyRecordWriteInput {
   /** F-56 公共尾部；null 表示不生成/删除，缺省表示修改时保持不变。 */
   readonly contactForm?: NoticeContactFormWriteValues | null
   readonly notice?: NoticeContactFormWriteValues | null
+  /** F-65 记录尾部；保存后应有的全部文件 / 图片 id，缺省表示不动。 */
+  readonly fileIds?: readonly string[]
+  readonly imageIds?: readonly string[]
+  /** F-65 水印内容；缺省表示不动，空串按未填写保存。 */
+  readonly watermark?: string | null
 }
 
 export type DailyRecordsResult<T> =
@@ -127,6 +140,17 @@ export interface DailyRecordsApi {
   previewRecordAttachment?(
     projectId: string,
     imageId: string,
+  ): Promise<DailyRecordsBlobResult>
+  /** F-65 上传记录尾部文件 / 图片到暂存；旧调用方不实现时隐藏上传按钮。 */
+  uploadRecordTailAttachment?(
+    projectId: string,
+    slot: RecordTailAttachmentSlot,
+    file: File,
+  ): Promise<DailyRecordsResult<NoticeContactFormImage>>
+  /** F-65 下载记录附件（带令牌取 blob）。 */
+  downloadRecordAttachment?(
+    projectId: string,
+    attachmentId: string,
   ): Promise<DailyRecordsBlobResult>
 }
 

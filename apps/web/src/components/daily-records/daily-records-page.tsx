@@ -73,6 +73,16 @@ import {
 } from "./notice-contact-forms"
 import { RecordContentView } from "./record-content-view"
 import {
+  RecordTailUploadsSection,
+  RecordTailUploadsView,
+  createEmptyRecordTailDraft,
+  recordTailDraftFromRecord,
+  recordTailWriteInput,
+  validateRecordTailDraft,
+  type RecordTailAttachmentApi,
+  type RecordTailAttachmentsDraft,
+} from "./record-tail-uploads"
+import {
   collectRecordContent,
   createEmptyTableRows,
   createEmptyValues,
@@ -364,6 +374,27 @@ export function DailyRecordsPage({
         }),
     }
   }, [api, projectId])
+
+  /** F-65 记录尾部附件：与 F-64 共用上传/删除/预览接口，下载单独取 blob。 */
+  const tailAttachmentApi = useMemo<RecordTailAttachmentApi>(() => {
+    const upload = api.uploadRecordTailAttachment
+    const remove = api.deleteRecordAttachment
+    const preview = api.previewRecordAttachment
+    const download = api.downloadRecordAttachment
+    return {
+      ...(upload === undefined
+        ? {}
+        : {
+          uploadFile: (file: File) => upload(projectId, "record_file", file),
+          uploadImage: (file: File) => upload(projectId, "record_image", file),
+        }),
+      ...(remove === undefined ? {} : { remove: (id: string) => remove(projectId, id) }),
+      ...(preview === undefined ? {} : { preview: (id: string) => preview(projectId, id) }),
+      ...(download === undefined
+        ? {}
+        : { download: (id: string) => download(projectId, id) }),
+    }
+  }, [api, projectId])
   const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
   const [contractorNames, setContractorNames] = useState<readonly string[]>([])
   const [unitOptions, setUnitOptions] = useState<readonly string[]>([])
@@ -468,6 +499,9 @@ export function DailyRecordsPage({
   const [formBusy, setFormBusy] = useState(false)
   const [contactFormDrafts, setContactFormDrafts] = useState<NoticeContactFormDrafts>(
     createEmptyNoticeContactFormDrafts,
+  )
+  const [tailDraft, setTailDraft] = useState<RecordTailAttachmentsDraft>(
+    createEmptyRecordTailDraft,
   )
 
   const [detail, setDetail] = useState<DailyRecordItem | null>(null)
@@ -581,6 +615,7 @@ export function DailyRecordsPage({
     setFormValues(createEmptyValues(activeSubType, localDateInUtc8()))
     setArrayRows(createEmptyTableRows(activeSubType))
     setContactFormDrafts(createEmptyNoticeContactFormDrafts())
+    setTailDraft(createEmptyRecordTailDraft())
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -621,6 +656,7 @@ export function DailyRecordsPage({
     setFormValues({ ...restored.values, recordDate: row.recordDate })
     setArrayRows(restored.arrays)
     setContactFormDrafts(noticeContactFormDraftsFromRecord(row))
+    setTailDraft(recordTailDraftFromRecord(row))
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -647,28 +683,30 @@ export function DailyRecordsPage({
           : { notice: editing.notice.approvalStatus }),
       }
 
-  /** 弹窗「取消」时删除本次上传但尚未保存的暂存图片；已保存图片不动。 */
-  const discardStagedImages = useCallback(() => {
+  /** 弹窗「取消」时删除本次上传但尚未保存的暂存附件；已保存附件不动。 */
+  const discardStagedAttachments = useCallback(() => {
     const remove = api.deleteRecordAttachment
     if (remove === undefined) return
     const stagedIds = [
       ...contactFormDrafts.contact_form.images,
       ...contactFormDrafts.notice.images,
+      ...tailDraft.files,
+      ...tailDraft.images,
     ]
-      .filter((image) => image.staged)
-      .map((image) => image.id)
+      .filter((item) => item.staged)
+      .map((item) => item.id)
     if (stagedIds.length === 0) return
     void (async () => {
-      for (const imageId of stagedIds) {
+      for (const attachmentId of stagedIds) {
         try {
-          const result = await remove(projectId, imageId)
+          const result = await remove(projectId, attachmentId)
           if (!result.ok) setActionError(result.error.message)
         } catch {
-          setActionError("暂存图片清理失败")
+          setActionError("暂存附件清理失败")
         }
       }
     })()
-  }, [api, contactFormDrafts, projectId])
+  }, [api, contactFormDrafts, projectId, tailDraft])
 
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
     if (formSubType === null || formBusy) return false
@@ -688,6 +726,12 @@ export function DailyRecordsPage({
       setFormError(noticeValidation)
       return false
     }
+    const tailValidation = validateRecordTailDraft(tailDraft)
+    if (tailValidation !== null) {
+      setFormError(tailValidation)
+      return false
+    }
+    const tailInput = recordTailWriteInput(tailDraft)
 
     setFormBusy(true)
     setFormError(undefined)
@@ -704,6 +748,9 @@ export function DailyRecordsPage({
         notice: isNoticeContactFormDecided(noticeFormStatuses?.notice)
           ? undefined
           : draftToWriteInput(contactFormDrafts.notice),
+        fileIds: tailInput.fileIds,
+        imageIds: tailInput.imageIds,
+        watermark: tailInput.watermark,
       }
       const result = editing === null
         ? await api.create(projectId, input)
@@ -1028,6 +1075,7 @@ export function DailyRecordsPage({
             setFormDirty(false)
             setFormError(undefined)
             setContactFormDrafts(createEmptyNoticeContactFormDrafts())
+            setTailDraft(createEmptyRecordTailDraft())
           }
         }}
         title={editing === null ? "添加记录" : "编辑记录"}
@@ -1046,11 +1094,12 @@ export function DailyRecordsPage({
           setFormDirty(true)
         }}
         onCancel={() => {
-          discardStagedImages()
+          discardStagedAttachments()
           setEditing(null)
           setFormDirty(false)
           setFormError(undefined)
           setContactFormDrafts(createEmptyNoticeContactFormDrafts())
+          setTailDraft(createEmptyRecordTailDraft())
         }}
         onDraft={() => {
           void submitForm("draft")
@@ -1106,6 +1155,17 @@ export function DailyRecordsPage({
             imageApi={noticeImageApi}
           />
         ) : null}
+        {formSubType !== null ? (
+          <RecordTailUploadsSection
+            draft={tailDraft}
+            onChange={(next) => {
+              setTailDraft(next)
+              setFormDirty(true)
+            }}
+            disabled={formBusy}
+            api={tailAttachmentApi}
+          />
+        ) : null}
         {formError !== undefined ? (
           <p role="alert" className="text-xs text-destructive">
             {formError}
@@ -1145,6 +1205,14 @@ export function DailyRecordsPage({
             notice={detail.notice}
             projectName={effectiveProjectName}
             imageApi={noticeImageApi}
+          />
+        ) : null}
+        {detail !== null ? (
+          <RecordTailUploadsView
+            files={detail.files}
+            images={detail.images}
+            watermark={detail.watermark}
+            api={tailAttachmentApi}
           />
         ) : null}
         {detail?.status === "returned" && detail.returnReason !== null ? (
