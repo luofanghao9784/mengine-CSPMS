@@ -4,6 +4,9 @@
  * 覆盖验收 6（到点依次执行、单项失败不影响其它）、9（停机等待进行中的一轮）。
  */
 
+import { EventEmitter } from 'node:events';
+
+import type pg from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -13,9 +16,11 @@ import {
 import type { AppLogger } from '../logging.ts';
 import {
   cleanupSchedulerEnabled,
+  createPostgresCleanupLock,
   startCleanupFromEnv,
   startCleanupScheduler,
   type CleanupLock,
+  type CleanupLockConnection,
   type CleanupTask,
   type CleanupTaskName,
   type CleanupTimerApi,
@@ -120,6 +125,67 @@ function task(
   run: CleanupTask['run'],
 ): CleanupTask {
   return { name, run };
+}
+
+/**
+ * 假锁连接：`'error'` 用 Node 的 EventEmitter 语义触发。
+ * 没有监听器时 `emit('error')` 会同步抛出，正好模拟「未处理 error 让进程退出」。
+ */
+class FakeConnection extends EventEmitter implements CleanupLockConnection {
+  connectCalls = 0;
+  endCalls = 0;
+  readonly queries: string[] = [];
+  /** 下一次抢锁查询是否拿到锁。 */
+  lockAvailable = true;
+  /** 为 true 时抢锁查询模拟连接中断：先触发 'error'，再拒绝查询。 */
+  failNextQuery = false;
+
+  async connect(): Promise<void> {
+    this.connectCalls += 1;
+  }
+
+  async query<R extends pg.QueryResultRow = pg.QueryResultRow>(
+    text: string,
+  ): Promise<pg.QueryResult<R>> {
+    this.queries.push(text);
+    if (this.failNextQuery) {
+      this.failNextQuery = false;
+      this.emit('error', new Error('演示-假连接中断（测试）'));
+      throw new Error('演示-假查询失败（测试）');
+    }
+    const rows = text.includes('pg_try_advisory_lock')
+      ? [{ locked: this.lockAvailable }]
+      : [{ unlocked: true }];
+    return {
+      command: 'SELECT',
+      rowCount: rows.length,
+      oid: 0,
+      fields: [],
+      rows,
+    } as unknown as pg.QueryResult<R>;
+  }
+
+  async end(): Promise<void> {
+    this.endCalls += 1;
+  }
+}
+
+/** 建一个记录所有假连接的锁工厂，连接串里带假口令用于验证日志不泄露。 */
+const FAKE_LOCK_URL = 'postgresql://测试用户:fake-password-not-real@127.0.0.1:5432/演示库_test';
+
+function fakeLockWithConnections(logger: AppLogger): {
+  lock: CleanupLock;
+  created: FakeConnection[];
+} {
+  const created: FakeConnection[] = [];
+  const lock = createPostgresCleanupLock(FAKE_LOCK_URL, logger, {
+    createConnection: () => {
+      const connection = new FakeConnection();
+      created.push(connection);
+      return connection;
+    },
+  });
+  return { lock, created };
 }
 
 describe('F-67 清理定时器', () => {
@@ -288,5 +354,81 @@ describe('F-67 清理定时器', () => {
     expect(
       cleanupSchedulerEnabled(loadEnv({ ...productionBase, FILE_CLEANUP_INTERVAL_MINUTES: '0' })),
     ).toBe(false);
+  });
+
+  it('锁连接空闲时触发 error 不抛未处理错误，下一轮重新连接并正常执行', async () => {
+    const { logger, logs } = captureLogger();
+    const { lock, created } = fakeLockWithConnections(logger);
+
+    expect(await lock.tryAcquire()).toBe(true);
+    expect(created).toHaveLength(1);
+    const first = created[0]!;
+    expect(first.connectCalls).toBe(1);
+
+    // 本轮任务执行期间锁连接空闲，被数据库重启/网络中断断开。
+    // 有 'error' 监听时 emit 不会抛出；去掉监听后这一步会直接抛错。
+    expect(() => first.emit('error', new Error('演示-假连接中断（测试）'))).not.toThrow();
+    expect(logs).toHaveLength(1);
+    expect(logs[0]?.message).toBe('清理锁连接出错');
+    expect(logs[0]?.fields).toEqual({ errorName: 'Error' });
+    expect(JSON.stringify(logs)).not.toContain('fake-password-not-real');
+
+    // 已作废的连接不发解锁语句，本轮结束直接关闭。
+    await lock.release();
+    expect(first.endCalls).toBe(1);
+    expect(first.queries.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(false);
+
+    // 下一轮按需重新连接，抢锁与解锁都正常。
+    expect(await lock.tryAcquire()).toBe(true);
+    expect(created).toHaveLength(2);
+    const second = created[1]!;
+    expect(second.connectCalls).toBe(1);
+    expect(second.queries.some((sql) => sql.includes('pg_try_advisory_lock'))).toBe(true);
+    await lock.release();
+    expect(second.endCalls).toBe(1);
+    expect(second.queries.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true);
+
+    await lock.close();
+    expect(created.every((connection) => connection.endCalls >= 1)).toBe(true);
+  });
+
+  it('抢锁查询中触发 error 不抛未处理错误，连接作废后下一轮可重连', async () => {
+    const { logger, logs } = captureLogger();
+    const { lock, created } = fakeLockWithConnections(logger);
+
+    // 让抢锁查询模拟断线：先触发 'error'，再拒绝查询。
+    const acquiring = lock.tryAcquire();
+    const connection = created[0]!;
+    connection.failNextQuery = true;
+    await expect(acquiring).rejects.toThrow('演示-假查询失败（测试）');
+    expect(logs.some((entry) => entry.message === '清理锁连接出错')).toBe(true);
+    expect(connection.endCalls).toBe(1);
+
+    // 连接已作废也不会留下未处理的 error；下一轮重新连接成功。
+    expect(await lock.tryAcquire()).toBe(true);
+    expect(created).toHaveLength(2);
+    await lock.release();
+    expect(created[1]!.endCalls).toBe(1);
+
+    await lock.close();
+  });
+
+  it('没抢到锁时立刻关闭连接，轮次之间不保留空闲连接', async () => {
+    const { logger } = captureLogger();
+    const { lock, created } = fakeLockWithConnections(logger);
+
+    const firstAttempt = lock.tryAcquire();
+    const first = created[0]!;
+    first.lockAvailable = false;
+    expect(await firstAttempt).toBe(false);
+    expect(first.endCalls).toBe(1);
+
+    // 下一轮换新连接，抢到锁后再释放关闭。
+    expect(await lock.tryAcquire()).toBe(true);
+    expect(created).toHaveLength(2);
+    await lock.release();
+    expect(created[1]!.endCalls).toBe(1);
+
+    await lock.close();
   });
 });

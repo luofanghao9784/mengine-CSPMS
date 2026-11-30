@@ -7,7 +7,11 @@
  *
  * 同一时刻只允许一个进程清理：每轮开始用 PostgreSQL `pg_try_advisory_lock`
  * 抢固定常量锁，拿不到就跳过本轮，结束释放。会话锁必须固定在同一个连接上，
- * 因此单独建一个 `pg.Client`，不复用应用连接池。
+ * 因此每轮单独建一个 `pg.Client`，不复用应用连接池。
+ *
+ * 连接只在「抢锁 → 执行任务 → 解锁」这一轮里存在：轮次之间不保留空闲连接。
+ * 连接创建后先注册 `'error'` 监听再连接；空闲或查询中被服务端断开时，
+ * 只记录错误名并把该连接标记为作废，不会因未处理的 `'error'` 事件让进程退出。
  *
  * 每轮只记一条 info 日志（三项各删几条、耗时、失败数）；单项失败只记错误名，
  * 不影响其它两项，也不让进程退出。停机时停止定时器并等待进行中的一轮结束。
@@ -55,11 +59,27 @@ export interface CleanupRoundResult {
   readonly skipped: boolean;
 }
 
-/** 会话级 advisory lock；stop 时由调度器负责 close。 */
+/** 会话级 advisory lock；连接按轮创建，stop 时由调度器负责 close。 */
 export interface CleanupLock {
   tryAcquire(): Promise<boolean>;
   release(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** 锁连接的最小接口：只用到 on/connect/query/end，测试可注入假连接。 */
+export interface CleanupLockConnection {
+  on(event: 'error', listener: (error: unknown) => void): unknown;
+  connect(): Promise<unknown>;
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<pg.QueryResult<R>>;
+  end(): Promise<void>;
+}
+
+export interface PostgresCleanupLockOptions {
+  /** 测试注入假连接；不传时新建 `pg.Client`。 */
+  readonly createConnection?: (connectionString: string) => CleanupLockConnection;
 }
 
 /** 可注入的定时器，测试用假时钟推进，不依赖真实等待。 */
@@ -75,20 +95,34 @@ const SYSTEM_TIMERS: CleanupTimerApi = {
   },
 };
 
+interface HeldConnection {
+  readonly client: CleanupLockConnection;
+  /** 触发过 `'error'` 的连接已作废：不再发解锁语句，直接关闭。 */
+  broken: boolean;
+}
+
 /**
  * 独立的 advisory lock 连接：schema 参数由 `splitSchemaFromDatabaseUrl` 去掉，
  * 锁是库级的，不依赖 search_path。
+ *
+ * 每轮 `tryAcquire` 新建连接、`release` 解锁后关闭；轮次之间不保留空闲连接。
  */
-export function createPostgresCleanupLock(databaseUrl: string, logger: AppLogger): CleanupLock {
+export function createPostgresCleanupLock(
+  databaseUrl: string,
+  logger: AppLogger,
+  options: PostgresCleanupLockOptions = {},
+): CleanupLock {
   const { connectionString } = splitSchemaFromDatabaseUrl(databaseUrl);
-  let client: pg.Client | null = null;
+  const createConnection =
+    options.createConnection ??
+    ((url: string): CleanupLockConnection => new pg.Client({ connectionString: url }));
+  /** 仅在「已抢到锁、本轮任务执行中」持有；轮次之间必须为 null。 */
+  let held: HeldConnection | null = null;
 
-  async function discard(): Promise<void> {
-    const current = client;
-    client = null;
-    if (current === null) return;
+  async function discard(entry: HeldConnection): Promise<void> {
+    if (held === entry) held = null;
     try {
-      await current.end();
+      await entry.client.end();
     } catch (error) {
       // 连接已不可用，end 失败没有恢复动作；只记错误名，不记连接串。
       logger.error({ errorName: errorNameOf(error) }, '清理锁连接关闭失败');
@@ -97,39 +131,59 @@ export function createPostgresCleanupLock(databaseUrl: string, logger: AppLogger
 
   return {
     tryAcquire: async () => {
-      if (client === null) {
-        const created = new pg.Client({ connectionString });
-        await created.connect();
-        client = created;
+      if (held !== null) {
+        // 正常调用每轮先 acquire 后 release；这里兜底关闭上一轮可能残留的连接。
+        await discard(held);
       }
-      const active = client;
-      if (active === null) {
-        throw new Error('清理锁连接未建立');
-      }
+      const entry: HeldConnection = {
+        client: createConnection(connectionString),
+        broken: false,
+      };
+      // 先挂 'error' 监听再连接：空闲或查询中断线时不会变成未处理的 error 事件。
+      entry.client.on('error', (error) => {
+        entry.broken = true;
+        // 只记错误名，不记连接串、路径或任何用户输入。
+        logger.error({ errorName: errorNameOf(error) }, '清理锁连接出错');
+      });
+      held = entry;
       try {
-        const result = await active.query<{ locked: boolean }>(
+        await entry.client.connect();
+        const result = await entry.client.query<{ locked: boolean }>(
           'SELECT pg_try_advisory_lock($1) AS locked',
           [CLEANUP_ADVISORY_LOCK_KEY],
         );
-        return result.rows[0]?.locked === true;
+        if (result.rows[0]?.locked !== true) {
+          // 没抢到锁：本轮不执行，立刻关闭连接，不保留空闲会话。
+          await discard(entry);
+          return false;
+        }
+        return true;
       } catch (error) {
-        // 连接可能已断：丢弃后抛给调度器，下一轮重新连接。
-        await discard();
+        // 连接可能已断：关闭后抛给调度器，下一轮重新连接。
+        await discard(entry);
         throw error;
       }
     },
     release: async () => {
-      const current = client;
-      if (current === null) return;
-      try {
-        await current.query('SELECT pg_advisory_unlock($1)', [CLEANUP_ADVISORY_LOCK_KEY]);
-      } catch (error) {
-        // 释放失败时关掉连接，让服务器回收会话锁，避免后续轮次一直被挡住。
-        logger.error({ errorName: errorNameOf(error) }, '清理锁释放失败');
-        await discard();
+      const entry = held;
+      if (entry === null) return;
+      if (!entry.broken) {
+        try {
+          await entry.client.query('SELECT pg_advisory_unlock($1)', [CLEANUP_ADVISORY_LOCK_KEY]);
+        } catch (error) {
+          // 释放失败时关闭连接，让服务器回收会话锁，避免后续轮次一直被挡住。
+          logger.error({ errorName: errorNameOf(error) }, '清理锁释放失败');
+        }
+      }
+      // 已作废的连接不再发解锁语句；无论解锁成功与否，本轮结束都关闭连接。
+      await discard(entry);
+    },
+    close: async () => {
+      const entry = held;
+      if (entry !== null) {
+        await discard(entry);
       }
     },
-    close: discard,
   };
 }
 
