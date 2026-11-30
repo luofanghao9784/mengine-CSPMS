@@ -35,6 +35,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { navigateTo } from "@/components/shell/shell-state"
+import { WeatherPrompt } from "@/components/project-home/weather-prompt"
+import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { Tone } from "@/lib/status-tones"
 
 import {
@@ -273,6 +275,8 @@ export interface DailyRecordsPageProps {
   readonly permissions: ReadonlySet<string>
   readonly api?: DailyRecordsApi
   readonly pageSize?: number
+  /** 本日天气提醒复用的项目首页数据源；不传走默认接口。 */
+  readonly weatherApi?: ProjectHomeApi
 }
 
 export function DailyRecordsPage({
@@ -280,6 +284,7 @@ export function DailyRecordsPage({
   permissions,
   api: injectedApi,
   pageSize = 10,
+  weatherApi,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
 
@@ -669,6 +674,7 @@ export function DailyRecordsPage({
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-4">
+      <WeatherPrompt projectId={projectId} permissions={permissions} api={weatherApi} />
       <div className="flex flex-col gap-4 lg:flex-row">
         <aside className="shrink-0 lg:w-48">
           <ReportNavigation projectId={projectId} onNavigate={navigateTo} />
