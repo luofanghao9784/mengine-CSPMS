@@ -97,6 +97,12 @@ export const ERROR_CODES = {
   eventNotFound: 'EVENT_NOT_FOUND',
   /** 事件已完成，不能再处理。 */
   eventAlreadyCompleted: 'EVENT_ALREADY_COMPLETED',
+  /** 事件附件不存在，或不属于当前项目的事件（跨项目/跨公司一律不泄露存在性）。 */
+  eventAttachmentNotFound: 'EVENT_ATTACHMENT_NOT_FOUND',
+  /** 回复文件最多 3 个、图片最多 9 张（立达口径）。 */
+  eventAttachmentLimitExceeded: 'EVENT_ATTACHMENT_LIMIT_EXCEEDED',
+  /** 附件存储键冲突，重试即可。 */
+  eventAttachmentConflict: 'EVENT_ATTACHMENT_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

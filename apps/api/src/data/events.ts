@@ -8,6 +8,12 @@
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import {
+  listEventAttachmentsOfEvent,
+  listEventReplyFiles,
+  type EventImageItem,
+  type EventReplyFileItem,
+} from './event-attachments.ts';
 import type { NoticeContactFormKind } from './notice-contact-forms.ts';
 
 /** 立达口径：0 未处理、1 已完成、2 未通过。 */
@@ -90,6 +96,8 @@ export interface ProjectEventListItem {
   readonly dueAt: Date;
   readonly projectName: string;
   readonly source: ProjectEventSource;
+  /** F-63 列表「回复文件」列：只回 id 与文件名。 */
+  readonly replyFiles: readonly EventReplyFileItem[];
 }
 
 interface ProjectEventRow {
@@ -185,6 +193,7 @@ function toEventListItem(row: ProjectEventRow): ProjectEventListItem {
     dueAt: row.due_at,
     projectName: row.project_name,
     source: eventSourceOf(row),
+    replyFiles: [],
   };
 }
 
@@ -240,8 +249,16 @@ export async function listProjectEvents(
       (input.page - 1) * input.pageSize,
     ],
   );
+  const replyFiles = await listEventReplyFiles(
+    db,
+    scope,
+    result.rows.map((row) => row.id),
+  );
   return {
-    items: result.rows.map(toEventListItem),
+    items: result.rows.map((row) => ({
+      ...toEventListItem(row),
+      replyFiles: replyFiles.get(row.id) ?? [],
+    })),
     total: count.rows[0]?.total ?? 0,
   };
 }
@@ -266,6 +283,8 @@ interface ProjectEventRecordRow {
 
 export interface ProjectEventDetail extends ProjectEventListItem {
   readonly records: readonly ProjectEventRecordItem[];
+  /** F-63 图片卡片墙：带 id、文件名、大小、上传时间。 */
+  readonly images: readonly EventImageItem[];
 }
 
 /** 事件详情 + 处理记录（时间倒序）+ 原单据只读内容（供「原文件」预览）。 */
@@ -291,9 +310,12 @@ export async function findProjectEventById(
      ORDER BY r.handled_at DESC, r.id DESC`,
     [scope.tenantId, scope.projectId, eventId],
   );
+  const attachments = await listEventAttachmentsOfEvent(db, scope, eventId);
 
   return {
     ...toEventListItem(row),
+    replyFiles: attachments.replyFiles,
+    images: attachments.images,
     records: records.rows.map((record) => ({
       id: record.id,
       conclusion: record.conclusion,
@@ -343,7 +365,9 @@ export async function updateProjectEventType(
     [scope.tenantId, scope.projectId, eventId, input.isQuality, input.isSafety],
   );
   const row = result.rows[0];
-  return row === undefined ? null : toEventListItem(row);
+  if (row === undefined) return null;
+  const replyFiles = await listEventReplyFiles(db, scope, [eventId]);
+  return { ...toEventListItem(row), replyFiles: replyFiles.get(eventId) ?? [] };
 }
 
 export interface HandleProjectEventInput {

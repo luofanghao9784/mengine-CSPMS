@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Eye } from "lucide-react"
+import { Download, Eye, Trash2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { NoticeContactFormPreview } from "@/components/daily-records/notice-contact-forms"
@@ -30,6 +30,9 @@ import type { Tone } from "@/lib/status-tones"
 
 import { createEventsApi } from "./events-api"
 import type {
+  EventAttachmentItem,
+  EventAttachmentKind,
+  EventImageItem,
   EventsApi,
   ProjectEventDetail,
   ProjectEventFilter,
@@ -38,6 +41,148 @@ import type {
 } from "./types"
 
 const PAGE_SIZE = 10
+
+/** 立达口径：回复文件最多 3 个、图片最多 9 张。 */
+const ATTACHMENT_LIMITS: Readonly<Record<EventAttachmentKind, number>> = {
+  reply_file: 3,
+  image: 9,
+}
+
+function saveBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement("a")
+  anchor.href = url
+  anchor.download = fileName
+  anchor.rel = "noopener"
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+function formatFileSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`
+  const kib = sizeBytes / 1024
+  if (kib < 1024) return `${kib.toFixed(1)} KB`
+  return `${(kib / 1024).toFixed(1)} MB`
+}
+
+interface DeleteTarget {
+  readonly id: string
+  readonly fileName: string
+  readonly kind: EventAttachmentKind
+}
+
+function attachToDetail(
+  detail: ProjectEventDetail,
+  attachment: EventAttachmentItem,
+): ProjectEventDetail {
+  if (attachment.kind === "reply_file") {
+    return {
+      ...detail,
+      replyFiles: [...detail.replyFiles, { id: attachment.id, fileName: attachment.fileName }],
+    }
+  }
+  return {
+    ...detail,
+    images: [
+      ...detail.images,
+      {
+        id: attachment.id,
+        fileName: attachment.fileName,
+        sizeBytes: attachment.sizeBytes,
+        mimeType: attachment.mimeType,
+        uploadedAt: attachment.uploadedAt,
+      },
+    ],
+  }
+}
+
+/** 图片卡片墙：缩略图走 preview 接口，点开显示大图；卸载时释放 blob URL。 */
+function EventImageCard({
+  projectId,
+  eventId,
+  image,
+  api,
+  canDelete,
+  onRequestDelete,
+}: {
+  readonly projectId: string
+  readonly eventId: string
+  readonly image: EventImageItem
+  readonly api: EventsApi
+  readonly canDelete: boolean
+  readonly onRequestDelete: (target: DeleteTarget) => void
+}) {
+  const [url, setUrl] = useState<string | undefined>()
+  const [loadError, setLoadError] = useState<string | undefined>()
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    let objectUrl: string | undefined
+    void api.previewAttachment(projectId, eventId, image.id).then((result) => {
+      if (cancelled) return
+      if (!result.ok) {
+        setLoadError(errorMessage(result.error))
+        return
+      }
+      objectUrl = URL.createObjectURL(result.blob)
+      setUrl(objectUrl)
+    })
+    return () => {
+      cancelled = true
+      if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl)
+    }
+  }, [api, eventId, image.id, projectId])
+
+  return (
+    <figure className="w-28 space-y-1">
+      <button
+        type="button"
+        className="block aspect-square w-full overflow-hidden rounded-md ring-1 ring-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`查看大图 ${image.fileName}`}
+        disabled={url === undefined}
+        onClick={() => setOpen(true)}
+      >
+        {url === undefined ? (
+          <span className="flex size-full items-center justify-center bg-muted text-xs text-muted-foreground">
+            {loadError ?? "加载中…"}
+          </span>
+        ) : (
+          <img src={url} alt={image.fileName} className="size-full object-cover" />
+        )}
+      </button>
+      <figcaption className="truncate text-xs text-muted-foreground" title={image.fileName}>
+        {image.fileName}
+      </figcaption>
+      <p className="text-xs text-muted-foreground">{formatFileSize(image.sizeBytes)}</p>
+      {canDelete ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="h-auto p-0 text-xs text-destructive"
+          onClick={() => onRequestDelete({ id: image.id, fileName: image.fileName, kind: "image" })}
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+          删除
+        </Button>
+      ) : null}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>{image.fileName}</DialogTitle>
+            <DialogDescription>图片预览</DialogDescription>
+          </DialogHeader>
+          {url === undefined ? null : (
+            <img src={url} alt={image.fileName} className="max-h-[70vh] w-full object-contain" />
+          )}
+        </DialogContent>
+      </Dialog>
+    </figure>
+  )
+}
 
 const FILTER_OPTIONS: readonly { readonly value: ProjectEventFilter; readonly label: string }[] = [
   { value: "all", label: "全部" },
@@ -102,6 +247,9 @@ function EventDetailDialog({
   const [passed, setPassed] = useState<boolean | undefined>()
   const [formError, setFormError] = useState<string | undefined>()
   const [busy, setBusy] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     if (eventId === null) {
@@ -109,6 +257,9 @@ function EventDetailDialog({
       setConclusion("")
       setPassed(undefined)
       setFormError(undefined)
+      setDeleteTarget(null)
+      setUploading(false)
+      setDeleting(false)
       return
     }
     let cancelled = false
@@ -130,6 +281,77 @@ function EventDetailDialog({
       cancelled = true
     }
   }, [api, eventId, projectId])
+
+  const canEdit = canManage && detail !== null && detail.status !== 1 && !busy
+  const replyLimitReached = (detail?.replyFiles.length ?? 0) >= ATTACHMENT_LIMITS.reply_file
+  const imageLimitReached = (detail?.images.length ?? 0) >= ATTACHMENT_LIMITS.image
+
+  const uploadFiles = async (kind: EventAttachmentKind, fileList: FileList | null) => {
+    if (detail === null || !canEdit || uploading) return
+    const files = Array.from(fileList ?? [])
+    if (files.length === 0) return
+    setUploading(true)
+    setFormError(undefined)
+    let next = detail
+    try {
+      for (const file of files) {
+        const result = await api.uploadAttachment(projectId, detail.id, kind, file)
+        if (!result.ok) {
+          setFormError(errorMessage(result.error))
+          break
+        }
+        next = attachToDetail(next, result.data)
+        setDetail(next)
+      }
+      if (next !== detail) onSaved(next)
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "上传失败，请稍后再试")
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const downloadAttachment = async (attachmentId: string, fileName: string) => {
+    if (detail === null) return
+    setFormError(undefined)
+    try {
+      const result = await api.downloadAttachment(projectId, detail.id, attachmentId)
+      if (!result.ok) {
+        setFormError(errorMessage(result.error))
+        return
+      }
+      saveBlob(result.blob, fileName)
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "下载失败，请稍后再试")
+    }
+  }
+
+  const confirmDelete = async () => {
+    if (detail === null || deleteTarget === null || deleting) return
+    setDeleting(true)
+    setFormError(undefined)
+    try {
+      const result = await api.deleteAttachment(projectId, detail.id, deleteTarget.id)
+      if (!result.ok) {
+        setFormError(errorMessage(result.error))
+        return
+      }
+      const next: ProjectEventDetail =
+        deleteTarget.kind === "reply_file"
+          ? {
+              ...detail,
+              replyFiles: detail.replyFiles.filter((item) => item.id !== deleteTarget.id),
+            }
+          : { ...detail, images: detail.images.filter((item) => item.id !== deleteTarget.id) }
+      setDetail(next)
+      onSaved(next)
+      setDeleteTarget(null)
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "删除失败，请稍后再试")
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const submit = async (draft: boolean) => {
     if (detail === null || busy || !canManage) return
@@ -171,7 +393,8 @@ function EventDetailDialog({
   }
 
   return (
-    <Dialog open={eventId !== null} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={eventId !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>事件详情</DialogTitle>
@@ -244,7 +467,7 @@ function EventDetailDialog({
               )}
             </section>
 
-            <fieldset disabled={!canManage || busy} className="space-y-3 rounded-lg border p-3">
+            <fieldset disabled={!canEdit} className="space-y-3 rounded-lg border p-3">
               <legend className="text-sm font-medium">处理</legend>
               <div className="space-y-1.5">
                 <Label htmlFor="event-handler">上传人员:</Label>
@@ -252,11 +475,43 @@ function EventDetailDialog({
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="event-reply-file">上传回复文件:</Label>
-                <Input id="event-reply-file" type="file" disabled aria-disabled="true" placeholder="待接入" />
+                <Input
+                  id="event-reply-file"
+                  type="file"
+                  multiple
+                  accept=".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
+                  disabled={!canEdit || uploading || replyLimitReached}
+                  aria-describedby="event-reply-file-hint"
+                  onChange={(event) => {
+                    const files = event.target.files
+                    event.target.value = ""
+                    void uploadFiles("reply_file", files)
+                  }}
+                />
+                <p id="event-reply-file-hint" className="text-xs text-muted-foreground">
+                  {replyLimitReached
+                    ? "最多 3 个"
+                    : `已上传 ${detail.replyFiles.length} / 3 个`}
+                </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="event-reply-images">上传图片:</Label>
-                <Input id="event-reply-images" type="file" disabled aria-disabled="true" placeholder="待接入" />
+                <Input
+                  id="event-reply-images"
+                  type="file"
+                  multiple
+                  accept=".jpg,.jpeg,.png"
+                  disabled={!canEdit || uploading || imageLimitReached}
+                  aria-describedby="event-reply-images-hint"
+                  onChange={(event) => {
+                    const files = event.target.files
+                    event.target.value = ""
+                    void uploadFiles("image", files)
+                  }}
+                />
+                <p id="event-reply-images-hint" className="text-xs text-muted-foreground">
+                  {imageLimitReached ? "最多 9 张" : `已上传 ${detail.images.length} / 9 张`}
+                </p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="event-conclusion">复查结论:</Label>
@@ -296,6 +551,68 @@ function EventDetailDialog({
                 <p role="alert" className="text-xs text-destructive">{formError}</p>
               ) : null}
             </fieldset>
+
+            <section aria-label="已上传附件" className="space-y-3 rounded-lg border p-3">
+              <h3 className="text-sm font-medium">已上传附件</h3>
+              <div className="space-y-1.5">
+                <span className="text-xs text-muted-foreground">回复文件</span>
+                {detail.replyFiles.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无回复文件</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {detail.replyFiles.map((file) => (
+                      <li key={file.id} className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="link"
+                          className="h-auto justify-start p-0"
+                          onClick={() => void downloadAttachment(file.id, file.fileName)}
+                        >
+                          <Download className="size-3.5" aria-hidden="true" />
+                          {file.fileName}
+                        </Button>
+                        {canEdit ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-auto p-0 text-xs text-destructive"
+                            aria-label={`删除回复文件 ${file.fileName}`}
+                            onClick={() =>
+                              setDeleteTarget({ id: file.id, fileName: file.fileName, kind: "reply_file" })
+                            }
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            删除
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs text-muted-foreground">图片</span>
+                {detail.images.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无图片</p>
+                ) : (
+                  <div className="flex flex-wrap gap-3">
+                    {detail.images.map((image) => (
+                      <EventImageCard
+                        key={image.id}
+                        projectId={projectId}
+                        eventId={detail.id}
+                        image={image}
+                        api={api}
+                        canDelete={canEdit}
+                        onRequestDelete={setDeleteTarget}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
           </div>
         ) : null}
         <DialogFooter>
@@ -309,6 +626,32 @@ function EventDetailDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+      <Dialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除附件</DialogTitle>
+            <DialogDescription>
+              确定删除「{deleteTarget?.fileName ?? ""}」？删除后不可恢复。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>取消</Button>
+            <Button
+              variant="destructive"
+              disabled={deleting}
+              onClick={() => void confirmDelete()}
+            >
+              删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }
 
@@ -411,6 +754,23 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
     reload()
   }
 
+  const downloadReplyFile = useCallback(
+    async (eventId: string, attachmentId: string, fileName: string) => {
+      setActionError(undefined)
+      try {
+        const result = await api.downloadAttachment(projectId, eventId, attachmentId)
+        if (!result.ok) {
+          setActionError(errorMessage(result.error))
+          return
+        }
+        saveBlob(result.blob, fileName)
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : "下载失败，请稍后再试")
+      }
+    },
+    [api, projectId],
+  )
+
   const columns = useMemo<ListColumn<ProjectEventItem>[]>(
     () => [
       { id: "name", header: "事件名称", className: "min-w-[150px]", render: (row) => row.name },
@@ -468,8 +828,27 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
       {
         id: "replyFile",
         header: "回复文件",
-        className: "w-24",
-        render: () => <span className="text-xs text-muted-foreground">待接入</span>,
+        className: "w-32",
+        render: (row) =>
+          row.replyFiles.length === 0 ? (
+            <span className="text-xs text-muted-foreground">—</span>
+          ) : (
+            <ul className="space-y-1">
+              {row.replyFiles.map((file) => (
+                <li key={file.id}>
+                  <Button
+                    size="sm"
+                    variant="link"
+                    className="h-auto justify-start p-0 text-xs"
+                    onClick={() => void downloadReplyFile(row.id, file.id, file.fileName)}
+                  >
+                    <Download className="size-3" aria-hidden="true" />
+                    {file.fileName}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ),
       },
       {
         id: "status",
@@ -491,7 +870,7 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
         ),
       },
     ],
-    [canManage, typeBusyId],
+    [canManage, typeBusyId, downloadReplyFile],
   )
 
   return (
