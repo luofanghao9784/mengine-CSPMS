@@ -26,7 +26,7 @@ const MIGRATION_SQL = readFileSync(
     '..',
     'prisma',
     'migrations',
-    '20261130000000_f40_daily_record_groups',
+    '20261203010000_f53_hazard_record_subtypes',
     'migration.sql',
   ),
   'utf8',
@@ -95,8 +95,8 @@ describe('F-40 每日记录分组注册表', () => {
     );
   });
 
-  it('未接入分组只登记代码与中文名，解析内容一律失败', () => {
-    expect(DAILY_RECORD_SUB_TYPES['side_station']).toEqual(['quality', 'safety']);
+  it('子类型注册表与解析失败口径一致', () => {
+    expect(DAILY_RECORD_SUB_TYPES['side_station']).toEqual(['quality', 'safety', 'hazard']);
     expect(dailyRecordGroupLabel('review')).toBe('审查审核');
     expect(dailyRecordSubTypeLabel('review', 'construction_plan')).toBe('非危大施工方案审查');
     expect(parseDailyRecordContent('review', 'company_qualification', {})).toEqual({ ok: false });

@@ -42,8 +42,9 @@ describe("F-40 前端每日记录分组注册表", () => {
     }
   })
 
-  it("巡视检查子类型页签末尾带禁用的危大巡视占位", () => {
-    expect(findRecordGroup("inspection")?.pendingSubTypes).toEqual([{ label: "危大巡视" }])
+  it("巡视检查危大子类型已启用，无待接入占位", () => {
+    expect(findRecordGroup("inspection")?.pendingSubTypes).toBeUndefined()
+    expect(findRecordSubType("inspection", "hazard")?.label).toBe("危大巡视")
     expect(findRecordGroup("construction")?.pendingSubTypes).toBeUndefined()
   })
 

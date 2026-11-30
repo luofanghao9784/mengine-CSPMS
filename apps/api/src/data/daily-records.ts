@@ -10,8 +10,10 @@ import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import {
   DAILY_RECORD_WRITABLE_PROJECT_STATUSES,
+  buildDailyRecordSummary,
   type DailyRecordStatus,
 } from './daily-records-catalog.ts';
+import { resolveHazardSnapshot } from './daily-record-hazard.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
 interface DailyRecordRow {
@@ -37,6 +39,8 @@ interface DailyRecordRow {
 interface LockedRecordRow {
   id: string;
   status: DailyRecordStatus;
+  group_code: string;
+  sub_type: string;
   created_by_user_id: string;
 }
 
@@ -212,6 +216,10 @@ export async function createDailyRecord(
 ): Promise<DailyRecordRecord> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
+    const resolved = await resolveHazardSnapshot(tx, scope, input.content);
+    const summary = resolved === input.content
+      ? input.summary
+      : buildDailyRecordSummary(input.groupCode, input.subType, resolved);
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO daily_records
          (tenant_id, project_id, group_code, sub_type, record_date, content, summary,
@@ -225,8 +233,8 @@ export async function createDailyRecord(
         input.groupCode,
         input.subType,
         input.recordDate,
-        JSON.stringify(input.content),
-        input.summary,
+        JSON.stringify(resolved),
+        summary,
         input.status,
         input.createdByUserId,
       ],
@@ -269,7 +277,7 @@ export async function updateDailyRecord(
     await lockWritableProject(tx, scope);
 
     const locked = await tx.query<LockedRecordRow>(
-      `SELECT id, status, created_by_user_id
+      `SELECT id, status, group_code, sub_type, created_by_user_id
        FROM daily_records
        WHERE tenant_id = $1 AND project_id = $2 AND id = $3
        FOR UPDATE`,
@@ -300,6 +308,10 @@ export async function updateDailyRecord(
     }
 
     const nextStatus: DailyRecordStatus = input.action === 'submit' ? 'submitted' : 'draft';
+    const resolved = await resolveHazardSnapshot(tx, scope, input.content);
+    const summary = resolved === input.content
+      ? input.summary
+      : buildDailyRecordSummary(current.group_code, current.sub_type, resolved);
     const updated = await tx.query(
       `UPDATE daily_records
        SET record_date = $4,
@@ -320,8 +332,8 @@ export async function updateDailyRecord(
         scope.projectId,
         recordId,
         input.recordDate,
-        JSON.stringify(input.content),
-        input.summary,
+        JSON.stringify(resolved),
+        summary,
         nextStatus,
         current.status,
       ],

@@ -16,6 +16,8 @@ export type RecordFieldType =
   | "decimal"
   | "percent"
   | "table"
+  | "hazard"
+  | "checklist"
 
 export interface RecordSelectOption {
   readonly value: string
@@ -25,7 +27,7 @@ export interface RecordSelectOption {
 export interface RecordTableColumnDef {
   readonly id: string
   readonly label: string
-  readonly type: Exclude<RecordFieldType, "table">
+  readonly type: Exclude<RecordFieldType, "table" | "hazard" | "checklist">
   readonly required?: boolean
   readonly maxLength?: number
   readonly options?: readonly RecordSelectOption[]
@@ -91,6 +93,22 @@ export interface RecordTableFieldDef extends RecordFieldBase {
   readonly addLabel?: string
 }
 
+/** 危大工程下拉：选中后只读显示名称与内容，快照由服务端写入 content.hazardLabel。 */
+export interface RecordHazardFieldDef extends RecordFieldBase {
+  readonly type: "hazard"
+}
+
+export interface RecordChecklistItemDef {
+  readonly title: string
+  readonly options: readonly string[]
+}
+
+/** 固定题目、每题单选的检查清单；content 中按题目顺序存字符串或 null。 */
+export interface RecordChecklistFieldDef extends RecordFieldBase {
+  readonly type: "checklist"
+  readonly items: readonly RecordChecklistItemDef[]
+}
+
 export type RecordFieldDef =
   | RecordTextFieldDef
   | RecordTextareaFieldDef
@@ -102,6 +120,8 @@ export type RecordFieldDef =
   | RecordDecimalFieldDef
   | RecordPercentFieldDef
   | RecordTableFieldDef
+  | RecordHazardFieldDef
+  | RecordChecklistFieldDef
 
 export interface RecordSubTypeDef {
   readonly code: string

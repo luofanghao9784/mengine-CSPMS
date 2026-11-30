@@ -992,8 +992,8 @@ describe('F-41 每日记录旁站、验收情况、会议情况分组', () => {
         }
 
         for (const [groupCode, subType] of [
-          ['side_station', 'hazard'],
-          ['acceptance', 'hazard'],
+          ['meeting', 'hazard'],
+          ['inspection', 'unknown'],
           ['meeting', 'other'],
         ] as const) {
           await expect(

@@ -3,16 +3,18 @@
  *
  * 施工机械设备进场验收单独一套字段；安全验收、检验批·分项工程验收、
  * 分部工程验收、单位工程验收共用同一套验收字段（可共用一个 schema 工厂）。
- * 危大工程验收在前端显示为禁用并标「待接入」，后端不登记该子类型。
+ * F-53 新增 `acceptance / hazard` 危大工程验收，字段按立达接口。
  */
 
 import { z } from 'zod';
 
 import {
+  LONG_TEXT_MAX_LENGTH,
   dateField,
   datetimeField,
   decimalField,
   optionalDateField,
+  optionalDatetimeField,
   optionalLongTextField,
   optionalTextField,
   selectField,
@@ -121,6 +123,34 @@ function acceptanceSummary(content: DailyRecordContent): string {
   return `${contentText(content, 'workName')}｜${contentText(content, 'part')}｜结果：${resultLabel(contentText(content, 'result'))}`;
 }
 
+export const HAZARD_ACCEPTANCE_RESULT_OPTIONS = [
+  { value: 'pass', label: '验收通过' },
+  { value: 'fail', label: '验收不通过' },
+] as const;
+
+const HAZARD_RESULT_VALUES = ['pass', 'fail'] as const;
+
+const hazardResultLabel = (value: string): string =>
+  HAZARD_ACCEPTANCE_RESULT_OPTIONS.find((option) => option.value === value)?.label ?? value;
+
+const hazardAcceptanceSchema = z
+  .object({
+    hazardId: z.string().uuid(),
+    hazardLabel: optionalTextField({ maxLength: LONG_TEXT_MAX_LENGTH }),
+    part: textField(),
+    inspectionUnit: optionalTextField(),
+    inspector: optionalTextField(),
+    acceptanceTime: optionalDatetimeField(),
+    acceptanceResult: selectField(HAZARD_RESULT_VALUES).optional(),
+    existingProblem: optionalLongTextField(),
+    rectificationRequirements: optionalTextField(),
+  })
+  .strict();
+
+function hazardAcceptanceSummary(content: DailyRecordContent): string {
+  return `${contentText(content, 'hazardLabel')}｜${contentText(content, 'part')}｜${hazardResultLabel(contentText(content, 'acceptanceResult'))}`;
+}
+
 export const acceptanceGroup: DailyRecordGroupModule = {
   code: 'acceptance',
   label: '验收情况',
@@ -154,6 +184,12 @@ export const acceptanceGroup: DailyRecordGroupModule = {
       label: '单位工程验收',
       schema: acceptanceSchema,
       summary: acceptanceSummary,
+    },
+    {
+      code: 'hazard',
+      label: '危大工程验收',
+      schema: hazardAcceptanceSchema,
+      summary: hazardAcceptanceSummary,
     },
   ],
 };
