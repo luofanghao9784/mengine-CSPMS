@@ -26,6 +26,7 @@ import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerQualificationPersonnelRoutes } from './routes/qualification-personnel.ts';
 import { registerSearchRoutes } from './routes/search.ts';
 import { registerWeeklyReportRoutes } from './routes/weekly-reports.ts';
 import {
@@ -264,6 +265,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPartyRoutes(app, { db: appDb, logger });
   registerConstructionWorkerRoutes(app, { db: appDb, logger });
   registerDailyRecordRoutes(app, { db: appDb, logger });
+  registerQualificationPersonnelRoutes(app, { db: appDb, logger });
   registerLedgerRoutes(app, { db: appDb, logger });
   registerWeeklyReportRoutes(app, { db: appDb, logger });
   registerApprovalRoutes(app, { db: appDb, logger });

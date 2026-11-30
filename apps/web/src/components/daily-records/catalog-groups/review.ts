@@ -35,11 +35,30 @@ const REVIEW_TAIL_FIELDS = [
   },
 ] as const
 
+const ID_CARD_PATTERN = /^(\d{15}|\d{17}[\dX])$/u
+
+/** 与后端一致：身份证号可空，非空须为 15 位数字或 17 位数字+数字/X（大小写不敏感）。 */
+function validatePersonnelIdCards(content: Readonly<Record<string, unknown>>): string | null {
+  const rows = content["personnel"]
+  if (!Array.isArray(rows)) return null
+  for (const [index, item] of rows.entries()) {
+    if (typeof item !== "object" || item === null) continue
+    const raw = (item as Record<string, unknown>)["idCard"]
+    const value = typeof raw === "string" ? raw.trim().toUpperCase() : ""
+    if (value.length > 0 && !ID_CARD_PATTERN.test(value)) {
+      return `进场人员信息表第 ${index + 1} 行身份证号格式不正确`
+    }
+  }
+  return null
+}
+
 export const reviewGroup: RecordGroupDef = {
   code: "review",
   label: "审查审核",
   enabled: true,
-  pendingSubTypes: [{ label: "施工人员管理" }],
+  specialTabs: [
+    { code: "construction_personnel", label: "施工人员管理", afterSubType: "personnel_qualification" },
+  ],
   subTypes: [
     {
       code: "company_qualification",
@@ -117,7 +136,7 @@ export const reviewGroup: RecordGroupDef = {
           columns: [
             {
               id: "post",
-              label: "岗位",
+              label: "岗位名称",
               type: "text",
               required: true,
               maxLength: TEXT_LIMIT,
@@ -131,10 +150,17 @@ export const reviewGroup: RecordGroupDef = {
             },
             {
               id: "phone",
-              label: "电话",
+              label: "电话号码",
               type: "text",
               required: false,
               maxLength: 20,
+            },
+            {
+              id: "idCard",
+              label: "身份证号",
+              type: "text",
+              required: false,
+              maxLength: 18,
             },
             {
               id: "certificateName",
@@ -152,7 +178,7 @@ export const reviewGroup: RecordGroupDef = {
             },
             {
               id: "validUntil",
-              label: "有效期",
+              label: "证书有效期限",
               type: "date",
               required: false,
             },
@@ -160,6 +186,7 @@ export const reviewGroup: RecordGroupDef = {
         },
         ...REVIEW_TAIL_FIELDS,
       ],
+      validate: validatePersonnelIdCards,
     },
     {
       code: "construction_plan",

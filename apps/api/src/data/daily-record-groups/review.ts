@@ -1,16 +1,17 @@
 /**
- * 审查审核分组（F-42）。
+ * 审查审核分组（F-42 / F-58）。
  *
  * 三个子类型共用 `group_code = review`：公司资质审查、人员资格审查、非危大施工方案审查。
- * “施工人员管理”依赖施工人员花名册批次，本任务只在注册表里占位，不在此实现。
- * 人员资格审查不收集身份证号（隐私口径未定），也不做花名册上传。
+ * 「施工人员管理」是审查审核下的独立页签（F-58），人员来自人员资格审查首次提交时的同步，
+ * 数据与接口在 `qualification-personnel.ts`，不属于每日记录子类型。
+ * 人员资格审查收集身份证号（可空，15 位数字或 17 位数字+数字/X），不做花名册上传。
  */
 
 import { z } from 'zod';
 
 import {
+  dateField,
   longTextField,
-  optionalDateField,
   optionalTextField,
   selectField,
   tableField,
@@ -49,13 +50,34 @@ const companyQualificationSchema = z
   })
   .strict();
 
+const ID_CARD_PATTERN = /^([0-9]{15}|[0-9]{17}[0-9X])$/u;
+
+/** 身份证号可空；校验前统一转大写，库内只存大写 X。 */
+const optionalIdCardField = z
+  .string()
+  .trim()
+  .max(18)
+  .transform((value) => value.toUpperCase())
+  .refine(
+    (value) => value.length === 0 || ID_CARD_PATTERN.test(value),
+    '身份证号须为 15 位数字或 17 位数字加数字/X',
+  )
+  .optional();
+
+/** 表格里的可空日期：空串按「未填写」处理（前端留空会提交空串）。 */
+const optionalDateOrEmptyField = z
+  .union([z.literal(''), dateField()])
+  .optional()
+  .transform((value) => (value === '' ? undefined : value));
+
 const personnelColumns: readonly TableColumnModule[] = [
-  { id: 'post', label: '岗位', schema: textField() },
+  { id: 'post', label: '岗位名称', schema: textField() },
   { id: 'name', label: '姓名', schema: textField() },
-  { id: 'phone', label: '电话', schema: optionalTextField({ maxLength: 20 }) },
+  { id: 'phone', label: '电话号码', schema: optionalTextField({ maxLength: 20 }) },
+  { id: 'idCard', label: '身份证号', schema: optionalIdCardField },
   { id: 'certificateName', label: '证书名称', schema: optionalTextField() },
   { id: 'certificateNo', label: '证书编号', schema: optionalTextField({ maxLength: 50 }) },
-  { id: 'validUntil', label: '有效期', schema: optionalDateField() },
+  { id: 'validUntil', label: '证书有效期限', schema: optionalDateOrEmptyField },
 ];
 
 const personnelQualificationSchema = z
