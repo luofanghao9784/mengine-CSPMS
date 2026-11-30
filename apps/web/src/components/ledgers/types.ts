@@ -1,4 +1,10 @@
-export type LedgerSourceKind = "records" | "files" | "pending" | "notices" | "personnel"
+export type LedgerSourceKind =
+  | "records"
+  | "files"
+  | "pending"
+  | "notices"
+  | "personnel"
+  | "reminder_events"
 
 export interface LedgerSubType {
   readonly code: string

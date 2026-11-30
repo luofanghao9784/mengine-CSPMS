@@ -43,7 +43,7 @@ function makeCard(overrides: Partial<LedgerCard> = {}): LedgerCard {
   }
 }
 
-const FILLERS: LedgerCard[] = Array.from({ length: 24 }, (_, index) => ({
+const FILLERS: LedgerCard[] = Array.from({ length: 23 }, (_, index) => ({
   code: `demo_ledger_${index + 1}`,
   name: `演示台账${index + 1}（测试）`,
   folderCode: `f${300 + index}`,
@@ -113,8 +113,20 @@ const CARDS: LedgerCard[] = [
     code: "nonconformity",
     name: "不合格项（质量/安全）处理台账",
     folderCode: "f121",
+    source: "reminder_events",
+    groupCode: undefined,
+    subTypes: [],
+    recordCount: 5,
+    fileCount: 0,
+    latestUpdatedAt: "2026-10-13T15:30:00.000Z",
+    downloadCount: 0,
+  }),
+  makeCard({
+    code: "demo_pending",
+    name: "演示-待接入台账（测试）",
+    folderCode: "f399",
     source: "pending",
-    pendingReason: "不合格项的来源口径未获取",
+    pendingReason: "立达口径未获取（测试）",
     groupCode: undefined,
     subTypes: [],
     recordCount: 0,
@@ -352,6 +364,30 @@ const TABLE_DATA: Readonly<Record<string, { columns: readonly string[]; rows: re
       ],
     ],
   },
+  nonconformity: {
+    columns: [
+      "序号",
+      "不合格项类型",
+      "不合格项",
+      "检查日期",
+      "整改日期",
+      "监理复查人",
+      "监理复查结论",
+      "处理是否通过",
+    ],
+    rows: [
+      [
+        "1",
+        "巡视检查（安全） 2026.10.13",
+        "演示-不合格项内容（测试）",
+        "2026.10.13",
+        "2026.10.14",
+        "测试-总监（演示）",
+        "演示-已整改（测试）",
+        "是",
+      ],
+    ],
+  },
 }
 
 interface ApiHarness {
@@ -494,7 +530,7 @@ afterEach(() => {
 })
 
 describe("LedgerPage 台账查询页", () => {
-  it("卡片 33 张、名称/最近更新/计数显示、pending 标签；0 显示 0", async () => {
+  it("卡片 33 张、名称/最近更新/计数显示、事件提醒与 pending 标签；0 显示 0", async () => {
     renderPage()
 
     await waitFor(() => {
@@ -512,7 +548,12 @@ describe("LedgerPage 台账查询页", () => {
     expect(meeting).toHaveTextContent("最近更新：暂无")
     expect(meeting).toHaveTextContent("下载量：0")
 
-    const pending = screen.getByRole("button", { name: /不合格项（质量\/安全）处理台账/ })
+    const reminder = screen.getByRole("button", { name: /不合格项（质量\/安全）处理台账/ })
+    expect(within(reminder).getByText("事件提醒")).toBeInTheDocument()
+    expect(within(reminder).queryByText("汇总待接入")).not.toBeInTheDocument()
+    expect(reminder).toHaveTextContent("纳入记录：5 条")
+
+    const pending = screen.getByRole("button", { name: /演示-待接入台账（测试）/ })
     expect(within(pending).getByText("汇总待接入")).toBeInTheDocument()
   })
 
@@ -686,9 +727,9 @@ describe("LedgerPage 台账查询页", () => {
 
   it("pending 台账显示待接入原因，不查汇总记录；文件区照常", async () => {
     const { harness } = renderPage()
-    await openCard("不合格项（质量/安全）处理台账")
+    await openCard("演示-待接入台账（测试）")
 
-    expect(screen.getByText("汇总数据待接入：不合格项的来源口径未获取")).toBeInTheDocument()
+    expect(screen.getByText("汇总数据待接入：立达口径未获取（测试）")).toBeInTheDocument()
     expect(screen.getByLabelText("台账文件")).toBeInTheDocument()
     expect(harness.listRecords).not.toHaveBeenCalled()
   })
@@ -792,5 +833,51 @@ describe("LedgerPage 台账查询页", () => {
     expect(injected).toContain("'+2")
     expect(injected).toContain("'-3")
     expect(injected).toContain("'@x")
+  })
+
+  it("F-66 不合格项台账按 8 列渲染，导出 CSV 标题行与「项目名称」行逐字一致", async () => {
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:演示")
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const { harness } = renderPage()
+    await openCard("不合格项（质量/安全）处理台账")
+
+    await waitFor(() => {
+      expect(screen.getByText("演示-不合格项内容（测试）")).toBeInTheDocument()
+    })
+    for (const header of [
+      "序号",
+      "不合格项类型",
+      "不合格项",
+      "检查日期",
+      "整改日期",
+      "监理复查人",
+      "监理复查结论",
+      "处理是否通过",
+    ]) {
+      expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole("combobox", { name: "状态" })).not.toBeInTheDocument()
+    const lastCall = harness.listRecords.mock.calls.at(-1)?.[0]
+    expect(lastCall).toMatchObject({ code: "nonconformity", page: 1 })
+    expect(lastCall).not.toHaveProperty("status")
+    expect(lastCall).not.toHaveProperty("subType")
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "导出 CSV" }))
+    await waitFor(() => {
+      expect(harness.recordExport).toHaveBeenCalledWith("demo-pid-001", "nonconformity")
+    })
+    expect(anchorClick).toHaveBeenCalledTimes(1)
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob
+    const lines = (await blob.text()).split("\r\n")
+    expect(lines[0]).toBe("不合格项（质量/安全）处理台账（事件提醒）")
+    expect(lines[1]).toBe("项目名称,测试-项目甲（演示）")
+    expect(lines[2]).toBe(
+      "序号,不合格项类型,不合格项,检查日期,整改日期,监理复查人,监理复查结论,处理是否通过",
+    )
+    expect(lines[3]).toContain("巡视检查（安全） 2026.10.13")
+    expect(lines[3]).toContain("2026.10.13")
+    expect(lines[3]).toContain("是")
   })
 })

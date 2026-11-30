@@ -75,7 +75,12 @@ const SOURCE_LABEL: Readonly<Record<string, string>> = {
   pending: "汇总待接入",
   notices: "通知单汇总",
   personnel: "人员名册",
+  reminder_events: "事件提醒",
 }
+
+/** F-66 不合格项台账：立达标题行在台账名后加「（事件提醒）」，第二行为「项目名称」。 */
+const REMINDER_EVENTS_TITLE_SUFFIX = "（事件提醒）"
+const REMINDER_EVENTS_PROJECT_LABEL = "项目名称"
 
 /** F-62 表格型台账的一行：序号与列值都由后端按立达表头给出。 */
 interface LedgerTableRow {
@@ -287,7 +292,7 @@ export function LedgerPage({
 
   useEffect(() => {
     if (activeCard === null) return
-    const structured = activeCard.source === "notices" || activeCard.source === "personnel"
+    const structured = activeCard.source === "notices" || activeCard.source === "personnel" || activeCard.source === "reminder_events"
     if (!structured && activeCard.source !== "records") return
     if (!structured && activeSubType.length === 0) return
     const controller = new AbortController()
@@ -510,10 +515,15 @@ export function LedgerPage({
               collected.items.map((row) => displayColumns.map((column) => column.value(row))),
             )
           : buildLedgerTableCsv(
-              activeCard.name,
+              activeCard.source === "reminder_events"
+                ? `${activeCard.name}${REMINDER_EVENTS_TITLE_SUFFIX}`
+                : activeCard.name,
               "projectName" in collected ? collected.projectName : "",
               tableColumns,
               "rows" in collected ? collected.rows : [],
+              activeCard.source === "reminder_events"
+                ? REMINDER_EVENTS_PROJECT_LABEL
+                : "工程名称",
             )
       saveCsvFile(csv, ledgerCsvFileName(activeCard.name))
       const recorded = await api.recordExport(projectId, activeCard.code)
