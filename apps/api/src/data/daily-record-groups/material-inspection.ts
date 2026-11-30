@@ -54,6 +54,8 @@ export const materialInspectionGroup: DailyRecordGroupModule = {
       code: 'entry',
       label: '材料、构配件、设备报验',
       schema: entrySchema,
+      // F-70 立达 report_for_inspection：有联系单/通知单、上传文件与水印，没有上传图片。
+      tail: { noticeForm: true, files: true, images: false, watermark: true },
       summary: (content: DailyRecordContent) =>
         `${categoryLabel(contentText(content, 'category'))}｜${contentText(content, 'name')}｜${contentText(content, 'usagePart')}｜${contentText(content, 'quantity')}${contentText(content, 'unit')}｜同意进场：${booleanText(content['entryApproved'])}`,
     },

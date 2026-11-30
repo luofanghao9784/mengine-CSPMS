@@ -111,6 +111,8 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'periodic',
       label: '周期检查',
       schema: periodicSchema,
+      // F-70 立达 check_period：有联系单/通知单、有上传图片和水印，没有上传文件。
+      tail: { noticeForm: true, files: false, images: true, watermark: true },
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'topic')}｜${contentText(content, 'organizer')}｜${contentText(content, 'checkDate')}｜问题 ${problemCount(content)} 条`,
     },
@@ -118,6 +120,8 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'special',
       label: '专项检查',
       schema: specialSchema,
+      // F-70 立达 check_special_project：同周期检查，没有上传文件。
+      tail: { noticeForm: true, files: false, images: true, watermark: true },
       summary: (content: DailyRecordContent) =>
         `${categoryLabel(contentText(content, 'category'))}｜${contentText(content, 'topic')}｜${contentText(content, 'organizer')}｜${contentText(content, 'checkDate')}｜问题 ${problemCount(content)} 条`,
     },
@@ -125,6 +129,8 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'external',
       label: '外部检查',
       schema: externalSchema,
+      // F-70 立达 check_external：有联系单/通知单与水印，没有上传文件、上传图片。
+      tail: { noticeForm: true, files: false, images: false, watermark: true },
       summary: (content: DailyRecordContent) =>
         `${categoryLabel(contentText(content, 'category'))}｜${contentText(content, 'reason')}｜${contentText(content, 'checkUnit')}｜${contentText(content, 'checkDate')}`,
     },
@@ -132,6 +138,8 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'migrant_worker',
       label: '农民工专项检查',
       schema: migrantWorkerSchema,
+      // F-70 立达 check_migrant_worker：只有上传文件。
+      tail: { noticeForm: false, files: true, images: false, watermark: false },
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'checkDate')}｜${contentText(content, 'inspector')}｜${contentText(content, 'content')}`,
     },

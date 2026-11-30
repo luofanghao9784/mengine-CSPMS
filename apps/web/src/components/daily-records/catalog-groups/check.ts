@@ -114,6 +114,8 @@ export const checkGroup: RecordGroupDef = {
       label: "周期检查",
       fields: PERIOD_FIELDS,
       validate: replyDateRule,
+      // F-70 立达 check_period：有联系单/通知单、有上传图片和水印，没有上传文件。
+      tail: { noticeForm: true, files: false, images: true, watermark: true },
     },
     {
       code: "special",
@@ -129,6 +131,8 @@ export const checkGroup: RecordGroupDef = {
         ...PERIOD_FIELDS,
       ],
       validate: replyDateRule,
+      // F-70 立达 check_special_project：同周期检查，没有上传文件。
+      tail: { noticeForm: true, files: false, images: true, watermark: true },
     },
     {
       code: "external",
@@ -187,6 +191,8 @@ export const checkGroup: RecordGroupDef = {
         },
       ],
       validate: replyDateRule,
+      // F-70 立达 check_external：有联系单/通知单与水印，没有上传文件、上传图片。
+      tail: { noticeForm: true, files: false, images: false, watermark: true },
     },
     {
       code: "migrant_worker",
@@ -230,6 +236,8 @@ export const checkGroup: RecordGroupDef = {
           defaultBoolean: false,
         },
       ],
+      // F-70 立达 check_migrant_worker：只有上传文件。
+      tail: { noticeForm: false, files: true, images: false, watermark: false },
     },
   ],
 }

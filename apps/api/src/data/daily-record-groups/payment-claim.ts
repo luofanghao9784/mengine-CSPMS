@@ -161,6 +161,8 @@ export const paymentClaimGroup: DailyRecordGroupModule = {
       code: 'investment_advice',
       label: '投资建议书',
       schema: investmentAdviceSchema,
+      // F-70 立达 notice_investment：没有联系单/通知单、上传文件、上传图片、水印内容。
+      tail: { noticeForm: false, files: false, images: false, watermark: false },
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'reason')}｜发文对象：${contentText(content, 'recipient')}`,
     },

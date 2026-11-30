@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 
 import { TextField } from "./fields/text-field"
 import { NoticeImageWall } from "./record-images"
+import { FULL_RECORD_TAIL_CAPABILITY, type RecordTailCapability } from "./catalog"
 import type {
   DailyRecordsBlobResult,
   DailyRecordsResult,
@@ -377,18 +378,34 @@ export interface RecordTailUploadsSectionProps {
   readonly onChange: (next: RecordTailAttachmentsDraft) => void
   readonly disabled: boolean
   readonly api?: RecordTailAttachmentApi
+  /** F-70 子表单的尾部能力；不传时三项全显示，保持旧调用方行为。 */
+  readonly capability?: RecordTailCapability
 }
 
-/** 每日记录所有子表单共用的尾部：上传文件 → 上传图片 → 水印内容。 */
+/** 每日记录子表单共用的尾部；按子表单能力显示上传文件 / 上传图片 / 水印内容。 */
 export function RecordTailUploadsSection({
   draft,
   onChange,
   disabled,
   api,
+  capability = FULL_RECORD_TAIL_CAPABILITY,
 }: RecordTailUploadsSectionProps) {
   const watermarkId = useId()
   const [imageError, setImageError] = useState<string | undefined>(undefined)
   const remove = api?.remove
+
+  const showFiles = capability.files
+  const showImages = capability.images
+  const showWatermark = capability.watermark
+  const legend = [
+    showFiles ? "上传文件" : null,
+    showImages ? "上传图片" : null,
+    showWatermark ? "水印内容" : null,
+  ]
+    .filter((item): item is string => item !== null)
+    .join(" / ")
+
+  if (!showFiles && !showImages && !showWatermark) return null
 
   const removeImage = (imageId: string) => {
     const image = draft.images.find((item) => item.id === imageId)
@@ -415,50 +432,56 @@ export function RecordTailUploadsSection({
 
   return (
     <fieldset className="space-y-4">
-      <legend className="text-sm font-medium text-foreground">上传文件 / 上传图片 / 水印内容</legend>
-      <RecordFileUploader
-        files={draft.files}
-        editable={!disabled}
-        api={api}
-        onChange={(files) => onChange({ ...draft, files })}
-      />
-      <div className="space-y-2">
-        <NoticeImageWall
-          images={draft.images}
+      <legend className="text-sm font-medium text-foreground">{legend}</legend>
+      {showFiles ? (
+        <RecordFileUploader
+          files={draft.files}
           editable={!disabled}
-          upload={api?.uploadImage}
-          preview={api?.preview}
-          onUploaded={(uploaded) => {
-            setImageError(undefined)
-            onChange({
-              ...draft,
-              images: [
-                ...draft.images,
-                ...uploaded.map((image) => ({ ...image, staged: true })),
-              ],
-            })
-          }}
-          onRemove={removeImage}
+          api={api}
+          onChange={(files) => onChange({ ...draft, files })}
         />
-        {imageError !== undefined ? (
-          <p role="alert" className="text-xs text-destructive">
-            {imageError}
-          </p>
-        ) : null}
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={watermarkId} className="text-sm font-medium">
-          水印内容：
-        </Label>
-        <TextField
-          id={watermarkId}
-          label="水印内容："
-          value={draft.watermark}
-          readOnly={disabled}
-          maxLength={RECORD_WATERMARK_MAX_LENGTH}
-          onChange={(watermark) => onChange({ ...draft, watermark })}
-        />
-      </div>
+      ) : null}
+      {showImages ? (
+        <div className="space-y-2">
+          <NoticeImageWall
+            images={draft.images}
+            editable={!disabled}
+            upload={api?.uploadImage}
+            preview={api?.preview}
+            onUploaded={(uploaded) => {
+              setImageError(undefined)
+              onChange({
+                ...draft,
+                images: [
+                  ...draft.images,
+                  ...uploaded.map((image) => ({ ...image, staged: true })),
+                ],
+              })
+            }}
+            onRemove={removeImage}
+          />
+          {imageError !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {imageError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {showWatermark ? (
+        <div className="space-y-1.5">
+          <Label htmlFor={watermarkId} className="text-sm font-medium">
+            水印内容：
+          </Label>
+          <TextField
+            id={watermarkId}
+            label="水印内容："
+            value={draft.watermark}
+            readOnly={disabled}
+            maxLength={RECORD_WATERMARK_MAX_LENGTH}
+            onChange={(watermark) => onChange({ ...draft, watermark })}
+          />
+        </div>
+      ) : null}
     </fieldset>
   )
 }
@@ -468,6 +491,11 @@ export interface RecordTailUploadsViewProps {
   readonly images?: readonly NoticeContactFormImage[]
   readonly watermark?: string | null
   readonly api?: RecordTailAttachmentApi
+  /**
+   * F-70 子表单的尾部能力；不传时三项全显示，保持旧调用方行为。
+   * 子表单本不支持但历史记录里已有的内容仍要显示，避免数据「消失」。
+   */
+  readonly capability?: RecordTailCapability
 }
 
 /** 记录详情只读尾巴：文件名可预览/下载、缩略图、水印文本。 */
@@ -476,33 +504,49 @@ export function RecordTailUploadsView({
   images = [],
   watermark = null,
   api,
+  capability = FULL_RECORD_TAIL_CAPABILITY,
 }: RecordTailUploadsViewProps) {
+  const showFiles = capability.files || files.length > 0
+  const showImages = capability.images || images.length > 0
+  const showWatermark = capability.watermark || (watermark ?? "").length > 0
+  if (!showFiles && !showImages && !showWatermark) return null
+
   return (
     <section aria-label="上传文件 / 上传图片 / 水印内容" className="space-y-3 rounded-lg border p-3">
-      <h4 className="text-sm font-medium">上传文件：</h4>
-      {files.length > 0 ? (
-        <ul className="space-y-1">
-          {files.map((file) => (
-            <RecordFileItem
-              key={file.id}
-              file={{ ...file, staged: false }}
-              editable={false}
-              api={api}
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="text-sm text-muted-foreground">—</p>
-      )}
-      <NoticeImageWall
-        images={images}
-        editable={false}
-        preview={api?.preview}
-        onUploaded={() => undefined}
-        onRemove={() => undefined}
-      />
-      <h4 className="text-sm font-medium">水印内容：</h4>
-      <p className="whitespace-pre-wrap text-sm">{watermark ?? "—"}</p>
+      {showFiles ? (
+        <>
+          <h4 className="text-sm font-medium">上传文件：</h4>
+          {files.length > 0 ? (
+            <ul className="space-y-1">
+              {files.map((file) => (
+                <RecordFileItem
+                  key={file.id}
+                  file={{ ...file, staged: false }}
+                  editable={false}
+                  api={api}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">—</p>
+          )}
+        </>
+      ) : null}
+      {showImages ? (
+        <NoticeImageWall
+          images={images}
+          editable={false}
+          preview={api?.preview}
+          onUploaded={() => undefined}
+          onRemove={() => undefined}
+        />
+      ) : null}
+      {showWatermark ? (
+        <>
+          <h4 className="text-sm font-medium">水印内容：</h4>
+          <p className="whitespace-pre-wrap text-sm">{watermark ?? "—"}</p>
+        </>
+      ) : null}
     </section>
   )
 }

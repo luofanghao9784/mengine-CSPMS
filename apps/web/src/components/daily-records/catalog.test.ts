@@ -5,6 +5,7 @@ import {
   findRecordGroup,
   findRecordSubType,
   recordGroupLabel,
+  recordTailCapability,
 } from "./catalog"
 
 describe("F-40 前端每日记录分组注册表", () => {
@@ -105,5 +106,72 @@ describe("F-40 前端每日记录分组注册表", () => {
     expect(recordGroupLabel("material_inspection")).toBe("报验记录")
     expect(recordGroupLabel("sampling")).toBe("见证取样和平行检验")
     expect(recordGroupLabel("unknown")).toBe("")
+  })
+
+  it("F-70 尾部能力例外与立达口径逐条一致，其余子表单四项全有", () => {
+    const exceptions = Object.fromEntries(
+      DAILY_RECORD_GROUPS.flatMap((group) =>
+        group.subTypes
+          .filter((subType) => subType.tail !== undefined)
+          .map((subType) => [`${group.code}.${subType.code}`, subType.tail]),
+      ),
+    )
+    // 后端 `apps/api/src/data/daily-records-catalog.test.ts` 用同一张期望表锁定，防止两边漂移。
+    expect(exceptions).toEqual({
+      "payment_claim.investment_advice": {
+        noticeForm: false,
+        files: false,
+        images: false,
+        watermark: false,
+      },
+      "check.periodic": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      "check.special": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      "check.external": {
+        noticeForm: true,
+        files: false,
+        images: false,
+        watermark: true,
+      },
+      "check.migrant_worker": {
+        noticeForm: false,
+        files: true,
+        images: false,
+        watermark: false,
+      },
+      "material_inspection.entry": {
+        noticeForm: true,
+        files: true,
+        images: false,
+        watermark: true,
+      },
+      "other.summary": {
+        noticeForm: false,
+        files: true,
+        images: true,
+        watermark: true,
+      },
+    })
+    expect(recordTailCapability(findRecordSubType("inspection", "quality"))).toEqual({
+      noticeForm: true,
+      files: true,
+      images: true,
+      watermark: true,
+    })
+    expect(recordTailCapability(undefined)).toEqual({
+      noticeForm: true,
+      files: true,
+      images: true,
+      watermark: true,
+    })
   })
 })

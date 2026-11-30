@@ -41,6 +41,8 @@ export const otherGroup: RecordGroupDef = {
     {
       code: "summary",
       label: "总结",
+      // F-70 立达 company_daily/summary：有上传文件、上传图片与水印，没有联系单/通知单。
+      tail: { noticeForm: false, files: true, images: true, watermark: true },
       fields: [
         {
           id: "projectName",

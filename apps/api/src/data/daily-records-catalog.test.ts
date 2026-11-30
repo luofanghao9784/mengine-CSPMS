@@ -16,6 +16,8 @@ import {
   buildDailyRecordSummary,
   dailyRecordGroupLabel,
   dailyRecordSubTypeLabel,
+  dailyRecordTailCapability,
+  disallowedDailyRecordTailItems,
   parseDailyRecordContent,
 } from './daily-records-catalog.ts';
 
@@ -144,6 +146,111 @@ describe('F-40 每日记录分组注册表', () => {
       name: '长'.repeat(300),
     });
     expect([...long].length).toBe(DAILY_RECORD_SUMMARY_MAX_LENGTH);
+  });
+
+  it('F-70 尾部能力例外与立达口径逐条一致，其余子表单四项全有', () => {
+    const exceptions = Object.fromEntries(
+      DAILY_RECORD_GROUP_MODULES.flatMap((group) =>
+        group.subTypes
+          .filter((subType) => subType.tail !== undefined)
+          .map((subType) => [`${group.code}.${subType.code}`, subType.tail])),
+    );
+    // 前端 `apps/web/src/components/daily-records/catalog-groups/` 用同一张期望表锁定，防止两边漂移。
+    expect(exceptions).toEqual({
+      'payment_claim.investment_advice': {
+        noticeForm: false,
+        files: false,
+        images: false,
+        watermark: false,
+      },
+      'check.periodic': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      'check.special': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      'check.external': {
+        noticeForm: true,
+        files: false,
+        images: false,
+        watermark: true,
+      },
+      'check.migrant_worker': {
+        noticeForm: false,
+        files: true,
+        images: false,
+        watermark: false,
+      },
+      'material_inspection.entry': {
+        noticeForm: true,
+        files: true,
+        images: false,
+        watermark: true,
+      },
+      'other.summary': {
+        noticeForm: false,
+        files: true,
+        images: true,
+        watermark: true,
+      },
+    });
+    expect(dailyRecordTailCapability('inspection', 'quality')).toEqual({
+      noticeForm: true,
+      files: true,
+      images: true,
+      watermark: true,
+    });
+    expect(dailyRecordTailCapability('unknown', 'unknown')).toEqual({
+      noticeForm: true,
+      files: true,
+      images: true,
+      watermark: true,
+    });
+  });
+
+  it('F-70 不支持的尾部项只在非空时拒绝，空值与缺省放行', () => {
+    expect(
+      disallowedDailyRecordTailItems('payment_claim', 'investment_advice', {
+        notice: { reason: '演示（测试）' },
+      }),
+    ).toEqual(['工作联系单 / 通知单']);
+    expect(
+      disallowedDailyRecordTailItems('check', 'external', { fileIds: ['11111111-1111-4111-8111-111111111111'] }),
+    ).toEqual(['上传文件']);
+    expect(
+      disallowedDailyRecordTailItems('material_inspection', 'entry', {
+        imageIds: ['11111111-1111-4111-8111-111111111111'],
+      }),
+    ).toEqual(['上传图片']);
+    expect(
+      disallowedDailyRecordTailItems('check', 'migrant_worker', { watermark: '演示水印（测试）' }),
+    ).toEqual(['水印内容']);
+    expect(
+      disallowedDailyRecordTailItems('payment_claim', 'investment_advice', {
+        contactForm: null,
+        notice: null,
+        fileIds: [],
+        imageIds: [],
+        watermark: null,
+      }),
+    ).toEqual([]);
+    expect(
+      disallowedDailyRecordTailItems('payment_claim', 'investment_advice', { watermark: '   ' }),
+    ).toEqual([]);
+    expect(
+      disallowedDailyRecordTailItems('inspection', 'quality', {
+        notice: { reason: '演示（测试）' },
+        fileIds: ['11111111-1111-4111-8111-111111111111'],
+        imageIds: ['22222222-2222-4222-8222-222222222222'],
+        watermark: '演示水印（测试）',
+      }),
+    ).toEqual([]);
   });
 
   it('审批类型中文名从注册表取，未知代码回退「每日记录」', () => {

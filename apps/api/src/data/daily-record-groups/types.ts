@@ -10,11 +10,27 @@ import type { z } from 'zod';
 /** 记录 content 是严格校验后的普通对象。 */
 export type DailyRecordContent = Readonly<Record<string, unknown>>;
 
+/**
+ * F-70 记录公共尾部能力。
+ *
+ * 立达各子表单并非都有完整的「工作联系单 / 通知单、上传文件、上传图片、水印内容」四项；
+ * 未配置的子表单默认四项全有，只有例外写在子类型模块上。
+ * `noticeForm` 同时控制工作联系单与通知单（立达同一位置，一起显隐）。
+ */
+export interface DailyRecordTailCapability {
+  readonly noticeForm: boolean;
+  readonly files: boolean;
+  readonly images: boolean;
+  readonly watermark: boolean;
+}
+
 export interface DailyRecordSubTypeModule {
   readonly code: string;
   readonly label: string;
   readonly schema: z.ZodType;
   readonly summary: (content: DailyRecordContent) => string;
+  /** F-70 尾部能力例外；缺省表示四项全有。 */
+  readonly tail?: DailyRecordTailCapability;
 }
 
 export interface DailyRecordGroupModule {
