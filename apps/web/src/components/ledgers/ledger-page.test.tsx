@@ -30,7 +30,7 @@ function makeCard(overrides: Partial<LedgerCard> = {}): LedgerCard {
   return {
     code: "contact_sheet",
     name: "工作联系单台账",
-    folderCode: "ledger.contact_sheet",
+    folderCode: "f248",
     source: "records",
     groupCode: "document",
     subTypes: [{ code: "contact_sheet", label: "工作联系单" }],
@@ -45,7 +45,7 @@ function makeCard(overrides: Partial<LedgerCard> = {}): LedgerCard {
 const FILLERS: LedgerCard[] = Array.from({ length: 26 }, (_, index) => ({
   code: `demo_ledger_${index + 1}`,
   name: `演示台账${index + 1}（测试）`,
-  folderCode: `ledger.demo_ledger_${index + 1}`,
+  folderCode: `f${300 + index}`,
   source: "files",
   subTypes: [],
   recordCount: 0,
@@ -59,7 +59,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "meeting",
     name: "会议台账",
-    folderCode: "ledger.meeting",
+    folderCode: "f257",
     groupCode: "meeting",
     subTypes: [
       { code: "first_site", label: "第一次工地会议" },
@@ -74,7 +74,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "side_station",
     name: "旁站记录台账",
-    folderCode: "ledger.side_station",
+    folderCode: "f249",
     groupCode: "side_station",
     subTypes: [
       { code: "quality", label: "质量旁站" },
@@ -87,7 +87,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "check",
     name: "周检、专项、外部检查台账",
-    folderCode: "ledger.check",
+    folderCode: "f255",
     groupCode: "check",
     subTypes: [
       { code: "periodic", label: "周期检查" },
@@ -101,7 +101,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "material_entry",
     name: "材料、构配件、设备进场报验台账",
-    folderCode: "ledger.material_entry",
+    folderCode: "f119",
     groupCode: "material_inspection",
     subTypes: [{ code: "entry", label: "材料、构配件、设备报验" }],
     recordCount: 1,
@@ -111,7 +111,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "quality_notice",
     name: "质量通知单台账",
-    folderCode: "ledger.quality_notice",
+    folderCode: "f245",
     source: "pending",
     pendingReason: "依赖通知单模块",
     groupCode: undefined,
@@ -124,7 +124,7 @@ const CARDS: LedgerCard[] = [
   makeCard({
     code: "technical_documents",
     name: "工程技术文件资料台账",
-    folderCode: "ledger.technical_documents",
+    folderCode: "f127",
     source: "files",
     groupCode: undefined,
     subTypes: [],
@@ -310,7 +310,7 @@ function createApi(): ApiHarness {
 
 const FILE: ArchiveFileItem = {
   id: "aaaaaaaa-1111-4111-8111-111111111111",
-  folderCode: "ledger.contact_sheet",
+  folderCode: "f248",
   fileName: "演示-台账文件（测试）",
   originalName: "演示-台账文件（测试）.pdf",
   extension: "pdf",
@@ -341,7 +341,19 @@ function createArchiveApi(): ArchiveHarness {
     listFiles,
     upload,
     api: {
-      listFolders: vi.fn().mockResolvedValue({ ok: true, data: { folders: [] } }),
+      listFolders: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          folders: [
+            {
+              code: "f241",
+              name: "自编类",
+              count: 0,
+              children: [{ code: "f248", name: "工作联系单台账", count: 0 }],
+            },
+          ],
+        },
+      }),
       listFiles,
       upload,
       download: vi.fn().mockResolvedValue({ ok: true, blob: new Blob(["演示"]) }),
@@ -588,7 +600,7 @@ describe("LedgerPage 台账查询页", () => {
       expect(screen.getByText("演示-台账文件（测试）")).toBeInTheDocument()
     })
     expect(archive.listFiles).toHaveBeenLastCalledWith(
-      expect.objectContaining({ folder: "ledger.contact_sheet", page: 1 }),
+      expect.objectContaining({ folder: "f248", page: 1 }),
     )
     const fileRow = screen.getByText("演示-台账文件（测试）").closest("tr")
     expect(within(fileRow as HTMLElement).getByText("0")).toBeInTheDocument()
@@ -597,8 +609,9 @@ describe("LedgerPage 台账查询页", () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "上传资料" }))
     expect(screen.getByRole("dialog")).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "归档目录" })).toHaveTextContent(
-      "台账类 / 工作联系单台账",
+    expect(screen.getByRole("combobox", { name: "归档路径 第 1 级" })).toHaveTextContent("自编类")
+    expect(screen.getByRole("combobox", { name: "归档路径 第 2 级" })).toHaveTextContent(
+      "工作联系单台账",
     )
     await user.click(screen.getByRole("button", { name: "取消" }))
   })

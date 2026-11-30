@@ -215,6 +215,7 @@ export function LedgerPage({
   const [filesToken, setFilesToken] = useState(0)
 
   const [uploadOpen, setUploadOpen] = useState(false)
+  const [archiveFolders, setArchiveFolders] = useState<readonly ArchiveFolderNode[]>([])
   const [selectedRecord, setSelectedRecord] = useState<LedgerRecordItem | null>(
     null,
   )
@@ -242,6 +243,17 @@ export function LedgerPage({
     })()
     return () => controller.abort()
   }, [api, projectId, cardsToken])
+
+  useEffect(() => {
+    if (!canUpload) return
+    const controller = new AbortController()
+    void (async () => {
+      const result = await archiveApi.listFolders(projectId, controller.signal)
+      if (controller.signal.aborted) return
+      if (result.ok) setArchiveFolders(result.data.folders)
+    })()
+    return () => controller.abort()
+  }, [archiveApi, canUpload, projectId])
 
   const activeCard = useMemo(
     () => cards.find((card) => card.code === activeCode) ?? null,
@@ -445,20 +457,6 @@ export function LedgerPage({
     window.open(url, "_blank", "noopener,noreferrer")
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
-
-  const uploadFolders: readonly ArchiveFolderNode[] = useMemo(() => {
-    if (activeCard === null) return []
-    return [
-      {
-        code: "ledger",
-        name: "台账类",
-        count: activeCard.fileCount,
-        children: [
-          { code: activeCard.folderCode, name: activeCard.name, count: activeCard.fileCount },
-        ],
-      },
-    ]
-  }, [activeCard])
 
   if (activeCard === null) {
     const cardsLoadState: ListLoadState =
@@ -870,7 +868,7 @@ export function LedgerPage({
           open={uploadOpen}
           onOpenChange={setUploadOpen}
           projectId={projectId}
-          folders={uploadFolders}
+          folders={archiveFolders}
           defaultFolderCode={activeCard.folderCode}
           api={archiveApi}
           onUploaded={() => {

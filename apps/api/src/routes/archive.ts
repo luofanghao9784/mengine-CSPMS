@@ -35,6 +35,7 @@ import {
   archiveFolderTree,
   isArchiveFolderCode,
   isLeafArchiveFolderCode,
+  type ArchiveFolderNode,
 } from '../data/archive-catalog.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
@@ -97,6 +98,13 @@ export interface ArchiveRoutesDeps {
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
   readonly fileMaxBytes: number;
+}
+
+interface FolderWithCount {
+  readonly code: string;
+  readonly name: string;
+  readonly count: number;
+  readonly children?: readonly FolderWithCount[];
 }
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
@@ -332,18 +340,18 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
       if (counts === undefined) return;
 
       const countByCode = new Map(counts.map((item) => [item.folderCode, item.count]));
-      const folders = archiveFolderTree().map((folder) => {
-        const children = folder.children?.map((child) => ({
-          ...child,
-          count: countByCode.get(child.code) ?? 0,
-        }));
-        const count = children
-          ? children.reduce((sum, child) => sum + child.count, 0)
-          : (countByCode.get(folder.code) ?? 0);
-        return children === undefined
-          ? { code: folder.code, name: folder.name, count }
-          : { code: folder.code, name: folder.name, count, children };
-      });
+      const presentFolder = (folder: ArchiveFolderNode): FolderWithCount => {
+        if (folder.children === undefined) {
+          return { code: folder.code, name: folder.name, count: countByCode.get(folder.code) ?? 0 };
+        }
+        const children = folder.children.map((child) => presentFolder(child));
+        const count = children.reduce(
+          (sum, child) => sum + child.count,
+          countByCode.get(folder.code) ?? 0,
+        );
+        return { code: folder.code, name: folder.name, count, children };
+      };
+      const folders = archiveFolderTree().map(presentFolder);
 
       reply.type('application/json; charset=utf-8').send({ folders });
     },

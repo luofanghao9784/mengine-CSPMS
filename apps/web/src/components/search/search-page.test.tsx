@@ -16,8 +16,8 @@ function makeItem(overrides: Partial<SearchFileItem> = {}): SearchFileItem {
     id: "11111111-2222-4333-8444-555555555555",
     fileName: "演示-旁站记录（测试）",
     extension: "pdf",
-    folderCode: "ledger.check",
-    folderName: "周检、专项、外部检查台账",
+    folderCode: "f255",
+    folderName: "自编类 / 周检、专项、外部检查台账",
     publication: "public",
     uploadedByName: "测试-专监（演示）",
     uploadedAt: "2026-03-01T02:00:00.000Z",
@@ -112,7 +112,7 @@ describe("SearchPage 全域搜索页", () => {
     expect(row).not.toBeNull()
     const cells = within(row as HTMLElement)
     expect(row?.textContent).toContain("<script>演示-旁站</script>（测试）")
-    expect(cells.getByText("周检、专项、外部检查台账")).toBeInTheDocument()
+    expect(cells.getByText("自编类 / 周检、专项、外部检查台账")).toBeInTheDocument()
     expect(cells.getByText("测试-专监（演示）")).toBeInTheDocument()
     expect(cells.getByText("2026-03-01 10:00")).toBeInTheDocument()
     expect(cells.getByText("0")).toBeInTheDocument()

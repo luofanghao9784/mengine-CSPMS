@@ -196,7 +196,7 @@ async function upload(
   if (input.fileName !== null) {
     fields.push(['fileName', input.fileName ?? '演示-资料名称（测试）']);
   }
-  fields.push(['folderCode', input.folderCode ?? 'project_info']);
+  fields.push(['folderCode', input.folderCode ?? 'f8']);
   fields.push(['publication', input.publication ?? 'internal']);
   for (const keyword of input.keywords ?? []) {
     fields.push(['keywords', keyword]);
@@ -380,7 +380,7 @@ describe('F-44 资料归档接口', () => {
 
           const listed = await app.inject({
             method: 'GET',
-            url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=50`,
+            url: `/projects/${pid}/archive/files?folder=f8&page=1&pageSize=50`,
             headers: auth(token),
           });
           expect(listed.statusCode).toBe(200);
@@ -440,7 +440,15 @@ describe('F-44 资料归档接口', () => {
         expect(badFolder.statusCode).toBe(400);
         expect(badFolder.body.code).toBe('INVALID_REQUEST');
 
-        const ledgerTop = await upload(app, { token, pid, folderCode: 'ledger' });
+        const nonLeafRoot = await upload(app, { token, pid, folderCode: 'f1' });
+        expect(nonLeafRoot.statusCode).toBe(400);
+        expect(nonLeafRoot.body.code).toBe('INVALID_REQUEST');
+
+        const nonLeafSecond = await upload(app, { token, pid, folderCode: 'f28' });
+        expect(nonLeafSecond.statusCode).toBe(400);
+        expect(nonLeafSecond.body.code).toBe('INVALID_REQUEST');
+
+        const ledgerTop = await upload(app, { token, pid, folderCode: 'f6' });
         expect(ledgerTop.statusCode).toBe(400);
         expect(ledgerTop.body.code).toBe('INVALID_REQUEST');
 
@@ -532,7 +540,7 @@ describe('F-44 资料归档接口', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: plain.id,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-早（测试）',
           createdAt: '2026-03-01T10:00:00Z',
         });
@@ -540,7 +548,7 @@ describe('F-44 资料归档接口', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: plain.id,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-中（测试）',
           createdAt: '2026-03-01T16:30:00Z',
         });
@@ -548,7 +556,7 @@ describe('F-44 资料归档接口', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: chief.id,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-晚（测试）',
           createdAt: '2026-03-03T10:00:00Z',
         });
@@ -556,20 +564,27 @@ describe('F-44 资料归档接口', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: plain.id,
-          folderCode: 'ledger.hazard_inspection',
-          fileName: '演示-台账巡视（测试）',
+          folderCode: 'f119',
+          fileName: '演示-台账材料（测试）',
         });
         await insertFile(db, {
           tenantId,
           projectId: pid,
           uploaderUserId: plain.id,
-          folderCode: 'ledger.check',
+          folderCode: 'f120',
+          fileName: '演示-台账取样（测试）',
+        });
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: plain.id,
+          folderCode: 'f255',
           fileName: '演示-台账检查（测试）',
         });
 
         const page1 = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=2`,
+          url: `/projects/${pid}/archive/files?folder=f1&page=1&pageSize=2`,
           headers: auth(plainToken),
         });
         expect(page1.statusCode).toBe(200);
@@ -581,7 +596,7 @@ describe('F-44 资料归档接口', () => {
 
         const page2 = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=2&pageSize=2`,
+          url: `/projects/${pid}/archive/files?folder=f1&page=2&pageSize=2`,
           headers: auth(plainToken),
         });
         expect(json<{ items: { fileName: string }[]; total: number }>(page2).total).toBe(3);
@@ -591,7 +606,7 @@ describe('F-44 资料归档接口', () => {
 
         const byDate = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&from=2026-03-02&to=2026-03-02&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f1&from=2026-03-02&to=2026-03-02&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(json<{ items: { fileName: string }[] }>(byDate).items.map((item) => item.fileName)).toEqual([
@@ -600,21 +615,21 @@ describe('F-44 资料归档接口', () => {
 
         const ledger = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=ledger&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f6&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(json<{ total: number }>(ledger).total).toBe(2);
 
         const ledgerCheck = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=ledger.check&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f255&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(json<{ total: number }>(ledgerCheck).total).toBe(1);
 
         const chiefOwn = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f1&page=1&pageSize=10`,
           headers: auth(chiefToken),
         });
         expect(
@@ -632,15 +647,15 @@ describe('F-44 资料归档接口', () => {
         const tree = json<{
           folders: { code: string; count: number; children?: { code: string; count: number }[] }[];
         }>(folders).folders;
-        expect(tree.find((folder) => folder.code === 'project_info')?.count).toBe(3);
-        const ledgerFolder = tree.find((folder) => folder.code === 'ledger');
+        expect(tree.find((folder) => folder.code === 'f1')?.count).toBe(3);
+        const ledgerFolder = tree.find((folder) => folder.code === 'f6');
         expect(ledgerFolder?.count).toBe(2);
-        expect(ledgerFolder?.children?.find((child) => child.code === 'ledger.check')?.count).toBe(1);
-        expect(ledgerFolder?.children?.find((child) => child.code === 'ledger.weather')?.count).toBe(0);
+        expect(ledgerFolder?.children?.find((child) => child.code === 'f119')?.count).toBe(1);
+        expect(ledgerFolder?.children?.find((child) => child.code === 'f128')?.count).toBe(0);
 
         const badPageSize = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=51`,
+          url: `/projects/${pid}/archive/files?folder=f1&page=1&pageSize=51`,
           headers: auth(plainToken),
         });
         expect(badPageSize.statusCode).toBe(400);
@@ -648,7 +663,7 @@ describe('F-44 资料归档接口', () => {
 
         const badRange = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&from=2026-03-02&to=2026-03-01`,
+          url: `/projects/${pid}/archive/files?folder=f1&from=2026-03-02&to=2026-03-01`,
           headers: auth(plainToken),
         });
         expect(badRange.statusCode).toBe(400);
@@ -693,7 +708,7 @@ describe('F-44 资料归档接口', () => {
 
         const afterDownload = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(token),
         });
         expect(
@@ -874,7 +889,7 @@ describe('F-44 资料归档接口', () => {
         for (const token of [authorityToken, extOwnerToken]) {
           const listed = await app.inject({
             method: 'GET',
-            url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=10`,
+            url: `/projects/${pid}/archive/files?folder=f8&page=1&pageSize=10`,
             headers: auth(token),
           });
           expect(listed.statusCode).toBe(200);
@@ -890,7 +905,7 @@ describe('F-44 资料归档接口', () => {
           expect(folders.statusCode).toBe(200);
           expect(
             json<{ folders: { code: string; count: number }[] }>(folders).folders.find(
-              (folder) => folder.code === 'project_info',
+              (folder) => folder.code === 'f1',
             )?.count,
           ).toBe(1);
 
@@ -919,7 +934,7 @@ describe('F-44 资料归档接口', () => {
 
         const adminList = await app.inject({
           method: 'GET',
-          url: `/projects/${pid}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pid}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(ownerToken),
         });
         expect(json<{ total: number }>(adminList).total).toBe(2);
@@ -945,7 +960,7 @@ describe('F-44 资料归档接口', () => {
 
         const contractorList = await app.inject({
           method: 'GET',
-          url: `/projects/${pidA}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pidA}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(contractorToken),
         });
         expect(contractorList.statusCode).toBe(403);
@@ -966,14 +981,14 @@ describe('F-44 资料归档接口', () => {
 
         const nonMemberList = await app.inject({
           method: 'GET',
-          url: `/projects/${pidB}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pidB}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(nonMemberList.statusCode).toBe(403);
 
         const readonlyList = await app.inject({
           method: 'GET',
-          url: `/projects/${pidA}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pidA}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(readonlyToken),
         });
         expect(readonlyList.statusCode).toBe(200);
@@ -982,7 +997,7 @@ describe('F-44 资料归档接口', () => {
 
         const anonymousList = await app.inject({
           method: 'GET',
-          url: `/projects/${pidA}/archive/files?folder=project_info`,
+          url: `/projects/${pidA}/archive/files?folder=f8`,
         });
         expect(anonymousList.statusCode).toBe(401);
         expect(json<{ code: string }>(anonymousList).code).toBe('UNAUTHENTICATED');
@@ -1002,7 +1017,7 @@ describe('F-44 资料归档接口', () => {
         const projectBFile = String(projectBUpload.body.id);
         const listA = await app.inject({
           method: 'GET',
-          url: `/projects/${pidA}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pidA}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(json<{ items: { id: string }[] }>(listA).items.map((item) => item.id)).not.toContain(projectBFile);
@@ -1018,12 +1033,12 @@ describe('F-44 资料归档接口', () => {
           tenantId: tenantB,
           projectId: fixture.tenantB.projectId,
           uploaderUserId: fixture.tenantB.adminUserId,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-乙公司资料（测试）',
         });
         const listB = await app.inject({
           method: 'GET',
-          url: `/projects/${fixture.tenantB.projectId}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${fixture.tenantB.projectId}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(tenantBToken),
         });
         expect(listB.statusCode).toBe(200);
@@ -1031,7 +1046,7 @@ describe('F-44 资料归档接口', () => {
 
         const crossCompanyProject = await app.inject({
           method: 'GET',
-          url: `/projects/${fixture.tenantB.projectId}/archive/files?folder=project_info`,
+          url: `/projects/${fixture.tenantB.projectId}/archive/files?folder=f8`,
           headers: auth(plainToken),
         });
         expect(crossCompanyProject.statusCode).toBe(403);
@@ -1045,7 +1060,7 @@ describe('F-44 资料归档接口', () => {
 
         const aList = await app.inject({
           method: 'GET',
-          url: `/projects/${pidA}/archive/files?folder=project_info&page=1&pageSize=10`,
+          url: `/projects/${pidA}/archive/files?folder=f8&page=1&pageSize=10`,
           headers: auth(plainToken),
         });
         expect(json<{ items: { id: string }[] }>(aList).items.map((item) => item.id)).not.toContain(tenantBFile);
@@ -1064,7 +1079,7 @@ describe('F-44 资料归档接口', () => {
                (id, tenant_id, scope_kind, project_id, folder_code, file_name, original_name,
                 extension, mime_type, size_bytes, sha256, storage_key, publication, keywords,
                 uploaded_by_user_id)
-             VALUES ($1, $2, $3, $4, 'project_info', '演示-约束（测试）', '演示-约束（测试）.pdf',
+             VALUES ($1, $2, $3, $4, 'f8', '演示-约束（测试）', '演示-约束（测试）.pdf',
                      $5, 'application/pdf', 1, $6, $7, $8, '{}', $9)`,
             [
               overrides.id ?? randomUUID(),
@@ -1089,7 +1104,7 @@ describe('F-44 资料归档接口', () => {
                (id, tenant_id, scope_kind, project_id, folder_code, file_name, original_name,
                 extension, mime_type, size_bytes, sha256, storage_key, publication, keywords,
                 uploaded_by_user_id)
-             VALUES ($1, $2, 'project', NULL, 'project_info', '演示-空项目（测试）', '演示-空项目.pdf',
+             VALUES ($1, $2, 'project', NULL, 'f8', '演示-空项目（测试）', '演示-空项目.pdf',
                      'pdf', 'application/pdf', 1, $3, $4, 'public', '{}', $5)`,
             [randomUUID(), tenantId, sha, `${tenantId}/${pid}/${randomUUID()}`, userId],
           ),
@@ -1099,5 +1114,98 @@ describe('F-44 资料归档接口', () => {
         await expect(insert({ id: randomUUID(), storageKey: `${tenantId}/${pid}/${randomUUID()}`, scopeKind: 'tenant' })).rejects.toMatchObject({ code: '23514' });
       });
     });
+    it('验收 4：旧目录与台账代码迁移后落在立达新代码，重复执行幂等', async () => {
+      await withHarness('migration_align', async ({ db, fixture }) => {
+        const tenantId = fixture.tenantA.tenantId;
+        const pid = fixture.tenantA.projectAId;
+        const userId = fixture.users.plainUser.id;
+
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: userId,
+          folderCode: 'project_info',
+          fileName: '演示-旧一级（测试）',
+        });
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: userId,
+          folderCode: 'ledger.check',
+          fileName: '演示-旧台账（测试）',
+        });
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: userId,
+          folderCode: 'ledger.quality_nonconformity',
+          fileName: '演示-旧质量不合格（测试）',
+        });
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: userId,
+          folderCode: 'ledger.safety_nonconformity',
+          fileName: '演示-旧安全不合格（测试）',
+        });
+        await insertFile(db, {
+          tenantId,
+          projectId: pid,
+          uploaderUserId: userId,
+          folderCode: 'ledger.division_unit_acceptance',
+          fileName: '演示-旧分部单位（测试）',
+        });
+
+        for (const code of [
+          'quality_nonconformity',
+          'safety_nonconformity',
+          'division_unit_acceptance',
+          'check',
+        ]) {
+          await db.query(
+            `INSERT INTO ledger_exports (tenant_id, project_id, ledger_code, exported_by_user_id)
+             VALUES ($1, $2, $3, $4)`,
+            [tenantId, pid, code, userId],
+          );
+        }
+
+        const migrationSql = await readFile(
+          new URL(
+            '../../prisma/migrations/20261202000000_f48_archive_tree_align/migration.sql',
+            import.meta.url,
+          ),
+          'utf8',
+        );
+        await db.query(migrationSql);
+        await db.query(migrationSql);
+
+        const files = await db.query<{ file_name: string; folder_code: string }>(
+          `SELECT file_name, folder_code FROM document_files
+           WHERE tenant_id = $1 ORDER BY file_name`,
+          [tenantId],
+        );
+        expect(
+          Object.fromEntries(files.rows.map((row) => [row.file_name, row.folder_code])),
+        ).toEqual({
+          '演示-旧一级（测试）': 'f1',
+          '演示-旧分部单位（测试）': 'f264',
+          '演示-旧安全不合格（测试）': 'f121',
+          '演示-旧台账（测试）': 'f255',
+          '演示-旧质量不合格（测试）': 'f121',
+        });
+
+        const exports = await db.query<{ ledger_code: string }>(
+          `SELECT ledger_code FROM ledger_exports WHERE tenant_id = $1 ORDER BY ledger_code`,
+          [tenantId],
+        );
+        expect(exports.rows.map((row) => row.ledger_code)).toEqual([
+          'check',
+          'division_acceptance',
+          'nonconformity',
+          'nonconformity',
+        ]);
+      });
+    });
+
   });
 });
