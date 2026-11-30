@@ -17,8 +17,12 @@ GRANT CONNECT ON DATABASE mengine TO mengine_app;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO mengine_app;
 
--- 已经存在的表（由迁移角色创建）与应用角色之间的默认授权：
--- 后续新建的表由迁移任务按需 GRANT，这里只覆盖 public 里当前已存在的对象。
+-- 默认权限：作用于迁移角色**以后新建**的对象，不影响已经存在的对象
+-- （新建时会自动套用，不需要每条迁移再手工 GRANT）。
+-- 已存在对象的授权要用 GRANT ... ON ALL TABLES IN SCHEMA 另行处理；
+-- 但本脚本只在数据库首次初始化时执行，此时还没有任何业务表
+-- （业务表都由之后的迁移以迁移角色创建，自动套用下面的默认权限），
+-- 所以这里不需要对已有对象另行 GRANT。
 ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
