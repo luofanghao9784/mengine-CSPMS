@@ -21,7 +21,7 @@ GRANT USAGE ON SCHEMA public TO mengine_app;
 -- （新建时会自动套用，不需要每条迁移再手工 GRANT）。
 -- 已存在对象的授权要用 GRANT ... ON ALL TABLES IN SCHEMA 另行处理；
 -- 但本脚本只在数据库首次初始化时执行，此时还没有任何业务表
--- （业务表都由之后的迁移以迁移角色创建，自动套用上面的默认权限），
+-- （业务表都由之后的迁移以迁移角色创建，自动套用下面的默认权限），
 -- 所以这里不需要对已有对象另行 GRANT。
 ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
