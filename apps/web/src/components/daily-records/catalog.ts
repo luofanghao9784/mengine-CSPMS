@@ -24,12 +24,15 @@ import type { RecordGroupDef } from "./catalog-groups/types"
 
 export type {
   RecordBooleanFieldDef,
+  RecordChecklistFieldDef,
+  RecordChecklistItemDef,
   RecordDateFieldDef,
   RecordDatetimeFieldDef,
   RecordDecimalFieldDef,
   RecordFieldDef,
   RecordFieldType,
   RecordGroupDef,
+  RecordHazardFieldDef,
   RecordIntegerFieldDef,
   RecordPercentFieldDef,
   RecordPendingSubTypeDef,

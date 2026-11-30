@@ -7,6 +7,7 @@ import type {
   DailyRecordsList,
   DailyRecordsListParams,
   DailyRecordsResult,
+  HazardOption,
 } from "./types"
 
 function recordsPath(projectId: string): string {
@@ -34,6 +35,14 @@ function adapt<T>(result: ApiResult<T>): DailyRecordsResult<T> {
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: { message: result.error.message } }
 }
 
+function contractorOptionsPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/daily-records/contractor-options`
+}
+
+function hazardOptionsPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/daily-records/hazard-options`
+}
+
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
 export function createDailyRecordsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
@@ -50,6 +59,16 @@ export function createDailyRecordsApi(
         body: { ids },
       })
       return result.ok ? { ok: true, data: null } : { ok: false, error: { message: result.error.message } }
+    },
+    hazardOptions: async (projectId) => {
+      const result = await request<{ items: HazardOption[] }>(hazardOptionsPath(projectId))
+      if (!result.ok) return { ok: false, error: { message: result.error.message } }
+      return { ok: true, data: result.data.items }
+    },
+    contractorOptions: async (projectId) => {
+      const result = await request<{ items: string[] }>(contractorOptionsPath(projectId))
+      if (!result.ok) return { ok: false, error: { message: result.error.message } }
+      return { ok: true, data: result.data.items }
     },
   }
 }

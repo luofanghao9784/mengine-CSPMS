@@ -25,6 +25,10 @@ import {
   listDailyRecords,
   updateDailyRecord,
 } from '../data/daily-records.ts';
+import {
+  listHazardRecordOptions,
+  listProjectContractorNames,
+} from '../data/daily-record-hazard.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import type { DailyRecordRecord } from '../data/types.ts';
@@ -176,6 +180,15 @@ function handleKnownError(
     case DATA_ERROR_CODES.permissionDenied:
       sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权操作该记录');
       return true;
+    case DATA_ERROR_CODES.hazardReferenceInvalid:
+      sendError(
+        reply,
+        requestId,
+        400,
+        ERROR_CODES.hazardReferenceInvalid,
+        '危大工程不存在或不属于当前项目',
+      );
+      return true;
     default:
       return false;
   }
@@ -297,6 +310,36 @@ export function registerDailyRecordRoutes(
         page: query.page,
         pageSize: query.pageSize,
       });
+    },
+  );
+
+  app.get(
+    '/projects/:pid/daily-records/hazard-options',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const result = await runWithDb(request, reply, async (db) =>
+        listHazardRecordOptions(db, context.scope));
+      if (result === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send({ items: result });
+    },
+  );
+
+  app.get(
+    '/projects/:pid/daily-records/contractor-options',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const result = await runWithDb(request, reply, async (db) =>
+        listProjectContractorNames(db, context.scope));
+      if (result === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send({ items: result });
     },
   );
 

@@ -65,7 +65,13 @@ import {
   type RecordTableRow,
 } from "./record-content"
 import { RecordFieldControl } from "./fields"
-import type { DailyRecordItem, DailyRecordsApi } from "./types"
+import type { DailyRecordItem, DailyRecordsApi, HazardOption } from "./types"
+
+const CONTRACTOR_FIELD_IDS: ReadonlySet<string> = new Set([
+  "constructionUnit",
+  "siteContractor",
+  "inspectionUnit",
+])
 
 const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "all", label: "全部状态" },
@@ -282,6 +288,46 @@ export function DailyRecordsPage({
   pageSize = 10,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
+  const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
+  const [contractorNames, setContractorNames] = useState<readonly string[]>([])
+
+  useEffect(() => {
+    const loadHazardOptions = api.hazardOptions
+    if (loadHazardOptions === undefined) return
+    let cancelled = false
+    const run = async () => {
+      try {
+        const result = await loadHazardOptions(projectId)
+        if (cancelled) return
+        setHazardOptions(result.ok ? result.data : [])
+      } catch {
+        if (!cancelled) setHazardOptions([])
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [api, projectId])
+
+  useEffect(() => {
+    const loadContractors = api.contractorOptions
+    if (loadContractors === undefined) return
+    let cancelled = false
+    const run = async () => {
+      try {
+        const result = await loadContractors(projectId)
+        if (cancelled) return
+        setContractorNames(result.ok ? result.data : [])
+      } catch {
+        if (!cancelled) setContractorNames([])
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [api, projectId])
 
   const canCreate = permissions.has("project.record.create")
   const canUpdateOwn = permissions.has("project.record.update_own")
@@ -652,6 +698,15 @@ export function DailyRecordsPage({
   )
 
   const formFields = formSubType === null ? [] : fieldsFor(formSubType)
+  const hazardFieldRequired = formSubType?.fields.some(
+    (field) => field.type === "hazard" && field.required,
+  ) ?? false
+  const submitDisabled = formOpen && hazardFieldRequired && hazardOptions.length === 0
+  const hazardSnapshotLabel = editing === null
+    ? undefined
+    : typeof editing.content.hazardLabel === "string"
+      ? editing.content.hazardLabel
+      : undefined
   const formGroups = formSubType === null
     ? []
     : [
@@ -766,6 +821,7 @@ export function DailyRecordsPage({
           editing !== null
           && (editing.status === "submitted" || editing.status === "returned")
         }
+        disableSubmit={submitDisabled}
         groups={formGroups}
         fields={formFields}
         values={formValues}
@@ -806,6 +862,15 @@ export function DailyRecordsPage({
                   setFormDirty(true)
                 }
                 : undefined}
+              hazardOptions={definition.type === "hazard" ? hazardOptions : undefined}
+              hazardSnapshotLabel={
+                definition.type === "hazard" ? hazardSnapshotLabel : undefined
+              }
+              suggestions={
+                definition.type === "text" && CONTRACTOR_FIELD_IDS.has(definition.id)
+                  ? contractorNames
+                  : undefined
+              }
             />
           )
         }}

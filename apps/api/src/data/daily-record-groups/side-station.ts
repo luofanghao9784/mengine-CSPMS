@@ -3,15 +3,18 @@
  *
  * `side_station / quality` 质量旁站、`side_station / safety` 安全旁站。
  * 规格只细化了质量旁站，安全旁站暂按同一套字段与校验实现（待业务确认）。
- * 危大旁站在前端显示为禁用并标「待接入」，后端不登记该子类型。
+ * F-53 新增 `side_station / hazard` 危大旁站，字段按立达「旁站基本情况(危大)」。
  */
 
 import { z } from 'zod';
 
 import {
+  LONG_TEXT_MAX_LENGTH,
   booleanField,
   datetimeField,
   longTextField,
+  optionalDatetimeField,
+  optionalLongTextField,
   optionalTextField,
   textField,
 } from './fields.ts';
@@ -58,6 +61,44 @@ function sideStationSummary(content: DailyRecordContent): string {
   return `${date} ${contentText(content, 'keyPartProcess')}｜${contentText(content, 'contractor')}｜${timePart(startAt)}–${timePart(endAt)}｜${contentText(content, 'constructionStatus')}`;
 }
 
+const hazardSideStationSchema = z
+  .object({
+    hazardId: z.string().uuid(),
+    hazardLabel: optionalTextField({ maxLength: LONG_TEXT_MAX_LENGTH }),
+    onsiteSupervisionName: optionalTextField(),
+    siteContractor: optionalTextField(),
+    part: textField(),
+    startTime: optionalDatetimeField(),
+    endTime: optionalDatetimeField(),
+    managementPersonnelOnDuty: optionalTextField(),
+    personnelInputSituation: optionalTextField(),
+    materialComponentsInspectionAcceptanceStatus: optionalLongTextField(),
+    equipmentQuantity: optionalTextField(),
+    meetConditions: optionalLongTextField(),
+    safetyTestingAndInspection: optionalLongTextField(),
+    otherWorkSituations: optionalLongTextField(),
+    issuesHandlingSituations: optionalLongTextField(),
+    rectificationRequirements: optionalTextField(),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.startTime !== undefined
+      && value.endTime !== undefined
+      && value.endTime < value.startTime
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['endTime'],
+        message: '旁站结束时间不得早于开始时间',
+      });
+    }
+  });
+
+function hazardSideStationSummary(content: DailyRecordContent): string {
+  return `${contentText(content, 'hazardLabel')}｜${contentText(content, 'part')}｜${timePart(contentText(content, 'startTime'))}–${timePart(contentText(content, 'endTime'))}`;
+}
+
 export const sideStationGroup: DailyRecordGroupModule = {
   code: 'side_station',
   label: '旁站',
@@ -73,6 +114,12 @@ export const sideStationGroup: DailyRecordGroupModule = {
       label: '安全旁站',
       schema: sideStationSchema,
       summary: sideStationSummary,
+    },
+    {
+      code: 'hazard',
+      label: '危大旁站',
+      schema: hazardSideStationSchema,
+      summary: hazardSideStationSummary,
     },
   ],
 };

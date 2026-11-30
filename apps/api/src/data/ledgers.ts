@@ -87,9 +87,9 @@ export type LedgerSource = LedgerRecordsSource | LedgerFilesSource | LedgerPendi
  * 用 `satisfies Record<LedgerCode, …>` 让 TypeScript 在少写或多写台账代码时直接报错。
  */
 const LEDGER_SOURCES = {
-  hazard_inspection: { kind: 'pending', reason: '依赖危大工程管理模块' },
-  hazard_side_station: { kind: 'pending', reason: '依赖危大工程管理模块' },
-  hazard_acceptance: { kind: 'pending', reason: '依赖危大工程管理模块' },
+  hazard_inspection: { kind: 'records', groupCode: 'inspection', subTypes: ['hazard'] },
+  hazard_side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['hazard'] },
+  hazard_acceptance: { kind: 'records', groupCode: 'acceptance', subTypes: ['hazard'] },
   quality_notice: { kind: 'pending', reason: '依赖通知单模块' },
   safety_notice: { kind: 'pending', reason: '依赖通知单模块' },
   contact_sheet: { kind: 'records', groupCode: 'document', subTypes: ['contact_sheet'] },

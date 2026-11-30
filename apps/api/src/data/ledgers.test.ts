@@ -85,7 +85,7 @@ describe('F-48 台账清单与来源', () => {
     const recordsDefinitions = LEDGER_DEFINITIONS.filter(
       (item) => item.source.kind === 'records',
     );
-    expect(recordsDefinitions).toHaveLength(23);
+    expect(recordsDefinitions).toHaveLength(26);
     for (const definition of recordsDefinitions) {
       if (definition.source.kind !== 'records') continue;
       expect(DAILY_RECORD_SUB_TYPES[definition.source.groupCode]).toBeDefined();
@@ -133,7 +133,7 @@ describe('F-48 台账清单与来源', () => {
   it('验收：待接入台账都有非空原因，文件类台账没有记录来源', () => {
     const pending = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'pending');
     const files = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'files');
-    expect(pending).toHaveLength(7);
+    expect(pending).toHaveLength(4);
     expect(files).toHaveLength(3);
     for (const definition of pending) {
       expect(definition.source.kind).toBe('pending');
