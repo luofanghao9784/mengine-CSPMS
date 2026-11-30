@@ -21,6 +21,7 @@ import { registerConstructionWorkerRoutes } from './routes/construction-workers.
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
 import { registerLedgerRoutes } from './routes/ledgers.ts';
+import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import { registerSearchRoutes } from './routes/search.ts';
@@ -279,6 +280,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
       : { openReadStream: options.archiveBatchOpenReadStream }),
   });
   registerSearchRoutes(app, { db: appDb, logger });
+  registerKnowledgeRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
 
   return { app, logger, database, appDb };
 }

@@ -59,6 +59,11 @@ export function createStorageKey(tenantId: string, projectId: string): string {
   return `${tenantId}/${projectId}/${randomUUID()}`;
 }
 
+/** F-49 公司知识库存储键：`<tenantId>/kb/<随机 UUID>`。 */
+export function createKnowledgeStorageKey(tenantId: string): string {
+  return `${tenantId}/kb/${randomUUID()}`;
+}
+
 export interface StageArchiveFileInput {
   readonly rootDir: string;
   readonly storageKey: string;
