@@ -11,6 +11,7 @@ import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
+import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
@@ -373,6 +374,9 @@ function renderCompanyPage(
   if (section === "workers") {
     return <WorkersPage permissions={perms} projects={accessSource.projects} />
   }
+  if (section === "knowledge") {
+    return <KnowledgePage mode="company" permissions={perms} />
+  }
   return <PlaceholderPage title={page.title} />
 }
 
@@ -417,6 +421,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "search") {
     return <SearchPage projectId={pid} permissions={permissions} />
+  }
+  if (section === "standards") {
+    return <KnowledgePage mode="project" projectId={pid} permissions={permissions} />
   }
   return <PlaceholderPage title={pageDef.title} subtitle={subtitle} />
 }
