@@ -17,6 +17,7 @@ import type { CompanyOverviewPageApi } from "@/components/company/company-overvi
 import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { HazardsApi } from "@/components/hazards/types"
+import type { MonthlyReportsApi } from "@/components/monthly-reports/types"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
 
@@ -111,6 +112,22 @@ function demoWeeklyReportsApi(): WeeklyReportsApi {
     },
     update: async () => {
       throw new Error("用例不需要修改周报")
+    },
+    batchDelete: async () => ({ ok: true, data: undefined }),
+  }
+}
+
+function demoMonthlyReportsApi(): MonthlyReportsApi {
+  return {
+    list: async () => ({ ok: true, data: { items: [], total: 0, page: 1, pageSize: 10 } }),
+    detail: async () => {
+      throw new Error("用例不需要查看月报详情")
+    },
+    create: async () => {
+      throw new Error("用例不需要创建月报")
+    },
+    update: async () => {
+      throw new Error("用例不需要修改月报")
     },
     batchDelete: async () => ({ ok: true, data: undefined }),
   }
@@ -599,6 +616,32 @@ describe("深链项目 records", () => {
       />,
     )
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+  })
+
+  it("从每日记录页点击监理月报链接后渲染月报页面", async () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/projects/demo-pid-001/records")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/projects/demo-pid-001/records"
+        dailyRecordsApi={demoDailyRecordsApi()}
+        monthlyReportsApi={demoMonthlyReportsApi()}
+      />,
+    )
+    expect(screen.getByRole("link", { name: "监理月报" })).toHaveAttribute(
+      "href",
+      "/projects/demo-pid-001/records/monthly",
+    )
+
+    await user.click(screen.getByRole("link", { name: "监理月报" }))
+
+    expect(window.location.pathname).toBe("/projects/demo-pid-001/records/monthly")
+    expect(await screen.findByRole("heading", { level: 2, name: "监理月报" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "每日记录" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "返回每日记录" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
   })
 })
 

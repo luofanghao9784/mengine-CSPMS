@@ -26,7 +26,7 @@ import type { AppLogger } from '../logging.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
 
-const targetTypeSchema = z.enum(['daily_record', 'weekly_report']);
+const targetTypeSchema = z.enum(['daily_record', 'weekly_report', 'monthly_report']);
 const expectedStatusSchema = z.literal('submitted');
 
 const projectParamSchema = z.object({ pid: z.string().uuid() });

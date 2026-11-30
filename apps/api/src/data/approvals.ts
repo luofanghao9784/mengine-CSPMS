@@ -13,10 +13,11 @@ import {
   dailyRecordGroupLabel,
   dailyRecordSubTypeLabel,
 } from './daily-records-catalog.ts';
+import type { MonthlyReportTextFields } from './monthly-reports.ts';
 import type { ProjectStatus } from './types.ts';
 import type { WeeklyReportTextFields } from './weekly-reports.ts';
 
-export type ApprovalTargetType = 'daily_record' | 'weekly_report';
+export type ApprovalTargetType = 'daily_record' | 'weekly_report' | 'monthly_report';
 
 export type ApprovalDecision = 'approved' | 'returned';
 
@@ -59,7 +60,9 @@ export function dailyRecordTypeLabel(groupCode: string, subType: string): string
 }
 
 export function approvalTargetTypeLabel(targetType: ApprovalTargetType): string {
-  return targetType === 'weekly_report' ? '监理周报' : '每日记录';
+  if (targetType === 'weekly_report') return '监理周报';
+  if (targetType === 'monthly_report') return '监理月报';
+  return '每日记录';
 }
 
 export interface PendingApprovalDailyItem {
@@ -89,7 +92,23 @@ export interface PendingApprovalWeeklyItem {
   readonly submittedAt: Date | null;
 }
 
-export type PendingApprovalItem = PendingApprovalDailyItem | PendingApprovalWeeklyItem;
+export interface PendingApprovalMonthlyItem {
+  readonly id: string;
+  readonly targetType: 'monthly_report';
+  readonly typeLabel: string;
+  readonly periodStart: string;
+  readonly periodEnd: string;
+  readonly summary: string;
+  readonly monthlyReport: MonthlyReportTextFields;
+  readonly createdByUserId: string;
+  readonly createdByName: string;
+  readonly submittedAt: Date | null;
+}
+
+export type PendingApprovalItem =
+  | PendingApprovalDailyItem
+  | PendingApprovalWeeklyItem
+  | PendingApprovalMonthlyItem;
 
 export interface ListPendingApprovalsInput {
   readonly targetType: ApprovalTargetType;
@@ -137,6 +156,29 @@ interface WeeklyPendingRow {
   submitted_at: Date | null;
 }
 
+interface MonthlyPendingRow {
+  id: string;
+  period_start: string;
+  period_end: string;
+  finished_progress: string | null;
+  next_month_plan_progress: string | null;
+  progress_comparison: string | null;
+  safety_management_review: string | null;
+  progress_control_work: string | null;
+  quality_control_work: string | null;
+  safety_supervision_work: string | null;
+  progress_control_problem: string | null;
+  quality_control_problem: string | null;
+  safety_management_problem: string | null;
+  measurement_payment_problem: string | null;
+  contract_management_problem: string | null;
+  supervision_emphasis: string | null;
+  internal_management_emphasis: string | null;
+  created_by_user_id: string;
+  created_by_name: string;
+  submitted_at: Date | null;
+}
+
 function contentObject(value: unknown): Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -158,6 +200,25 @@ function weeklyTextFields(row: WeeklyPendingRow): WeeklyReportTextFields {
     issueContract: row.issue_contract,
     supervisionFocus: row.supervision_focus,
     internalManagement: row.internal_management,
+  };
+}
+
+function monthlyTextFields(row: MonthlyPendingRow): MonthlyReportTextFields {
+  return {
+    finishedProgress: row.finished_progress,
+    nextMonthPlanProgress: row.next_month_plan_progress,
+    progressComparison: row.progress_comparison,
+    safetyManagementReview: row.safety_management_review,
+    progressControlWork: row.progress_control_work,
+    qualityControlWork: row.quality_control_work,
+    safetySupervisionWork: row.safety_supervision_work,
+    progressControlProblem: row.progress_control_problem,
+    qualityControlProblem: row.quality_control_problem,
+    safetyManagementProblem: row.safety_management_problem,
+    measurementPaymentProblem: row.measurement_payment_problem,
+    contractManagementProblem: row.contract_management_problem,
+    supervisionEmphasis: row.supervision_emphasis,
+    internalManagementEmphasis: row.internal_management_emphasis,
   };
 }
 
@@ -207,35 +268,75 @@ export async function listPendingApprovals(
     };
   }
 
+  if (input.targetType === 'weekly_report') {
+    const countResult = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM weekly_reports wr
+       WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'`,
+      [scope.tenantId, scope.projectId],
+    );
+    const result = await db.query<WeeklyPendingRow>(
+      `SELECT wr.id, wr.period_start, wr.period_end,
+              wr.progress_completed, wr.progress_next_week, wr.progress_comparison,
+              wr.construction_safety_review, wr.progress_quality_control, wr.safety_supervision,
+              wr.issue_progress, wr.issue_quality, wr.issue_safety, wr.issue_payment,
+              wr.issue_contract, wr.supervision_focus, wr.internal_management,
+              wr.created_by_user_id, u.display_name AS created_by_name, wr.submitted_at
+       FROM weekly_reports wr
+       INNER JOIN users u ON u.id = wr.created_by_user_id
+       WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'
+       ORDER BY wr.submitted_at DESC NULLS LAST, wr.id DESC
+       LIMIT $3 OFFSET $4`,
+      [scope.tenantId, scope.projectId, input.pageSize, offset],
+    );
+    return {
+      items: result.rows.map((row) => ({
+        id: row.id,
+        targetType: 'weekly_report' as const,
+        typeLabel: '监理周报',
+        periodStart: row.period_start,
+        periodEnd: row.period_end,
+        summary: `${row.period_start} 至 ${row.period_end}`,
+        weeklyReport: weeklyTextFields(row),
+        createdByUserId: row.created_by_user_id,
+        createdByName: row.created_by_name,
+        submittedAt: row.submitted_at,
+      })),
+      total: countResult.rows[0]?.total ?? 0,
+    };
+  }
+
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
-     FROM weekly_reports wr
-     WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'`,
+     FROM monthly_reports mr
+     WHERE mr.tenant_id = $1 AND mr.project_id = $2 AND mr.status = 'submitted'`,
     [scope.tenantId, scope.projectId],
   );
-  const result = await db.query<WeeklyPendingRow>(
-    `SELECT wr.id, wr.period_start, wr.period_end,
-            wr.progress_completed, wr.progress_next_week, wr.progress_comparison,
-            wr.construction_safety_review, wr.progress_quality_control, wr.safety_supervision,
-            wr.issue_progress, wr.issue_quality, wr.issue_safety, wr.issue_payment,
-            wr.issue_contract, wr.supervision_focus, wr.internal_management,
-            wr.created_by_user_id, u.display_name AS created_by_name, wr.submitted_at
-     FROM weekly_reports wr
-     INNER JOIN users u ON u.id = wr.created_by_user_id
-     WHERE wr.tenant_id = $1 AND wr.project_id = $2 AND wr.status = 'submitted'
-     ORDER BY wr.submitted_at DESC NULLS LAST, wr.id DESC
+  const result = await db.query<MonthlyPendingRow>(
+    `SELECT mr.id, mr.period_start, mr.period_end,
+            mr.finished_progress, mr.next_month_plan_progress, mr.progress_comparison,
+            mr.safety_management_review, mr.progress_control_work, mr.quality_control_work,
+            mr.safety_supervision_work, mr.progress_control_problem, mr.quality_control_problem,
+            mr.safety_management_problem, mr.measurement_payment_problem,
+            mr.contract_management_problem, mr.supervision_emphasis,
+            mr.internal_management_emphasis,
+            mr.created_by_user_id, u.display_name AS created_by_name, mr.submitted_at
+     FROM monthly_reports mr
+     INNER JOIN users u ON u.id = mr.created_by_user_id
+     WHERE mr.tenant_id = $1 AND mr.project_id = $2 AND mr.status = 'submitted'
+     ORDER BY mr.submitted_at DESC NULLS LAST, mr.id DESC
      LIMIT $3 OFFSET $4`,
     [scope.tenantId, scope.projectId, input.pageSize, offset],
   );
   return {
     items: result.rows.map((row) => ({
       id: row.id,
-      targetType: 'weekly_report' as const,
-      typeLabel: '监理周报',
+      targetType: 'monthly_report' as const,
+      typeLabel: '监理月报',
       periodStart: row.period_start,
       periodEnd: row.period_end,
       summary: `${row.period_start} 至 ${row.period_end}`,
-      weeklyReport: weeklyTextFields(row),
+      monthlyReport: monthlyTextFields(row),
       createdByUserId: row.created_by_user_id,
       createdByName: row.created_by_name,
       submittedAt: row.submitted_at,
@@ -263,8 +364,12 @@ async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
   }
 }
 
-function approvableTable(targetType: ApprovalTargetType): 'daily_records' | 'weekly_reports' {
-  return targetType === 'weekly_report' ? 'weekly_reports' : 'daily_records';
+function approvableTable(
+  targetType: ApprovalTargetType,
+): 'daily_records' | 'weekly_reports' | 'monthly_reports' {
+  if (targetType === 'weekly_report') return 'weekly_reports';
+  if (targetType === 'monthly_report') return 'monthly_reports';
+  return 'daily_records';
 }
 
 interface LockedTargetRow {
@@ -459,6 +564,8 @@ interface ApprovalLogRow {
   daily_summary: string | null;
   weekly_period_start: string | null;
   weekly_period_end: string | null;
+  monthly_period_start: string | null;
+  monthly_period_end: string | null;
 }
 
 /** 审批记录：只读、按审批时间倒序；对象已删除时保留日志并标记。 */
@@ -479,7 +586,8 @@ export async function listApprovalLogs(
             u.display_name AS decided_by_name, al.decided_at, al.batch_id,
             d.group_code AS daily_group_code, d.sub_type AS daily_sub_type,
             d.summary AS daily_summary,
-            wr.period_start AS weekly_period_start, wr.period_end AS weekly_period_end
+            wr.period_start AS weekly_period_start, wr.period_end AS weekly_period_end,
+            mr.period_start AS monthly_period_start, mr.period_end AS monthly_period_end
      FROM approval_logs al
      INNER JOIN users u ON u.id = al.decided_by_user_id
      LEFT JOIN daily_records d
@@ -492,6 +600,11 @@ export async function listApprovalLogs(
       AND wr.tenant_id = al.tenant_id
       AND wr.project_id = al.project_id
       AND wr.id = al.target_id
+     LEFT JOIN monthly_reports mr
+       ON al.target_type = 'monthly_report'
+      AND mr.tenant_id = al.tenant_id
+      AND mr.project_id = al.project_id
+      AND mr.id = al.target_id
      WHERE al.tenant_id = $1 AND al.project_id = $2
      ORDER BY al.decided_at DESC, al.id DESC
      LIMIT $3 OFFSET $4`,
@@ -500,15 +613,27 @@ export async function listApprovalLogs(
 
   return {
     items: result.rows.map((row) => {
+      const periodStart =
+        row.target_type === 'weekly_report'
+          ? row.weekly_period_start
+          : row.target_type === 'monthly_report'
+            ? row.monthly_period_start
+            : null;
+      const periodEnd =
+        row.target_type === 'weekly_report'
+          ? row.weekly_period_end
+          : row.target_type === 'monthly_report'
+            ? row.monthly_period_end
+            : null;
       const deleted =
         row.target_type === 'daily_record'
           ? row.daily_summary === null
-          : row.weekly_period_start === null;
+          : periodStart === null;
       const targetSummary =
         row.target_type === 'daily_record'
           ? row.daily_summary
-          : row.weekly_period_start !== null && row.weekly_period_end !== null
-            ? `${row.weekly_period_start} 至 ${row.weekly_period_end}`
+          : periodStart !== null && periodEnd !== null
+            ? `${periodStart} 至 ${periodEnd}`
             : null;
       const typeLabel =
         row.target_type === 'daily_record' && row.daily_group_code !== null && row.daily_sub_type !== null

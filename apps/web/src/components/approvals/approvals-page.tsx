@@ -6,6 +6,7 @@ import { DAILY_RECORD_GROUPS, findRecordSubType } from "@/components/daily-recor
 import { RecordContentView } from "@/components/daily-records/record-content-view"
 import { BatchBar, ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
+import type { MonthlyReportTextFields } from "@/components/monthly-reports/types"
 import type { WeeklyReportTextFields } from "@/components/weekly-reports/types"
 import { Button } from "@/components/ui/button"
 import {
@@ -35,6 +36,7 @@ import type {
   ApprovalsApi,
   PendingApprovalItem,
   PendingDailyApproval,
+  PendingMonthlyApproval,
   PendingWeeklyApproval,
 } from "./types"
 
@@ -72,6 +74,26 @@ const WEEKLY_FIELD_DEFS: readonly {
   { id: "issueContract", label: "合同管理类主要问题分析及处理情况" },
   { id: "supervisionFocus", label: "工程监理的工作重点" },
   { id: "internalManagement", label: "项目监理机构内部管理的工作重点" },
+]
+
+const MONTHLY_FIELD_DEFS: readonly {
+  readonly id: keyof MonthlyReportTextFields
+  readonly label: string
+}[] = [
+  { id: "finishedProgress", label: "截止本月末完成形象进度（各单体工程或专项工程）" },
+  { id: "nextMonthPlanProgress", label: "下月计划完成形象进度" },
+  { id: "progressComparison", label: "本月实际进度与计划进度比较" },
+  { id: "safetyManagementReview", label: "施工单位安全生产管理工作评述" },
+  { id: "progressControlWork", label: "工程进度控制的工作情况" },
+  { id: "qualityControlWork", label: "工程质量控制的工作情况" },
+  { id: "safetySupervisionWork", label: "安全生产管理的监理工作情况" },
+  { id: "progressControlProblem", label: "工程进度控制的主要问题分析及处理情况" },
+  { id: "qualityControlProblem", label: "工程质量控制的主要问题分析及处理情况" },
+  { id: "safetyManagementProblem", label: "施工单位安全生产管理的主要问题分析及处理情况" },
+  { id: "measurementPaymentProblem", label: "工程计量与工程款支付的主要问题分析及处理情况" },
+  { id: "contractManagementProblem", label: "合同管理及其他事项的主要问题分析及处理情况" },
+  { id: "supervisionEmphasis", label: "工程监理的工作重点" },
+  { id: "internalManagementEmphasis", label: "项目监理机构内部管理的工作重点" },
 ]
 
 /** 页面统一按北京时间展示，避免运行环境本地时区影响。 */
@@ -126,9 +148,24 @@ function WeeklyDetail({ item }: { readonly item: PendingWeeklyApproval }) {
   )
 }
 
+function MonthlyDetail({ item }: { readonly item: PendingMonthlyApproval }) {
+  return (
+    <dl className="space-y-3">
+      {MONTHLY_FIELD_DEFS.map((field) => (
+        <div key={field.id} className="space-y-1">
+          <dt className="text-xs font-medium text-muted-foreground">{field.label}</dt>
+          <dd className="whitespace-pre-wrap text-sm">
+            {item.monthlyReport[field.id] ?? "—"}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
 interface ApprovalQueueProps {
   readonly projectId: string
-  readonly targetType: "daily_record" | "weekly_report"
+  readonly targetType: "daily_record" | "weekly_report" | "monthly_report"
   readonly label: string
   readonly canDecide: boolean
   readonly api: ApprovalsApi
@@ -399,6 +436,7 @@ function ApprovalQueue({ projectId, targetType, label, canDecide, api }: Approva
           <div className="max-h-[min(60vh,28rem)] overflow-y-auto pr-1">
             {viewing?.targetType === "daily_record" ? <DailyDetail item={viewing} /> : null}
             {viewing?.targetType === "weekly_report" ? <WeeklyDetail item={viewing} /> : null}
+            {viewing?.targetType === "monthly_report" ? <MonthlyDetail item={viewing} /> : null}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setViewing(null)}>
@@ -604,7 +642,7 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
         <div>
           <h2 className="font-heading text-lg font-semibold">总监审批</h2>
           <p className="text-xs text-muted-foreground">
-            审批项目内已提交的每日记录与监理周报；通过后锁定，退回后可修改并重新提交。
+            审批项目内已提交的每日记录、监理周报与监理月报；通过后锁定，退回后可修改并重新提交。
           </p>
         </div>
         <Button variant="outline" onClick={() => setLogsOpen(true)}>
@@ -627,6 +665,9 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
           <TabsTrigger value="weekly" className="px-2">
             监理周报审批
           </TabsTrigger>
+          <TabsTrigger value="monthly" className="px-2">
+            监理月报审批
+          </TabsTrigger>
           <TabsTrigger value="notice" className="px-2" disabled>
             通知单-即时审批
             <span className="text-[11px] font-normal">待接入</span>
@@ -647,6 +688,15 @@ export function ApprovalsPage({ projectId, permissions, api: injectedApi }: Appr
             projectId={projectId}
             targetType="weekly_report"
             label="周报"
+            canDecide={canDecide}
+            api={api}
+          />
+        </TabsContent>
+        <TabsContent value="monthly" className="space-y-4">
+          <ApprovalQueue
+            projectId={projectId}
+            targetType="monthly_report"
+            label="月报"
             canDecide={canDecide}
             api={api}
           />

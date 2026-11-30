@@ -34,7 +34,7 @@ export type RouteMatch =
   | { kind: "redirect"; to: string }
   | { kind: "company"; section: string }
   | { kind: "projects-list" }
-  | { kind: "project"; pid: string; section: string; page?: "weekly" }
+  | { kind: "project"; pid: string; section: string; page?: "weekly" | "monthly" }
   | { kind: "forbidden" }
   | { kind: "not-found" }
 
@@ -80,9 +80,12 @@ export function matchRoute(pathname: string): RouteMatch {
     if (pid === undefined || !isValidProjectId(pid)) return { kind: "not-found" }
     if (extra.length > 0) return { kind: "not-found" }
     if (section === undefined) return { kind: "redirect", to: `/projects/${pid}/home` }
-    // 每日记录下的「监理周报」子页面；其他三级路径仍视为不存在。
+    // 每日记录下的「监理周报」「监理月报」子页面；其他三级路径仍视为不存在。
     if (section === "records" && sub === "weekly") {
       return { kind: "project", pid, section, page: "weekly" }
+    }
+    if (section === "records" && sub === "monthly") {
+      return { kind: "project", pid, section, page: "monthly" }
     }
     if (sub !== undefined) return { kind: "not-found" }
     if (PROJECT_SECTIONS.has(section)) return { kind: "project", pid, section }

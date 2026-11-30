@@ -67,6 +67,36 @@ function makeWeekly(): PendingApprovalItem {
   }
 }
 
+function makeMonthly(): PendingApprovalItem {
+  return {
+    id: "66666666-6666-4666-8666-666666666666",
+    targetType: "monthly_report",
+    typeLabel: "监理月报",
+    periodStart: "2026-10-01",
+    periodEnd: "2026-10-31",
+    summary: "2026-10-01 至 2026-10-31",
+    monthlyReport: {
+      finishedProgress: "完成主体结构二层（测试）",
+      nextMonthPlanProgress: "完成主体结构三层（测试）",
+      progressComparison: null,
+      safetyManagementReview: null,
+      progressControlWork: null,
+      qualityControlWork: null,
+      safetySupervisionWork: null,
+      progressControlProblem: null,
+      qualityControlProblem: null,
+      safetyManagementProblem: null,
+      measurementPaymentProblem: null,
+      contractManagementProblem: null,
+      supervisionEmphasis: "模板支撑验收（测试）",
+      internalManagementEmphasis: null,
+    },
+    createdByUserId: "user-inspector",
+    createdByName: "测试-监理员（演示）",
+    submittedAt: "2026-10-31T09:30:00.000Z",
+  }
+}
+
 function makeLog(index: number): ApprovalLogItem {
   return {
     id: `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`,
@@ -389,6 +419,56 @@ describe("ApprovalsPage 空状态与错误状态", () => {
     await waitFor(() => {
       expect(harness.listPending).toHaveBeenCalledTimes(2)
     })
+  })
+})
+
+describe("ApprovalsPage 月报审批", () => {
+  it("月报页签拉取 monthly_report，查看显示 14 项内容并可退回", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeMonthly()]))
+
+    await user.click(screen.getByRole("tab", { name: "监理月报审批" }))
+    const summary = await screen.findByText("2026-10-01 至 2026-10-31")
+    expect(harness.listPending).toHaveBeenLastCalledWith(
+      PROJECT_ID,
+      expect.objectContaining({ targetType: "monthly_report", page: 1 }),
+    )
+
+    const row = summary.closest("tr")
+    expect(within(row as HTMLElement).getByText("监理月报")).toBeInTheDocument()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
+    expect(within(dialog).getByText("截止本月末完成形象进度（各单体工程或专项工程）")).toBeInTheDocument()
+    expect(within(dialog).getByText("完成主体结构二层（测试）")).toBeInTheDocument()
+    expect(within(dialog).getByText("模板支撑验收（测试）")).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("button", { name: "关闭" }))
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "退回" }))
+    const returnDialog = await screen.findByRole("dialog", { name: "退回审批对象" })
+    fireEvent.change(within(returnDialog).getByLabelText("退回原因"), {
+      target: { value: "演示-请补充本月安全问题（测试）" },
+    })
+    await user.click(within(returnDialog).getByRole("button", { name: "确认退回" }))
+    await waitFor(() => {
+      expect(harness.returnPending).toHaveBeenCalledWith(
+        PROJECT_ID,
+        expect.objectContaining({ targetType: "monthly_report", reason: "演示-请补充本月安全问题（测试）" }),
+      )
+    })
+  })
+
+  it("只读权限能看到月报但看不到退回按钮", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(VIEW_ONLY_PERMISSIONS, createApi([makeMonthly()]))
+    await user.click(screen.getByRole("tab", { name: "监理月报审批" }))
+    const summary = await screen.findByText("2026-10-01 至 2026-10-31")
+    const row = summary.closest("tr")
+    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByRole("button", { name: "退回" })).not.toBeInTheDocument()
+    expect(harness.listPending).toHaveBeenLastCalledWith(
+      PROJECT_ID,
+      expect.objectContaining({ targetType: "monthly_report" }),
+    )
   })
 })
 

@@ -373,7 +373,7 @@ export function registerProjectHomeRoutes(
       if (result === undefined) return;
 
       const canCreateWeather = context.permissions.includes('project.record.create');
-      // 监理日志、安全日志、月报、质量/安全监理通知单：立达口径未获取或依赖尚未实现的模块，
+      // 监理日志、安全日志、质量/安全监理通知单：立达口径未获取或依赖尚未实现的模块，
       // 统一显示「待接入」，不自行发明统计规则。
       const dailyWorkItems = [
         { key: 'log', label: '监理日志', pending: true, value: '待接入' },
@@ -384,7 +384,7 @@ export function registerProjectHomeRoutes(
           pending: false,
           value: `${result.dailyWork.weeklyReports}份`,
         },
-        { key: 'monthly', label: '月报', pending: true, value: '待接入' },
+        { key: 'monthly', label: '月报', pending: false, value: `${result.dailyWork.monthlyReports}份` },
         { key: 'qualityNotice', label: '质量监理通知单', pending: true, value: '待接入' },
         { key: 'safetyNotice', label: '安全监理通知单', pending: true, value: '待接入' },
         {

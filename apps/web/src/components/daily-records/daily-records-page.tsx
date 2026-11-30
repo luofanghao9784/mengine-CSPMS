@@ -222,16 +222,17 @@ function ReportNavigation({
         <CalendarDays aria-hidden="true" className="size-4" />
         监理周报
       </a>
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
-        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-muted-foreground opacity-60"
+      <a
+        href={`/projects/${projectId}/records/monthly`}
+        className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+        onClick={(event) => {
+          event.preventDefault()
+          onNavigate(`/projects/${projectId}/records/monthly`)
+        }}
       >
         <CalendarDays aria-hidden="true" className="size-4" />
         监理月报
-        <span className="ml-auto text-[11px]">待接入</span>
-      </button>
+      </a>
       <button
         type="button"
         disabled

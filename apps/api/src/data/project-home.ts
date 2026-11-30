@@ -674,18 +674,24 @@ export function computeConstructionProgress(
 
 export interface DailyWorkCounts {
   readonly weeklyReports: number;
+  readonly monthlyReports: number;
   readonly specialChecks: number;
   readonly externalChecks: number;
 }
 
-/** 周报与专项/外部检查只计非暂存（draft 不算）。 */
+/** 周报、月报与专项/外部检查只计非暂存（draft 不算）。 */
 export async function getDailyWorkCounts(
   db: Db,
   scope: ProjectScope,
 ): Promise<DailyWorkCounts> {
-  const [weekly, checks] = await Promise.all([
+  const [weekly, monthly, checks] = await Promise.all([
     db.query<{ total: number }>(
       `SELECT count(*)::int AS total FROM weekly_reports
+       WHERE tenant_id = $1 AND project_id = $2 AND status <> 'draft'`,
+      [scope.tenantId, scope.projectId],
+    ),
+    db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM monthly_reports
        WHERE tenant_id = $1 AND project_id = $2 AND status <> 'draft'`,
       [scope.tenantId, scope.projectId],
     ),
@@ -701,6 +707,7 @@ export async function getDailyWorkCounts(
   const counts = new Map(checks.rows.map((row) => [row.sub_type, row.total] as const));
   return {
     weeklyReports: weekly.rows[0]?.total ?? 0,
+    monthlyReports: monthly.rows[0]?.total ?? 0,
     specialChecks: counts.get('special') ?? 0,
     externalChecks: counts.get('external') ?? 0,
   };

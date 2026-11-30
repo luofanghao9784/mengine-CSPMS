@@ -26,6 +26,8 @@ import { CompanyProjectsPage } from "@/components/company/company-projects-page"
 import { CompanyMembersPage } from "@/components/company-members/company-members-page"
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import { WorkersPage } from "@/components/workers/workers-page"
+import { MonthlyReportsPage } from "@/components/monthly-reports/monthly-reports-page"
+import type { MonthlyReportsApi } from "@/components/monthly-reports/types"
 import { WeeklyReportsPage } from "@/components/weekly-reports/weekly-reports-page"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
@@ -58,6 +60,8 @@ export interface AppRouterProps {
   dailyRecordsApi?: DailyRecordsApi
   /** 监理周报数据源；测试注入假实现，生产走默认接口适配器。 */
   weeklyReportsApi?: WeeklyReportsApi
+  /** 监理月报数据源；测试注入假实现，生产走默认接口适配器。 */
+  monthlyReportsApi?: MonthlyReportsApi
   /** 总监审批数据源；测试注入假实现，生产走默认接口适配器。 */
   approvalsApi?: ApprovalsApi
   /** 危大管理数据源；测试注入假实现，生产走默认接口适配器。 */
@@ -161,6 +165,7 @@ export function AppRouter({
   companyOverviewApi,
   dailyRecordsApi,
   weeklyReportsApi,
+  monthlyReportsApi,
   approvalsApi,
   hazardsApi,
   archiveApi,
@@ -346,6 +351,7 @@ export function AppRouter({
           match.page,
           dailyRecordsApi,
           weeklyReportsApi,
+          monthlyReportsApi,
           approvalsApi,
           hazardsApi,
           archiveApi,
@@ -397,9 +403,10 @@ function renderProjectWorkspacePage(
   permissions: Set<string>,
   pid: string,
   subtitle?: string,
-  page?: "weekly",
+  page?: "weekly" | "monthly",
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,
+  monthlyReportsApi?: MonthlyReportsApi,
   approvalsApi?: ApprovalsApi,
   hazardsApi?: HazardsApi,
   archiveApi?: ArchiveApi,
@@ -422,6 +429,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "records" && page === "weekly") {
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />
+  }
+  if (section === "records" && page === "monthly") {
+    return <MonthlyReportsPage pid={pid} permissions={permissions} api={monthlyReportsApi} />
   }
   if (section === "records") {
     return (
