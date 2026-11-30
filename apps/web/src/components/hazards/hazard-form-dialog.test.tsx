@@ -145,6 +145,39 @@ describe("F-52 危大表单未保存附件清理", () => {
     expect(harness.deleteUpload).toHaveBeenCalledWith(PROJECT_ID, upload.id)
   })
 
+  it("点右上角关闭按钮时同样删除本次上传但未保存的文件", async () => {
+    const user = userEvent.setup()
+    const upload = uploadedFile("55555555-5555-4555-8555-555555555555", "演示-关闭上传（测试）")
+    const harness = createApi([upload], makeDetail())
+
+    render(
+      <HazardFormDialog
+        open
+        onOpenChange={() => undefined}
+        projectId={PROJECT_ID}
+        mode="create"
+        categories={CATEGORIES}
+        api={harness.api}
+        onSaved={() => undefined}
+      />,
+    )
+
+    await user.upload(
+      screen.getByLabelText(/专项施工方案上传/),
+      file("演示-关闭上传（测试）.pdf"),
+    )
+    expect(await screen.findByText("演示-关闭上传（测试）.pdf")).toBeInTheDocument()
+
+    const dialog = screen.getByRole("dialog", { name: "添加记录" })
+    await user.click(within(dialog).getByRole("button", { name: "Close" }))
+    await user.click(await screen.findByRole("button", { name: "放弃修改" }))
+
+    await waitFor(() => {
+      expect(harness.deleteUpload).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.deleteUpload).toHaveBeenCalledWith(PROJECT_ID, upload.id)
+  })
+
   it("同一上传项重新上传时立即删除被替换的本次上传文件，关闭时只删最新一个", async () => {
     const user = userEvent.setup()
     const first = uploadedFile("33333333-3333-4333-8333-333333333333", "演示-替换前（测试）")
