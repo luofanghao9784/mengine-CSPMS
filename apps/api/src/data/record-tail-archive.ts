@@ -21,8 +21,12 @@ import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
-import type { ProjectScope } from '../permissions/scope.ts';
+import {
+  defaultArchiveFileName,
+  normalizeArchiveExtension,
+} from '../files/file-types.ts';
 import { createStorageKey, resolveStoragePath } from '../files/storage.ts';
+import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { RECORD_TAIL_FILE_SLOT, RECORD_TAIL_IMAGE_SLOT } from './record-attachments.ts';
 
@@ -148,18 +152,22 @@ interface PendingCopy {
   readonly folderCode: string;
 }
 
-/** document_files.file_name 列上限 120；保留扩展名截断，original_name 存原值。 */
-function archiveFileName(fileName: string): string {
-  const characters = [...fileName];
-  if (characters.length <= 120) return fileName;
-  const dotIndex = fileName.lastIndexOf('.');
-  const extension = dotIndex > 0 ? fileName.slice(dotIndex) : '';
-  const extensionLength = [...extension].length;
-  const base = characters.slice(0, Math.max(120 - extensionLength, 1));
-  return `${base.join('')}${extension}`;
+/**
+ * 归档副本的 file_name：与归档页手工上传口径一致，去掉最终扩展名后按 120
+ * 字符截断；扩展名单独存 `extension` 列，`original_name` 保留原文件名。
+ */
+export function archiveFileName(originalName: string): string {
+  const baseName = defaultArchiveFileName(originalName);
+  return [...baseName].slice(0, 120).join('');
 }
 
-function extensionOf(fileName: string): string {
+/**
+ * 归档副本的 extension：沿用记录附件上传时的归一规则，`jpeg` 存为 `jpg`
+ * （归档页已有 jpg 预览），`png` 等其余已校验扩展名小写存。
+ */
+function archiveExtension(fileName: string): string {
+  const normalized = normalizeArchiveExtension(fileName);
+  if (normalized !== null) return normalized;
   const index = fileName.lastIndexOf('.');
   return index > 0 ? fileName.slice(index + 1).toLowerCase() : '';
 }
@@ -268,7 +276,7 @@ export async function archiveRecordTailAttachments(
           copyItem.folderCode,
           archiveFileName(copyItem.attachment.file_name),
           copyItem.attachment.file_name,
-          extensionOf(copyItem.attachment.file_name),
+          archiveExtension(copyItem.attachment.file_name),
           copyItem.attachment.mime_type,
           Number(copyItem.attachment.size_bytes),
           copyItem.attachment.sha256,

@@ -10,6 +10,7 @@ import { DAILY_RECORD_SUB_TYPES } from './daily-records-catalog.ts';
 import { isArchiveFolderCode } from './archive-catalog.ts';
 import {
   RECORD_TAIL_ARCHIVE_TARGETS,
+  archiveFileName,
   findRecordTailArchiveTarget,
 } from './record-tail-archive.ts';
 
@@ -80,5 +81,23 @@ describe('F-68 记录尾部归档目录对照表', () => {
         }
       }
     }
+  });
+});
+
+describe('F-68 归档副本文件名', () => {
+  it('与归档页一致：去掉最终扩展名，保留原文件名到 original_name', () => {
+    expect(archiveFileName('演示取样甲（测试）.pdf')).toBe('演示取样甲（测试）');
+    expect(archiveFileName('演示照片（测试）.jpeg')).toBe('演示照片（测试）');
+    expect(archiveFileName('演示照片（测试）.png')).toBe('演示照片（测试）');
+    expect(archiveFileName('演示无扩展名（测试）')).toBe('演示无扩展名（测试）');
+  });
+
+  it('超长文件名按 120 字符截断且不再拼接扩展名', () => {
+    const originalName = `${'演'.repeat(130)}.pdf`;
+    const fileName = archiveFileName(originalName);
+
+    expect([...fileName]).toHaveLength(120);
+    expect(fileName).toBe('演'.repeat(120));
+    expect(fileName.endsWith('.pdf')).toBe(false);
   });
 });

@@ -92,6 +92,14 @@ function auth(token: string): Record<string, string> {
   return { authorization: `Bearer ${token}` };
 }
 
+/** 从归档下载响应头取 RFC 5987 文件名（文件名只带一个扩展名）。 */
+function dispositionFileName(header: string | undefined): string {
+  expect(header).toBeDefined();
+  const encoded = (header as string).split("filename*=UTF-8''")[1];
+  expect(encoded).toBeDefined();
+  return decodeURIComponent(encoded as string);
+}
+
 function multipart(file: { readonly fileName: string; readonly content: Buffer }) {
   const boundary = `----mengine-f68-${randomUUID()}`;
   return {
@@ -354,7 +362,13 @@ describe('F-68 记录尾部附件归档', () => {
         expect(submitted.status).toBe('submitted');
         const rows = await archiveRows(ctx);
         expect(rows.map((row) => row.folder_code)).toEqual(['f92', 'f92']);
+        // file_name 与归档页手工上传一致：不含扩展名；extension 单独存；original_name 保留原名。
         expect(rows.map((row) => row.file_name).sort()).toEqual([
+          '演示取样甲（测试）',
+          '演示取样乙（测试）',
+        ].sort());
+        expect(rows.map((row) => row.extension)).toEqual(['pdf', 'pdf']);
+        expect(rows.map((row) => row.original_name).sort()).toEqual([
           '演示取样甲（测试）.pdf',
           '演示取样乙（测试）.pdf',
         ].sort());
@@ -372,6 +386,17 @@ describe('F-68 记录尾部附件归档', () => {
           );
           expect(row.sha256).toBe(await shaOf(ctx.storageDir, row.storage_key));
         }
+        const downloadedRow = rows.find((row) => row.file_name === '演示取样甲（测试）');
+        expect(downloadedRow).toBeDefined();
+        const downloaded = await ctx.app.inject({
+          method: 'GET',
+          url: `/projects/${ctx.fixture.tenantA.projectAId}/archive/files/${downloadedRow?.id}/download`,
+          headers: auth(ctx.token.chief),
+        });
+        expect(downloaded.statusCode).toBe(200);
+        const downloadName = dispositionFileName(downloaded.headers['content-disposition']);
+        expect(downloadName).toBe('演示取样甲（测试）.pdf');
+        expect(downloadName.match(/\./gu)).toHaveLength(1);
         expect(submitted.files.map((file) => file.archiveFolderName)).toEqual([
           '记录类 / 见证取样资料 / 见证取样和见证送检记录及资料',
           '记录类 / 见证取样资料 / 见证取样和见证送检记录及资料',
@@ -411,7 +436,14 @@ describe('F-68 记录尾部附件归档', () => {
         });
         let rows = await archiveRows(ctx);
         expect(rows.map((row) => row.folder_code).sort()).toEqual(['f111', 'f112']);
-        expect(rows.find((row) => row.folder_code === 'f112')?.extension).toBe('png');
+        const topicFileRow = rows.find((row) => row.folder_code === 'f111');
+        expect(topicFileRow?.file_name).toBe('演示专题文件（测试）');
+        expect(topicFileRow?.original_name).toBe('演示专题文件（测试）.pdf');
+        expect(topicFileRow?.extension).toBe('pdf');
+        const topicImageRow = rows.find((row) => row.folder_code === 'f112');
+        expect(topicImageRow?.file_name).toBe('演示专题照片（测试）');
+        expect(topicImageRow?.original_name).toBe('演示专题照片（测试）.png');
+        expect(topicImageRow?.extension).toBe('png');
 
         await ctx.db.query(`DELETE FROM document_files WHERE source_record_attachment_id IS NOT NULL`);
         const divisionFile = await upload(ctx, ctx.token.inspector, 'record_file', '演示分部文件（测试）.pdf', PDF);
@@ -428,8 +460,21 @@ describe('F-68 记录尾部附件归档', () => {
         rows = await archiveRows(ctx);
         expect(rows).toHaveLength(1);
         expect(rows[0]?.folder_code).toBe('f34');
+        expect(rows[0]?.file_name).toBe('演示分部图片（测试）');
         expect(rows[0]?.original_name).toBe('演示分部图片（测试）.jpeg');
-        expect(rows[0]?.extension).toBe('jpeg');
+        // 源文件 .jpeg 归一为归档页已有的 jpg，预览与下载都只有一个扩展名。
+        expect(rows[0]?.extension).toBe('jpg');
+        const divisionDownload = await ctx.app.inject({
+          method: 'GET',
+          url: `/projects/${ctx.fixture.tenantA.projectAId}/archive/files/${rows[0]?.id}/download`,
+          headers: auth(ctx.token.chief),
+        });
+        expect(divisionDownload.statusCode).toBe(200);
+        const divisionDownloadName = dispositionFileName(
+          divisionDownload.headers['content-disposition'],
+        );
+        expect(divisionDownloadName).toBe('演示分部图片（测试）.jpeg');
+        expect(divisionDownloadName.match(/\./gu)).toHaveLength(1);
 
         await ctx.db.query(`DELETE FROM document_files WHERE source_record_attachment_id IS NOT NULL`);
         const inspectionFile = await upload(ctx, ctx.token.inspector, 'record_file', '演示巡视文件（测试）.pdf', PDF);
@@ -465,8 +510,9 @@ describe('F-68 记录尾部附件归档', () => {
           headers: auth(ctx.token.inspector),
         });
         expect(listed.statusCode).toBe(200);
-        const body = listed.json<{ items: Array<{ id: string; fileName: string }> }>();
-        expect(body.items.map((item) => item.fileName)).toContain('演示变更文件（测试）.pdf');
+        const body = listed.json<{ items: Array<{ id: string; fileName: string; extension: string }> }>();
+        expect(body.items.map((item) => item.fileName)).toContain('演示变更文件（测试）');
+        expect(body.items.find((item) => item.id === rows[0]?.id)?.extension).toBe('pdf');
 
         const boundary = `----mengine-f68-upload-${randomUUID()}`;
         const payload = Buffer.concat([
@@ -513,11 +559,11 @@ describe('F-68 记录尾部附件归档', () => {
         });
         let rows = await archiveRows(ctx);
         expect(rows.map((row) => row.file_name).sort()).toEqual([
-          '演示保留（测试）.pdf',
-          '演示新增（测试）.pdf',
+          '演示保留（测试）',
+          '演示新增（测试）',
         ]);
 
-        const keptRow = rows.find((row) => row.file_name === '演示保留（测试）.pdf');
+        const keptRow = rows.find((row) => row.file_name === '演示保留（测试）');
         expect(keptRow).toBeDefined();
         const deleted = await ctx.app.inject({
           method: 'DELETE',
@@ -538,7 +584,7 @@ describe('F-68 记录尾部附件归档', () => {
           fileIds: [keep.id, added.id],
         });
         rows = await archiveRows(ctx);
-        expect(rows.map((row) => row.file_name)).toEqual(['演示新增（测试）.pdf']);
+        expect(rows.map((row) => row.file_name)).toEqual(['演示新增（测试）']);
       });
     });
 
