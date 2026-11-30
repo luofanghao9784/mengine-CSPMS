@@ -14,6 +14,7 @@ import { archiveFolderCodeOfId } from './archive-catalog.ts';
 import { archiveVisibilitySql } from './archive-files.ts';
 import { LIDA_LEDGER_CARDS } from './archive-tree.ts';
 import { dailyRecordSubTypeLabel } from './daily-records-catalog.ts';
+import { aggregateNonconformityLedger } from './ledger-nonconformity.ts';
 import { aggregateNoticeLedger } from './ledger-notices.ts';
 import { aggregatePersonnelLedger } from './ledger-personnel.ts';
 
@@ -93,12 +94,18 @@ export interface LedgerPersonnelSource {
   readonly kind: 'personnel';
 }
 
+/** F-66 不合格项台账：由每日记录提醒时间生成的 5 类事件。 */
+export interface LedgerReminderEventsSource {
+  readonly kind: 'reminder_events';
+}
+
 export type LedgerSource =
   | LedgerRecordsSource
   | LedgerFilesSource
   | LedgerPendingSource
   | LedgerNoticesSource
-  | LedgerPersonnelSource;
+  | LedgerPersonnelSource
+  | LedgerReminderEventsSource;
 
 /**
  * 33 个台账的数据来源（规格 §2.10 + 任务说明 1.1）。
@@ -111,7 +118,7 @@ const LEDGER_SOURCES = {
   quality_notice: { kind: 'notices', category: 'quality' },
   safety_notice: { kind: 'notices', category: 'safety' },
   contact_sheet: { kind: 'records', groupCode: 'document', subTypes: ['contact_sheet'] },
-  nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
+  nonconformity: { kind: 'reminder_events' },
   side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['quality', 'safety'] },
   check: { kind: 'records', groupCode: 'check', subTypes: ['periodic', 'special', 'external'] },
   meeting: { kind: 'records', groupCode: 'meeting', subTypes: ['first_site', 'regular', 'topic'] },
@@ -305,6 +312,8 @@ export async function listLedgerSummaries(
   // F-62：通知单两张台账与施工单位人员台账的纳入条数与最近更新。
   const noticeAggregate = await aggregateNoticeLedger(db, scope);
   const personnelAggregate = await aggregatePersonnelLedger(db, scope);
+  // F-66：不合格项台账纳入的提醒事件条数与最近更新。
+  const nonconformityAggregate = await aggregateNonconformityLedger(db, scope);
 
   return LEDGER_DEFINITIONS.map((definition) => {
     const source = definition.source;
@@ -321,16 +330,20 @@ export async function listLedgerSummaries(
         ? noticeAggregate[source.category].count
         : source.kind === 'personnel'
           ? personnelAggregate.count
-          : recordRows.reduce((sum, row) => sum + row.count, 0);
+          : source.kind === 'reminder_events'
+            ? nonconformityAggregate.count
+            : recordRows.reduce((sum, row) => sum + row.count, 0);
     const recordLatest =
       source.kind === 'notices'
         ? noticeAggregate[source.category].latestUpdatedAt
         : source.kind === 'personnel'
           ? personnelAggregate.latestUpdatedAt
-          : recordRows.reduce<Date | null>(
-              (latest, row) => latestOf(latest, row.latest),
-              null,
-            );
+          : source.kind === 'reminder_events'
+            ? nonconformityAggregate.latestUpdatedAt
+            : recordRows.reduce<Date | null>(
+                (latest, row) => latestOf(latest, row.latest),
+                null,
+              );
 
     const fileRow = filesResult.rows.find((row) => row.folder_code === definition.folderCode);
     const exportRow = exportsResult.rows.find((row) => row.ledger_code === definition.code);

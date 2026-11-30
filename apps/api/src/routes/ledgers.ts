@@ -25,6 +25,7 @@ import {
   type LedgerSummary,
 } from '../data/ledgers.ts';
 import { listNoticeLedgerRows } from '../data/ledger-notices.ts';
+import { listNonconformityLedgerRows } from '../data/ledger-nonconformity.ts';
 import { listPersonnelLedgerRows } from '../data/ledger-personnel.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -268,7 +269,9 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: LedgerRoutesDep
       const result = await runWithDb(request, reply, async (db) =>
         source.kind === 'notices'
           ? listNoticeLedgerRows(db, projectScopeOf(request), source, filter)
-          : listPersonnelLedgerRows(db, projectScopeOf(request), filter, canSeeInternal(request)),
+          : source.kind === 'reminder_events'
+            ? listNonconformityLedgerRows(db, projectScopeOf(request), filter)
+            : listPersonnelLedgerRows(db, projectScopeOf(request), filter, canSeeInternal(request)),
       );
       if (result === undefined) return;
 

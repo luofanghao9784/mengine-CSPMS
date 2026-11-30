@@ -98,10 +98,10 @@ describe('F-48 台账清单与来源', () => {
     }
   });
 
-  it('验收：不合格项合并为一张待接入台账，检验批/分部/单位拆成三张验收台账', () => {
+  it('F-66：不合格项改用提醒事件来源，检验批/分部/单位拆成三张验收台账', () => {
     const merged = LEDGER_DEFINITIONS.find((item) => item.code === 'nonconformity');
     expect(merged?.name).toBe('不合格项（质量/安全）处理台账');
-    expect(merged?.source).toEqual({ kind: 'pending', reason: '不合格项的来源口径未获取' });
+    expect(merged?.source).toEqual({ kind: 'reminder_events' });
 
     const byCode = new Map(LEDGER_DEFINITIONS.map((item) => [item.code, item.source]));
     expect(byCode.get('inspection_lot_acceptance')).toEqual({
@@ -130,16 +130,14 @@ describe('F-48 台账清单与来源', () => {
     );
   });
 
-  it('验收：待接入台账都有非空原因，文件类台账没有记录来源', () => {
+  it('验收：33 张台账均已接入来源，文件类台账没有记录来源', () => {
     const pending = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'pending');
     const files = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'files');
-    expect(pending).toHaveLength(1);
+    expect(pending).toHaveLength(0);
     expect(files).toHaveLength(3);
-    for (const definition of pending) {
-      expect(definition.source.kind).toBe('pending');
-      if (definition.source.kind === 'pending') {
-        expect(definition.source.reason.length).toBeGreaterThan(0);
-      }
+    for (const definition of files) {
+      expect(definition.source.kind).toBe('files');
+      expect(definition.subTypes).toHaveLength(0);
     }
   });
 
@@ -149,8 +147,7 @@ describe('F-48 台账清单与来源', () => {
     expect(byCode.get('safety_notice')).toEqual({ kind: 'notices', category: 'safety' });
     expect(byCode.get('contractor_personnel')).toEqual({ kind: 'personnel' });
     expect(byCode.get('nonconformity')).toEqual({
-      kind: 'pending',
-      reason: '不合格项的来源口径未获取',
+      kind: 'reminder_events',
     });
   });
 });

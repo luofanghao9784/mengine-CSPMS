@@ -36,8 +36,9 @@ export function buildLedgerTableCsv(
   projectName: string,
   columns: readonly string[],
   rows: readonly (readonly string[])[],
+  projectLabel = "工程名称",
 ): string {
-  const lines = [[title], ["工程名称", projectName], [...columns], ...rows].map((row) =>
+  const lines = [[title], [projectLabel, projectName], [...columns], ...rows].map((row) =>
     row.map(escapeCsvCell).join(","),
   )
   return BOM + lines.join("\r\n")

@@ -80,7 +80,7 @@ interface Card {
   readonly code: string;
   readonly name: string;
   readonly folderCode: string;
-  readonly source: 'records' | 'files' | 'pending';
+  readonly source: 'records' | 'files' | 'pending' | 'notices' | 'personnel' | 'reminder_events';
   readonly pendingReason?: string;
   readonly subTypes: readonly { readonly code: string; readonly label: string }[];
   readonly recordCount: number;
@@ -378,11 +378,11 @@ describe('F-45 台账查询接口', () => {
         expect(cardOf(cards, 'technical_documents').source).toBe('files');
         expect(cardOf(cards, 'technical_documents').recordCount).toBe(0);
         expect(cardOf(cards, 'technical_documents').fileCount).toBe(1);
-        const pending = cardOf(cards, 'nonconformity');
-        expect(pending.source).toBe('pending');
-        expect(pending.pendingReason).toBe('不合格项的来源口径未获取');
-        expect(pending.recordCount).toBe(0);
-        expect(pending.fileCount).toBe(0);
+        const nonconformity = cardOf(cards, 'nonconformity');
+        expect(nonconformity.source).toBe('reminder_events');
+        expect(nonconformity.pendingReason).toBeUndefined();
+        expect(nonconformity.recordCount).toBe(0);
+        expect(nonconformity.fileCount).toBe(0);
 
         // 外部账号拿不到 ledger.view（路由 403），这里直接按「看不到 internal」的
         // 可见性口径调用仓储，验证文件部分只算 public。
@@ -512,7 +512,7 @@ describe('F-45 台账查询接口', () => {
       });
     });
 
-    it('验收 4：导出 records 台账下载量 +1；files/pending 400、不存在 404', async () => {
+    it('验收 4：导出 records 台账下载量 +1；files 400、不合格项台账可导出、不存在 404', async () => {
       await withHarness('export', async ({ app, db, fixture }) => {
         const pid = fixture.tenantA.projectAId;
         const tenantId = fixture.tenantA.tenantId;
@@ -558,7 +558,7 @@ describe('F-45 台账查询接口', () => {
         expect(second.statusCode).toBe(201);
         expect(json<{ downloadCount: number }>(second).downloadCount).toBe(6);
 
-        for (const code of ['technical_documents', 'nonconformity']) {
+        for (const code of ['technical_documents']) {
           const response = await app.inject({
             method: 'POST',
             url: `/projects/${pid}/ledgers/${code}/exports`,
@@ -567,6 +567,14 @@ describe('F-45 台账查询接口', () => {
           expect(response.statusCode).toBe(400);
           expect(json<{ code: string }>(response).code).toBe('LEDGER_NO_RECORDS');
         }
+
+        const nonconformityExport = await app.inject({
+          method: 'POST',
+          url: `/projects/${pid}/ledgers/nonconformity/exports`,
+          headers: auth(token),
+        });
+        expect(nonconformityExport.statusCode).toBe(201);
+        expect(json<{ downloadCount: number }>(nonconformityExport).downloadCount).toBe(1);
 
         const missing = await app.inject({
           method: 'POST',
