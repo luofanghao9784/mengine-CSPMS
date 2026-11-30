@@ -37,6 +37,31 @@ export interface EventSourceRecord {
 
 export type EventSource = EventSourceForm | EventSourceRecord
 
+export type EventAttachmentKind = "reply_file" | "image"
+
+/** 列表「回复文件」列只回 id 与文件名。 */
+export interface EventReplyFileItem {
+  readonly id: string
+  readonly fileName: string
+}
+
+export interface EventImageItem {
+  readonly id: string
+  readonly fileName: string
+  readonly sizeBytes: number
+  readonly mimeType: string
+  readonly uploadedAt: string
+}
+
+export interface EventAttachmentItem {
+  readonly id: string
+  readonly kind: EventAttachmentKind
+  readonly fileName: string
+  readonly sizeBytes: number
+  readonly mimeType: string
+  readonly uploadedAt: string
+}
+
 export interface ProjectEventItem {
   readonly id: string
   readonly name: string
@@ -53,6 +78,8 @@ export interface ProjectEventItem {
   readonly dueAt: string
   readonly projectName: string
   readonly source: EventSource
+  /** F-63 回复文件（列表列与详情回显）。 */
+  readonly replyFiles: EventReplyFileItem[]
 }
 
 export interface ProjectEventRecordItem {
@@ -67,6 +94,8 @@ export interface ProjectEventRecordItem {
 export interface ProjectEventDetail extends ProjectEventItem {
   readonly records: ProjectEventRecordItem[]
   readonly currentUserName: string
+  /** F-63 图片卡片墙：带 id、文件名、大小、上传时间。 */
+  readonly images: EventImageItem[]
 }
 
 export interface ProjectEventList {
@@ -94,6 +123,10 @@ export type EventsResult<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly error: { readonly message: string } }
 
+export type EventsBlobResult =
+  | { readonly ok: true; readonly blob: Blob }
+  | { readonly ok: false; readonly error: { readonly message: string } }
+
 export interface EventsApi {
   list(projectId: string, params: ProjectEventListParams): Promise<EventsResult<ProjectEventList>>
   get(projectId: string, eventId: string): Promise<EventsResult<ProjectEventDetail>>
@@ -107,4 +140,25 @@ export interface EventsApi {
     eventId: string,
     payload: HandleEventPayload,
   ): Promise<EventsResult<{ readonly id: string; readonly status: ProjectEventStatus }>>
+  uploadAttachment(
+    projectId: string,
+    eventId: string,
+    kind: EventAttachmentKind,
+    file: File,
+  ): Promise<EventsResult<EventAttachmentItem>>
+  deleteAttachment(
+    projectId: string,
+    eventId: string,
+    attachmentId: string,
+  ): Promise<EventsResult<null>>
+  downloadAttachment(
+    projectId: string,
+    eventId: string,
+    attachmentId: string,
+  ): Promise<EventsBlobResult>
+  previewAttachment(
+    projectId: string,
+    eventId: string,
+    attachmentId: string,
+  ): Promise<EventsBlobResult>
 }

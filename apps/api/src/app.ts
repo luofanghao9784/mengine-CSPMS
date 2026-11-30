@@ -20,6 +20,7 @@ import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
 import { registerConstructionWorkerRoutes } from './routes/construction-workers.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
+import { registerEventAttachmentRoutes } from './routes/event-attachments.ts';
 import { registerEventRoutes } from './routes/events.ts';
 import { registerHazardRoutes } from './routes/hazards.ts';
 import { registerInstantApprovalRoutes } from './routes/instant-approvals.ts';
@@ -275,6 +276,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerApprovalRoutes(app, { db: appDb, logger });
   registerInstantApprovalRoutes(app, { db: appDb, logger });
   registerEventRoutes(app, { db: appDb, logger });
+  registerEventAttachmentRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerHazardRoutes(app, {
     db: appDb,
     logger,

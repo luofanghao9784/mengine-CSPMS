@@ -40,6 +40,7 @@ function makeEvent(overrides: Partial<ProjectEventItem> = {}): ProjectEventItem 
     dueAt: "2026-11-30T02:00:00.000Z",
     projectName: "演示项目-甲（测试）",
     source: makeFormSource(),
+    replyFiles: [],
     ...overrides,
   }
 }
@@ -48,6 +49,7 @@ function makeDetail(overrides: Partial<ProjectEventDetail> = {}): ProjectEventDe
   return {
     ...makeEvent(),
     currentUserName: "测试-监理员（演示）",
+    images: [],
     records: [
       {
         id: "33333333-3333-4333-8333-333333333333",
@@ -68,6 +70,10 @@ interface Harness {
   readonly get: ReturnType<typeof vi.fn>
   readonly updateType: ReturnType<typeof vi.fn>
   readonly handle: ReturnType<typeof vi.fn>
+  readonly uploadAttachment: ReturnType<typeof vi.fn>
+  readonly deleteAttachment: ReturnType<typeof vi.fn>
+  readonly downloadAttachment: ReturnType<typeof vi.fn>
+  readonly previewAttachment: ReturnType<typeof vi.fn>
 }
 
 function createApi(items: ProjectEventItem[], detail: ProjectEventDetail = makeDetail()): Harness {
@@ -86,17 +92,52 @@ function createApi(items: ProjectEventItem[], detail: ProjectEventDetail = makeD
     ok: true as const,
     data: { id: detail.id, status: 1 as const },
   }))
+  const uploadAttachment = vi.fn(
+    async (
+      _projectId: string,
+      _eventId: string,
+      kind: "reply_file" | "image",
+      file: File,
+    ) => ({
+      ok: true as const,
+      data: {
+        id: kind === "reply_file" ? "file-new-1" : "image-new-1",
+        kind,
+        fileName: file.name,
+        sizeBytes: 12,
+        mimeType: kind === "reply_file" ? "application/pdf" : "image/jpeg",
+        uploadedAt: "2026-11-29T04:00:00.000Z",
+      },
+    }),
+  )
+  const deleteAttachment = vi.fn(async () => ({ ok: true as const, data: null }))
+  const downloadAttachment = vi.fn(async () => ({
+    ok: true as const,
+    blob: new Blob(["演示附件（测试）"]),
+  }))
+  const previewAttachment = vi.fn(async () => ({
+    ok: true as const,
+    blob: new Blob(["演示图片（测试）"]),
+  }))
   return {
     api: {
       list: list as unknown as EventsApi["list"],
       get: get as unknown as EventsApi["get"],
       updateType: updateType as unknown as EventsApi["updateType"],
       handle: handle as unknown as EventsApi["handle"],
+      uploadAttachment: uploadAttachment as unknown as EventsApi["uploadAttachment"],
+      deleteAttachment: deleteAttachment as unknown as EventsApi["deleteAttachment"],
+      downloadAttachment: downloadAttachment as unknown as EventsApi["downloadAttachment"],
+      previewAttachment: previewAttachment as unknown as EventsApi["previewAttachment"],
     },
     list,
     get,
     updateType,
     handle,
+    uploadAttachment,
+    deleteAttachment,
+    downloadAttachment,
+    previewAttachment,
   }
 }
 
@@ -122,7 +163,7 @@ describe("F-59 事件提醒页", () => {
     expect(screen.getByRole("columnheader", { name: "原文件" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "回复文件" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "处理是否通过" })).toBeInTheDocument()
-    expect(screen.getAllByText("待接入")).toHaveLength(2)
+    expect(screen.getAllByText("—")).toHaveLength(2)
     expect(screen.getByText("未处理")).toBeInTheDocument()
     expect(screen.getByText("已完成")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "查看" })).toHaveLength(2)
@@ -194,9 +235,9 @@ describe("F-59 事件提醒页", () => {
     expect(within(dialog).getByText("演示复查未通过（测试）")).toBeInTheDocument()
     expect(within(dialog).getByRole("cell", { name: "否" })).toBeInTheDocument()
     expect(within(dialog).getByLabelText("上传人员:")).toHaveValue("测试-监理员（演示）")
-    expect(within(dialog).getByLabelText("上传回复文件:")).toBeDisabled()
-    expect(within(dialog).getByLabelText("上传回复文件:")).toHaveAttribute("placeholder", "待接入")
-    expect(within(dialog).getByLabelText("上传图片:")).toBeDisabled()
+    expect(within(dialog).getByLabelText("上传回复文件:")).not.toBeDisabled()
+    expect(within(dialog).getByLabelText("上传回复文件:")).toHaveAttribute("type", "file")
+    expect(within(dialog).getByLabelText("上传图片:")).not.toBeDisabled()
 
     await user.click(within(dialog).getByRole("button", { name: "预览" }))
     const preview = await screen.findByRole("dialog", { name: "预览" })
@@ -237,13 +278,112 @@ describe("F-59 事件提醒页", () => {
 
     await screen.findByText("巡视检查（质量） 2026.11.28")
     const row = screen.getByRole("row", { name: /巡视检查（质量） 2026\.11\.28/ })
-    expect(within(row).getByText("—")).toBeInTheDocument()
+    expect(within(row).getAllByText("—")).toHaveLength(2)
 
     await user.click(screen.getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "事件详情" })
     expect(within(dialog).getByText("2026-11-27 09:00")).toBeInTheDocument()
     expect(within(dialog).getByText("2026-11-30 10:00")).toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "预览" })).not.toBeInTheDocument()
+  })
+
+  it("列表回复文件列显示文件名，点击按接口下载", async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => "blob:演示-回复（测试）")
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL })
+    const item = makeEvent({
+      replyFiles: [{ id: "66666666-6666-4666-8666-666666666666", fileName: "演示回复（测试）.pdf" }],
+    })
+    const harness = createApi([item])
+
+    render(<EventsPage projectId={PROJECT_ID} permissions={VIEW_PERMISSIONS} api={harness.api} />)
+    await screen.findByText("通知单 2026.11.28")
+    expect(screen.queryByText("待接入")).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /演示回复（测试）\.pdf/ }))
+    await waitFor(() => {
+      expect(harness.downloadAttachment).toHaveBeenCalledWith(
+        PROJECT_ID,
+        item.id,
+        "66666666-6666-4666-8666-666666666666",
+      )
+    })
+    expect(createObjectURL).toHaveBeenCalled()
+  })
+
+  it("弹窗上传回复文件与图片后回显，两步确认删除附件", async () => {
+    const user = userEvent.setup()
+    const createObjectURL = vi.fn(() => "blob:演示-图片（测试）")
+    const revokeObjectURL = vi.fn()
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL })
+    const detail = makeDetail({
+      images: [
+        {
+          id: "77777777-7777-4777-8777-777777777777",
+          fileName: "演示图片（测试）.jpg",
+          sizeBytes: 2048,
+          mimeType: "image/jpeg",
+          uploadedAt: "2026-11-29T03:30:00.000Z",
+        },
+      ],
+    })
+    const harness = createApi([makeEvent()], detail)
+
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+    await screen.findByText("通知单 2026.11.28")
+    await user.click(screen.getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+
+    await waitFor(() => {
+      expect(harness.previewAttachment).toHaveBeenCalledWith(
+        PROJECT_ID,
+        detail.id,
+        "77777777-7777-4777-8777-777777777777",
+      )
+    })
+    expect(await within(dialog).findByAltText("演示图片（测试）.jpg")).toBeInTheDocument()
+
+    const replyFile = new File(["%PDF-1.4 演示（测试）"], "演示回复（测试）.pdf", {
+      type: "application/pdf",
+    })
+    await user.upload(within(dialog).getByLabelText("上传回复文件:"), replyFile)
+    await waitFor(() => {
+      expect(harness.uploadAttachment).toHaveBeenCalledWith(
+        PROJECT_ID,
+        detail.id,
+        "reply_file",
+        replyFile,
+      )
+    })
+    expect(await within(dialog).findByText("演示回复（测试）.pdf")).toBeInTheDocument()
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "删除回复文件 演示回复（测试）.pdf" }),
+    )
+    const confirm = await screen.findByRole("dialog", { name: "删除附件" })
+    await user.click(within(confirm).getByRole("button", { name: "删除" }))
+    await waitFor(() => {
+      expect(harness.deleteAttachment).toHaveBeenCalledWith(PROJECT_ID, detail.id, "file-new-1")
+    })
+    await waitFor(() => {
+      expect(within(dialog).queryByText("演示回复（测试）.pdf")).not.toBeInTheDocument()
+    })
+  })
+
+  it("已完成事件不能再上传附件", async () => {
+    const user = userEvent.setup()
+    const item = makeEvent({ status: 1, completedAt: "2026-11-29T02:00:00.000Z" })
+    const harness = createApi([item], makeDetail({ ...item }))
+
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+    await screen.findByText("通知单 2026.11.28")
+    await user.click(screen.getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+    expect(within(dialog).getByLabelText("上传回复文件:")).toBeDisabled()
+    expect(within(dialog).getByLabelText("上传图片:")).toBeDisabled()
   })
 
   it("只有查看权限时类别不可勾改，也没有暂存/保存；仍可查看详情与预览", async () => {
