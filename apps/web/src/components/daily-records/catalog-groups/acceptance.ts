@@ -195,6 +195,13 @@ function acceptanceFields(): readonly RecordFieldDef[] {
       maxLength: TEXT_LIMIT,
       placeholder: "填写整改情况",
     },
+    // 分部/单位工程验收与安全/检验批共用本字段；其是否生成提醒事件立达口径未获取。
+    {
+      id: "reminderTime",
+      label: "提醒时间设置",
+      type: "datetime",
+      required: false,
+    },
   ]
 }
 

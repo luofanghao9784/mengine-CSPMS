@@ -1,6 +1,14 @@
 /** F-59 事件提醒前端类型与接口适配器。 */
 
-export type EventSourceKind = "notice" | "contact_form"
+export type EventNoticeContactFormKind = "notice" | "contact_form"
+
+export type EventSourceKind =
+  | EventNoticeContactFormKind
+  | "inspection_quality"
+  | "inspection_safety"
+  | "acceptance_inspection_lot"
+  | "acceptance_safety"
+  | "check_external"
 
 /** 立达口径：0 未处理、1 已完成、2 未通过。 */
 export type ProjectEventStatus = 0 | 1 | 2
@@ -8,7 +16,7 @@ export type ProjectEventStatus = 0 | 1 | 2
 export type ProjectEventFilter = "all" | "pending" | "handled"
 
 export interface EventSourceForm {
-  readonly kind: EventSourceKind
+  readonly kind: EventNoticeContactFormKind
   readonly processingTime: string
   readonly recipient: string | null
   readonly cc: string | null
@@ -18,6 +26,16 @@ export interface EventSourceForm {
   readonly isQuality: boolean
   readonly isSafety: boolean
 }
+
+/** 记录来源只回定位信息，不返回整条记录内容。 */
+export interface EventSourceRecord {
+  readonly kind: "record"
+  readonly groupCode: string
+  readonly subType: string
+  readonly recordDate: string
+}
+
+export type EventSource = EventSourceForm | EventSourceRecord
 
 export interface ProjectEventItem {
   readonly id: string
@@ -31,8 +49,10 @@ export interface ProjectEventItem {
   readonly draftConclusion: string | null
   readonly completedAt: string | null
   readonly createdAt: string
+  readonly submittedAt: string
+  readonly dueAt: string
   readonly projectName: string
-  readonly source: EventSourceForm
+  readonly source: EventSource
 }
 
 export interface ProjectEventRecordItem {

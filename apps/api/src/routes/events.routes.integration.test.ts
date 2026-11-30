@@ -99,6 +99,8 @@ interface EventItem {
   readonly sourceId: string;
   readonly completedAt: string | null;
   readonly createdAt: string;
+  readonly submittedAt: string;
+  readonly dueAt: string;
   readonly projectName: string;
   readonly source: {
     readonly kind: 'notice' | 'contact_form';
@@ -459,9 +461,10 @@ async function insertEvent(
   const result = await ctx.db.query<{ id: string }>(
     `INSERT INTO project_events
        (tenant_id, project_id, source_type, source_id, name, content,
-        is_quality, is_safety, status, completed_at)
+        is_quality, is_safety, status, completed_at, submitted_at, due_at)
      VALUES ($1, $2, 'notice', $3, '通知单 2026.01.05', '演示事由（测试）',
-             $4, $5, $6::smallint, CASE WHEN $6::int = 1 THEN NOW() ELSE NULL END)
+             $4, $5, $6::smallint, CASE WHEN $6::int = 1 THEN NOW() ELSE NULL END,
+             NOW(), NOW())
      RETURNING id`,
     [input.tenantId, input.projectId, input.sourceId, input.isQuality, input.isSafety, input.status],
   );
@@ -586,6 +589,14 @@ describe('F-59 通知单即时审批与事件提醒', () => {
         expect(detailBody.source.reason).toBe(NOTICE_FORM.reason);
         expect(detailBody.source.recipient).toBe(NOTICE_FORM.recipient);
         expect(detailBody.records).toEqual([]);
+
+        // F-61：提交时间取单据创建时间，处理时间取审批（事件生成）时间。
+        const created = await ctx.db.query<{ created_at: Date }>(
+          `SELECT created_at FROM notice_contact_forms WHERE id = $1`,
+          [formId],
+        );
+        expect(detailBody.submittedAt).toBe(created.rows[0]?.created_at.toISOString());
+        expect(Date.parse(detailBody.dueAt)).toBe(Date.parse(detailBody.createdAt));
 
         const logList = await ctx.handle.app.inject({
           method: 'GET',

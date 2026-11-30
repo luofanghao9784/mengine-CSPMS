@@ -197,20 +197,24 @@ function EventDetailDialog({
               <div className="flex items-center gap-2">
                 <dt className="text-xs text-muted-foreground">原文件:</dt>
                 <dd>
-                  <NoticeContactFormPreview
-                    kind={detail.source.kind}
-                    value={detail.source}
-                    projectName={detail.projectName}
-                  />
+                  {detail.source.kind === "record" ? (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  ) : (
+                    <NoticeContactFormPreview
+                      kind={detail.source.kind}
+                      value={detail.source}
+                      projectName={detail.projectName}
+                    />
+                  )}
                 </dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">提交时间:</dt>
-                <dd>{formatEventDateTime(detail.createdAt)}</dd>
+                <dd>{formatEventDateTime(detail.submittedAt)}</dd>
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">处理时间:</dt>
-                <dd>{formatEventDateTime(detail.completedAt)}</dd>
+                <dd>{formatEventDateTime(detail.dueAt)}</dd>
               </div>
             </dl>
 
@@ -450,11 +454,15 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
         header: "原文件",
         className: "w-24",
         render: (row) => (
-          <NoticeContactFormPreview
-            kind={row.source.kind}
-            value={row.source}
-            projectName={row.projectName}
-          />
+          row.source.kind === "record" ? (
+            <span className="text-xs text-muted-foreground">—</span>
+          ) : (
+            <NoticeContactFormPreview
+              kind={row.source.kind}
+              value={row.source}
+              projectName={row.projectName}
+            />
+          )
         ),
       },
       {
@@ -491,7 +499,7 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
       <div>
         <h2 className="font-heading text-lg font-semibold">事件提醒</h2>
         <p className="text-xs text-muted-foreground">
-          通知单/联系单通过后生成事件；类别可在列表勾改，处理后记录复查结论。
+          通知单/联系单或相关每日记录审批通过后生成事件；类别可在列表勾改，处理后记录复查结论。
         </p>
       </div>
 
@@ -544,7 +552,7 @@ export function EventsPage({ projectId, permissions, api: injectedApi }: EventsP
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle="暂无事件提醒"
-        emptyDescription="通知单/联系单通过后会在这里生成事件。"
+        emptyDescription="通知单/联系单或相关每日记录审批通过后会在这里生成事件。"
       />
 
       <EventDetailDialog

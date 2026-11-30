@@ -3,11 +3,25 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
 import { EventsPage } from "./events-page"
-import type { EventsApi, ProjectEventDetail, ProjectEventItem } from "./types"
+import type { EventSourceForm, EventsApi, ProjectEventDetail, ProjectEventItem } from "./types"
 
 const PROJECT_ID = "demo-pid-001"
 const MANAGE_PERMISSIONS = new Set(["project.event.view", "project.event.manage"])
 const VIEW_PERMISSIONS = new Set(["project.event.view"])
+
+function makeFormSource(): EventSourceForm {
+  return {
+    kind: "notice",
+    processingTime: "2026-11-27",
+    recipient: "演示施工单位（测试）",
+    cc: "演示建设单位（测试）",
+    reason: "演示通知事由（测试）",
+    content: "演示通知内容（测试）",
+    archive: true,
+    isQuality: false,
+    isSafety: true,
+  }
+}
 
 function makeEvent(overrides: Partial<ProjectEventItem> = {}): ProjectEventItem {
   return {
@@ -22,18 +36,10 @@ function makeEvent(overrides: Partial<ProjectEventItem> = {}): ProjectEventItem 
     draftConclusion: null,
     completedAt: null,
     createdAt: "2026-11-28T02:00:00.000Z",
+    submittedAt: "2026-11-27T01:00:00.000Z",
+    dueAt: "2026-11-30T02:00:00.000Z",
     projectName: "演示项目-甲（测试）",
-    source: {
-      kind: "notice",
-      processingTime: "2026-11-27",
-      recipient: "演示施工单位（测试）",
-      cc: "演示建设单位（测试）",
-      reason: "演示通知事由（测试）",
-      content: "演示通知内容（测试）",
-      archive: true,
-      isQuality: false,
-      isSafety: true,
-    },
+    source: makeFormSource(),
     ...overrides,
   }
 }
@@ -104,7 +110,7 @@ describe("F-59 事件提醒页", () => {
       isQuality: true,
       isSafety: false,
       completedAt: "2026-11-27T02:00:00.000Z",
-      source: { ...first.source, kind: "contact_form", reason: "演示联系事由（测试）" },
+      source: { ...makeFormSource(), kind: "contact_form", reason: "演示联系事由（测试）" },
     })
     const harness = createApi([first, second])
     render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
@@ -211,6 +217,33 @@ describe("F-59 事件提醒页", () => {
         draft: false,
       })
     })
+  })
+
+  it("记录来源：原文件显示「—」，提交时间/处理时间取事件字段，详情无预览", async () => {
+    const user = userEvent.setup()
+    const item = makeEvent({
+      name: "巡视检查（质量） 2026.11.28",
+      sourceKind: "inspection_quality",
+      sourceId: "55555555-5555-4555-8555-555555555555",
+      source: {
+        kind: "record",
+        groupCode: "inspection",
+        subType: "quality",
+        recordDate: "2026-11-27",
+      },
+    })
+    const harness = createApi([item], makeDetail({ ...item }))
+    render(<EventsPage projectId={PROJECT_ID} permissions={VIEW_PERMISSIONS} api={harness.api} />)
+
+    await screen.findByText("巡视检查（质量） 2026.11.28")
+    const row = screen.getByRole("row", { name: /巡视检查（质量） 2026\.11\.28/ })
+    expect(within(row).getByText("—")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+    expect(within(dialog).getByText("2026-11-27 09:00")).toBeInTheDocument()
+    expect(within(dialog).getByText("2026-11-30 10:00")).toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "预览" })).not.toBeInTheDocument()
   })
 
   it("只有查看权限时类别不可勾改，也没有暂存/保存；仍可查看详情与预览", async () => {

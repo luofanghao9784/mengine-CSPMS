@@ -14,6 +14,7 @@ import {
   dailyRecordSubTypeLabel,
 } from './daily-records-catalog.ts';
 import type { MonthlyReportTextFields } from './monthly-reports.ts';
+import { insertRecordReminderEvents } from './reminder-events.ts';
 import type { ProjectStatus } from './types.ts';
 import type { WeeklyReportTextFields } from './weekly-reports.ts';
 
@@ -462,6 +463,11 @@ export async function approveApprovals(
        FROM unnest($6::uuid[]) AS targets(target_id)`,
       [scope.tenantId, scope.projectId, input.targetType, input.actorUserId, batchId, ids],
     );
+
+    // F-61：每日记录通过时生成提醒事件，与状态变更、审批日志同一事务。
+    if (input.targetType === 'daily_record') {
+      await insertRecordReminderEvents(tx, scope, ids);
+    }
 
     return { approvedCount: ids.length, batchId };
   });

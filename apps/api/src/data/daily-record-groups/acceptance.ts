@@ -103,6 +103,7 @@ const acceptanceSchema = z
     issues: optionalLongTextField(),
     rectificationRequirement: optionalTextField(),
     rectificationStatus: optionalTextField(),
+    reminderTime: optionalDatetimeField(),
   })
   .strict()
   .superRefine((value, context) => {

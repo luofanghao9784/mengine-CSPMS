@@ -9,6 +9,7 @@ import { z } from 'zod';
 import {
   LONG_TEXT_MAX_LENGTH,
   longTextField,
+  optionalDatetimeField,
   optionalLongTextField,
   optionalTextField,
   textField,
@@ -23,6 +24,7 @@ const inspectionSchema = z
     inspectionContent: longTextField(),
     issues: longTextField(),
     rectification: textField(),
+    reminderTime: optionalDatetimeField(),
   })
   .strict();
 

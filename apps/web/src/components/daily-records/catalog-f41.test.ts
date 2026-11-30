@@ -139,6 +139,26 @@ describe("F-41 前端每日记录分组注册表", () => {
     expect(safety?.validate?.({ result: "pass" })).toBeNull()
   })
 
+  it("F-61 提醒时间设置：巡视与验收表单出现在整改字段之后，选填日期时间", () => {
+    for (const code of ["quality", "safety"]) {
+      const fields = findRecordSubType("inspection", code)?.fields ?? []
+      const ids = fields.map((field) => field.id)
+      expect(ids.indexOf("reminderTime")).toBe(ids.indexOf("rectification") + 1)
+      expect(fields.find((field) => field.id === "reminderTime")).toEqual({
+        id: "reminderTime",
+        label: "提醒时间设置",
+        type: "datetime",
+        required: false,
+      })
+    }
+    for (const code of ["safety", "inspection_lot", "division", "unit"]) {
+      const fields = findRecordSubType("acceptance", code)?.fields ?? []
+      const ids = fields.map((field) => field.id)
+      expect(ids.indexOf("reminderTime")).toBe(ids.indexOf("rectificationStatus") + 1)
+      expect(fields.find((field) => field.id === "reminderTime")?.type).toBe("datetime")
+    }
+  })
+
   it("会议情况三个子类型的额外字段符合口径", () => {
     const group = findRecordGroup("meeting")
     expect(group?.enabled).toBe(true)
