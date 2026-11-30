@@ -14,6 +14,7 @@ import {
   type DailyRecordStatus,
 } from './daily-records-catalog.ts';
 import { resolveHazardSnapshot } from './daily-record-hazard.ts';
+import { syncQualificationPersonnelFromReview } from './qualification-personnel.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
 interface DailyRecordRow {
@@ -243,6 +244,14 @@ export async function createDailyRecord(
     if (id === undefined) {
       throw new Error('新建每日记录失败：没有返回行');
     }
+    // 人员资格审查首次保存（直接提交）时同步到施工人员管理；暂存不同步。
+    if (
+      input.status === 'submitted'
+      && input.groupCode === 'review'
+      && input.subType === 'personnel_qualification'
+    ) {
+      await syncQualificationPersonnelFromReview(tx, scope, id, resolved);
+    }
     const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
     if (record === null) {
       throw new Error('新建每日记录后未能读回');
@@ -343,6 +352,16 @@ export async function updateDailyRecord(
         DATA_ERROR_CODES.recordStatusConflict,
         '记录状态已变化，请刷新后重试',
       );
+    }
+
+    // 仅首次从暂存变为已提交时同步人员；之后再修改该记录不再同步，避免覆盖管理页的修改。
+    if (
+      nextStatus === 'submitted'
+      && current.status === 'draft'
+      && current.group_code === 'review'
+      && current.sub_type === 'personnel_qualification'
+    ) {
+      await syncQualificationPersonnelFromReview(tx, scope, recordId, resolved);
     }
 
     const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);

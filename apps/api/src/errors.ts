@@ -51,6 +51,8 @@ export const ERROR_CODES = {
   weeklyReportNotDeletable: 'WEEKLY_REPORT_NOT_DELETABLE',
   /** 每日记录不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   recordNotFound: 'RECORD_NOT_FOUND',
+  /** 施工人员管理的人员不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
+  personnelNotFound: 'PERSONNEL_NOT_FOUND',
   /** 每日记录引用的危大工程不存在，或不属于当前项目（跨项目/跨公司一律拒绝）。 */
   hazardReferenceInvalid: 'HAZARD_REFERENCE_INVALID',
   /** 每日记录已审批通过（或非暂存记录被删除），当前不允许写操作。 */

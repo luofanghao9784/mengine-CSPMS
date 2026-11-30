@@ -53,9 +53,12 @@ import {
   type RecordDateFieldDef,
   type RecordFieldDef,
   type RecordGroupDef,
+  type RecordSpecialTabDef,
   type RecordSubTypeDef,
 } from "./catalog"
 import { createDailyRecordsApi } from "./daily-records-api"
+import { ConstructionPersonnelPanel } from "./construction-personnel-panel"
+import type { ConstructionPersonnelApi } from "./construction-personnel-types"
 import { RecordContentView } from "./record-content-view"
 import {
   collectRecordContent,
@@ -281,8 +284,34 @@ export interface DailyRecordsPageProps {
   readonly permissions: ReadonlySet<string>
   readonly api?: DailyRecordsApi
   readonly pageSize?: number
+  /** 审查审核「施工人员管理」数据源；不传走默认接口。 */
+  readonly personnelApi?: ConstructionPersonnelApi
   /** 本日天气提醒复用的项目首页数据源；不传走默认接口。 */
   readonly weatherApi?: ProjectHomeApi
+}
+
+type RecordTabEntry =
+  | { readonly kind: "record"; readonly code: string; readonly label: string }
+  | { readonly kind: "special"; readonly code: string; readonly label: string }
+
+/** 把独立页签按 `afterSubType` 插入记录子类型页签之间；未指定位置的排在最后。 */
+function buildTabEntries(group: RecordGroupDef): RecordTabEntry[] {
+  const special = group.specialTabs ?? []
+  const placed = new Set<string>()
+  const entries: RecordTabEntry[] = []
+  const pushSpecial = (tab: RecordSpecialTabDef) => {
+    if (tab === undefined || placed.has(tab.code)) return
+    placed.add(tab.code)
+    entries.push({ kind: "special", code: tab.code, label: tab.label })
+  }
+  for (const subType of group.subTypes) {
+    entries.push({ kind: "record", code: subType.code, label: subType.label })
+    for (const tab of special) {
+      if (tab.afterSubType === subType.code) pushSpecial(tab)
+    }
+  }
+  for (const tab of special) pushSpecial(tab)
+  return entries
 }
 
 export function DailyRecordsPage({
@@ -290,6 +319,7 @@ export function DailyRecordsPage({
   permissions,
   api: injectedApi,
   pageSize = 10,
+  personnelApi,
   weatherApi,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
@@ -341,9 +371,13 @@ export function DailyRecordsPage({
 
   const [groupCode, setGroupCode] = useState(DEFAULT_GROUP_CODE)
   const [subType, setSubType] = useState(DEFAULT_SUB_TYPE)
+  const [specialTabCode, setSpecialTabCode] = useState<string | null>(null)
   const activeGroup = findRecordGroup(groupCode)
   const activeSubTypes = activeGroup?.subTypes ?? []
   const activeSubType = activeSubTypes.find((item) => item.code === subType) ?? activeSubTypes[0]
+  const activeSpecialTab = (activeGroup?.specialTabs ?? []).find(
+    (tab) => tab.code === specialTabCode,
+  )
 
   const [fromInput, setFromInput] = useState("")
   const [toInput, setToInput] = useState("")
@@ -378,7 +412,7 @@ export function DailyRecordsPage({
   }, [])
 
   useEffect(() => {
-    if (activeSubType === undefined) return
+    if (activeSubType === undefined || activeSpecialTab !== undefined) return
     let cancelled = false
     setLoadState("loading")
     setLoadError(undefined)
@@ -414,19 +448,31 @@ export function DailyRecordsPage({
     return () => {
       cancelled = true
     }
-  }, [api, projectId, groupCode, activeSubType, applied, page, pageSize, reloadKey])
+  }, [api, projectId, groupCode, activeSubType, activeSpecialTab, applied, page, pageSize, reloadKey])
 
   const changeGroup = (group: RecordGroupDef) => {
     if (!group.enabled || group.subTypes.length === 0) return
     setGroupCode(group.code)
     setSubType(group.subTypes[0]?.code ?? DEFAULT_SUB_TYPE)
+    setSpecialTabCode(null)
     setPage(1)
     setSelectedIds(new Set())
   }
 
   const changeSubType = (next: string) => {
     setSubType(next)
+    setSpecialTabCode(null)
     setPage(1)
+    setSelectedIds(new Set())
+  }
+
+  const changeTab = (next: string) => {
+    const special = (activeGroup?.specialTabs ?? []).find((tab) => tab.code === next)
+    if (special === undefined) {
+      changeSubType(next)
+      return
+    }
+    setSpecialTabCode(special.code)
     setSelectedIds(new Set())
   }
 
@@ -750,13 +796,13 @@ export function DailyRecordsPage({
               该分组暂未接入。
             </div>
           ) : (
-            <Tabs value={activeSubType.code} onValueChange={(value) => {
-              if (value !== null) changeSubType(value)
+            <Tabs value={activeSpecialTab?.code ?? activeSubType.code} onValueChange={(value) => {
+              if (value !== null) changeTab(value)
             }}>
               <TabsList variant="line" aria-label="子类型" className="h-auto flex-wrap">
-                {activeGroup.subTypes.map((item) => (
-                  <TabsTrigger key={item.code} value={item.code} className="px-2">
-                    {item.label}
+                {buildTabEntries(activeGroup).map((entry) => (
+                  <TabsTrigger key={`${entry.kind}-${entry.code}`} value={entry.code} className="px-2">
+                    {entry.label}
                   </TabsTrigger>
                 ))}
                 {(activeGroup.pendingSubTypes ?? []).map((item) => (
@@ -771,41 +817,51 @@ export function DailyRecordsPage({
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <TabsContent value={activeSubType.code} className="space-y-4">
-                {filters}
+              {activeSpecialTab !== undefined ? (
+                <TabsContent value={activeSpecialTab.code} className="space-y-4">
+                  <ConstructionPersonnelPanel
+                    projectId={projectId}
+                    permissions={permissions}
+                    api={personnelApi}
+                  />
+                </TabsContent>
+              ) : (
+                <TabsContent value={activeSubType.code} className="space-y-4">
+                  {filters}
 
-                <BatchBar
-                  selectedIds={selectedIds}
-                  actions={[
-                    {
-                      id: "delete",
-                      label: "批量删除",
-                      variant: "destructive",
-                      visible: canDeleteAny,
-                      requireConfirm: true,
-                      confirmTitle: "删除所选记录",
-                      confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
-                      onAction: (ids) => {
-                        void deleteRecords([...ids])
+                  <BatchBar
+                    selectedIds={selectedIds}
+                    actions={[
+                      {
+                        id: "delete",
+                        label: "批量删除",
+                        variant: "destructive",
+                        visible: canDeleteAny,
+                        requireConfirm: true,
+                        confirmTitle: "删除所选记录",
+                        confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
+                        onAction: (ids) => {
+                          void deleteRecords([...ids])
+                        },
                       },
-                    },
-                  ]}
-                />
+                    ]}
+                  />
 
-                <ListPage
-                  loadState={loadState}
-                  columns={columns}
-                  rows={rows}
-                  pagination={{ total, page, pageSize, onPageChange: setPage }}
-                  selectable={canDeleteAny}
-                  selectedIds={selectedIds}
-                  onSelectedIdsChange={setSelectedIds}
-                  errorDescription={loadError}
-                  onRetry={reload}
-                  emptyTitle={`还没有${activeSubType.label}记录`}
-                  emptyDescription="当前分组与筛选条件下没有记录，可以调整查询时间后重试。"
-                />
-              </TabsContent>
+                  <ListPage
+                    loadState={loadState}
+                    columns={columns}
+                    rows={rows}
+                    pagination={{ total, page, pageSize, onPageChange: setPage }}
+                    selectable={canDeleteAny}
+                    selectedIds={selectedIds}
+                    onSelectedIdsChange={setSelectedIds}
+                    errorDescription={loadError}
+                    onRetry={reload}
+                    emptyTitle={`还没有${activeSubType.label}记录`}
+                    emptyDescription="当前分组与筛选条件下没有记录，可以调整查询时间后重试。"
+                  />
+                </TabsContent>
+              )}
             </Tabs>
           )}
         </div>
