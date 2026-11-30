@@ -53,6 +53,10 @@ export type FormDialogProps = {
   readOnly?: boolean
   /** 隐藏「暂存」按钮（如编辑已提交/已退回记录时只能保存），默认显示。 */
   hideDraftAction?: boolean
+  /** 底部保存按钮文案，默认「保存」；立达部分弹窗用「确认」。 */
+  saveLabel?: string
+  /** 底部取消按钮文案，默认「取消」；立达部分弹窗用「关闭」。 */
+  cancelLabel?: string
   /** 追加在字段之后的自定义内容（如角色、状态等非文本控件）。 */
   children?: ReactNode
   /** 覆盖单个字段的控件渲染；返回 undefined 或 null 时使用内置控件。 */
@@ -100,6 +104,8 @@ function FormDialog({
   onSave,
   readOnly = false,
   hideDraftAction = false,
+  saveLabel = "保存",
+  cancelLabel = "取消",
   children,
   renderField,
   className,
@@ -279,7 +285,7 @@ function FormDialog({
             ) : (
               <>
                 <Button variant="ghost" type="button" onClick={requestClose}>
-                  取消
+                  {cancelLabel}
                 </Button>
                 {hideDraftAction ? null : (
                   <Button variant="outline" type="button" onClick={handleDraft}>
@@ -287,7 +293,7 @@ function FormDialog({
                   </Button>
                 )}
                 <Button type="button" onClick={handleSave}>
-                  保存
+                  {saveLabel}
                 </Button>
               </>
             )}

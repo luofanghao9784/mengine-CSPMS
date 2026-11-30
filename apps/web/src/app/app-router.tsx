@@ -20,6 +20,7 @@ import type { CompanyOverviewPageApi } from "@/components/company/company-overvi
 import { CompanyProjectsPage } from "@/components/company/company-projects-page"
 import { CompanyMembersPage } from "@/components/company-members/company-members-page"
 import type { CompanyMembersApi } from "@/components/company-members/types"
+import { WorkersPage } from "@/components/workers/workers-page"
 import { WeeklyReportsPage } from "@/components/weekly-reports/weekly-reports-page"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
@@ -368,6 +369,9 @@ function renderCompanyPage(
   }
   if (section === "parties") {
     return <PartiesPage permissions={perms} projects={accessSource.projects} />
+  }
+  if (section === "workers") {
+    return <WorkersPage permissions={perms} projects={accessSource.projects} />
   }
   return <PlaceholderPage title={page.title} />
 }

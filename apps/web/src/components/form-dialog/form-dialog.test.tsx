@@ -140,6 +140,39 @@ describe("FormDialog 保存与暂存", () => {
     expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
   })
 
+  it("正向：saveLabel / cancelLabel 可改文案，不传时仍为保存与取消", () => {
+    function Harness({ saveLabel, cancelLabel }: { saveLabel?: string; cancelLabel?: string }) {
+      return (
+        <FormDialog
+          open
+          onOpenChange={() => undefined}
+          title="测试表单（演示）"
+          groups={groups}
+          fields={fields}
+          values={{ title: "标题（演示）" }}
+          dirty={false}
+          hideDraftAction
+          onFieldChange={() => undefined}
+          onCancel={() => undefined}
+          onDraft={() => undefined}
+          onSave={() => undefined}
+          saveLabel={saveLabel}
+          cancelLabel={cancelLabel}
+        />
+      )
+    }
+
+    const { rerender } = render(<Harness />)
+    expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument()
+
+    rerender(<Harness saveLabel="确认" cancelLabel="关闭" />)
+    expect(screen.getByRole("button", { name: "确认" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "关闭" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "取消" })).not.toBeInTheDocument()
+  })
+
   it("正向：必填通过后保存并关闭", async () => {
     const user = userEvent.setup()
     render(<Demo defaultOpen />)
