@@ -14,12 +14,18 @@ import {
   type DailyRecordStatus,
 } from './daily-records-catalog.ts';
 import { resolveHazardSnapshot } from './daily-record-hazard.ts';
+import {
+  findNoticeContactForms,
+  saveNoticeContactForms,
+  type NoticeContactFormValues,
+} from './notice-contact-forms.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
 interface DailyRecordRow {
   id: string;
   tenant_id: string;
   project_id: string;
+  project_name: string;
   group_code: string;
   sub_type: string;
   record_date: string;
@@ -44,13 +50,15 @@ interface LockedRecordRow {
   created_by_user_id: string;
 }
 
-const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, d.group_code, d.sub_type,
+const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, p.name AS project_name,
+                              d.group_code, d.sub_type,
                               d.record_date, d.content, d.summary, d.status,
                               d.created_by_user_id, u.display_name AS created_by_name,
                               d.created_at, d.updated_at, d.submitted_at, d.decided_at,
                               d.decided_by_user_id, d.return_reason
                        FROM daily_records d
-                       INNER JOIN users u ON u.id = d.created_by_user_id`;
+                       INNER JOIN users u ON u.id = d.created_by_user_id
+                       INNER JOIN projects p ON p.tenant_id = d.tenant_id AND p.id = d.project_id`;
 
 const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set(
   DAILY_RECORD_WRITABLE_PROJECT_STATUSES,
@@ -68,6 +76,7 @@ function toDailyRecordRecord(
     id: row.id,
     tenantId: row.tenant_id,
     projectId: row.project_id,
+    projectName: row.project_name,
     groupCode: row.group_code,
     subType: row.sub_type,
     recordDate: row.record_date,
@@ -195,7 +204,9 @@ export async function findDailyRecordById(
     [scope.tenantId, scope.projectId, recordId],
   );
   const row = result.rows[0];
-  return row === undefined ? null : toDailyRecordRecord(row, viewerUserId);
+  if (row === undefined) return null;
+  const forms = await findNoticeContactForms(db, scope, recordId);
+  return { ...toDailyRecordRecord(row, viewerUserId), ...forms };
 }
 
 export interface CreateDailyRecordInput {
@@ -206,6 +217,9 @@ export interface CreateDailyRecordInput {
   readonly summary: string;
   readonly status: Extract<DailyRecordStatus, 'draft' | 'submitted'>;
   readonly createdByUserId: string;
+  /** F-56 公共尾部；缺省或 null 表示不生成。 */
+  readonly contactForm?: NoticeContactFormValues | null;
+  readonly notice?: NoticeContactFormValues | null;
 }
 
 /** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
@@ -243,6 +257,10 @@ export async function createDailyRecord(
     if (id === undefined) {
       throw new Error('新建每日记录失败：没有返回行');
     }
+    await saveNoticeContactForms(tx, scope, id, input.createdByUserId, {
+      contactForm: input.contactForm ?? null,
+      notice: input.notice ?? null,
+    });
     const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
     if (record === null) {
       throw new Error('新建每日记录后未能读回');
@@ -258,6 +276,9 @@ export interface UpdateDailyRecordInput {
   readonly action: 'draft' | 'submit';
   readonly actorUserId: string;
   readonly actorPermissions: readonly string[];
+  /** F-56 公共尾部；缺省保持不变，null 删除，对象则新增或更新。 */
+  readonly contactForm?: NoticeContactFormValues | null;
+  readonly notice?: NoticeContactFormValues | null;
 }
 
 /**
@@ -344,6 +365,11 @@ export async function updateDailyRecord(
         '记录状态已变化，请刷新后重试',
       );
     }
+
+    await saveNoticeContactForms(tx, scope, recordId, input.actorUserId, {
+      contactForm: input.contactForm,
+      notice: input.notice,
+    });
 
     const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);
     if (record === null) {
