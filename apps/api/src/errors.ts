@@ -75,6 +75,10 @@ export const ERROR_CODES = {
   ledgerNotFound: 'LEDGER_NOT_FOUND',
   /** 该台账没有每日记录来源（文件类或汇总待接入），不能查询明细或导出。 */
   ledgerNoRecords: 'LEDGER_NO_RECORDS',
+  /** 危大工程记录不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
+  hazardNotFound: 'HAZARD_NOT_FOUND',
+  /** 同一危大工程同一上传项只能有一条附件，并发写入冲突。 */
+  hazardAttachmentConflict: 'HAZARD_ATTACHMENT_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

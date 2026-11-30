@@ -9,6 +9,8 @@ import type { ArchiveApi } from "@/components/archive/types"
 import { SearchPage } from "@/components/search/search-page"
 import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
+import { HazardsPage } from "@/components/hazards/hazards-page"
+import type { HazardsApi } from "@/components/hazards/types"
 import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
@@ -56,6 +58,8 @@ export interface AppRouterProps {
   weeklyReportsApi?: WeeklyReportsApi
   /** 总监审批数据源；测试注入假实现，生产走默认接口适配器。 */
   approvalsApi?: ApprovalsApi
+  /** 危大管理数据源；测试注入假实现，生产走默认接口适配器。 */
+  hazardsApi?: HazardsApi
   /** 资料归档数据源；测试注入假实现，生产走默认接口适配器。 */
   archiveApi?: ArchiveApi
   /** 台账查询数据源；测试注入假实现，生产走默认接口适配器。 */
@@ -154,6 +158,7 @@ export function AppRouter({
   dailyRecordsApi,
   weeklyReportsApi,
   approvalsApi,
+  hazardsApi,
   archiveApi,
   ledgerApi,
 }: AppRouterProps) {
@@ -337,6 +342,7 @@ export function AppRouter({
           dailyRecordsApi,
           weeklyReportsApi,
           approvalsApi,
+          hazardsApi,
           archiveApi,
           ledgerApi,
         )}
@@ -389,6 +395,7 @@ function renderProjectWorkspacePage(
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,
   approvalsApi?: ApprovalsApi,
+  hazardsApi?: HazardsApi,
   archiveApi?: ArchiveApi,
   ledgerApi?: LedgersApi,
 ): ReactNode {
@@ -399,6 +406,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "approvals") {
     return <ApprovalsPage projectId={pid} permissions={permissions} api={approvalsApi} />
+  }
+  if (section === "hazards") {
+    return <HazardsPage projectId={pid} permissions={permissions} api={hazardsApi} />
   }
   if (section === "records" && page === "weekly") {
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />

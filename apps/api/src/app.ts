@@ -20,6 +20,7 @@ import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
 import { registerConstructionWorkerRoutes } from './routes/construction-workers.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
+import { registerHazardRoutes } from './routes/hazards.ts';
 import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
@@ -264,6 +265,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerLedgerRoutes(app, { db: appDb, logger });
   registerWeeklyReportRoutes(app, { db: appDb, logger });
   registerApprovalRoutes(app, { db: appDb, logger });
+  registerHazardRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerArchiveRoutes(app, {
     db: appDb,
     logger,
