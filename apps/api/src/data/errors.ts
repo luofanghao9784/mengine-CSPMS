@@ -31,6 +31,7 @@ export const DATA_ERROR_CODES = {
   noticeConflict: 'DATA_NOTICE_CONFLICT',
   recordAttachmentInvalid: 'DATA_RECORD_ATTACHMENT_INVALID',
   recordAttachmentLimitExceeded: 'DATA_RECORD_ATTACHMENT_LIMIT_EXCEEDED',
+  watermarkTooLong: 'DATA_RECORD_WATERMARK_TOO_LONG',
 } as const;
 
 export type DataErrorCode = (typeof DATA_ERROR_CODES)[keyof typeof DATA_ERROR_CODES];

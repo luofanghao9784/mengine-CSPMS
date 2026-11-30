@@ -33,7 +33,11 @@ import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
   eventImageHeaderMatches,
   eventImageMime,
+  eventReplyFileHeaderMatches,
+  eventReplyFileMime,
+  isEventAttachmentPreviewable,
   normalizeEventImageExtension,
+  normalizeEventReplyFileExtension,
 } from '../files/event-attachment-types.ts';
 import {
   createStorageKey,
@@ -61,6 +65,7 @@ const uploadQuerySchema = z
   .strict();
 
 const IMAGE_ALLOWED_MESSAGE = '只允许上传 jpg、jpeg、png 图片';
+const FILE_ALLOWED_MESSAGE = '只允许上传 rar、zip、doc、docx、pdf、jpg 文件';
 
 export interface RecordAttachmentRoutesDeps {
   readonly db: Db | null;
@@ -299,7 +304,7 @@ export function registerRecordAttachmentRoutes(
       });
       if (loaded === undefined) return;
       if (loaded.kind === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录图片不存在');
+        sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录附件不存在');
         return;
       }
       fileResponseHeaders(reply, loaded.file, 'attachment', loaded.content.length);
@@ -328,7 +333,7 @@ export function registerRecordAttachmentRoutes(
       const loaded = await runWithDb(request, reply, async (db) => {
         const file = await loadVisible(db, scope, params.id, access.userId);
         if (file === null) return { kind: 'not-found' as const };
-        if (normalizeEventImageExtension(file.fileName) === null) {
+        if (!isEventAttachmentPreviewable(file.fileName)) {
           return { kind: 'unsupported' as const };
         }
         try {
@@ -347,7 +352,7 @@ export function registerRecordAttachmentRoutes(
       });
       if (loaded === undefined) return;
       if (loaded.kind === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录图片不存在');
+        sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录附件不存在');
         return;
       }
       if (loaded.kind === 'unsupported') {
@@ -486,7 +491,7 @@ export function registerRecordAttachmentRoutes(
           }
 
           if (staged === undefined || originalName === undefined) {
-            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请选择要上传的图片');
+            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请选择要上传的文件');
             return;
           }
           const stagedFile = staged;
@@ -495,17 +500,32 @@ export function registerRecordAttachmentRoutes(
             return;
           }
 
-          const extension = normalizeEventImageExtension(originalName);
-          if (extension === null) {
-            sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, IMAGE_ALLOWED_MESSAGE);
-            return;
+          let mimeType: string;
+          if (query.slot === 'record_file') {
+            const extension = normalizeEventReplyFileExtension(originalName);
+            if (extension === null) {
+              sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, FILE_ALLOWED_MESSAGE);
+              return;
+            }
+            const head = await stagedFile.readHead(8);
+            if (!eventReplyFileHeaderMatches(extension, head)) {
+              sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, '文件内容与扩展名不符');
+              return;
+            }
+            mimeType = eventReplyFileMime(extension);
+          } else {
+            const extension = normalizeEventImageExtension(originalName);
+            if (extension === null) {
+              sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, IMAGE_ALLOWED_MESSAGE);
+              return;
+            }
+            const head = await stagedFile.readHead(8);
+            if (!eventImageHeaderMatches(extension, head)) {
+              sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, '文件内容与扩展名不符');
+              return;
+            }
+            mimeType = eventImageMime(extension);
           }
-          const head = await stagedFile.readHead(8);
-          if (!eventImageHeaderMatches(extension, head)) {
-            sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, '文件内容与扩展名不符');
-            return;
-          }
-          const mimeType = eventImageMime(extension);
 
           const created = await runWithDb(request, reply, async (appDb) =>
             createRecordAttachment(appDb, scopeValue, {

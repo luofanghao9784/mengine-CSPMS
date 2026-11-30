@@ -12,6 +12,7 @@ import type {
   HazardOption,
   NoticeContactFormImage,
   NoticeContactFormKind,
+  RecordTailAttachmentSlot,
 } from "./types"
 
 function recordsPath(projectId: string): string {
@@ -86,6 +87,33 @@ async function fetchBlob(path: string): Promise<DailyRecordsBlobResult> {
   return { ok: true, blob: await response.blob() }
 }
 
+/** F-64/F-65 共用：按槽位把单个文件上传到暂存（multipart）。 */
+async function uploadAttachment(
+  projectId: string,
+  slot: string,
+  file: File,
+): Promise<DailyRecordsResult<NoticeContactFormImage>> {
+  const token = getToken()
+  if (token === null) return { ok: false, error: { message: "未登录" } }
+  const form = new FormData()
+  form.append("file", file)
+  const response = await globalThis.fetch(
+    `${API_BASE_URL.replace(/\/$/u, "")}${recordAttachmentsPath(
+      projectId,
+      `?slot=${encodeURIComponent(slot)}`,
+    )}`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    },
+  )
+  if (!response.ok) {
+    return { ok: false, error: { message: await responseErrorMessage(response) } }
+  }
+  return { ok: true, data: (await response.json()) as NoticeContactFormImage }
+}
+
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
 export function createDailyRecordsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
@@ -120,27 +148,10 @@ export function createDailyRecordsApi(
       if (!result.ok) return { ok: false, error: { message: result.error.message } }
       return { ok: true, data: result.data.items }
     },
-    uploadRecordAttachment: async (projectId, kind, file) => {
-      const token = getToken()
-      if (token === null) return { ok: false, error: { message: "未登录" } }
-      const form = new FormData()
-      form.append("file", file)
-      const response = await globalThis.fetch(
-        `${API_BASE_URL.replace(/\/$/u, "")}${recordAttachmentsPath(
-          projectId,
-          `?slot=${encodeURIComponent(SLOT_BY_KIND[kind])}`,
-        )}`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-          body: form,
-        },
-      )
-      if (!response.ok) {
-        return { ok: false, error: { message: await responseErrorMessage(response) } }
-      }
-      return { ok: true, data: (await response.json()) as NoticeContactFormImage }
-    },
+    uploadRecordAttachment: async (projectId, kind, file) =>
+      uploadAttachment(projectId, SLOT_BY_KIND[kind], file),
+    uploadRecordTailAttachment: async (projectId, slot: RecordTailAttachmentSlot, file) =>
+      uploadAttachment(projectId, slot, file),
     deleteRecordAttachment: async (projectId, imageId) => {
       const result = await request<undefined>(
         recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}`),
@@ -152,5 +163,7 @@ export function createDailyRecordsApi(
     },
     previewRecordAttachment: async (projectId, imageId) =>
       fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}/preview`)),
+    downloadRecordAttachment: async (projectId, attachmentId) =>
+      fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(attachmentId)}/download`)),
   }
 }
