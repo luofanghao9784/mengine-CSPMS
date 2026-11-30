@@ -133,7 +133,7 @@ describe('F-48 台账清单与来源', () => {
   it('验收：待接入台账都有非空原因，文件类台账没有记录来源', () => {
     const pending = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'pending');
     const files = LEDGER_DEFINITIONS.filter((item) => item.source.kind === 'files');
-    expect(pending).toHaveLength(4);
+    expect(pending).toHaveLength(1);
     expect(files).toHaveLength(3);
     for (const definition of pending) {
       expect(definition.source.kind).toBe('pending');
@@ -141,5 +141,16 @@ describe('F-48 台账清单与来源', () => {
         expect(definition.source.reason.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('F-62：通知单两张台账与施工单位人员台账改用新来源', () => {
+    const byCode = new Map(LEDGER_DEFINITIONS.map((item) => [item.code, item.source]));
+    expect(byCode.get('quality_notice')).toEqual({ kind: 'notices', category: 'quality' });
+    expect(byCode.get('safety_notice')).toEqual({ kind: 'notices', category: 'safety' });
+    expect(byCode.get('contractor_personnel')).toEqual({ kind: 'personnel' });
+    expect(byCode.get('nonconformity')).toEqual({
+      kind: 'pending',
+      reason: '不合格项的来源口径未获取',
+    });
   });
 });

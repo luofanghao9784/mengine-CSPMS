@@ -378,9 +378,9 @@ describe('F-45 台账查询接口', () => {
         expect(cardOf(cards, 'technical_documents').source).toBe('files');
         expect(cardOf(cards, 'technical_documents').recordCount).toBe(0);
         expect(cardOf(cards, 'technical_documents').fileCount).toBe(1);
-        const pending = cardOf(cards, 'quality_notice');
+        const pending = cardOf(cards, 'nonconformity');
         expect(pending.source).toBe('pending');
-        expect(pending.pendingReason).toBe('依赖通知单模块');
+        expect(pending.pendingReason).toBe('不合格项的来源口径未获取');
         expect(pending.recordCount).toBe(0);
         expect(pending.fileCount).toBe(0);
 
@@ -558,7 +558,7 @@ describe('F-45 台账查询接口', () => {
         expect(second.statusCode).toBe(201);
         expect(json<{ downloadCount: number }>(second).downloadCount).toBe(6);
 
-        for (const code of ['technical_documents', 'quality_notice']) {
+        for (const code of ['technical_documents', 'nonconformity']) {
           const response = await app.inject({
             method: 'POST',
             url: `/projects/${pid}/ledgers/${code}/exports`,

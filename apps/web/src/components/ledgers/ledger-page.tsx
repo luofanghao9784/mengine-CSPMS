@@ -49,8 +49,9 @@ import {
 } from "@/components/daily-records/catalog"
 import { RecordContentView, displayFieldValue } from "@/components/daily-records/record-content-view"
 
-import { buildLedgerCsv, ledgerCsvFileName, saveCsvFile } from "./ledger-csv"
+import { buildLedgerCsv, buildLedgerTableCsv, ledgerCsvFileName, saveCsvFile } from "./ledger-csv"
 import { defaultLedgersApi } from "./ledgers-api"
+import { isLedgerTableList } from "./types"
 import type {
   LedgerCard,
   LedgerRecordItem,
@@ -72,6 +73,14 @@ const SOURCE_LABEL: Readonly<Record<string, string>> = {
   records: "记录汇总",
   files: "文件归档",
   pending: "汇总待接入",
+  notices: "通知单汇总",
+  personnel: "人员名册",
+}
+
+/** F-62 表格型台账的一行：序号与列值都由后端按立达表头给出。 */
+interface LedgerTableRow {
+  readonly id: string
+  readonly cells: readonly string[]
 }
 
 interface AppliedFilters {
@@ -207,6 +216,9 @@ export function LedgerPage({
   const [recordsTotal, setRecordsTotal] = useState(0)
   const [recordsState, setRecordsState] = useState<"loading" | "ready" | "error">("loading")
   const [recordsToken, setRecordsToken] = useState(0)
+  const [tableColumns, setTableColumns] = useState<readonly string[]>([])
+  const [tableRows, setTableRows] = useState<readonly (readonly string[])[]>([])
+  const [recordsProjectName, setRecordsProjectName] = useState("")
 
   const [files, setFiles] = useState<readonly ArchiveFileItem[]>([])
   const [filesTotal, setFilesTotal] = useState(0)
@@ -274,25 +286,36 @@ export function LedgerPage({
   }, [activeCard, activeSubType])
 
   useEffect(() => {
-    if (activeCard === null || activeCard.source !== "records") return
-    if (activeSubType.length === 0) return
+    if (activeCard === null) return
+    const structured = activeCard.source === "notices" || activeCard.source === "personnel"
+    if (!structured && activeCard.source !== "records") return
+    if (!structured && activeSubType.length === 0) return
     const controller = new AbortController()
     setRecordsState("loading")
     void (async () => {
       const result = await api.listRecords({
         projectId,
         code: activeCard.code,
-        subType: activeSubType,
+        ...(structured ? {} : { subType: activeSubType }),
         from: applied.from,
         to: applied.to,
-        ...(applied.status === "all" ? {} : { status: applied.status }),
+        ...(structured || applied.status === "all" ? {} : { status: applied.status }),
         page,
         pageSize: PAGE_SIZE,
         signal: controller.signal,
       })
       if (controller.signal.aborted) return
       if (result.ok) {
-        setRecords(result.data.items)
+        if (isLedgerTableList(result.data)) {
+          setTableColumns(result.data.columns)
+          setTableRows(result.data.rows)
+          setRecordsProjectName(result.data.projectName)
+          setRecords([])
+        } else {
+          setRecords(result.data.items)
+          setTableColumns([])
+          setTableRows([])
+        }
         setRecordsTotal(result.data.total)
         setRecordsState("ready")
       } else {
@@ -339,6 +362,9 @@ export function LedgerPage({
     setPage(1)
     setFilePage(1)
     setSelectedRecord(null)
+    setTableColumns([])
+    setTableRows([])
+    setRecordsProjectName("")
     setActionError(undefined)
     setActionNotice(undefined)
   }
@@ -373,7 +399,31 @@ export function LedgerPage({
     return buildLedgerDisplayColumns(activeSubTypeDef, labels, activeCard.subTypes.length > 1)
   }, [activeCard, activeSubTypeDef])
 
-  const exportDisabled = activeCard === null || activeCard.source !== "records" || exportBusy
+  const structuredRows = useMemo<LedgerTableRow[]>(
+    () => tableRows.map((cells, index) => ({ id: `row-${index}`, cells })),
+    [tableRows],
+  )
+
+  const structuredColumns = useMemo<ListColumn<LedgerTableRow>[]>(
+    () =>
+      tableColumns.map((header, index) => ({
+        id: `col-${index}`,
+        header,
+        render: (row) =>
+          header === "通知单及回复单" ? (
+            <span className="text-muted-foreground">{row.cells[index] ?? ""}</span>
+          ) : (
+            <span>{row.cells[index] ?? ""}</span>
+          ),
+      })),
+    [tableColumns],
+  )
+
+  const exportDisabled =
+    activeCard === null
+    || activeCard.source === "files"
+    || activeCard.source === "pending"
+    || exportBusy
 
   const collectAllRecords = async (): Promise<
     { readonly ok: true; readonly items: readonly LedgerRecordItem[] } |
@@ -395,6 +445,9 @@ export function LedgerPage({
         pageSize: 200,
       })
       if (!result.ok) return { ok: false, message: result.error.message }
+      if (isLedgerTableList(result.data)) {
+        return { ok: false, message: "台账数据格式不正确" }
+      }
       total = result.data.total
       items.push(...result.data.items)
       if (result.data.items.length === 0) break
@@ -403,21 +456,65 @@ export function LedgerPage({
     return { ok: true, items }
   }
 
+  const collectTableRows = async (): Promise<
+    {
+      readonly ok: true
+      readonly rows: readonly (readonly string[])[]
+      readonly projectName: string
+    } |
+    { readonly ok: false; readonly message: string }
+  > => {
+    if (activeCard === null) return { ok: false, message: "请先选择台账" }
+    const rows: (readonly string[])[] = []
+    let projectName = recordsProjectName
+    let currentPage = 1
+    let total = 0
+    do {
+      const result = await api.listRecords({
+        projectId,
+        code: activeCard.code,
+        from: applied.from,
+        to: applied.to,
+        page: currentPage,
+        pageSize: 200,
+      })
+      if (!result.ok) return { ok: false, message: result.error.message }
+      if (!isLedgerTableList(result.data)) {
+        return { ok: false, message: "台账数据格式不正确" }
+      }
+      total = result.data.total
+      projectName = result.data.projectName
+      rows.push(...result.data.rows)
+      if (result.data.rows.length === 0) break
+      currentPage += 1
+    } while (rows.length < total)
+    return { ok: true, rows, projectName }
+  }
+
   const handleExport = async () => {
     if (activeCard === null || exportBusy) return
     setExportBusy(true)
     setActionError(undefined)
     setActionNotice(undefined)
     try {
-      const collected = await collectAllRecords()
+      const collected =
+        activeCard.source === "records" ? await collectAllRecords() : await collectTableRows()
       if (!collected.ok) {
         setActionError(collected.message)
         return
       }
-      const csv = buildLedgerCsv(
-        displayColumns.map((column) => column.header),
-        collected.items.map((row) => displayColumns.map((column) => column.value(row))),
-      )
+      const csv =
+        activeCard.source === "records" && "items" in collected
+          ? buildLedgerCsv(
+              displayColumns.map((column) => column.header),
+              collected.items.map((row) => displayColumns.map((column) => column.value(row))),
+            )
+          : buildLedgerTableCsv(
+              activeCard.name,
+              "projectName" in collected ? collected.projectName : "",
+              tableColumns,
+              "rows" in collected ? collected.rows : [],
+            )
       saveCsvFile(csv, ledgerCsvFileName(activeCard.name))
       const recorded = await api.recordExport(projectId, activeCard.code)
       if (!recorded.ok) {
@@ -428,7 +525,8 @@ export function LedgerPage({
       setCards((current) =>
         current.map((card) => (card.code === activeCard.code ? { ...card, downloadCount } : card)),
       )
-      setActionNotice(`已导出 ${collected.items.length} 条，下载量已记为该台账当前值 ${downloadCount}。`)
+      const exportedRows = "items" in collected ? collected.items.length : collected.rows.length
+      setActionNotice(`已导出 ${exportedRows} 条，下载量已记为该台账当前值 ${downloadCount}。`)
     } finally {
       setExportBusy(false)
     }
@@ -557,7 +655,7 @@ export function LedgerPage({
       ? "loading"
       : recordsState === "error"
         ? "error"
-        : records.length === 0
+        : (activeCard.source === "records" ? records.length : tableRows.length) === 0
           ? "empty"
           : "ready"
 
@@ -722,7 +820,7 @@ export function LedgerPage({
         </section>
       ) : null}
 
-      {activeCard.source === "records" ? (
+      {activeCard.source !== "pending" && activeCard.source !== "files" ? (
         <section aria-label="汇总明细" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-medium">汇总明细</h3>
@@ -762,29 +860,31 @@ export function LedgerPage({
                 onChange={(event) => setToInput(event.target.value)}
               />
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="ledger-status">状态</Label>
-              <Select
-                value={statusInput}
-                onValueChange={(value) =>
-                  setStatusInput(value as AppliedFilters["status"])
-                }
-              >
-                <SelectTrigger id="ledger-status" className="w-32">
-                  <SelectValue>
-                    {STATUS_FILTER_OPTIONS.find((item) => item.value === statusInput)?.label ??
-                      "全部状态"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {STATUS_FILTER_OPTIONS.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {activeCard.source === "records" ? (
+              <div className="space-y-1">
+                <Label htmlFor="ledger-status">状态</Label>
+                <Select
+                  value={statusInput}
+                  onValueChange={(value) =>
+                    setStatusInput(value as AppliedFilters["status"])
+                  }
+                >
+                  <SelectTrigger id="ledger-status" className="w-32">
+                    <SelectValue>
+                      {STATUS_FILTER_OPTIONS.find((item) => item.value === statusInput)?.label ??
+                        "全部状态"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {STATUS_FILTER_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <Button type="submit" size="sm">
               <Search aria-hidden="true" />
               查询
@@ -815,20 +915,37 @@ export function LedgerPage({
             </Tabs>
           ) : null}
 
-          <ListPage
-            loadState={recordsLoadState}
-            columns={recordColumns}
-            rows={[...records]}
-            pagination={{
-              page,
-              pageSize: PAGE_SIZE,
-              total: recordsTotal,
-              onPageChange: setPage,
-            }}
-            emptyTitle="暂无汇总记录"
-            emptyDescription="当前筛选条件下没有纳入台账的每日记录。"
-            onRetry={() => setRecordsToken((value) => value + 1)}
-          />
+          {activeCard.source === "records" ? (
+            <ListPage
+              loadState={recordsLoadState}
+              columns={recordColumns}
+              rows={[...records]}
+              pagination={{
+                page,
+                pageSize: PAGE_SIZE,
+                total: recordsTotal,
+                onPageChange: setPage,
+              }}
+              emptyTitle="暂无汇总记录"
+              emptyDescription="当前筛选条件下没有纳入台账的每日记录。"
+              onRetry={() => setRecordsToken((value) => value + 1)}
+            />
+          ) : (
+            <ListPage<LedgerTableRow>
+              loadState={recordsLoadState}
+              columns={structuredColumns}
+              rows={structuredRows}
+              pagination={{
+                page,
+                pageSize: PAGE_SIZE,
+                total: recordsTotal,
+                onPageChange: setPage,
+              }}
+              emptyTitle="暂无汇总记录"
+              emptyDescription="当前筛选条件下没有纳入台账的数据。"
+              onRetry={() => setRecordsToken((value) => value + 1)}
+            />
+          )}
         </section>
       ) : null}
 

@@ -24,6 +24,8 @@ import {
   type LedgerRecord,
   type LedgerSummary,
 } from '../data/ledgers.ts';
+import { listNoticeLedgerRows } from '../data/ledger-notices.ts';
+import { listPersonnelLedgerRows } from '../data/ledger-personnel.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
@@ -158,7 +160,7 @@ function resolveRecordsDefinition(
     sendError(reply, requestId, 404, ERROR_CODES.ledgerNotFound, '台账不存在');
     return undefined;
   }
-  if (definition.source.kind !== 'records') {
+  if (definition.source.kind === 'files' || definition.source.kind === 'pending') {
     sendError(reply, requestId, 400, ERROR_CODES.ledgerNoRecords, '该台账没有每日记录汇总');
     return undefined;
   }
@@ -223,30 +225,60 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: LedgerRoutesDep
       if (params === undefined || query === undefined) return;
 
       const definition = resolveRecordsDefinition(params.code, reply, request.id);
-      if (definition === undefined || definition.source.kind !== 'records') return;
+      if (definition === undefined) return;
       const source = definition.source;
-      if (query.subType !== undefined && !source.subTypes.includes(query.subType)) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '子类型不属于该台账来源');
+      if (source.kind === 'records') {
+        if (query.subType !== undefined && !source.subTypes.includes(query.subType)) {
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '子类型不属于该台账来源');
+          return;
+        }
+
+        const result = await runWithDb(request, reply, async (db) =>
+          listLedgerRecords(db, projectScopeOf(request), source, {
+            subType: query.subType,
+            from: query.from,
+            to: query.to,
+            status: query.status,
+            page: query.page,
+            pageSize: query.pageSize,
+          }),
+        );
+        if (result === undefined) return;
+
+        reply.type('application/json; charset=utf-8').send({
+          items: result.items.map(presentRecord),
+          total: result.total,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
         return;
       }
 
+      // F-62 表格型台账没有子类型与状态筛选（前端隐藏）；日期筛选按签发日期/报审时间。
+      if (query.subType !== undefined) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '该台账没有子类型');
+        return;
+      }
+      const filter = {
+        from: query.from,
+        to: query.to,
+        page: query.page,
+        pageSize: query.pageSize,
+      };
       const result = await runWithDb(request, reply, async (db) =>
-        listLedgerRecords(db, projectScopeOf(request), source, {
-          subType: query.subType,
-          from: query.from,
-          to: query.to,
-          status: query.status,
-          page: query.page,
-          pageSize: query.pageSize,
-        }),
+        source.kind === 'notices'
+          ? listNoticeLedgerRows(db, projectScopeOf(request), source, filter)
+          : listPersonnelLedgerRows(db, projectScopeOf(request), filter, canSeeInternal(request)),
       );
       if (result === undefined) return;
 
       reply.type('application/json; charset=utf-8').send({
-        items: result.items.map(presentRecord),
+        columns: result.columns,
+        rows: result.rows,
         total: result.total,
         page: query.page,
         pageSize: query.pageSize,
+        projectName: result.projectName,
       });
     },
   );
@@ -263,7 +295,7 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: LedgerRoutesDep
       if (params === undefined) return;
 
       const definition = resolveRecordsDefinition(params.code, reply, request.id);
-      if (definition === undefined || definition.source.kind !== 'records') return;
+      if (definition === undefined) return;
       const access = request.access;
       if (access === undefined) {
         throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
