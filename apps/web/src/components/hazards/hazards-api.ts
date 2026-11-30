@@ -115,6 +115,14 @@ export function createHazardsApi(options: HazardsApiOptions = {}): HazardsApi {
       }
       return { ok: true, data: (await response.json()) as HazardUploadedFile }
     },
+
+    deleteUpload: async (projectId, fileId) =>
+      adapt(
+        await request<void>(
+          hazardsPath(projectId, `/uploads/${encodeURIComponent(fileId)}`),
+          { method: "DELETE" },
+        ),
+      ),
   }
 }
 
