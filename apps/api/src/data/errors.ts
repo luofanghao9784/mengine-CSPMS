@@ -27,6 +27,8 @@ export const DATA_ERROR_CODES = {
   projectNotWritable: 'DATA_PROJECT_NOT_WRITABLE',
   hazardReferenceInvalid: 'DATA_HAZARD_REFERENCE_INVALID',
   personnelNotFound: 'DATA_PERSONNEL_NOT_FOUND',
+  noticeAlreadyDecided: 'DATA_NOTICE_ALREADY_DECIDED',
+  noticeConflict: 'DATA_NOTICE_CONFLICT',
 } as const;
 
 export type DataErrorCode = (typeof DATA_ERROR_CODES)[keyof typeof DATA_ERROR_CODES];

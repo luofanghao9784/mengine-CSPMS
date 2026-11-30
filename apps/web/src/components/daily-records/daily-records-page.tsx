@@ -59,6 +59,15 @@ import {
 import { createDailyRecordsApi } from "./daily-records-api"
 import { ConstructionPersonnelPanel } from "./construction-personnel-panel"
 import type { ConstructionPersonnelApi } from "./construction-personnel-types"
+import {
+  NoticeContactFormSection,
+  NoticeContactFormsView,
+  createEmptyNoticeContactFormDrafts,
+  draftToWriteInput,
+  noticeContactFormDraftsFromRecord,
+  validateNoticeContactFormDrafts,
+  type NoticeContactFormDrafts,
+} from "./notice-contact-forms"
 import { RecordContentView } from "./record-content-view"
 import {
   collectRecordContent,
@@ -288,6 +297,8 @@ export interface DailyRecordsPageProps {
   readonly personnelApi?: ConstructionPersonnelApi
   /** 本日天气提醒复用的项目首页数据源；不传走默认接口。 */
   readonly weatherApi?: ProjectHomeApi
+  /** F-56 联系单/通知单预览用工程名称；不传时从记录行回退。 */
+  readonly projectName?: string
 }
 
 type RecordTabEntry =
@@ -321,10 +332,12 @@ export function DailyRecordsPage({
   pageSize = 10,
   personnelApi,
   weatherApi,
+  projectName,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
   const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
   const [contractorNames, setContractorNames] = useState<readonly string[]>([])
+  const [unitOptions, setUnitOptions] = useState<readonly string[]>([])
 
   useEffect(() => {
     const loadHazardOptions = api.hazardOptions
@@ -364,6 +377,28 @@ export function DailyRecordsPage({
     }
   }, [api, projectId])
 
+  useEffect(() => {
+    const loadUnits = api.unitOptions
+    if (loadUnits === undefined) {
+      setUnitOptions(contractorNames)
+      return
+    }
+    let cancelled = false
+    const run = async () => {
+      try {
+        const result = await loadUnits(projectId)
+        if (cancelled) return
+        setUnitOptions(result.ok ? result.data : contractorNames)
+      } catch {
+        if (!cancelled) setUnitOptions(contractorNames)
+      }
+    }
+    void run()
+    return () => {
+      cancelled = true
+    }
+  }, [api, projectId, contractorNames])
+
   const canCreate = permissions.has("project.record.create")
   const canUpdateOwn = permissions.has("project.record.update_own")
   const canUpdateAny = permissions.has("project.record.update_any")
@@ -402,6 +437,9 @@ export function DailyRecordsPage({
   const [formDirty, setFormDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>(undefined)
   const [formBusy, setFormBusy] = useState(false)
+  const [contactFormDrafts, setContactFormDrafts] = useState<NoticeContactFormDrafts>(
+    createEmptyNoticeContactFormDrafts,
+  )
 
   const [detail, setDetail] = useState<DailyRecordItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DailyRecordItem | null>(null)
@@ -513,12 +551,39 @@ export function DailyRecordsPage({
     setFormSubType(activeSubType)
     setFormValues(createEmptyValues(activeSubType, localDateInUtc8()))
     setArrayRows(createEmptyTableRows(activeSubType))
+    setContactFormDrafts(createEmptyNoticeContactFormDrafts())
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
   }
 
-  const openEdit = (row: DailyRecordItem) => {
+  /** 列表行不含公共尾部；真实接口实现 get 时先读详情，旧调用方则沿用列表行。 */
+  const loadRecordDetail = (
+    row: DailyRecordItem,
+    onLoaded: (full: DailyRecordItem) => void,
+  ) => {
+    const get = api.get
+    if (get === undefined) {
+      onLoaded(row)
+      return
+    }
+    void (async () => {
+      try {
+        const result = await get(projectId, row.id)
+        if (result.ok) {
+          onLoaded(result.data)
+          return
+        }
+        setActionError(result.error.message)
+        onLoaded(row)
+      } catch (error) {
+        setActionError(error instanceof Error ? error.message : "读取记录详情失败")
+        onLoaded(row)
+      }
+    })()
+  }
+
+  const openEditRecord = (row: DailyRecordItem) => {
     const definition = findRecordSubType(row.groupCode, row.subType)
     if (definition === undefined) return
     const restored = valuesFromContent(definition, row.content)
@@ -526,13 +591,18 @@ export function DailyRecordsPage({
     setFormSubType(definition)
     setFormValues({ ...restored.values, recordDate: row.recordDate })
     setArrayRows(restored.arrays)
+    setContactFormDrafts(noticeContactFormDraftsFromRecord(row))
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
   }
 
+  const openEdit = (row: DailyRecordItem) => {
+    loadRecordDetail(row, openEditRecord)
+  }
+
   const openDetail = (row: DailyRecordItem) => {
-    setDetail(row)
+    loadRecordDetail(row, setDetail)
   }
 
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
@@ -548,6 +618,11 @@ export function DailyRecordsPage({
       setFormError(validation)
       return false
     }
+    const noticeValidation = validateNoticeContactFormDrafts(contactFormDrafts)
+    if (noticeValidation !== null) {
+      setFormError(noticeValidation)
+      return false
+    }
 
     setFormBusy(true)
     setFormError(undefined)
@@ -558,6 +633,8 @@ export function DailyRecordsPage({
         recordDate,
         content,
         action,
+        contactForm: draftToWriteInput(contactFormDrafts.contact_form),
+        notice: draftToWriteInput(contactFormDrafts.notice),
       }
       const result = editing === null
         ? await api.create(projectId, input)
@@ -773,6 +850,12 @@ export function DailyRecordsPage({
     ? undefined
     : findRecordSubType(deleteTarget.groupCode, deleteTarget.subType)
 
+  const effectiveProjectName =
+    projectName
+    ?? detail?.projectName
+    ?? rows.find((row) => row.projectName !== undefined)?.projectName
+    ?? ""
+
   return (
     <div className="mx-auto max-w-[1200px] space-y-4">
       <WeatherPrompt projectId={projectId} permissions={permissions} api={weatherApi} />
@@ -875,6 +958,7 @@ export function DailyRecordsPage({
             setEditing(null)
             setFormDirty(false)
             setFormError(undefined)
+            setContactFormDrafts(createEmptyNoticeContactFormDrafts())
           }
         }}
         title={editing === null ? "添加记录" : "编辑记录"}
@@ -896,6 +980,7 @@ export function DailyRecordsPage({
           setEditing(null)
           setFormDirty(false)
           setFormError(undefined)
+          setContactFormDrafts(createEmptyNoticeContactFormDrafts())
         }}
         onDraft={() => {
           void submitForm("draft")
@@ -937,6 +1022,18 @@ export function DailyRecordsPage({
           )
         }}
       >
+        {formSubType !== null ? (
+          <NoticeContactFormSection
+            drafts={contactFormDrafts}
+            onChange={(next) => {
+              setContactFormDrafts(next)
+              setFormDirty(true)
+            }}
+            unitOptions={unitOptions}
+            projectName={effectiveProjectName}
+            disabled={formBusy}
+          />
+        ) : null}
         {formError !== undefined ? (
           <p role="alert" className="text-xs text-destructive">
             {formError}
@@ -968,6 +1065,13 @@ export function DailyRecordsPage({
             subType={detailSubType}
             content={detail.content}
             recordDate={detail.recordDate}
+          />
+        ) : null}
+        {detail !== null ? (
+          <NoticeContactFormsView
+            contactForm={detail.contactForm}
+            notice={detail.notice}
+            projectName={effectiveProjectName}
           />
         ) : null}
         {detail?.status === "returned" && detail.returnReason !== null ? (

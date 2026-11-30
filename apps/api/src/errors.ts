@@ -89,6 +89,10 @@ export const ERROR_CODES = {
   weatherAlreadyExists: 'WEATHER_ALREADY_EXISTS',
   /** 天气只能修改本日那条。 */
   weatherNotToday: 'WEATHER_NOT_TODAY',
+  /** 工作联系单/通知单已审批，不能再修改或删除。 */
+  noticeAlreadyDecided: 'NOTICE_ALREADY_DECIDED',
+  /** 并发写入同一记录的同一种单据，唯一约束冲突。 */
+  noticeConflict: 'NOTICE_CONFLICT',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];

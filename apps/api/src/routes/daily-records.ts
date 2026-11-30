@@ -29,6 +29,10 @@ import {
   listHazardRecordOptions,
   listProjectContractorNames,
 } from '../data/daily-record-hazard.ts';
+import {
+  listProjectUnitNames,
+  type NoticeContactFormValues,
+} from '../data/notice-contact-forms.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import type { DailyRecordRecord } from '../data/types.ts';
@@ -53,6 +57,39 @@ const dateSchema = z
 const actionSchema = z.enum(['draft', 'submit']);
 const subTypeSchema = z.string().trim().min(1).max(50);
 
+/**
+ * F-56 公共尾部单据。选「是」时处理时间与事由必填（我方口径：立达必填规则未获取），
+ * 其余字段可空，两个勾选框可为 false 但字段本身必须存在。
+ */
+const noticeContactFormBodySchema = z
+  .object({
+    processingTime: dateSchema,
+    recipient: z.string().trim().max(500).nullable().optional(),
+    cc: z.string().trim().max(500).nullable().optional(),
+    reason: z.string().trim().min(1).max(2000),
+    content: z.string().trim().max(2000).nullable().optional(),
+    archive: z.boolean(),
+    isQuality: z.boolean(),
+    isSafety: z.boolean(),
+  })
+  .strict();
+
+function toNoticeContactFormValues(
+  value: z.infer<typeof noticeContactFormBodySchema> | null | undefined,
+): NoticeContactFormValues | null | undefined {
+  if (value === null || value === undefined) return value;
+  return {
+    processingTime: value.processingTime,
+    recipient: value.recipient ?? null,
+    cc: value.cc ?? null,
+    reason: value.reason,
+    content: value.content ?? null,
+    archive: value.archive,
+    isQuality: value.isQuality,
+    isSafety: value.isSafety,
+  };
+}
+
 const listQuerySchema = z
   .object({
     groupCode: z.enum(DAILY_RECORD_GROUP_CODES),
@@ -72,6 +109,8 @@ const createBodySchema = z
     recordDate: dateSchema,
     content: z.unknown(),
     action: actionSchema,
+    contactForm: noticeContactFormBodySchema.nullable().optional(),
+    notice: noticeContactFormBodySchema.nullable().optional(),
   })
   .strict();
 
@@ -82,6 +121,8 @@ const updateBodySchema = z
     recordDate: dateSchema,
     content: z.unknown(),
     action: actionSchema,
+    contactForm: noticeContactFormBodySchema.nullable().optional(),
+    notice: noticeContactFormBodySchema.nullable().optional(),
   })
   .strict();
 
@@ -189,6 +230,24 @@ function handleKnownError(
         '危大工程不存在或不属于当前项目',
       );
       return true;
+    case DATA_ERROR_CODES.noticeAlreadyDecided:
+      sendError(
+        reply,
+        requestId,
+        409,
+        ERROR_CODES.noticeAlreadyDecided,
+        '单据已审批，不能修改或删除',
+      );
+      return true;
+    case DATA_ERROR_CODES.noticeConflict:
+      sendError(
+        reply,
+        requestId,
+        409,
+        ERROR_CODES.noticeConflict,
+        '单据已被并发修改，请刷新后重试',
+      );
+      return true;
     default:
       return false;
   }
@@ -215,6 +274,7 @@ function presentDailyRecord(record: DailyRecordRecord) {
     groupCode: record.groupCode,
     subType: record.subType,
     recordDate: record.recordDate,
+    projectName: record.projectName,
     content: record.content,
     summary: record.summary,
     status: record.status,
@@ -227,6 +287,8 @@ function presentDailyRecord(record: DailyRecordRecord) {
     decidedAt: record.decidedAt,
     decidedByUserId: record.decidedByUserId,
     returnReason: record.returnReason,
+    contactForm: record.contactForm ?? null,
+    notice: record.notice ?? null,
   };
 }
 
@@ -343,6 +405,22 @@ export function registerDailyRecordRoutes(
     },
   );
 
+  // F-56：工作联系单 / 通知单的「发文对象」「抄送单位」建议，取本项目全部参建单位。
+  app.get(
+    '/projects/:pid/daily-records/unit-options',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+
+      const result = await runWithDb(request, reply, async (db) =>
+        listProjectUnitNames(db, context.scope));
+      if (result === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send({ items: result });
+    },
+  );
+
   app.get(
     '/projects/:pid/records/:rid',
     { config: { access: { permission: 'project.record.view', scope: 'project', projectParam: 'pid' } } },
@@ -392,6 +470,8 @@ export function registerDailyRecordRoutes(
           summary: buildDailyRecordSummary(body.groupCode, body.subType, parsed.content),
           status: body.action === 'draft' ? 'draft' : 'submitted',
           createdByUserId: context.userId,
+          contactForm: toNoticeContactFormValues(body.contactForm),
+          notice: toNoticeContactFormValues(body.notice),
         }));
       if (record === undefined) return;
 
@@ -438,6 +518,8 @@ export function registerDailyRecordRoutes(
           action: body.action,
           actorUserId: context.userId,
           actorPermissions: context.permissions,
+          contactForm: toNoticeContactFormValues(body.contactForm),
+          notice: toNoticeContactFormValues(body.notice),
         }));
       if (record === undefined) return;
 
