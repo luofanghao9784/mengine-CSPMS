@@ -269,7 +269,11 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerProjectHomeRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
   registerConstructionWorkerRoutes(app, { db: appDb, logger });
-  registerDailyRecordRoutes(app, { db: appDb, logger });
+  registerDailyRecordRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+  });
   registerQualificationPersonnelRoutes(app, { db: appDb, logger });
   registerLedgerRoutes(app, { db: appDb, logger });
   registerWeeklyReportRoutes(app, { db: appDb, logger });

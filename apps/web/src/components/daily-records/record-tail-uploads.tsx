@@ -182,6 +182,11 @@ function RecordFileItem({
       <span className="text-xs tabular-nums text-muted-foreground">
         {formatFileSize(file.sizeBytes)}
       </span>
+      {!editable && file.archiveFolderName ? (
+        <span className="w-full text-xs text-muted-foreground">
+          已归档：{file.archiveFolderName}
+        </span>
+      ) : null}
       {api?.download !== undefined ? (
         <Button
           type="button"

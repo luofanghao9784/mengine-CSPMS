@@ -54,6 +54,8 @@ export interface NoticeContactFormImage {
   readonly fileName: string
   readonly sizeBytes: number
   readonly createdAt: string
+  /** F-68 已归档的尾部文件带出归档目录名（如「记录类 / 见证取样资料 / 见证取样…」）。 */
+  readonly archiveFolderName?: string | null
 }
 
 /** F-65 记录尾部槽位：上传文件、上传图片。 */
