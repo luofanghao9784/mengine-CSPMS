@@ -7,11 +7,6 @@ if [ -n "${STUB_SCP_LOG:-}" ]; then
   printf 'scp %s\n' "$*" >>"$STUB_SCP_LOG"
 fi
 
-if [ "${STUB_SCP_MODE:-ok}" = "fail" ]; then
-  echo 'scp: Connection refused' >&2
-  exit 255
-fi
-
 ROOT="${STUB_SERVER_ROOT:-}"
 if [ -z "$ROOT" ]; then
   echo '桩：未设置 STUB_SERVER_ROOT' >&2
@@ -36,6 +31,17 @@ case "$#" in
     exit 2
     ;;
 esac
+
+if [ "${STUB_SCP_MODE:-ok}" = "fail" ]; then
+  echo 'scp: Connection refused' >&2
+  exit 255
+fi
+
+# F-60：只让匹配的文件上传失败，用于验证「逐个检查上传退出码」。
+if [ -n "${STUB_SCP_FAIL_MATCH:-}" ] && [[ $dest =~ $STUB_SCP_FAIL_MATCH ]]; then
+  echo 'scp: 桩模拟上传失败' >&2
+  exit 255
+fi
 
 remote_path=${dest#*:}
 case "$remote_path" in

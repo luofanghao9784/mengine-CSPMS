@@ -3,6 +3,10 @@
 
 # 依赖 deploy-test.sh 已定义的变量：HOST、BASE、COMMIT、OUTPUT_DIR、FAILURES 等。
 
+# F-60：上传统一走 deploy_upload_file（默认 scp；可设 DEPLOY_UPLOAD_CHUNK_KB 分块续传）。
+# shellcheck source=lib/chunked-upload.sh
+source "$SCRIPT_DIR/lib/chunked-upload.sh"
+
 # 默认约 40 分钟（1200 × 2s）；可通过 DEPLOY_POLL_ATTEMPTS / DEPLOY_POLL_INTERVAL 覆盖。
 DEPLOY_POLL_ATTEMPTS="${DEPLOY_POLL_ATTEMPTS:-1200}"
 DEPLOY_POLL_INTERVAL="${DEPLOY_POLL_INTERVAL:-2}"
@@ -72,16 +76,50 @@ upload_release_files() {
     deploy_err '无法在服务器上创建版本化脚本目录'
     return 1
   fi
-  retry_network scp "$bundle" "$HOST:${remote_incoming}/$(basename -- "$bundle")"
-  retry_network scp "$sha_file" "$HOST:${remote_incoming}/$(basename -- "$sha_file")"
-  retry_network scp "$SCRIPT_DIR/remote-deploy.sh" "$HOST:$(remote_deploy_sh_path)"
-  retry_network scp "$SCRIPT_DIR/lib/common.sh" "$HOST:$remote_lib/common.sh"
-  retry_network scp "$SCRIPT_DIR/lib/smoke.sh" "$HOST:$remote_lib/smoke.sh"
-  retry_network scp "$SCRIPT_DIR/lib/flock.sh" "$HOST:$remote_lib/flock.sh"
-  retry_network scp "$SCRIPT_DIR/lib/release-layout.sh" "$HOST:$remote_lib/release-layout.sh"
-  retry_network scp "$SCRIPT_DIR/lib/current-link.sh" "$HOST:$remote_lib/current-link.sh"
-  retry_network scp "$SCRIPT_DIR/lib/prisma-migrate.sh" "$HOST:$remote_lib/prisma-migrate.sh"
-  retry_network scp "$SCRIPT_DIR/lib/db-constants.sh" "$HOST:$remote_lib/db-constants.sh"
+  # 每一个上传都单独检查返回值：失败立即中止，绝不再触发远端部署（F-60）。
+  local bundle_name sha_name
+  bundle_name=$(basename -- "$bundle")
+  sha_name=$(basename -- "$sha_file")
+  if ! deploy_upload_file "$bundle" "$HOST" "$remote_incoming/$bundle_name"; then
+    deploy_err "上传失败：安装包 $bundle_name；已中止，未执行远端部署"
+    return 1
+  fi
+  if ! deploy_upload_file "$sha_file" "$HOST" "$remote_incoming/$sha_name"; then
+    deploy_err "上传失败：sha256 校验文件 $sha_name；已中止，未执行远端部署"
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/remote-deploy.sh" "$HOST" "$(remote_deploy_sh_path)"; then
+    deploy_err '上传失败：remote-deploy.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/common.sh" "$HOST" "$remote_lib/common.sh"; then
+    deploy_err '上传失败：lib/common.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/smoke.sh" "$HOST" "$remote_lib/smoke.sh"; then
+    deploy_err '上传失败：lib/smoke.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/flock.sh" "$HOST" "$remote_lib/flock.sh"; then
+    deploy_err '上传失败：lib/flock.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/release-layout.sh" "$HOST" "$remote_lib/release-layout.sh"; then
+    deploy_err '上传失败：lib/release-layout.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/current-link.sh" "$HOST" "$remote_lib/current-link.sh"; then
+    deploy_err '上传失败：lib/current-link.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/prisma-migrate.sh" "$HOST" "$remote_lib/prisma-migrate.sh"; then
+    deploy_err '上传失败：lib/prisma-migrate.sh；已中止，未执行远端部署'
+    return 1
+  fi
+  if ! deploy_upload_file "$SCRIPT_DIR/lib/db-constants.sh" "$HOST" "$remote_lib/db-constants.sh"; then
+    deploy_err '上传失败：lib/db-constants.sh；已中止，未执行远端部署'
+    return 1
+  fi
 }
 
 check_remote_dirs_release() {
