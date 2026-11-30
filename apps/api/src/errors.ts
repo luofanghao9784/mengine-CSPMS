@@ -35,6 +35,12 @@ export const ERROR_CODES = {
   partyProjectInvalid: 'PARTY_PROJECT_INVALID',
   /** 同公司同类型下单位名称重复。 */
   partyNameExists: 'PARTY_NAME_EXISTS',
+  /** 施工人员不存在，或跨公司访问（不泄露别家数据是否存在）。 */
+  workerNotFound: 'WORKER_NOT_FOUND',
+  /** 花名册「所属单位」不存在、不属于本公司，或不是施工单位。 */
+  workerPartyInvalid: 'WORKER_PARTY_INVALID',
+  /** 花名册「工作项目」不存在或不属于本公司。 */
+  workerProjectInvalid: 'WORKER_PROJECT_INVALID',
   /** 同项目同 period_start 已有周报。 */
   weeklyReportPeriodExists: 'WEEKLY_REPORT_PERIOD_EXISTS',
   /** 周报已通过审批，不能再修改或删除。 */

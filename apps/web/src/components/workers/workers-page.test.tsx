@@ -1,0 +1,334 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { listCompanyParties } from "@/lib/api/parties"
+
+import { WorkersPage, genderLabel, validateWorkerForm } from "./workers-page"
+import type { WorkerRow, WorkersApi, WorkersList } from "./types"
+
+vi.mock("@/lib/api/parties", () => ({
+  listCompanyParties: vi.fn(),
+}))
+
+const PROJECTS = [
+  { id: "demo-project-01", name: "演示项目-甲（测试）" },
+  { id: "demo-project-02", name: "演示项目-乙（测试）" },
+]
+
+const CONTRACTOR = { id: "party-contractor", name: "测试-花名册施工单位（演示）" }
+
+const ROW: WorkerRow = {
+  id: "worker-01",
+  name: "测试-花名册人员甲（演示）",
+  gender: "male",
+  idCardLast6: "123456",
+  hometown: "演示省/演示市/演示区",
+  entryTime: "2026-01-01",
+  screenTime: null,
+  telMasked: "199****1111",
+  partyId: CONTRACTOR.id,
+  partyName: CONTRACTOR.name,
+  projectId: PROJECTS[0]!.id,
+  projectName: PROJECTS[0]!.name,
+  position: "木工",
+  isMigrantWorker: true,
+  isUnpaidWages: false,
+  isSignAContract: true,
+  createdAt: "2026-01-01T08:00:00.000Z",
+}
+
+const ROW_SECOND: WorkerRow = {
+  ...ROW,
+  id: "worker-02",
+  name: "测试-花名册人员乙（演示）",
+  gender: null,
+  idCardLast6: null,
+  telMasked: null,
+  partyId: null,
+  partyName: null,
+  projectId: null,
+  projectName: null,
+  position: null,
+  isMigrantWorker: false,
+}
+
+const VIEW_PERMISSIONS = new Set(["company.worker.view"])
+const MANAGE_PERMISSIONS = new Set(["company.worker.view", "company.worker.manage"])
+
+function listBody(items: WorkerRow[], canManage: boolean): WorkersList {
+  return { items, total: items.length, page: 1, pageSize: 10, viewer: { canManage } }
+}
+
+function createApi(items: WorkerRow[], canManage = true): {
+  api: WorkersApi
+  create: ReturnType<typeof vi.fn>
+  update: ReturnType<typeof vi.fn>
+  remove: ReturnType<typeof vi.fn>
+} {
+  const create = vi.fn().mockResolvedValue({ ok: true, data: ROW })
+  const update = vi.fn().mockResolvedValue({ ok: true, data: ROW })
+  const remove = vi.fn().mockResolvedValue({ ok: true, data: { deleted: 1 } })
+  const api: WorkersApi = {
+    list: vi.fn().mockResolvedValue({ ok: true, data: listBody(items, canManage) }),
+    create,
+    update,
+    remove,
+  }
+  return { api, create, update, remove }
+}
+
+async function renderPage(options: {
+  items: WorkerRow[]
+  permissions: Set<string>
+  canManage?: boolean
+}) {
+  const harness = createApi(options.items, options.canManage ?? true)
+  render(
+    <WorkersPage permissions={options.permissions} projects={PROJECTS} api={harness.api} />,
+  )
+  await waitFor(() => {
+    expect(screen.getByText(options.items[0]?.name ?? "")).toBeInTheDocument()
+  })
+  return harness
+}
+
+beforeEach(() => {
+  vi.mocked(listCompanyParties).mockResolvedValue({
+    ok: true,
+    data: {
+      items: [
+        {
+          id: CONTRACTOR.id,
+          type: "contractor",
+          name: CONTRACTOR.name,
+          creditCode: null,
+          region: null,
+          contactName: null,
+          contactPhone: null,
+          remark: null,
+          isActive: true,
+          projectIds: [],
+          projectCount: 0,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 100,
+    },
+  })
+})
+
+describe("F-51 施工人员管理页面列表", () => {
+  it("验收 1：列顺序与立达一致，手机号脱敏、未知值显示 —、分页显示总条数", async () => {
+    await renderPage({ items: [ROW, ROW_SECOND], permissions: VIEW_PERMISSIONS })
+
+    const headers = screen.getAllByRole("columnheader").map((item) => item.textContent)
+    expect(headers).toEqual([
+      "人员名字",
+      "联系方式",
+      "性别",
+      "是否农民工",
+      "人员岗位",
+      "所属单位",
+      "所在项目",
+    ])
+
+    const first = screen.getByText("测试-花名册人员甲（演示）").closest("tr")
+    expect(first).not.toBeNull()
+    expect(within(first as HTMLElement).getByText("199****1111")).toBeInTheDocument()
+    expect(within(first as HTMLElement).getByText("男")).toBeInTheDocument()
+    expect(within(first as HTMLElement).getByText("木工")).toBeInTheDocument()
+    expect(within(first as HTMLElement).getByText(CONTRACTOR.name)).toBeInTheDocument()
+    expect(within(first as HTMLElement).getByText(PROJECTS[0]!.name)).toBeInTheDocument()
+
+    const second = screen.getByText("测试-花名册人员乙（演示）").closest("tr")
+    expect(within(second as HTMLElement).getAllByText("—")).toHaveLength(5)
+    expect(within(second as HTMLElement).getByText("否")).toBeInTheDocument()
+
+    expect(screen.getByText("第 1–2 条，共 2 条")).toBeInTheDocument()
+    expect(genderLabel(null)).toBe("—")
+    expect(genderLabel("female")).toBe("女")
+  })
+
+  it("反向：无 manage 权限时不显示添加、删除、编辑与勾选列", async () => {
+    await renderPage({ items: [ROW], permissions: VIEW_PERMISSIONS, canManage: false })
+
+    expect(screen.queryByRole("button", { name: "添加账号" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除账号" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+  })
+
+  it("正向：有 manage 权限时可勾选并删除，删除前确认「确定要删除吗？」", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [ROW, ROW_SECOND], permissions: MANAGE_PERMISSIONS })
+
+    expect(screen.getByRole("button", { name: "添加账号" })).toBeInTheDocument()
+    const deleteButton = screen.getByRole("button", { name: "删除账号" })
+    expect(deleteButton).toBeDisabled()
+
+    await user.click(screen.getByRole("checkbox", { name: "选择 worker-01" }))
+    expect(deleteButton).toBeEnabled()
+    await user.click(deleteButton)
+
+    const dialog = await screen.findByRole("dialog", { name: "删除账号" })
+    expect(within(dialog).getByText("确定要删除吗？")).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    await waitFor(() => {
+      expect(harness.remove).toHaveBeenCalledWith(["worker-01"])
+    })
+    expect(screen.queryByRole("dialog", { name: "删除账号" })).not.toBeInTheDocument()
+  })
+
+  it("正向：编辑弹窗沿用「员工信息」与「确认」「关闭」，手机号留空不提交", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: "员工信息" })
+    expect(within(dialog).getByRole("button", { name: "确认" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "关闭" })).toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "取消" })).not.toBeInTheDocument()
+
+    const tel = within(dialog).getByLabelText(/^手机号/)
+    expect(tel).toHaveValue("")
+    const position = within(dialog).getByLabelText("工种")
+    await user.clear(position)
+    await user.type(position, "测试-电工（演示）")
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+
+    await waitFor(() => {
+      expect(harness.update).toHaveBeenCalledTimes(1)
+    })
+    const call = harness.update.mock.calls[0]
+    expect(call?.[0]).toBe("worker-01")
+    const payload = call?.[1] as Record<string, unknown>
+    expect(payload).not.toHaveProperty("tel")
+    expect(payload).toMatchObject({
+      name: "测试-花名册人员甲（演示）",
+      gender: "male",
+      idCardLast6: "123456",
+      partyId: CONTRACTOR.id,
+      projectId: PROJECTS[0]!.id,
+      position: "测试-电工（演示）",
+      isMigrantWorker: true,
+      isUnpaidWages: false,
+      isSignAContract: true,
+    })
+  })
+})
+
+describe("F-51 施工人员管理新建表单", () => {
+  it("验收 1：新建表单字段完整，所属单位只列施工单位，提交载荷正确", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "员工信息" })
+
+    for (const label of [
+      /员工姓名/,
+      "性别",
+      /身份证后六位/,
+      "籍贯",
+      "进场时间",
+      "出场时间",
+      /手机号/,
+      "所属单位",
+      "工作项目",
+      "工种",
+      "是否农民工",
+      "是否拖欠工资",
+      "是否签订合同",
+    ]) {
+      expect(within(dialog).getByLabelText(label)).toBeInTheDocument()
+    }
+
+    await user.type(within(dialog).getByLabelText(/员工姓名/), "测试-新建人员（演示）")
+
+    await user.click(within(dialog).getByRole("combobox", { name: "所属单位" }))
+    await user.click(await screen.findByRole("option", { name: CONTRACTOR.name }))
+    await user.click(within(dialog).getByRole("combobox", { name: "工作项目" }))
+    await user.click(await screen.findByRole("option", { name: PROJECTS[1]!.name }))
+    await user.click(within(dialog).getByRole("combobox", { name: "性别" }))
+    await user.click(await screen.findByRole("option", { name: "女" }))
+    fireEvent.change(within(dialog).getByLabelText("进场时间"), {
+      target: { value: "2026-03-01" },
+    })
+
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledWith({
+        name: "测试-新建人员（演示）",
+        gender: "female",
+        idCardLast6: null,
+        hometown: null,
+        entryTime: "2026-03-01",
+        screenTime: null,
+        tel: null,
+        partyId: CONTRACTOR.id,
+        projectId: PROJECTS[1]!.id,
+        position: null,
+        isMigrantWorker: false,
+        isUnpaidWages: false,
+        isSignAContract: false,
+      })
+    })
+  })
+
+  it("验收 4：身份证须 6 位、手机号须 11 位、出场不得早于进场", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "员工信息" })
+    await user.type(within(dialog).getByLabelText(/员工姓名/), "测试-校验人员（演示）")
+
+    await user.type(within(dialog).getByLabelText(/身份证后六位/), "12345")
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后六位须为 6 位数字")
+    expect(harness.create).not.toHaveBeenCalled()
+
+    const idCard = within(dialog).getByLabelText(/身份证后六位/)
+    await user.clear(idCard)
+    await user.type(idCard, "123456")
+    await user.type(within(dialog).getByLabelText(/手机号/), "1990000111")
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("手机号须为 11 位数字")
+    expect(harness.create).not.toHaveBeenCalled()
+
+    const tel = within(dialog).getByLabelText(/手机号/)
+    await user.clear(tel)
+    await user.type(tel, "19900001111")
+    fireEvent.change(within(dialog).getByLabelText("进场时间"), {
+      target: { value: "2026-06-30" },
+    })
+    fireEvent.change(within(dialog).getByLabelText("出场时间"), {
+      target: { value: "2026-01-01" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("出场时间不得早于进场时间")
+    expect(harness.create).not.toHaveBeenCalled()
+
+    fireEvent.change(within(dialog).getByLabelText("出场时间"), {
+      target: { value: "2026-12-31" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it("validateWorkerForm 校验单项格式", () => {
+    expect(validateWorkerForm({})).toBeNull()
+    expect(validateWorkerForm({ idCardLast6: "12345" })).toBe("身份证后六位须为 6 位数字")
+    expect(validateWorkerForm({ tel: "1990000111" })).toBe("手机号须为 11 位数字")
+    expect(validateWorkerForm({ entryTime: "2026-06-30", screenTime: "2026-01-01" })).toBe(
+      "出场时间不得早于进场时间",
+    )
+  })
+})
