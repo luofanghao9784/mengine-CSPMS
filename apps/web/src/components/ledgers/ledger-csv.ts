@@ -27,6 +27,22 @@ export function buildLedgerCsv(
   return BOM + lines.join("\r\n")
 }
 
+/**
+ * F-62 表格型台账：前两行对齐立达 xlsx（标题行、工程名称行），
+ * 第三行为逐字列名，其后为明细行；所有单元格沿用同一套防公式注入。
+ */
+export function buildLedgerTableCsv(
+  title: string,
+  projectName: string,
+  columns: readonly string[],
+  rows: readonly (readonly string[])[],
+): string {
+  const lines = [[title], ["工程名称", projectName], [...columns], ...rows].map((row) =>
+    row.map(escapeCsvCell).join(","),
+  )
+  return BOM + lines.join("\r\n")
+}
+
 export function ledgerCsvFileName(name: string, now: Date = new Date()): string {
   const shifted = new Date(now.getTime() + 8 * 60 * 60 * 1000)
   const date = shifted.toISOString().slice(0, 10).replace(/-/gu, "")

@@ -14,6 +14,8 @@ import { archiveFolderCodeOfId } from './archive-catalog.ts';
 import { archiveVisibilitySql } from './archive-files.ts';
 import { LIDA_LEDGER_CARDS } from './archive-tree.ts';
 import { dailyRecordSubTypeLabel } from './daily-records-catalog.ts';
+import { aggregateNoticeLedger } from './ledger-notices.ts';
+import { aggregatePersonnelLedger } from './ledger-personnel.ts';
 
 /** 台账纳入的记录状态：暂存是未完成的草稿，不纳入台账。 */
 export const LEDGER_RECORD_STATUSES = ['submitted', 'approved', 'returned'] as const;
@@ -80,7 +82,23 @@ export interface LedgerPendingSource {
   readonly reason: string;
 }
 
-export type LedgerSource = LedgerRecordsSource | LedgerFilesSource | LedgerPendingSource;
+/** F-62 通知单台账：已被总监即时审批通过的通知单，按质量/安全勾选分表。 */
+export interface LedgerNoticesSource {
+  readonly kind: 'notices';
+  readonly category: 'quality' | 'safety';
+}
+
+/** F-62 施工单位人员台账：本项目施工人员花名册。 */
+export interface LedgerPersonnelSource {
+  readonly kind: 'personnel';
+}
+
+export type LedgerSource =
+  | LedgerRecordsSource
+  | LedgerFilesSource
+  | LedgerPendingSource
+  | LedgerNoticesSource
+  | LedgerPersonnelSource;
 
 /**
  * 33 个台账的数据来源（规格 §2.10 + 任务说明 1.1）。
@@ -90,8 +108,8 @@ const LEDGER_SOURCES = {
   hazard_inspection: { kind: 'records', groupCode: 'inspection', subTypes: ['hazard'] },
   hazard_side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['hazard'] },
   hazard_acceptance: { kind: 'records', groupCode: 'acceptance', subTypes: ['hazard'] },
-  quality_notice: { kind: 'pending', reason: '依赖通知单模块' },
-  safety_notice: { kind: 'pending', reason: '依赖通知单模块' },
+  quality_notice: { kind: 'notices', category: 'quality' },
+  safety_notice: { kind: 'notices', category: 'safety' },
   contact_sheet: { kind: 'records', groupCode: 'document', subTypes: ['contact_sheet'] },
   nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
   side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['quality', 'safety'] },
@@ -126,7 +144,7 @@ const LEDGER_SOURCES = {
     subTypes: ['personnel_qualification'],
   },
   equipment: { kind: 'records', groupCode: 'acceptance', subTypes: ['equipment_entry'] },
-  contractor_personnel: { kind: 'pending', reason: '依赖施工人员花名册' },
+  contractor_personnel: { kind: 'personnel' },
   technical_documents: { kind: 'files' },
   contract: { kind: 'files' },
   construction_plan_review: {
@@ -284,6 +302,10 @@ export async function listLedgerSummaries(
     [scope.tenantId, scope.projectId],
   );
 
+  // F-62：通知单两张台账与施工单位人员台账的纳入条数与最近更新。
+  const noticeAggregate = await aggregateNoticeLedger(db, scope);
+  const personnelAggregate = await aggregatePersonnelLedger(db, scope);
+
   return LEDGER_DEFINITIONS.map((definition) => {
     const source = definition.source;
     const recordRows =
@@ -294,11 +316,21 @@ export async function listLedgerSummaries(
               source.subTypes.includes(row.sub_type),
           )
         : [];
-    const recordCount = recordRows.reduce((sum, row) => sum + row.count, 0);
-    const recordLatest = recordRows.reduce<Date | null>(
-      (latest, row) => latestOf(latest, row.latest),
-      null,
-    );
+    const recordCount =
+      source.kind === 'notices'
+        ? noticeAggregate[source.category].count
+        : source.kind === 'personnel'
+          ? personnelAggregate.count
+          : recordRows.reduce((sum, row) => sum + row.count, 0);
+    const recordLatest =
+      source.kind === 'notices'
+        ? noticeAggregate[source.category].latestUpdatedAt
+        : source.kind === 'personnel'
+          ? personnelAggregate.latestUpdatedAt
+          : recordRows.reduce<Date | null>(
+              (latest, row) => latestOf(latest, row.latest),
+              null,
+            );
 
     const fileRow = filesResult.rows.find((row) => row.folder_code === definition.folderCode);
     const exportRow = exportsResult.rows.find((row) => row.ledger_code === definition.code);
