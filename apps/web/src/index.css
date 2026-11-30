@@ -113,6 +113,9 @@
 }
 
 :root {
+  /* 让浏览器按主题绘制原生控件（日期图标、下拉、滚动条），不依赖单个 input 打补丁 */
+  color-scheme: light;
+
   /* 工地橙色阶：50 最浅、950 最深，600 为主色 */
   --brand-50: #fff3ed;
   --brand-100: #ffe6d8;
@@ -196,6 +199,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   /* 状态语义色（深色）：深底 + 浅字，保持同一套色相 */
   --tone-amber-bg: #2a1f06;
   --tone-amber-fg: #fcd34d;
