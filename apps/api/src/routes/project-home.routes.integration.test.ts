@@ -220,6 +220,25 @@ async function insertWeeklyReport(
   );
 }
 
+async function insertMonthlyReport(
+  db: Db,
+  input: {
+    tenantId: string;
+    projectId: string;
+    userId: string;
+    periodStart: string;
+    periodEnd: string;
+    status: string;
+  },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO monthly_reports
+       (tenant_id, project_id, period_start, period_end, status, created_by_user_id)
+     VALUES ($1, $2, $3::date, $4::date, $5, $6)`,
+    [input.tenantId, input.projectId, input.periodStart, input.periodEnd, input.status, input.userId],
+  );
+}
+
 async function insertHazard(
   db: Db,
   input: {
@@ -378,7 +397,7 @@ describe('F-54 项目首页接口', () => {
           ['监理日志', '待接入', true],
           ['安全日志', '待接入', true],
           ['周报', '0份', false],
-          ['月报', '待接入', true],
+          ['月报', '0份', false],
           ['质量监理通知单', '待接入', true],
           ['安全监理通知单', '待接入', true],
           ['专项检查', '0次', false],
@@ -669,6 +688,23 @@ describe('F-54 项目首页接口', () => {
           periodStart: '2026-03-09',
           status: 'draft',
         });
+        await insertMonthlyReport(db, {
+          tenantId: fixture.tenantA.tenantId,
+          projectId: pid,
+          userId,
+          periodStart: '2026-03-01',
+          periodEnd: '2026-03-31',
+          status: 'submitted',
+        });
+        // 暂存月报不参与首页计数。
+        await insertMonthlyReport(db, {
+          tenantId: fixture.tenantA.tenantId,
+          projectId: pid,
+          userId,
+          periodStart: '2026-02-01',
+          periodEnd: '2026-02-28',
+          status: 'draft',
+        });
         for (const [subType, status] of [
           ['special', 'submitted'],
           ['special', 'draft'],
@@ -693,7 +729,7 @@ describe('F-54 项目首页接口', () => {
           '待接入',
           '待接入',
           '1份',
-          '待接入',
+          '1份',
           '待接入',
           '待接入',
           '1次',
