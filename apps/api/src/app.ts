@@ -20,7 +20,9 @@ import { registerCompanyOverviewRoutes } from './routes/company-overview.ts';
 import { registerConstructionWorkerRoutes } from './routes/construction-workers.ts';
 import { createTokenServiceFromEnv, registerAuthRoutes } from './routes/auth.ts';
 import { registerDailyRecordRoutes } from './routes/daily-records.ts';
+import { registerEventRoutes } from './routes/events.ts';
 import { registerHazardRoutes } from './routes/hazards.ts';
+import { registerInstantApprovalRoutes } from './routes/instant-approvals.ts';
 import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
@@ -271,6 +273,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerWeeklyReportRoutes(app, { db: appDb, logger });
   registerMonthlyReportRoutes(app, { db: appDb, logger });
   registerApprovalRoutes(app, { db: appDb, logger });
+  registerInstantApprovalRoutes(app, { db: appDb, logger });
+  registerEventRoutes(app, { db: appDb, logger });
   registerHazardRoutes(app, {
     db: appDb,
     logger,

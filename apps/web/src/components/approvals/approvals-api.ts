@@ -6,6 +6,9 @@ import type {
   ApprovalsResult,
   ApprovePayload,
   ApproveResult,
+  InstantApprovalDecision,
+  InstantApprovalList,
+  InstantApprovalsApi,
   PendingApprovalList,
   PendingApprovalParams,
   ReturnPayload,
@@ -65,6 +68,34 @@ export function createApprovalsApi(
           `${approvalsPath(projectId, "logs")}?page=${params.page}&pageSize=${params.pageSize}`,
           { signal: params.signal },
         ),
+      ),
+  }
+}
+
+/** F-59 通知单-即时审批接口适配器。 */
+export function createInstantApprovalsApi(
+  request: <T>(
+    path: string,
+    init?: { method?: string; body?: unknown; signal?: AbortSignal },
+  ) => Promise<ApiResult<T>> = apiRequest,
+): InstantApprovalsApi {
+  return {
+    listInstant: async (projectId, params) =>
+      adapt(
+        await request<InstantApprovalList>(approvalsPath(projectId, "instant"), {
+          signal: params?.signal,
+        }),
+      ),
+    decideInstant: async (projectId: string, id: string, decision: InstantApprovalDecision) =>
+      adapt(
+        await request<{
+          id: string
+          decision: InstantApprovalDecision
+          eventId: string | null
+        }>(`${approvalsPath(projectId, `instant/${encodeURIComponent(id)}`)}/decision`, {
+          method: "POST",
+          body: { decision },
+        }),
       ),
   }
 }

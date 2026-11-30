@@ -1,0 +1,90 @@
+/** F-59 事件提醒前端类型与接口适配器。 */
+
+export type EventSourceKind = "notice" | "contact_form"
+
+/** 立达口径：0 未处理、1 已完成、2 未通过。 */
+export type ProjectEventStatus = 0 | 1 | 2
+
+export type ProjectEventFilter = "all" | "pending" | "handled"
+
+export interface EventSourceForm {
+  readonly kind: EventSourceKind
+  readonly processingTime: string
+  readonly recipient: string | null
+  readonly cc: string | null
+  readonly reason: string
+  readonly content: string | null
+  readonly archive: boolean
+  readonly isQuality: boolean
+  readonly isSafety: boolean
+}
+
+export interface ProjectEventItem {
+  readonly id: string
+  readonly name: string
+  readonly content: string | null
+  readonly isQuality: boolean
+  readonly isSafety: boolean
+  readonly status: ProjectEventStatus
+  readonly sourceKind: EventSourceKind
+  readonly sourceId: string
+  readonly draftConclusion: string | null
+  readonly completedAt: string | null
+  readonly createdAt: string
+  readonly projectName: string
+  readonly source: EventSourceForm
+}
+
+export interface ProjectEventRecordItem {
+  readonly id: string
+  readonly conclusion: string
+  readonly passed: boolean
+  readonly handledByUserId: string
+  readonly handledByName: string
+  readonly handledAt: string
+}
+
+export interface ProjectEventDetail extends ProjectEventItem {
+  readonly records: ProjectEventRecordItem[]
+  readonly currentUserName: string
+}
+
+export interface ProjectEventList {
+  readonly items: ProjectEventItem[]
+  readonly total: number
+  readonly page: number
+  readonly pageSize: number
+}
+
+export interface ProjectEventListParams {
+  readonly date?: string
+  readonly filter: ProjectEventFilter
+  readonly page: number
+  readonly pageSize: number
+  readonly signal?: AbortSignal
+}
+
+export interface HandleEventPayload {
+  readonly conclusion: string
+  readonly passed?: boolean
+  readonly draft: boolean
+}
+
+export type EventsResult<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: { readonly message: string } }
+
+export interface EventsApi {
+  list(projectId: string, params: ProjectEventListParams): Promise<EventsResult<ProjectEventList>>
+  get(projectId: string, eventId: string): Promise<EventsResult<ProjectEventDetail>>
+  updateType(
+    projectId: string,
+    eventId: string,
+    payload: { readonly isQuality: boolean; readonly isSafety: boolean },
+  ): Promise<EventsResult<ProjectEventItem>>
+  handle(
+    projectId: string,
+    eventId: string,
+    payload: HandleEventPayload,
+  ): Promise<EventsResult<{ readonly id: string; readonly status: ProjectEventStatus }>>
+}

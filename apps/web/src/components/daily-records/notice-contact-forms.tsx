@@ -19,10 +19,26 @@ import { DateField } from "./fields/date-field"
 import { TextField } from "./fields/text-field"
 import { isValidRecordDate } from "./record-content"
 import type {
+  NoticeContactFormApprovalStatus,
   NoticeContactFormKind,
   NoticeContactFormRecord,
   NoticeContactFormValues,
 } from "./types"
+
+/** 各单据的审批状态；已审批/未通过的单据在表单里只读，保存时不提交。 */
+export type NoticeContactFormStatuses = Partial<
+  Record<NoticeContactFormKind, NoticeContactFormApprovalStatus>
+>
+
+export function isNoticeContactFormDecided(
+  status: NoticeContactFormApprovalStatus | undefined,
+): boolean {
+  return status !== undefined && status !== "pending"
+}
+
+function approvalStatusLabel(status: NoticeContactFormApprovalStatus): string {
+  return status === "approved" ? "已审批" : status === "rejected" ? "未通过" : "待审批"
+}
 
 export const NOTICE_CONTACT_FORM_KINDS: readonly NoticeContactFormKind[] = [
   "contact_form",
@@ -129,11 +145,15 @@ export function draftToWriteInput(
   }
 }
 
-/** 前端校验与后端一致：选「是」时处理时间、事由必填。 */
-export function validateNoticeContactFormDrafts(drafts: NoticeContactFormDrafts): string | null {
+/** 前端校验与后端一致：选「是」时处理时间、事由必填；已审批单据不再校验。 */
+export function validateNoticeContactFormDrafts(
+  drafts: NoticeContactFormDrafts,
+  statuses?: NoticeContactFormStatuses,
+): string | null {
   for (const kind of NOTICE_CONTACT_FORM_KINDS) {
     const draft = drafts[kind]
     if (!draft.enabled) continue
+    if (isNoticeContactFormDecided(statuses?.[kind])) continue
     const { sectionLabel } = KIND_META[kind]
     if (!isValidRecordDate(draft.processingTime)) {
       return `${sectionLabel}：请选择合法的处理时间`
@@ -247,6 +267,7 @@ function YesNoRadio({
 function NoticeContactFormEditor({
   kind,
   draft,
+  status,
   onChange,
   unitOptions,
   projectName,
@@ -254,6 +275,7 @@ function NoticeContactFormEditor({
 }: {
   readonly kind: NoticeContactFormKind
   readonly draft: NoticeContactFormDraft
+  readonly status?: NoticeContactFormApprovalStatus
   readonly onChange: (next: NoticeContactFormDraft) => void
   readonly unitOptions: readonly string[]
   readonly projectName: string
@@ -263,6 +285,8 @@ function NoticeContactFormEditor({
   const meta = KIND_META[kind]
   const update = (patch: Partial<NoticeContactFormDraft>) => onChange({ ...draft, ...patch })
   const fieldId = (name: string) => `${idRoot}-${kind}-${name}`
+  const decided = isNoticeContactFormDecided(status)
+  const readOnly = disabled || decided
 
   return (
     <section aria-label={meta.sectionLabel} className="space-y-3 rounded-lg border p-3">
@@ -272,9 +296,21 @@ function NoticeContactFormEditor({
           idPrefix={`${idRoot}-${kind}-enabled`}
           label={meta.generateLabel}
           value={draft.enabled}
-          disabled={disabled}
+          disabled={readOnly}
           onChange={(enabled) => update({ enabled })}
         />
+        {decided && status !== undefined ? (
+          <span
+            role="status"
+            className={
+              status === "approved"
+                ? "text-xs font-medium text-tone-emerald-fg"
+                : "text-xs font-medium text-tone-rose-fg"
+            }
+          >
+            {approvalStatusLabel(status)}
+          </span>
+        ) : null}
       </div>
       {draft.enabled ? (
         <div className="space-y-3">
@@ -284,7 +320,7 @@ function NoticeContactFormEditor({
               id={fieldId("processingTime")}
               label="处理时间"
               value={draft.processingTime}
-              readOnly={disabled}
+              readOnly={readOnly}
               onChange={(processingTime) => update({ processingTime })}
             />
           </div>
@@ -294,7 +330,7 @@ function NoticeContactFormEditor({
               id={fieldId("recipient")}
               label="发文对象"
               value={draft.recipient}
-              readOnly={disabled}
+              readOnly={readOnly}
               maxLength={500}
               suggestions={unitOptions}
               onChange={(recipient) => update({ recipient })}
@@ -306,7 +342,7 @@ function NoticeContactFormEditor({
               id={fieldId("cc")}
               label="抄送单位"
               value={draft.cc}
-              readOnly={disabled}
+              readOnly={readOnly}
               maxLength={500}
               suggestions={unitOptions}
               onChange={(cc) => update({ cc })}
@@ -318,7 +354,7 @@ function NoticeContactFormEditor({
               id={fieldId("reason")}
               label="事由"
               value={draft.reason}
-              readOnly={disabled}
+              readOnly={readOnly}
               multiline
               maxLength={2000}
               onChange={(reason) => update({ reason })}
@@ -330,7 +366,7 @@ function NoticeContactFormEditor({
               id={fieldId("content")}
               label="内容"
               value={draft.content}
-              readOnly={disabled}
+              readOnly={readOnly}
               multiline
               maxLength={2000}
               onChange={(content) => update({ content })}
@@ -342,7 +378,7 @@ function NoticeContactFormEditor({
               idPrefix={`${idRoot}-${kind}-archive`}
               label="是否归档"
               value={draft.archive}
-              disabled={disabled}
+              disabled={readOnly}
               onChange={(archive) => update({ archive })}
             />
           </div>
@@ -353,7 +389,7 @@ function NoticeContactFormEditor({
                 <Checkbox
                   id={fieldId("isQuality")}
                   checked={draft.isQuality}
-                  disabled={disabled}
+                  disabled={readOnly}
                   onCheckedChange={(checked) => update({ isQuality: checked === true })}
                 />
                 <Label htmlFor={fieldId("isQuality")} className="font-normal">
@@ -364,7 +400,7 @@ function NoticeContactFormEditor({
                 <Checkbox
                   id={fieldId("isSafety")}
                   checked={draft.isSafety}
-                  disabled={disabled}
+                  disabled={readOnly}
                   onCheckedChange={(checked) => update({ isSafety: checked === true })}
                 />
                 <Label htmlFor={fieldId("isSafety")} className="font-normal">
@@ -404,6 +440,8 @@ export interface NoticeContactFormSectionProps {
   readonly unitOptions: readonly string[]
   readonly projectName: string
   readonly disabled: boolean
+  /** 各单据审批状态；已审批/未通过的单据只读。不传时保持原行为。 */
+  readonly statuses?: NoticeContactFormStatuses
 }
 
 /** 通用记录表单末尾的「工作联系单 / 通知单」公共尾部；默认选「否」时收起。 */
@@ -413,6 +451,7 @@ export function NoticeContactFormSection({
   unitOptions,
   projectName,
   disabled,
+  statuses,
 }: NoticeContactFormSectionProps) {
   return (
     <fieldset className="space-y-3">
@@ -422,6 +461,7 @@ export function NoticeContactFormSection({
           key={kind}
           kind={kind}
           draft={drafts[kind]}
+          status={statuses?.[kind]}
           unitOptions={unitOptions}
           projectName={projectName}
           disabled={disabled}

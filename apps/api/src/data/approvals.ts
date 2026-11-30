@@ -17,9 +17,14 @@ import type { MonthlyReportTextFields } from './monthly-reports.ts';
 import type { ProjectStatus } from './types.ts';
 import type { WeeklyReportTextFields } from './weekly-reports.ts';
 
-export type ApprovalTargetType = 'daily_record' | 'weekly_report' | 'monthly_report';
+export type ApprovalTargetType =
+  | 'daily_record'
+  | 'weekly_report'
+  | 'monthly_report'
+  | 'notice_contact_form';
 
-export type ApprovalDecision = 'approved' | 'returned';
+/** 即时审批的「不通过」用 rejected：不要求原因、不带批次（F-59）。 */
+export type ApprovalDecision = 'approved' | 'returned' | 'rejected';
 
 export const APPROVAL_EXPECTED_STATUS = 'submitted' as const;
 
@@ -62,6 +67,7 @@ export function dailyRecordTypeLabel(groupCode: string, subType: string): string
 export function approvalTargetTypeLabel(targetType: ApprovalTargetType): string {
   if (targetType === 'weekly_report') return '监理周报';
   if (targetType === 'monthly_report') return '监理月报';
+  if (targetType === 'notice_contact_form') return '通知单/联系单';
   return '每日记录';
 }
 
@@ -566,6 +572,8 @@ interface ApprovalLogRow {
   weekly_period_end: string | null;
   monthly_period_start: string | null;
   monthly_period_end: string | null;
+  notice_kind: 'notice' | 'contact_form' | null;
+  notice_reason: string | null;
 }
 
 /** 审批记录：只读、按审批时间倒序；对象已删除时保留日志并标记。 */
@@ -587,7 +595,8 @@ export async function listApprovalLogs(
             d.group_code AS daily_group_code, d.sub_type AS daily_sub_type,
             d.summary AS daily_summary,
             wr.period_start AS weekly_period_start, wr.period_end AS weekly_period_end,
-            mr.period_start AS monthly_period_start, mr.period_end AS monthly_period_end
+            mr.period_start AS monthly_period_start, mr.period_end AS monthly_period_end,
+            f.kind AS notice_kind, f.reason AS notice_reason
      FROM approval_logs al
      INNER JOIN users u ON u.id = al.decided_by_user_id
      LEFT JOIN daily_records d
@@ -605,6 +614,11 @@ export async function listApprovalLogs(
       AND mr.tenant_id = al.tenant_id
       AND mr.project_id = al.project_id
       AND mr.id = al.target_id
+     LEFT JOIN notice_contact_forms f
+       ON al.target_type = 'notice_contact_form'
+      AND f.tenant_id = al.tenant_id
+      AND f.project_id = al.project_id
+      AND f.id = al.target_id
      WHERE al.tenant_id = $1 AND al.project_id = $2
      ORDER BY al.decided_at DESC, al.id DESC
      LIMIT $3 OFFSET $4`,
@@ -628,17 +642,25 @@ export async function listApprovalLogs(
       const deleted =
         row.target_type === 'daily_record'
           ? row.daily_summary === null
-          : periodStart === null;
+          : row.target_type === 'notice_contact_form'
+            ? row.notice_kind === null
+            : periodStart === null;
       const targetSummary =
         row.target_type === 'daily_record'
           ? row.daily_summary
-          : periodStart !== null && periodEnd !== null
-            ? `${periodStart} 至 ${periodEnd}`
-            : null;
+          : row.target_type === 'notice_contact_form'
+            ? row.notice_reason
+            : periodStart !== null && periodEnd !== null
+              ? `${periodStart} 至 ${periodEnd}`
+              : null;
       const typeLabel =
         row.target_type === 'daily_record' && row.daily_group_code !== null && row.daily_sub_type !== null
           ? dailyRecordTypeLabel(row.daily_group_code, row.daily_sub_type)
-          : approvalTargetTypeLabel(row.target_type);
+          : row.target_type === 'notice_contact_form' && row.notice_kind !== null
+            ? row.notice_kind === 'notice'
+              ? '通知单'
+              : '联系单'
+            : approvalTargetTypeLabel(row.target_type);
       return {
         id: row.id,
         targetType: row.target_type,

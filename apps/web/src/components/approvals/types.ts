@@ -1,9 +1,13 @@
 import type { MonthlyReportTextFields } from "@/components/monthly-reports/types"
 import type { WeeklyReportTextFields } from "@/components/weekly-reports/types"
 
-export type ApprovalTargetType = "daily_record" | "weekly_report" | "monthly_report"
+export type ApprovalTargetType =
+  | "daily_record"
+  | "weekly_report"
+  | "monthly_report"
+  | "notice_contact_form"
 
-export type ApprovalDecision = "approved" | "returned"
+export type ApprovalDecision = "approved" | "returned" | "rejected"
 
 export interface PendingApprovalBase {
   readonly id: string
@@ -110,4 +114,36 @@ export interface ApprovalsApi {
     projectId: string,
     params: { readonly page: number; readonly pageSize: number; readonly signal?: AbortSignal },
   ): Promise<ApprovalsResult<ApprovalLogList>>
+}
+
+/** F-59 通知单-即时审批：一次显示一条待审批单据。 */
+export type InstantApprovalKind = "notice" | "contact_form"
+
+export type InstantApprovalDecision = "approved" | "rejected"
+
+export interface InstantApprovalItem {
+  readonly id: string
+  readonly kind: InstantApprovalKind
+  readonly projectName: string
+  readonly reason: string | null
+  readonly recipient: string | null
+  readonly content: string | null
+  readonly createdAt: string
+}
+
+export interface InstantApprovalList {
+  readonly items: InstantApprovalItem[]
+  readonly total: number
+}
+
+export interface InstantApprovalsApi {
+  listInstant(
+    projectId: string,
+    params?: { readonly signal?: AbortSignal },
+  ): Promise<ApprovalsResult<InstantApprovalList>>
+  decideInstant(
+    projectId: string,
+    id: string,
+    decision: InstantApprovalDecision,
+  ): Promise<ApprovalsResult<{ readonly id: string; readonly decision: InstantApprovalDecision; readonly eventId: string | null }>>
 }

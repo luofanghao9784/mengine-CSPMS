@@ -119,8 +119,8 @@ function makeHome(overrides: Partial<ProjectHomeData> = {}): ProjectHomeData {
         { key: "safetyLog", label: "安全日志", pending: true, value: "待接入" },
         { key: "weekly", label: "周报", pending: false, value: "0份" },
         { key: "monthly", label: "月报", pending: false, value: "0份" },
-        { key: "qualityNotice", label: "质量监理通知单", pending: true, value: "待接入" },
-        { key: "safetyNotice", label: "安全监理通知单", pending: true, value: "待接入" },
+        { key: "qualityNotice", label: "质量监理通知单", pending: false, value: "1/1份" },
+        { key: "safetyNotice", label: "安全监理通知单", pending: false, value: "2/3份" },
         { key: "specialCheck", label: "专项检查", pending: false, value: "0次" },
         { key: "externalCheck", label: "外部检查", pending: false, value: "0次" },
       ],
@@ -222,7 +222,9 @@ describe("ProjectHomePage", () => {
     const daily = sectionOf("监理日常工作")
     expect(within(daily).getAllByText("0份")).toHaveLength(2)
     expect(within(daily).getAllByText("0次")).toHaveLength(2)
-    expect(within(daily).getAllByText("待接入")).toHaveLength(4)
+    expect(within(daily).getAllByText("待接入")).toHaveLength(2)
+    expect(within(daily).getByText("1/1份")).toBeInTheDocument()
+    expect(within(daily).getByText("2/3份")).toBeInTheDocument()
 
     const hazards = sectionOf("危大工程管理")
     expect(within(hazards).getByRole("heading", { level: 4, name: "危大工程" })).toBeInTheDocument()
