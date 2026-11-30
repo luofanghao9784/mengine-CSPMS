@@ -40,7 +40,9 @@ unset STUB_SERVER_ROOT STUB_OMIT_PRISMA_PROD STUB_FAIL_SHA STUB_PSQL_FAIL STUB_P
   STUB_JIANLI_API_UNIT CURL_STUB_START_TS STUB_HEALTHZ_START_TS JIANLI_PNPM_REGISTRY \
   STUB_LOGIN_SMOKE_MODE DEPLOY_REQUIRE_LOGIN_SMOKE DEPLOY_SEED_CREDENTIALS_FILE STUB_CURL_ARGV_LOG \
   STUB_DIR_BASE STUB_DIR_DATA STUB_DIR_INCOMING STUB_DIR_RELEASES STUB_DIR_BACKUPS \
-  STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS DO_REQUIRE_LOGIN_SMOKE || true
+  STUB_DIR_DEPLOY_LOGS STUB_DIR_SHARED_LIB STUB_DIR_SHARED_SCRIPTS DO_REQUIRE_LOGIN_SMOKE \
+  STUB_UPLOAD_TRUNCATE_ONCE STUB_UPLOAD_SHA_OVERRIDE STUB_SCP_FAIL_MATCH \
+  DEPLOY_UPLOAD_CHUNK_KB DEPLOY_CHUNK_RETRIES DEPLOY_CHUNK_RETRY_DELAY || true
 
 STUB_FAKE_PASSWORD='测试-口令-仅桩'
 STUB_FAKE_TOKEN='测试-令牌-仅桩-不可外泄'
@@ -1720,6 +1722,256 @@ if grep -q 'SEED_DEMO_ENABLED' "$REMOTE_SH" && grep -q 'SEED_CREDENTIALS_FILE' "
   pass 'F-29：remote-deploy --seed 传递种子环境变量'
 else
   fail 'F-29：种子环境变量未接入'
+fi
+
+section '20. F-60 网络重试退出码与上传失败逐个检查'
+# 验收 1：一直失败时 retry_network 必须返回真实的非 0（修复前会返回 0）。
+rc=0
+(
+  DEPLOY_LOG_TAG='F-60 重试'
+  BASE=/opt/jianli
+  export DEPLOY_NETWORK_RETRIES=3 DEPLOY_NETWORK_RETRY_DELAY=0
+  # shellcheck source=../lib/common.sh
+  source "$DEPLOY_DIR/lib/common.sh"
+  retry_network false
+) >"$WORK/f60-retry-fail.txt" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  pass "retry_network 3 次都失败时返回非 0（$rc）"
+else
+  fail 'retry_network 3 次都失败仍返回 0'
+fi
+# 第 2 次成功：返回 0，且真的只调用了两次。
+rc=0
+(
+  DEPLOY_LOG_TAG='F-60 重试'
+  BASE=/opt/jianli
+  export DEPLOY_NETWORK_RETRIES=3 DEPLOY_NETWORK_RETRY_DELAY=0
+  export F60_RETRY_COUNTER="$WORK/f60-retry-counter"
+  : >"$F60_RETRY_COUNTER"
+  # shellcheck disable=SC2317
+  f60_flaky() {
+    printf 'x\n' >>"$F60_RETRY_COUNTER"
+    [ "$(wc -l <"$F60_RETRY_COUNTER")" -ge 2 ]
+  }
+  # shellcheck source=../lib/common.sh
+  source "$DEPLOY_DIR/lib/common.sh"
+  retry_network f60_flaky
+) >"$WORK/f60-retry-ok.txt" 2>&1 || rc=$?
+retry_calls=$(wc -l <"$WORK/f60-retry-counter" 2>/dev/null || echo 0)
+if [ "$rc" -eq 0 ] && [ "$retry_calls" -eq 2 ]; then
+  pass 'retry_network 第 2 次成功时返回 0 且只调用两次'
+else
+  fail "retry_network 第 2 次成功用例失败（rc=$rc，调用 $retry_calls 次）"
+fi
+
+init_stub_server
+export DEPLOY_NETWORK_RETRIES=1 DEPLOY_NETWORK_RETRY_DELAY=0
+# 验收 2：安装包上传失败 -> 中止、非 0、日志点名文件、不执行远端部署。
+export STUB_SCP_FAIL_MATCH='incoming/.*\.tar\.gz$'
+: >"$LOG"
+rc=0
+run_release --output-dir "$WORK/out-f60-bundle-fail" || rc=$?
+unset STUB_SCP_FAIL_MATCH
+bundle_name=$(find "$WORK/out-f60-bundle-fail" -maxdepth 1 -name '*.tar.gz' -printf '%f\n' 2>/dev/null | head -n 1)
+if [ "$rc" -ne 0 ]; then
+  pass '安装包上传失败时部署非 0 退出'
+else
+  fail "安装包上传失败仍返回 0"
+fi
+if [ -n "$bundle_name" ] && grep -qF -- "$bundle_name" "$WORK/all.txt"; then
+  pass '上传失败日志点名安装包文件'
+else
+  fail "上传失败日志缺少安装包文件名（$bundle_name）"
+fi
+expect "$WORK/all.txt" '上传失败' '上传失败输出含「上传失败」'
+if grep -q 'systemd-run' "$LOG"; then
+  fail '安装包上传失败后仍调用了远端部署'
+else
+  pass '安装包上传失败后未调用远端部署'
+fi
+
+# 验收 3：中间某个 lib 脚本上传失败 -> 同样中止。
+init_stub_server
+export STUB_SCP_FAIL_MATCH='lib/smoke\.sh$'
+: >"$LOG"
+rc=0
+run_release --output-dir "$WORK/out-f60-lib-fail" || rc=$?
+unset STUB_SCP_FAIL_MATCH
+if [ "$rc" -ne 0 ]; then
+  pass 'lib 脚本上传失败时部署非 0 退出'
+else
+  fail 'lib 脚本上传失败仍返回 0'
+fi
+expect "$WORK/all.txt" 'lib/smoke.sh' '上传失败日志点名 lib/smoke.sh'
+if grep -q 'systemd-run' "$LOG"; then
+  fail 'lib 脚本上传失败后仍调用了远端部署'
+else
+  pass 'lib 脚本上传失败后未调用远端部署'
+fi
+unset DEPLOY_NETWORK_RETRIES DEPLOY_NETWORK_RETRY_DELAY
+
+section '21. F-60 分块续传'
+# 小文件：200 KB，按 64 KB 分 4 块。
+dd if=/dev/urandom of="$WORK/f60-200k.bin" bs=1024 count=200 2>/dev/null
+f60_local_sha=$(sha256_of "$WORK/f60-200k.bin")
+f60_stub_root() { deploy_stub_path; }
+
+# 用真实的 chunked-upload.sh 跑一次上传；$1 本地文件，$2 远端路径。
+f60_chunk_upload() {
+  local local_file=$1
+  local remote_path=$2
+  (
+    STUB_SERVER_ROOT=$(deploy_stub_path)
+    export STUB_SERVER_ROOT
+    export BASE='/opt/jianli' DEPLOY_LOG_TAG='F-60 上传'
+    export DEPLOY_UPLOAD_CHUNK_KB="${F60_CHUNK_KB:-64}"
+    export DEPLOY_CHUNK_RETRIES="${F60_CHUNK_RETRIES:-3}"
+    export DEPLOY_CHUNK_RETRY_DELAY=0
+    export STUB_SSH_LOG="$WORK/chunk-ssh.log"
+    PATH="$STUB_DIR:$STUB_BIN:$PATH"
+    # shellcheck source=../lib/common.sh
+    source "$DEPLOY_DIR/lib/common.sh"
+    # shellcheck source=../lib/chunked-upload.sh
+    source "$DEPLOY_DIR/lib/chunked-upload.sh"
+    deploy_upload_file "$local_file" mengine-test "$remote_path"
+  ) 2>"$WORK/chunk-err.txt"
+}
+
+f60_no_part_left() {
+  find "$(f60_stub_root)/opt/jianli/incoming" -name '*.part*' -print -quit 2>/dev/null
+}
+
+# 验收 4：200 KB / 64 KB 分块上传，远端完整、sha 一致、无分块残留。
+init_stub_server
+: >"$WORK/chunk-ssh.log"
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-200k.bin' || rc=$?
+f60_target="$(f60_stub_root)/opt/jianli/incoming/f60-200k.bin"
+if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "$f60_local_sha" ]; then
+  pass '分块上传 200 KB 后远端文件与本地 sha256 一致'
+else
+  fail "分块上传失败（rc=$rc）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+if [ -z "$(f60_no_part_left)" ]; then
+  pass '分块上传后无 .part 残留'
+else
+  fail '分块上传后仍有 .part 残留'
+fi
+
+# 验收 5：某块第一次写入被截断 -> 核对大小发现后自动重试成功。
+init_stub_server
+export STUB_UPLOAD_TRUNCATE_ONCE=1
+: >"$WORK/chunk-ssh.log"
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-trunc.bin' || rc=$?
+unset STUB_UPLOAD_TRUNCATE_ONCE
+f60_target="$(f60_stub_root)/opt/jianli/incoming/f60-trunc.bin"
+if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "$f60_local_sha" ]; then
+  pass '分块写入被截断后自动重试成功'
+else
+  fail "截断后重试用例失败（rc=$rc）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+trunc_writes=$(grep -cE 'cat > .*f60-trunc\.bin\.part00001' "$WORK/chunk-ssh.log" || true)
+if [ "${trunc_writes:-0}" -eq 2 ]; then
+  pass '截断的第 1 块共写入 2 次（首次 + 重试）'
+else
+  fail "第 1 块应写入 2 次，实际 ${trunc_writes:-0} 次"
+fi
+if [ -z "$(f60_no_part_left)" ]; then
+  pass '重试成功后无 .part 残留'
+else
+  fail '重试成功后仍有 .part 残留'
+fi
+
+# 续传：大小正确的分块跳过，大小错误的分块重传。
+init_stub_server
+f60_target="$(f60_stub_root)/opt/jianli/incoming/f60-resume.bin"
+dd if="$WORK/f60-200k.bin" of="$f60_target.part00001" bs=65536 count=1 2>/dev/null
+printf '演示-错误分块' >"$f60_target.part00002"
+: >"$WORK/chunk-ssh.log"
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-resume.bin' || rc=$?
+if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "$f60_local_sha" ]; then
+  pass '续传：已有分块合并后 sha256 一致'
+else
+  fail "续传用例失败（rc=$rc）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+skip_writes=$(grep -cE 'cat > .*f60-resume\.bin\.part00001' "$WORK/chunk-ssh.log" || true)
+redo_writes=$(grep -cE 'cat > .*f60-resume\.bin\.part00002' "$WORK/chunk-ssh.log" || true)
+if [ "${skip_writes:-0}" -eq 0 ] && [ "${redo_writes:-0}" -ge 1 ]; then
+  pass '续传跳过大小正确的分块并重传错误分块'
+else
+  fail "续传分块行为不符（正确块写入 ${skip_writes:-0} 次，错误块写入 ${redo_writes:-0} 次）"
+fi
+if [ -z "$(f60_no_part_left)" ]; then
+  pass '续传完成后无 .part 残留'
+else
+  fail '续传完成后仍有 .part 残留'
+fi
+
+# 验收 6：合并后 sha 不一致 -> 非 0，清理远端残留分块。
+init_stub_server
+export STUB_UPLOAD_SHA_OVERRIDE='0000000000000000000000000000000000000000000000000000000000000000'
+: >"$WORK/chunk-ssh.log"
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-sha-bad.bin' || rc=$?
+unset STUB_UPLOAD_SHA_OVERRIDE
+if [ "$rc" -ne 0 ] && grep -q 'sha256 不一致' "$WORK/chunk-err.txt"; then
+  pass '合并后 sha 不一致时返回非 0 并说明原因'
+else
+  fail "sha 不一致用例失败（rc=$rc）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
+fi
+if [ -z "$(f60_no_part_left)" ]; then
+  pass 'sha 不一致后分块已清理'
+else
+  fail 'sha 不一致后仍有 .part 残留'
+fi
+if [ ! -f "$(f60_stub_root)/opt/jianli/incoming/f60-sha-bad.bin" ]; then
+  pass 'sha 不一致时不留下无效的合并文件'
+else
+  fail 'sha 不一致时留下了无效的合并文件'
+fi
+
+# 非法分块大小直接拒绝，不发起上传。
+init_stub_server
+F60_CHUNK_KB='abc'
+rc=0
+f60_chunk_upload "$WORK/f60-200k.bin" '/opt/jianli/incoming/f60-bad-kb.bin' || rc=$?
+unset F60_CHUNK_KB
+if [ "$rc" -ne 0 ] && grep -q '必须是正整数' "$WORK/chunk-err.txt"; then
+  pass '非法 DEPLOY_UPLOAD_CHUNK_KB 被拒绝'
+else
+  fail "非法分块大小未被拒绝（rc=$rc）"
+fi
+
+# 验收 7（默认模式）：不设 DEPLOY_UPLOAD_CHUNK_KB 时仍走 scp。
+init_stub_server
+rc=0
+(
+  STUB_SERVER_ROOT=$(deploy_stub_path)
+  export STUB_SERVER_ROOT
+  export BASE='/opt/jianli' DEPLOY_LOG_TAG='F-60 默认上传'
+  unset DEPLOY_UPLOAD_CHUNK_KB
+  export STUB_SCP_LOG="$WORK/f60-default-scp.log"
+  : >"$STUB_SCP_LOG"
+  PATH="$STUB_SCP:$STUB_DIR:$STUB_BIN:$PATH"
+  # shellcheck source=../lib/common.sh
+  source "$DEPLOY_DIR/lib/common.sh"
+  # shellcheck source=../lib/chunked-upload.sh
+  source "$DEPLOY_DIR/lib/chunked-upload.sh"
+  deploy_upload_file "$WORK/f60-200k.bin" mengine-test '/opt/jianli/incoming/f60-default.bin'
+) >"$WORK/chunk-err.txt" 2>&1 || rc=$?
+f60_target="$(f60_stub_root)/opt/jianli/incoming/f60-default.bin"
+if [ "$rc" -eq 0 ] && [ -f "$f60_target" ] && [ "$(sha256_of "$f60_target")" = "$f60_local_sha" ] &&
+  grep -qF 'f60-default.bin' "$WORK/f60-default-scp.log"; then
+  pass '不设 DEPLOY_UPLOAD_CHUNK_KB 时仍用 scp 上传'
+else
+  fail "默认 scp 上传用例失败（rc=$rc）"
+  sed 's/^/      | /' "$WORK/chunk-err.txt" >&2
 fi
 
 printf '\n== 汇总 ==\n通过 %d 项，失败 %d 项\n' "$PASSED" "$FAILED"

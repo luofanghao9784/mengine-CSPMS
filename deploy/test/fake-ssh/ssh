@@ -5,6 +5,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUN_REMOTE="$HERE/../fake-server/run-remote.sh"
+probe_bin="$(cd "$HERE/../fake-bin" && pwd)"
 # shellcheck source=../lib/jianli-path-stub-map.sh
 source "$HERE/../lib/jianli-path-stub-map.sh"
 
@@ -26,6 +27,50 @@ fi
 probe=""
 if [[ $payload =~ MENGINE_PROBE=([A-Za-z0-9_-]+) ]]; then
   probe=${BASH_REMATCH[1]}
+fi
+
+# F-60：分块上传命令（MENGINE_UPLOAD=chunk）。按桩服务器根目录执行，
+# 允许写操作；与只读探测命令分开处理。
+upload_mode=""
+if [[ $payload =~ MENGINE_UPLOAD=([A-Za-z0-9_-]+) ]]; then
+  upload_mode=${BASH_REMATCH[1]}
+fi
+
+if [ -n "$upload_mode" ]; then
+  if [ "$upload_mode" != "chunk" ]; then
+    echo "桩：未知上传模式 $upload_mode" >&2
+    exit 93
+  fi
+  if [ -z "${STUB_SERVER_ROOT:-}" ]; then
+    echo '桩：上传命令需要 STUB_SERVER_ROOT' >&2
+    exit 94
+  fi
+  script=${payload#*: \"MENGINE_UPLOAD=$upload_mode\"}
+  script=${script#*$'\n'}
+  script=$(_stub_map_jianli_paths "$script" "${STUB_SERVER_ROOT}/opt/jianli")
+  export PATH="$probe_bin:$PATH"
+
+  # 模拟「合并后远端 sha256 与本地不一致」。
+  if [ -n "${STUB_UPLOAD_SHA_OVERRIDE:-}" ] && [[ $script == *sha256sum* ]]; then
+    printf '%s\n' "$STUB_UPLOAD_SHA_OVERRIDE"
+    exit 0
+  fi
+
+  # 模拟「某块第一次写入被截断」：只截断第一次带 cat > 的写入，随后放行。
+  if [ "${STUB_UPLOAD_TRUNCATE_ONCE:-0}" = "1" ] && [[ $script == *'cat >'* ]] &&
+    [ ! -f "$STUB_SERVER_ROOT/.stub-upload-truncated.once" ]; then
+    trunc_file=$(mktemp "${TMPDIR:-/tmp}/stub-upload.XXXXXX")
+    cat >"$trunc_file"
+    trunc_size=$(stat -c %s "$trunc_file")
+    head -c "$((trunc_size / 2))" "$trunc_file" >"$trunc_file.half"
+    : >"$STUB_SERVER_ROOT/.stub-upload-truncated.once"
+    rc=0
+    bash -c "$script" <"$trunc_file.half" || rc=$?
+    rm -f "$trunc_file" "$trunc_file.half"
+    exit "$rc"
+  fi
+
+  exec bash -c "$script"
 fi
 
 if [ -n "$remote_mode" ]; then
@@ -80,7 +125,6 @@ if [[ $scrubbed == *systemctl* ]]; then
   fi
 fi
 
-probe_bin="$(cd "$HERE/../fake-bin" && pwd)"
 export PATH="$probe_bin:$PATH"
 
 if [ -n "${STUB_SERVER_ROOT:-}" ]; then
