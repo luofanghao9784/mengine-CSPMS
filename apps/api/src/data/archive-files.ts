@@ -195,11 +195,20 @@ export interface CreateArchiveFileInput {
   readonly uploadedByUserId: string;
 }
 
+export interface CreateArchiveFileOptions {
+  /**
+   * F-52：在同一个事务内追加写入（例如危大上传暂存行）。
+   * 回调抛出时整笔事务回滚，不会留下只有 document_files 的半截数据。
+   */
+  readonly afterInsert?: (tx: Db, file: ArchiveFileRecord) => Promise<void>;
+}
+
 /** 新建文件元数据；项目必须处于进行中/结束申请中，与每日记录写入口径一致。 */
 export async function createArchiveFile(
   db: Db,
   scope: ProjectScope,
   input: CreateArchiveFileInput,
+  options: CreateArchiveFileOptions = {},
 ): Promise<ArchiveFileRecord> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
@@ -233,6 +242,9 @@ export async function createArchiveFile(
     const created = await readArchiveFileById(tx, scope, id);
     if (created === null) {
       throw new Error('创建资料文件后未能读回');
+    }
+    if (options.afterInsert !== undefined) {
+      await options.afterInsert(tx, created);
     }
     return created;
   });
@@ -407,13 +419,29 @@ export async function discardArchiveFileRecord(
   );
 }
 
-/** 删除本人文件；先删库行（事务内），提交后由调用方删磁盘文件。 */
-export async function deleteArchiveFile(
+/** 删除文件的附加策略：权限点与业务前置条件由调用方声明。 */
+export interface DeleteArchiveFilePolicy {
+  /** 删除所需权限点；资料归档默认 project.archive.upload。 */
+  readonly requiredPermission: string;
+  /** 在已锁住 document_files 行、校验过上传者之后执行；不满足时抛 ArchiveFileError。 */
+  readonly assertDeletable?: (
+    tx: Db,
+    file: { readonly id: string; readonly storageKey: string },
+  ) => Promise<void>;
+}
+
+/**
+ * 按调用方策略删除文件；先锁库行并校验可见性、上传者与业务前置条件，
+ * 再删库行（事务内），提交后由调用方删磁盘文件。
+ * F-52 危大暂存上传的取消删除复用这里，避免复制一套删除逻辑。
+ */
+export async function deleteArchiveFileWithPolicy(
   db: Db,
   scope: ProjectScope,
   id: string,
   actor: ArchiveFileActor,
   canSeeInternal: boolean,
+  policy: DeleteArchiveFilePolicy,
 ): Promise<{ readonly storageKey: string }> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
@@ -432,9 +460,15 @@ export async function deleteArchiveFile(
     }
     if (
       row.uploaded_by_user_id !== actor.userId ||
-      !actor.permissions.includes(ARCHIVE_VISIBILITY.uploadPermission)
+      !actor.permissions.includes(policy.requiredPermission)
     ) {
       throw new ArchiveFileError(ARCHIVE_FILE_ERROR_CODES.forbidden, '只能删除本人上传的资料');
+    }
+    if (policy.assertDeletable !== undefined) {
+      await policy.assertDeletable(tx, {
+        id,
+        storageKey: row.storage_key,
+      });
     }
 
     await tx.query(
@@ -443,5 +477,18 @@ export async function deleteArchiveFile(
       [scope.tenantId, scope.projectId, id],
     );
     return { storageKey: row.storage_key };
+  });
+}
+
+/** 删除本人资料归档文件；先删库行（事务内），提交后由调用方删磁盘文件。 */
+export async function deleteArchiveFile(
+  db: Db,
+  scope: ProjectScope,
+  id: string,
+  actor: ArchiveFileActor,
+  canSeeInternal: boolean,
+): Promise<{ readonly storageKey: string }> {
+  return deleteArchiveFileWithPolicy(db, scope, id, actor, canSeeInternal, {
+    requiredPermission: ARCHIVE_VISIBILITY.uploadPermission,
   });
 }

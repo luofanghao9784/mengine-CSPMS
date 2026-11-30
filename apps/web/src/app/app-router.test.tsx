@@ -171,6 +171,9 @@ function demoHazardsApi(): HazardsApi {
     uploadAttachment: async () => {
       throw new Error("用例不需要上传危大工程附件")
     },
+    deleteUpload: async () => {
+      throw new Error("用例不需要清理危大工程暂存附件")
+    },
   }
 }
 
