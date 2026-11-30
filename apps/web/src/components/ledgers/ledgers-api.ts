@@ -3,8 +3,8 @@ import { apiRequest, type ApiResult } from "@/lib/api/client"
 import type {
   LedgerExportResult,
   LedgerList,
-  LedgerRecordsList,
   LedgerRecordsParams,
+  LedgerRecordsResponse,
   LedgersApi,
   LedgersResult,
 } from "./types"
@@ -51,7 +51,7 @@ export function createLedgersApi(options: LedgersApiOptions = {}): LedgersApi {
       adapt(await request<LedgerList>(ledgerPath(projectId, ""), { signal })),
 
     listRecords: async (params) =>
-      adapt(await request<LedgerRecordsList>(buildRecordsPath(params), { signal: params.signal })),
+      adapt(await request<LedgerRecordsResponse>(buildRecordsPath(params), { signal: params.signal })),
 
     recordExport: async (projectId, code) =>
       adapt(

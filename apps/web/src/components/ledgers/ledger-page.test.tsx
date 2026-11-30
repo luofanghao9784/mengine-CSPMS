@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { findRecordSubType } from "@/components/daily-records/catalog"
 import type { ArchiveApi, ArchiveFileItem } from "@/components/archive/types"
 
-import { buildLedgerCsv, escapeCsvCell, ledgerCsvFileName } from "./ledger-csv"
+import { buildLedgerCsv, buildLedgerTableCsv, escapeCsvCell, ledgerCsvFileName } from "./ledger-csv"
 import { buildLedgerDisplayColumns, foldTableField, LedgerPage } from "./ledger-page"
 import type {
   LedgerCard,
@@ -14,6 +14,7 @@ import type {
   LedgerRecordItem,
   LedgerRecordsList,
   LedgerRecordsParams,
+  LedgerRecordsResponse,
   LedgersApi,
   LedgersResult,
 } from "./types"
@@ -42,7 +43,7 @@ function makeCard(overrides: Partial<LedgerCard> = {}): LedgerCard {
   }
 }
 
-const FILLERS: LedgerCard[] = Array.from({ length: 26 }, (_, index) => ({
+const FILLERS: LedgerCard[] = Array.from({ length: 24 }, (_, index) => ({
   code: `demo_ledger_${index + 1}`,
   name: `演示台账${index + 1}（测试）`,
   folderCode: `f${300 + index}`,
@@ -109,11 +110,11 @@ const CARDS: LedgerCard[] = [
     downloadCount: 0,
   }),
   makeCard({
-    code: "quality_notice",
-    name: "质量通知单台账",
-    folderCode: "f245",
+    code: "nonconformity",
+    name: "不合格项（质量/安全）处理台账",
+    folderCode: "f121",
     source: "pending",
-    pendingReason: "依赖通知单模块",
+    pendingReason: "不合格项的来源口径未获取",
     groupCode: undefined,
     subTypes: [],
     recordCount: 0,
@@ -132,6 +133,30 @@ const CARDS: LedgerCard[] = [
     fileCount: 1,
     latestUpdatedAt: "2026-02-02T02:00:00.000Z",
     downloadCount: 1,
+  }),
+  makeCard({
+    code: "quality_notice",
+    name: "质量通知单台账",
+    folderCode: "f245",
+    source: "notices",
+    groupCode: undefined,
+    subTypes: [],
+    recordCount: 1,
+    fileCount: 0,
+    latestUpdatedAt: "2026-03-06T02:00:00.000Z",
+    downloadCount: 0,
+  }),
+  makeCard({
+    code: "contractor_personnel",
+    name: "施工单位人员台账",
+    folderCode: "f268",
+    source: "personnel",
+    groupCode: undefined,
+    subTypes: [],
+    recordCount: 1,
+    fileCount: 0,
+    latestUpdatedAt: "2026-03-06T02:00:00.000Z",
+    downloadCount: 0,
   }),
   ...FILLERS,
 ]
@@ -268,6 +293,67 @@ const RECORDS: readonly LedgerRecordItem[] = [
   }),
 ]
 
+const TABLE_DATA: Readonly<Record<string, { columns: readonly string[]; rows: readonly (readonly string[])[] }>> = {
+  quality_notice: {
+    columns: [
+      "序号",
+      "通知单编号",
+      "事由",
+      "签发日期",
+      "发文对象",
+      "抄送单位",
+      "监理复查人",
+      "复查结论",
+      "通知单及回复单",
+    ],
+    rows: [
+      [
+        "1",
+        "202603051432",
+        "演示-质量通知事由（测试）",
+        "2026.03.06",
+        "测试-施工单位（演示）",
+        "测试-建设单位（演示）",
+        "测试-专监（演示）",
+        "演示-已整改（测试）",
+        "待接入",
+      ],
+    ],
+  },
+  contractor_personnel: {
+    columns: [
+      "序号",
+      "所属单位",
+      "岗位名称",
+      "姓名",
+      "电话号码",
+      "身份证号",
+      "证书名称",
+      "证书编号",
+      "有效期至",
+      "报审时间",
+      "离场时间",
+      "累计在场时间（天）",
+    ],
+    rows: [
+      [
+        "1",
+        "测试-施工单位（演示）",
+        "监理员",
+        "测试-人员甲（演示）",
+        "19900000001",
+        "110101199001011234",
+        "演示-证书（测试）",
+        "ZS-001",
+        "2027.01.01",
+        "2026.03.01",
+        "2026.03.05",
+        "5",
+      ],
+    ],
+  },
+}
+
 interface ApiHarness {
   readonly api: LedgersApi
   readonly list: ReturnType<typeof vi.fn>
@@ -278,7 +364,22 @@ interface ApiHarness {
 function createApi(): ApiHarness {
   const list = vi.fn().mockResolvedValue({ ok: true, data: { items: CARDS } satisfies LedgerList })
   const listRecords = vi.fn().mockImplementation(
-    async (params: LedgerRecordsParams): Promise<LedgersResult<LedgerRecordsList>> => {
+    async (params: LedgerRecordsParams): Promise<LedgersResult<LedgerRecordsResponse>> => {
+      const table = TABLE_DATA[params.code]
+      if (table !== undefined) {
+        const start = (params.page - 1) * params.pageSize
+        return {
+          ok: true,
+          data: {
+            columns: table.columns,
+            rows: table.rows.slice(start, start + params.pageSize),
+            total: table.rows.length,
+            page: params.page,
+            pageSize: params.pageSize,
+            projectName: "测试-项目甲（演示）",
+          },
+        }
+      }
       const filtered = RECORDS.filter(
         (record) =>
           record.groupCode === CARDS.find((card) => card.code === params.code)?.groupCode &&
@@ -293,7 +394,7 @@ function createApi(): ApiHarness {
           total: filtered.length,
           page: params.page,
           pageSize: params.pageSize,
-        },
+        } satisfies LedgerRecordsList,
       }
     },
   )
@@ -411,7 +512,7 @@ describe("LedgerPage 台账查询页", () => {
     expect(meeting).toHaveTextContent("最近更新：暂无")
     expect(meeting).toHaveTextContent("下载量：0")
 
-    const pending = screen.getByRole("button", { name: /质量通知单台账/ })
+    const pending = screen.getByRole("button", { name: /不合格项（质量\/安全）处理台账/ })
     expect(within(pending).getByText("汇总待接入")).toBeInTheDocument()
   })
 
@@ -585,9 +686,9 @@ describe("LedgerPage 台账查询页", () => {
 
   it("pending 台账显示待接入原因，不查汇总记录；文件区照常", async () => {
     const { harness } = renderPage()
-    await openCard("质量通知单台账")
+    await openCard("不合格项（质量/安全）处理台账")
 
-    expect(screen.getByText("汇总数据待接入：依赖通知单模块")).toBeInTheDocument()
+    expect(screen.getByText("汇总数据待接入：不合格项的来源口径未获取")).toBeInTheDocument()
     expect(screen.getByLabelText("台账文件")).toBeInTheDocument()
     expect(harness.listRecords).not.toHaveBeenCalled()
   })
@@ -635,5 +736,61 @@ describe("LedgerPage 台账查询页", () => {
       expect(screen.getByText("演示-台账文件（测试）")).toBeInTheDocument()
     })
     expect(screen.queryByRole("button", { name: "上传资料" })).not.toBeInTheDocument()
+  })
+
+  it("F-62 通知单台账按返回列渲染，状态筛选隐藏，通知单及回复单显示待接入", async () => {
+    const { harness } = renderPage()
+    await openCard("质量通知单台账")
+
+    await waitFor(() => {
+      expect(screen.getByText("演示-质量通知事由（测试）")).toBeInTheDocument()
+    })
+    expect(screen.getByRole("columnheader", { name: "通知单编号" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "监理复查人" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "通知单及回复单" })).toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "状态" })).not.toBeInTheDocument()
+
+    const row = screen.getByText("演示-质量通知事由（测试）").closest("tr")
+    expect(within(row as HTMLElement).getByText("待接入")).toBeInTheDocument()
+    expect(within(row as HTMLElement).getByText("202603051432")).toBeInTheDocument()
+
+    const lastCall = harness.listRecords.mock.calls.at(-1)?.[0]
+    expect(lastCall).toMatchObject({ code: "quality_notice", page: 1 })
+    expect(lastCall).not.toHaveProperty("status")
+    expect(lastCall).not.toHaveProperty("subType")
+  })
+
+  it("F-62 人员台账导出 CSV：标题行、工程名称行、逐字列名并防公式注入", async () => {
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:演示")
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true })
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const { harness } = renderPage()
+    await openCard("施工单位人员台账")
+
+    await waitFor(() => {
+      expect(screen.getByText("测试-人员甲（演示）")).toBeInTheDocument()
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "导出 CSV" }))
+    await waitFor(() => {
+      expect(harness.recordExport).toHaveBeenCalledWith("demo-pid-001", "contractor_personnel")
+    })
+    expect(anchorClick).toHaveBeenCalledTimes(1)
+    const blob = createObjectURL.mock.calls[0]?.[0] as Blob
+    const lines = (await blob.text()).split("\r\n")
+    expect(lines[0]).toBe("施工单位人员台账")
+    expect(lines[1]).toBe("工程名称,测试-项目甲（演示）")
+    expect(lines[2]).toContain("序号,所属单位,岗位名称,姓名,电话号码,身份证号")
+    expect(lines[2]).toContain("累计在场时间（天）")
+    expect(lines[3]).toContain("测试-人员甲（演示）")
+
+    const injected = buildLedgerTableCsv("标题", "测试-项目（演示）", ["列"], [
+      ["=1+1", "+2", "-3+SUM(A1)", "@x"],
+    ])
+    expect(injected.charCodeAt(0)).toBe(0xfeff)
+    expect(injected).toContain("'=1+1")
+    expect(injected).toContain("'+2")
+    expect(injected).toContain("'-3")
+    expect(injected).toContain("'@x")
   })
 })

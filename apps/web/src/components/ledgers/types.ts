@@ -1,4 +1,4 @@
-export type LedgerSourceKind = "records" | "files" | "pending"
+export type LedgerSourceKind = "records" | "files" | "pending" | "notices" | "personnel"
 
 export interface LedgerSubType {
   readonly code: string
@@ -43,6 +43,23 @@ export interface LedgerRecordsList {
   readonly pageSize: number
 }
 
+/** F-62 表格型台账：后端按立达表头逐字返回列名，每行与列一一对应。 */
+export interface LedgerTableList {
+  readonly columns: readonly string[]
+  readonly rows: readonly (readonly string[])[]
+  readonly total: number
+  readonly page: number
+  readonly pageSize: number
+  /** 导出 CSV 前两行的工程名称。 */
+  readonly projectName: string
+}
+
+export type LedgerRecordsResponse = LedgerRecordsList | LedgerTableList
+
+export function isLedgerTableList(data: LedgerRecordsResponse): data is LedgerTableList {
+  return "columns" in data
+}
+
 export interface LedgerRecordsParams {
   readonly projectId: string
   readonly code: string
@@ -65,6 +82,6 @@ export interface LedgerExportResult {
 
 export interface LedgersApi {
   list(projectId: string, signal?: AbortSignal): Promise<LedgersResult<LedgerList>>
-  listRecords(params: LedgerRecordsParams): Promise<LedgersResult<LedgerRecordsList>>
+  listRecords(params: LedgerRecordsParams): Promise<LedgersResult<LedgerRecordsResponse>>
   recordExport(projectId: string, code: string): Promise<LedgersResult<LedgerExportResult>>
 }
