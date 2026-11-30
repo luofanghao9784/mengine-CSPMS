@@ -340,6 +340,43 @@ export async function listArchiveFolderCounts(
   return result.rows.map((row) => ({ folderCode: row.folder_code, count: row.count }));
 }
 
+export interface ListArchiveImageFilesInput {
+  readonly folderCode: string;
+  readonly extension: string;
+  readonly limit: number;
+}
+
+/**
+ * 指定目录里某扩展名的最新文件（F-54 首页现场进度照片用）。
+ * 仍走 `archiveVisibilitySql`，列表看不到的内部文件不会出现在首页轮播。
+ */
+export async function listArchiveImageFiles(
+  db: Db,
+  scope: ProjectScope,
+  input: ListArchiveImageFilesInput,
+  canSeeInternal: boolean,
+): Promise<readonly ArchiveFileRecord[]> {
+  const visibility = archiveVisibilitySql('df', '$5', canSeeInternal);
+  const result = await db.query<ArchiveFileRow>(
+    `${FILE_SELECT}
+     WHERE df.tenant_id = $1 AND df.project_id = $2
+       AND df.folder_code = $3
+       AND lower(df.extension) = lower($4)
+       AND ${visibility.sql}
+     ORDER BY df.created_at DESC, df.id
+     LIMIT $6`,
+    [
+      scope.tenantId,
+      scope.projectId,
+      input.folderCode,
+      input.extension,
+      visibility.value,
+      input.limit,
+    ],
+  );
+  return result.rows.map(toArchiveFileRecord);
+}
+
 /** 单个文件；不存在、跨项目/跨公司或当前用户不可见一律 null。 */
 export async function findArchiveFileById(
   db: Db,

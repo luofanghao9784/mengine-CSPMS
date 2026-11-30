@@ -15,6 +15,8 @@ import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
+import { ProjectHomePage } from "@/components/project-home/project-home-page"
+import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
@@ -64,6 +66,8 @@ export interface AppRouterProps {
   archiveApi?: ArchiveApi
   /** 台账查询数据源；测试注入假实现，生产走默认接口适配器。 */
   ledgerApi?: LedgersApi
+  /** 项目首页数据源；测试注入假实现，生产走默认接口适配器。 */
+  projectHomeApi?: ProjectHomeApi
 }
 
 function readBrowserLocation(): string {
@@ -161,6 +165,7 @@ export function AppRouter({
   hazardsApi,
   archiveApi,
   ledgerApi,
+  projectHomeApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -345,6 +350,7 @@ export function AppRouter({
           hazardsApi,
           archiveApi,
           ledgerApi,
+          projectHomeApi,
         )}
       </AppShell>
     )
@@ -398,11 +404,15 @@ function renderProjectWorkspacePage(
   hazardsApi?: HazardsApi,
   archiveApi?: ArchiveApi,
   ledgerApi?: LedgersApi,
+  projectHomeApi?: ProjectHomeApi,
 ): ReactNode {
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
   if (!permissions.has(pageDef.requires)) {
     return <ForbiddenPage backPath={`/projects/${pid}/home`} />
+  }
+  if (section === "home") {
+    return <ProjectHomePage projectId={pid} permissions={permissions} api={projectHomeApi} />
   }
   if (section === "approvals") {
     return <ApprovalsPage projectId={pid} permissions={permissions} api={approvalsApi} />
@@ -414,7 +424,14 @@ function renderProjectWorkspacePage(
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />
   }
   if (section === "records") {
-    return <DailyRecordsPage projectId={pid} permissions={permissions} api={dailyRecordsApi} />
+    return (
+      <DailyRecordsPage
+        projectId={pid}
+        permissions={permissions}
+        api={dailyRecordsApi}
+        weatherApi={projectHomeApi}
+      />
+    )
   }
   if (section === "archive") {
     return <ArchivePage projectId={pid} permissions={permissions} api={archiveApi} />

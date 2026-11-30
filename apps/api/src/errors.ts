@@ -81,6 +81,12 @@ export const ERROR_CODES = {
   hazardNotFound: 'HAZARD_NOT_FOUND',
   /** 同一危大工程同一上传项只能有一条附件，并发写入冲突。 */
   hazardAttachmentConflict: 'HAZARD_ATTACHMENT_CONFLICT',
+  /** 天气记录不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
+  weatherNotFound: 'WEATHER_NOT_FOUND',
+  /** 本项目本日天气已填写，不能重复新增。 */
+  weatherAlreadyExists: 'WEATHER_ALREADY_EXISTS',
+  /** 天气只能修改本日那条。 */
+  weatherNotToday: 'WEATHER_NOT_TODAY',
 } as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
