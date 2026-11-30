@@ -43,12 +43,18 @@ function hazardOptionsPath(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}/daily-records/hazard-options`
 }
 
+function unitOptionsPath(projectId: string): string {
+  return `/projects/${encodeURIComponent(projectId)}/daily-records/unit-options`
+}
+
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
 export function createDailyRecordsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
 ): DailyRecordsApi {
   return {
     list: async (params) => adapt(await request<DailyRecordsList>(buildListPath(params))),
+    get: async (projectId, recordId) =>
+      adapt(await request<DailyRecordItem>(recordPath(projectId, recordId))),
     create: async (projectId, input: DailyRecordWriteInput) =>
       adapt(await request<DailyRecordItem>(recordsPath(projectId), { method: "POST", body: input })),
     update: async (projectId, recordId, input: DailyRecordWriteInput) =>
@@ -67,6 +73,11 @@ export function createDailyRecordsApi(
     },
     contractorOptions: async (projectId) => {
       const result = await request<{ items: string[] }>(contractorOptionsPath(projectId))
+      if (!result.ok) return { ok: false, error: { message: result.error.message } }
+      return { ok: true, data: result.data.items }
+    },
+    unitOptions: async (projectId) => {
+      const result = await request<{ items: string[] }>(unitOptionsPath(projectId))
       if (!result.ok) return { ok: false, error: { message: result.error.message } }
       return { ok: true, data: result.data.items }
     },
