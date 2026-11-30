@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Plus, Trash2, Upload } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -34,18 +34,35 @@ export interface LeafFolderOption {
   readonly label: string
 }
 
+/** 目录树 → 叶子目录选项（含一级到叶子的完整路径，顺序与接口一致）。 */
 export function leafFolderOptions(folders: readonly ArchiveFolderNode[]): LeafFolderOption[] {
   const options: LeafFolderOption[] = []
-  for (const folder of folders) {
-    if (folder.children !== undefined) {
-      for (const child of folder.children) {
-        options.push({ code: child.code, label: `${folder.name} / ${child.name}` })
+  const walk = (nodes: readonly ArchiveFolderNode[], path: readonly string[]) => {
+    for (const node of nodes) {
+      const nextPath = [...path, node.name]
+      if (node.children !== undefined && node.children.length > 0) {
+        walk(node.children, nextPath)
+      } else {
+        options.push({ code: node.code, label: nextPath.join(" / ") })
       }
-    } else {
-      options.push({ code: folder.code, label: folder.name })
     }
   }
+  walk(folders, [])
   return options
+}
+
+/** 按目录代码找到从一级目录到该目录的节点路径；找不到返回 undefined。 */
+export function findFolderPath(
+  folders: readonly ArchiveFolderNode[],
+  code: string,
+): ArchiveFolderNode[] | undefined {
+  for (const node of folders) {
+    if (node.code === code) return [node]
+    if (node.children === undefined) continue
+    const childPath = findFolderPath(node.children, code)
+    if (childPath !== undefined) return [node, ...childPath]
+  }
+  return undefined
 }
 
 export function extensionOfFileName(fileName: string): string | null {
@@ -91,10 +108,14 @@ export function ArchiveUploadDialog({
   onUploaded,
 }: ArchiveUploadDialogProps) {
   const options = leafFolderOptions(folders)
+  const initialPath = useMemo(
+    () => findFolderPath(folders, defaultFolderCode)?.map((node) => node.code) ?? [],
+    [folders, defaultFolderCode],
+  )
   const [tab, setTab] = useState<"manual" | "smart">("manual")
   const [file, setFile] = useState<File | null>(null)
   const [fileName, setFileName] = useState("")
-  const [folderCode, setFolderCode] = useState(defaultFolderCode)
+  const [folderPath, setFolderPath] = useState<string[]>(initialPath)
   const [publication, setPublication] = useState<ArchivePublication>("internal")
   const [keywords, setKeywords] = useState<string[]>([])
   const [error, setError] = useState<string | undefined>()
@@ -106,13 +127,32 @@ export function ArchiveUploadDialog({
     setTab("manual")
     setFile(null)
     setFileName("")
-    setFolderCode(defaultFolderCode)
+    setFolderPath(initialPath)
     setPublication("internal")
     setKeywords([])
     setError(undefined)
     setSubmitError(undefined)
     setSubmitting(false)
-  }, [open, defaultFolderCode])
+  }, [open, initialPath])
+
+  const folderCode = folderPath[folderPath.length - 1] ?? ""
+  const selectedLeaf = options.find((option) => option.code === folderCode)
+  const folderColumns = useMemo(() => {
+    const columns: { level: number; options: readonly ArchiveFolderNode[]; value: string }[] = []
+    let siblings: readonly ArchiveFolderNode[] = folders
+    for (let level = 0; level <= folderPath.length; level += 1) {
+      const value = folderPath[level] ?? ""
+      columns.push({ level, options: siblings, value })
+      const node = siblings.find((item) => item.code === value)
+      if (node?.children === undefined || node.children.length === 0) break
+      siblings = node.children
+    }
+    return columns
+  }, [folders, folderPath])
+
+  const updateFolderLevel = (level: number, value: string) => {
+    setFolderPath((current) => [...current.slice(0, level), value])
+  }
 
   const handleFileChange = (next: File | null) => {
     setFile(next)
@@ -148,8 +188,8 @@ export function ArchiveUploadDialog({
       setError("文件名称长度须在 1～120 字")
       return
     }
-    if (!options.some((option) => option.code === folderCode)) {
-      setError("请选择归档目录")
+    if (selectedLeaf === undefined) {
+      setError("请选择到最末级归档目录")
       return
     }
     const trimmedKeywords = keywords.map((keyword) => keyword.trim())
@@ -226,23 +266,43 @@ export function ArchiveUploadDialog({
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="archive-upload-folder">归档目录</Label>
-              <Select<string>
-                value={folderCode}
-                items={options.map((option) => ({ value: option.code, label: option.label }))}
-                onValueChange={(value) => setFolderCode(value ?? "")}
-              >
-                <SelectTrigger id="archive-upload-folder" className="w-full" disabled={submitting}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {options.map((option) => (
-                    <SelectItem key={option.code} value={option.code}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label>归档路径</Label>
+              <div className="flex flex-col gap-2">
+                {folderColumns.map((column) => {
+                  const selectedNode = column.options.find(
+                    (option) => option.code === column.value,
+                  )
+                  return (
+                    <Select<string>
+                      key={column.level}
+                      value={column.value}
+                      items={column.options.map((option) => ({
+                        value: option.code,
+                        label: option.name,
+                      }))}
+                      onValueChange={(value) => updateFolderLevel(column.level, value ?? "")}
+                    >
+                      <SelectTrigger
+                        aria-label={`归档路径 第 ${column.level + 1} 级`}
+                        className="w-full"
+                        disabled={submitting}
+                      >
+                        <SelectValue>{selectedNode?.name ?? "请选择目录"}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {column.options.map((option) => (
+                          <SelectItem key={option.code} value={option.code}>
+                            {option.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                只能上传到最末级目录。当前路径：{selectedLeaf?.label ?? "未选择"}
+              </p>
             </div>
 
             <div className="space-y-1.5">

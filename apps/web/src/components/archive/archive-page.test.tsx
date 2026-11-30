@@ -17,13 +17,18 @@ const READONLY_PERMISSIONS = new Set(["project.archive.view"])
 
 const FOLDERS: ArchiveFolderList = {
   folders: [
-    { code: "project_info", name: "项目信息", count: 1 },
-    { code: "compilation", name: "编制类", count: 0 },
     {
-      code: "ledger",
+      code: "f1",
+      name: "项目信息",
+      count: 1,
+      children: [{ code: "f8", name: "鸟瞰图或总平面图等", count: 1 }],
+    },
+    { code: "f2", name: "编制类", count: 0 },
+    {
+      code: "f6",
       name: "台账类",
       count: 2,
-      children: [{ code: "ledger.check", name: "周检、专项、外部检查台账", count: 2 }],
+      children: [{ code: "f255", name: "周检、专项、外部检查台账", count: 2 }],
     },
   ],
 }
@@ -31,7 +36,7 @@ const FOLDERS: ArchiveFolderList = {
 function makeFile(overrides: Partial<ArchiveFileItem> = {}): ArchiveFileItem {
   return {
     id: "11111111-2222-4333-8444-555555555555",
-    folderCode: "project_info",
+    folderCode: "f8",
     fileName: "演示-监理通知（测试）",
     originalName: "演示-监理通知（测试）.pdf",
     extension: "pdf",
@@ -63,7 +68,10 @@ function createApi(files: ArchiveFileItem[] = [makeFile()]): ApiHarness {
   const listFolders = vi.fn().mockResolvedValue({ ok: true, data: FOLDERS })
   const listFiles = vi.fn().mockImplementation(async (params: { folder: string }) => {
     const filtered = files.filter(
-      (file) => file.folderCode === params.folder || params.folder === "ledger",
+      (file) =>
+        file.folderCode === params.folder ||
+        (params.folder === "f1" && file.folderCode === "f8") ||
+        (params.folder === "f6" && file.folderCode === "f255"),
     )
     return {
       ok: true,
@@ -111,11 +119,11 @@ describe("ArchivePage 资料归档页", () => {
     expect(screen.getByRole("button", { name: "上传资料" })).toBeInTheDocument()
     expect(screen.getByRole("complementary", { name: "资料目录" })).toBeInTheDocument()
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /项目信息/ })).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /^项目信息/ })).toBeInTheDocument()
     })
-    expect(screen.getByRole("button", { name: /项目信息/ })).toHaveTextContent("1")
-    expect(screen.getByRole("button", { name: /台账类/ })).toHaveTextContent("2")
-    expect(screen.getByRole("button", { name: /周检、专项、外部检查台账/ })).toHaveTextContent("2")
+    expect(screen.getByRole("button", { name: /^项目信息/ })).toHaveTextContent("1")
+    expect(screen.getByRole("button", { name: /^台账类/ })).toHaveTextContent("2")
+    expect(screen.queryByRole("button", { name: /^周检、专项、外部检查台账/ })).not.toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
@@ -133,10 +141,12 @@ describe("ArchivePage 资料归档页", () => {
     expect(cells.getByRole("button", { name: "删除 演示-监理通知（测试）" })).toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: /台账类/ }))
+    await user.click(screen.getByRole("button", { name: "展开目录 台账类" }))
+    expect(screen.getByRole("button", { name: /^周检、专项、外部检查台账/ })).toHaveTextContent("2")
+    await user.click(screen.getByRole("button", { name: /^台账类/ }))
     await waitFor(() => {
       expect(harness.listFiles).toHaveBeenLastCalledWith(
-        expect.objectContaining({ folder: "ledger", page: 1 }),
+        expect.objectContaining({ folder: "f6", page: 1 }),
       )
     })
   })
@@ -251,7 +261,7 @@ describe("ArchivePage 资料归档页", () => {
     })
     const formData = harness.upload.mock.calls[0]?.[1] as FormData
     expect(formData.get("fileName")).toBe("演示-通知（测试）")
-    expect(formData.get("folderCode")).toBe("project_info")
+    expect(formData.get("folderCode")).toBe("f8")
     expect(formData.get("publication")).toBe("internal")
     expect(formData.getAll("keywords")).toEqual(["演示"])
     expect(formData.get("file")).toBeInstanceOf(File)
@@ -331,6 +341,45 @@ describe("ArchivePage 资料归档页", () => {
         ]),
       )
     })
+  })
+
+  it("上传归档路径是级联选择，选项来自目录树，且只能选到叶子", async () => {
+    const harness = await renderPage()
+    const user = userEvent.setup()
+    await waitFor(() => {
+      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "上传资料" }))
+
+    expect(screen.getByRole("combobox", { name: "归档路径 第 1 级" })).toHaveTextContent(
+      "项目信息",
+    )
+    expect(screen.getByRole("combobox", { name: "归档路径 第 2 级" })).toHaveTextContent(
+      "鸟瞰图或总平面图等",
+    )
+
+    await user.click(screen.getByRole("combobox", { name: "归档路径 第 1 级" }))
+    await user.click(await screen.findByRole("option", { name: "台账类" }))
+    expect(screen.getByRole("combobox", { name: "归档路径 第 2 级" })).toHaveTextContent(
+      "请选择目录",
+    )
+    await user.click(screen.getByRole("combobox", { name: "归档路径 第 2 级" }))
+    await user.click(
+      await screen.findByRole("option", { name: "周检、专项、外部检查台账" }),
+    )
+    expect(screen.getByText(/当前路径：台账类 \/ 周检、专项、外部检查台账/)).toBeInTheDocument()
+
+    const fileInput = screen.getByLabelText("选择文件")
+    const pdf = new File(["%PDF-1.4 演示（测试）"], "演示-检查（测试）.pdf", {
+      type: "application/pdf",
+    })
+    fireEvent.change(fileInput, { target: { files: [pdf] } })
+    await user.click(screen.getByRole("button", { name: "确认上传" }))
+    await waitFor(() => {
+      expect(harness.upload).toHaveBeenCalledTimes(1)
+    })
+    const formData = harness.upload.mock.calls[0]?.[1] as FormData
+    expect(formData.get("folderCode")).toBe("f255")
   })
 
   it("没有查看权限（示例里不可能出现）时不显示批量下载按钮", async () => {

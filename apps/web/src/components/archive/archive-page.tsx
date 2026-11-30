@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react"
 import {
+  ChevronDown,
+  ChevronRight,
   Download,
   Eye,
   FileText,
@@ -87,6 +89,7 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
   const [folders, setFolders] = useState<readonly ArchiveFolderNode[]>([])
   const [foldersError, setFoldersError] = useState<string | undefined>()
   const [activeFolder, setActiveFolder] = useState("")
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set())
   const [files, setFiles] = useState<readonly ArchiveFileItem[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -320,6 +323,67 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
     },
   ]
 
+  const toggleFolder = (code: string) => {
+    setExpandedFolders((current) => {
+      const next = new Set(current)
+      if (next.has(code)) next.delete(code)
+      else next.add(code)
+      return next
+    })
+  }
+
+  const renderFolder = (folder: ArchiveFolderNode, depth: number) => {
+    const active = folder.code === activeFolder
+    const hasChildren = folder.children !== undefined && folder.children.length > 0
+    const expanded = expandedFolders.has(folder.code)
+    return (
+      <div key={folder.code}>
+        <div className="flex items-center gap-0.5">
+          {hasChildren ? (
+            <button
+              type="button"
+              aria-label={`${expanded ? "折叠目录" : "展开目录"} ${folder.name}`}
+              aria-expanded={expanded}
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted"
+              onClick={() => toggleFolder(folder.code)}
+            >
+              {expanded ? (
+                <ChevronDown aria-hidden="true" className="size-3.5" />
+              ) : (
+                <ChevronRight aria-hidden="true" className="size-3.5" />
+              )}
+            </button>
+          ) : (
+            <span aria-hidden="true" className="size-7 shrink-0" />
+          )}
+          <button
+            type="button"
+            aria-current={active ? "page" : undefined}
+            className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg pr-2 text-sm transition-colors duration-150 ${
+              active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"
+            }`}
+            style={{ paddingLeft: `${depth * 12 + 4}px` }}
+            onClick={() => {
+              setActiveFolder(folder.code)
+              setPage(1)
+            }}
+          >
+            {active ? (
+              <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
+            ) : (
+              <Folder aria-hidden="true" className="size-4 shrink-0" />
+            )}
+            <span className="truncate">{folder.name}</span>
+            <span className="tnum ml-auto text-xs">{folder.count}</span>
+          </button>
+        </div>
+        {hasChildren && expanded ? (
+          <div>{folder.children?.map((child) => renderFolder(child, depth + 1))}</div>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -361,54 +425,7 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
               目录加载失败：{foldersError}
             </p>
           ) : null}
-          {folders.map((folder) => {
-            const active = folder.code === activeFolder
-            return (
-              <div key={folder.code} className="space-y-0.5">
-                <button
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-150 ${
-                    active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"
-                  }`}
-                  onClick={() => {
-                    setActiveFolder(folder.code)
-                    setPage(1)
-                  }}
-                >
-                  {active ? (
-                    <FolderOpen aria-hidden="true" className="size-4" />
-                  ) : (
-                    <Folder aria-hidden="true" className="size-4" />
-                  )}
-                  <span className="truncate">{folder.name}</span>
-                  <span className="tnum ml-auto text-xs">{folder.count}</span>
-                </button>
-                {folder.children?.map((child) => {
-                  const childActive = child.code === activeFolder
-                  return (
-                    <button
-                      key={child.code}
-                      type="button"
-                      aria-current={childActive ? "page" : undefined}
-                      className={`flex h-8 w-full items-center gap-2 rounded-lg pr-2 pl-7 text-left text-xs transition-colors duration-150 ${
-                        childActive
-                          ? "bg-muted font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-muted"
-                      }`}
-                      onClick={() => {
-                        setActiveFolder(child.code)
-                        setPage(1)
-                      }}
-                    >
-                      <span className="truncate">{child.name}</span>
-                      <span className="tnum ml-auto">{child.count}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            )
-          })}
+          {folders.map((folder) => renderFolder(folder, 0))}
         </aside>
 
         <div className="min-w-0">

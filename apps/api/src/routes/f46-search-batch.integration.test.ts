@@ -215,7 +215,7 @@ async function upload(
   const multipart = buildMultipart(
     [
       ['fileName', input.fileName],
-      ['folderCode', 'project_info'],
+      ['folderCode', 'f8'],
       ['publication', input.publication ?? 'public'],
     ],
     { name: '演示-原文件（测试）.pdf', content: input.content },
@@ -380,7 +380,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'records',
+          folderCode: 'f88',
           fileName: '演示-旁站记录（测试）',
           createdAt: '2026-03-01T02:00:00Z',
         });
@@ -388,7 +388,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'ledger.check',
+          folderCode: 'f255',
           fileName: '演示-安全通知（测试）',
           keywords: ['旁站', '巡检'],
           createdAt: '2026-03-02T02:00:00Z',
@@ -397,7 +397,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-100%_完成（测试）',
           createdAt: '2026-03-03T02:00:00Z',
         });
@@ -405,7 +405,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'review',
+          folderCode: 'f64',
           fileName: '演示-内部旁站（测试）',
           keywords: ['abc'],
           publication: 'internal',
@@ -415,7 +415,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: fixture.tenantA.projectBId,
           uploaderUserId: uploader,
-          folderCode: 'records',
+          folderCode: 'f88',
           fileName: '演示-旁站-他项目（测试）',
           createdAt: '2026-03-05T02:00:00Z',
         });
@@ -423,7 +423,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '反斜杠\\字符（测试）',
           createdAt: '2026-03-06T02:00:00Z',
         });
@@ -437,8 +437,8 @@ describe('F-46 全域搜索与批量下载', () => {
         const byNameBody = json<SearchBody>(byNameResult);
         expect(byNameBody.total).toBe(3);
         expect(byNameBody.items.map((item) => item.id)).toEqual([internal, byKeyword, byName]);
-        expect(byNameBody.items[0]?.folderName).toBe('审验类');
-        expect(byNameBody.items[1]?.folderName).toBe('周检、专项、外部检查台账');
+        expect(byNameBody.items[0]?.folderName).toBe('审验类 / 施工组织设计审验记录表及报审资料');
+        expect(byNameBody.items[1]?.folderName).toBe('自编类 / 周检、专项、外部检查台账');
         expect(byNameBody.items[1]?.uploadedByName).toBe('测试-普通专监（演示）');
         expect(byNameBody.items[1]?.downloadCount).toBe(0);
         expect(byNameBody.items[1]?.uploadedAt).toBe('2026-03-02T02:00:00.000Z');
@@ -557,14 +557,14 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-公开旁站（测试）',
         });
         const internalId = await insertFile(db, {
           tenantId,
           projectId: pid,
           uploaderUserId: uploader,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-内部旁站（测试）',
           publication: 'internal',
           createdAt: '2026-03-02T02:00:00Z',
@@ -573,7 +573,7 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId: fixture.tenantB.tenantId,
           projectId: fixture.tenantB.projectId,
           uploaderUserId: fixture.tenantB.adminUserId,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-乙公司旁站（测试）',
         });
 
@@ -932,14 +932,14 @@ describe('F-46 全域搜索与批量下载', () => {
           tenantId: fixture.tenantA.tenantId,
           projectId: fixture.tenantA.projectBId,
           uploaderUserId: fixture.users.plainUser.id,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-他项目（测试）',
         });
         const tenantBFile = await insertFile(db, {
           tenantId: fixture.tenantB.tenantId,
           projectId: fixture.tenantB.projectId,
           uploaderUserId: fixture.tenantB.adminUserId,
-          folderCode: 'project_info',
+          folderCode: 'f8',
           fileName: '演示-乙公司（测试）',
         });
 

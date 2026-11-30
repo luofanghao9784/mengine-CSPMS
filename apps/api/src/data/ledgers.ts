@@ -4,14 +4,15 @@
  * 台账 =「从每日记录实时汇总的明细表（有数据来源的台账）」+「该台账目录里上传的文件（F-44 资料域）」，
  * 不另建业务表复制每日记录内容（只新建 ledger_exports 记导出次数）。
  *
- * 来源只写在本文件的 `LEDGER_SOURCES` 一处；台账代码与名称直接引用 F-44 的
- * `LEDGER_FOLDERS`，保证 33 个台账代码与资料归档目录完全一致。
+ * 来源只写在本文件的 `LEDGER_SOURCES` 一处；台账代码与名称直接引用 F-48 的
+ * `LIDA_LEDGER_CARDS`（立达台账查询页 33 张卡片），目录代码为 `f<立达目录id>`。
  */
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
-import { LEDGER_FOLDERS, ledgerFolderCode } from './archive-catalog.ts';
+import { archiveFolderCodeOfId } from './archive-catalog.ts';
 import { archiveVisibilitySql } from './archive-files.ts';
+import { LIDA_LEDGER_CARDS } from './archive-tree.ts';
 import { dailyRecordSubTypeLabel } from './daily-records-catalog.ts';
 
 /** 台账纳入的记录状态：暂存是未完成的草稿，不纳入台账。 */
@@ -21,7 +22,48 @@ export type LedgerRecordStatus = (typeof LEDGER_RECORD_STATUSES)[number];
 /** 台账查询页与三个台账接口共用的项目级权限点。 */
 export const LEDGER_VIEW_PERMISSION = 'project.ledger.view';
 
-type LedgerCode = (typeof LEDGER_FOLDERS)[number]['code'];
+/**
+ * 立达台账目录 id → 我方台账代码。
+ * 立达只有一张「不合格项（质量/安全）处理台账」，我方合并为 `nonconformity`；
+ * 立达把「检验批、分项」「分部」「单位」做成三张，我方按立达拆成三个代码。
+ */
+const LEDGER_CODE_BY_FOLDER_ID = {
+  236: 'hazard_inspection',
+  237: 'hazard_side_station',
+  238: 'hazard_acceptance',
+  245: 'quality_notice',
+  246: 'safety_notice',
+  248: 'contact_sheet',
+  121: 'nonconformity',
+  249: 'side_station',
+  255: 'check',
+  257: 'meeting',
+  119: 'material_entry',
+  120: 'witness_sampling',
+  262: 'safety_acceptance',
+  263: 'inspection_lot_acceptance',
+  264: 'division_acceptance',
+  265: 'unit_acceptance',
+  124: 'contractor_qualification',
+  125: 'personnel_qualification',
+  126: 'equipment',
+  268: 'contractor_personnel',
+  127: 'technical_documents',
+  128: 'contract',
+  243: 'construction_plan_review',
+  244: 'supervision_plans',
+  122: 'progress_payment',
+  247: 'investment_advice',
+  258: 'site_visa',
+  259: 'price_inquiry',
+  123: 'design_change',
+  260: 'schedule_claim',
+  261: 'cost_claim',
+  256: 'migrant_worker_check',
+  269: 'weather',
+} as const satisfies Record<(typeof LIDA_LEDGER_CARDS)[number]['folderId'], string>;
+
+type LedgerCode = (typeof LEDGER_CODE_BY_FOLDER_ID)[keyof typeof LEDGER_CODE_BY_FOLDER_ID];
 
 export interface LedgerRecordsSource {
   readonly kind: 'records';
@@ -51,8 +93,7 @@ const LEDGER_SOURCES = {
   quality_notice: { kind: 'pending', reason: '依赖通知单模块' },
   safety_notice: { kind: 'pending', reason: '依赖通知单模块' },
   contact_sheet: { kind: 'records', groupCode: 'document', subTypes: ['contact_sheet'] },
-  quality_nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
-  safety_nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
+  nonconformity: { kind: 'pending', reason: '不合格项的来源口径未获取' },
   side_station: { kind: 'records', groupCode: 'side_station', subTypes: ['quality', 'safety'] },
   check: { kind: 'records', groupCode: 'check', subTypes: ['periodic', 'special', 'external'] },
   meeting: { kind: 'records', groupCode: 'meeting', subTypes: ['first_site', 'regular', 'topic'] },
@@ -64,10 +105,15 @@ const LEDGER_SOURCES = {
     groupCode: 'acceptance',
     subTypes: ['inspection_lot'],
   },
-  division_unit_acceptance: {
+  division_acceptance: {
     kind: 'records',
     groupCode: 'acceptance',
-    subTypes: ['division', 'unit'],
+    subTypes: ['division'],
+  },
+  unit_acceptance: {
+    kind: 'records',
+    groupCode: 'acceptance',
+    subTypes: ['unit'],
   },
   contractor_qualification: {
     kind: 'records',
@@ -124,25 +170,26 @@ export interface LedgerSubType {
 export interface LedgerDefinition {
   readonly code: LedgerCode;
   readonly name: string;
-  /** F-44 资料归档目录代码，例如 `ledger.check`。 */
+  /** F-48 资料归档目录代码，例如 `f255`。 */
   readonly folderCode: string;
   readonly source: LedgerSource;
   /** 记录类台账的来源子类型（含中文名）；其他类型为空数组。 */
   readonly subTypes: readonly LedgerSubType[];
 }
 
-export const LEDGER_DEFINITIONS: readonly LedgerDefinition[] = LEDGER_FOLDERS.map((folder) => {
-  const source = LEDGER_SOURCES[folder.code];
+export const LEDGER_DEFINITIONS: readonly LedgerDefinition[] = LIDA_LEDGER_CARDS.map((card) => {
+  const code = LEDGER_CODE_BY_FOLDER_ID[card.folderId];
+  const source = LEDGER_SOURCES[code];
   return {
-    code: folder.code,
-    name: folder.name,
-    folderCode: ledgerFolderCode(folder.code),
+    code,
+    name: card.name,
+    folderCode: archiveFolderCodeOfId(card.folderId),
     source,
     subTypes:
       source.kind === 'records'
-        ? source.subTypes.map((code) => ({
-            code,
-            label: dailyRecordSubTypeLabel(source.groupCode, code) ?? code,
+        ? source.subTypes.map((subType) => ({
+            code: subType,
+            label: dailyRecordSubTypeLabel(source.groupCode, subType) ?? subType,
           }))
         : [],
   };
