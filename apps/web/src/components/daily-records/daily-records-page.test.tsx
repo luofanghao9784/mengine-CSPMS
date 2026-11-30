@@ -698,14 +698,17 @@ describe("formatDateTime 固定上海时区", () => {
 })
 
 describe("DailyRecordsPage 导航、空状态与错误状态", () => {
-  it("监理周报链接地址正确；月报、期报禁用并标待接入，12 个分组全部可用", async () => {
+  it("监理周报、监理月报链接地址正确；期报禁用并标待接入，12 个分组全部可用", async () => {
     await renderPage(READONLY_PERMISSIONS, createApi([]))
 
     expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
       "href",
       "/projects/demo-pid-001/records/weekly",
     )
-    expect(screen.getByRole("button", { name: /监理月报.*待接入/u })).toBeDisabled()
+    expect(screen.getByRole("link", { name: "监理月报" })).toHaveAttribute(
+      "href",
+      "/projects/demo-pid-001/records/monthly",
+    )
     expect(screen.getByRole("button", { name: /监理期报.*待接入/u })).toBeDisabled()
 
     expect(screen.getByRole("tab", { name: "报验记录" })).toBeEnabled()

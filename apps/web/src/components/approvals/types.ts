@@ -1,6 +1,7 @@
+import type { MonthlyReportTextFields } from "@/components/monthly-reports/types"
 import type { WeeklyReportTextFields } from "@/components/weekly-reports/types"
 
-export type ApprovalTargetType = "daily_record" | "weekly_report"
+export type ApprovalTargetType = "daily_record" | "weekly_report" | "monthly_report"
 
 export type ApprovalDecision = "approved" | "returned"
 
@@ -28,7 +29,17 @@ export interface PendingWeeklyApproval extends PendingApprovalBase {
   readonly weeklyReport: WeeklyReportTextFields
 }
 
-export type PendingApprovalItem = PendingDailyApproval | PendingWeeklyApproval
+export interface PendingMonthlyApproval extends PendingApprovalBase {
+  readonly targetType: "monthly_report"
+  readonly periodStart: string
+  readonly periodEnd: string
+  readonly monthlyReport: MonthlyReportTextFields
+}
+
+export type PendingApprovalItem =
+  | PendingDailyApproval
+  | PendingWeeklyApproval
+  | PendingMonthlyApproval
 
 export interface PendingApprovalList {
   readonly items: PendingApprovalItem[]
