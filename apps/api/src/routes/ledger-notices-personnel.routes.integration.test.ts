@@ -218,9 +218,10 @@ async function insertEventWithRecords(
   const event = await db.query<{ id: string }>(
     `INSERT INTO project_events
        (tenant_id, project_id, source_type, source_id, name, content,
-        is_quality, is_safety, status, created_at)
+        is_quality, is_safety, status, submitted_at, due_at, created_at)
      VALUES ($1, $2, 'notice', $3, '通知单 2026.03.08', '演示-通知事由（测试）',
-             $4, $5, 1, '2026-03-08T00:00:00Z')
+             $4, $5, 1, '2026-03-08T00:00:00Z', '2026-03-08T00:00:00Z',
+             '2026-03-08T00:00:00Z')
      RETURNING id`,
     [input.tenantId, input.projectId, input.formId, input.isQuality, input.isSafety],
   );

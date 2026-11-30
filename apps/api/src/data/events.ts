@@ -1,7 +1,7 @@
 /**
- * F-59 事件提醒仓储。
+ * F-59 事件提醒仓储；F-61 扩展为每日记录审批通过时也生成事件。
  *
- * 事件由总监通过通知单/联系单时生成；列表可按事件生成日与处理状态筛选，
+ * 事件由总监通过通知单/联系单或 5 类每日记录时生成；列表可按事件生成日与处理状态筛选，
  * 类别可在列表直接勾改，处理记录只追加。所有查询同时带 `tenant_id` 与
  * `project_id` 条件，跨项目、跨公司一律查不到。
  */
@@ -40,6 +40,18 @@ export class EventError extends Error {
   }
 }
 
+export const PROJECT_EVENT_SOURCE_KINDS = [
+  'notice',
+  'contact_form',
+  'inspection_quality',
+  'inspection_safety',
+  'acceptance_inspection_lot',
+  'acceptance_safety',
+  'check_external',
+] as const;
+
+export type ProjectEventSourceKind = (typeof PROJECT_EVENT_SOURCE_KINDS)[number];
+
 export interface ProjectEventSourceForm {
   readonly kind: NoticeContactFormKind;
   readonly processingTime: string;
@@ -52,6 +64,16 @@ export interface ProjectEventSourceForm {
   readonly isSafety: boolean;
 }
 
+/** 记录来源只回基本定位信息，不返回整条记录内容（立达口径）。 */
+export interface ProjectEventSourceRecord {
+  readonly kind: 'record';
+  readonly groupCode: string;
+  readonly subType: string;
+  readonly recordDate: string;
+}
+
+export type ProjectEventSource = ProjectEventSourceForm | ProjectEventSourceRecord;
+
 export interface ProjectEventListItem {
   readonly id: string;
   readonly name: string;
@@ -59,13 +81,15 @@ export interface ProjectEventListItem {
   readonly isQuality: boolean;
   readonly isSafety: boolean;
   readonly status: ProjectEventStatus;
-  readonly sourceKind: NoticeContactFormKind;
+  readonly sourceKind: ProjectEventSourceKind;
   readonly sourceId: string;
   readonly draftConclusion: string | null;
   readonly completedAt: Date | null;
   readonly createdAt: Date;
+  readonly submittedAt: Date;
+  readonly dueAt: Date;
   readonly projectName: string;
-  readonly source: ProjectEventSourceForm;
+  readonly source: ProjectEventSource;
 }
 
 interface ProjectEventRow {
@@ -75,11 +99,14 @@ interface ProjectEventRow {
   is_quality: boolean;
   is_safety: boolean;
   status: ProjectEventStatus;
-  source_type: NoticeContactFormKind;
-  source_id: string;
+  source_type: ProjectEventSourceKind;
+  source_id: string | null;
+  source_record_id: string | null;
   draft_conclusion: string | null;
   completed_at: Date | null;
   created_at: Date;
+  submitted_at: Date;
+  due_at: Date;
   project_name: string;
   processing_time: string | null;
   recipient: string | null;
@@ -89,23 +116,32 @@ interface ProjectEventRow {
   archive: boolean;
   form_is_quality: boolean;
   form_is_safety: boolean;
+  record_group_code: string | null;
+  record_sub_type: string | null;
+  record_date: string | null;
 }
 
 const EVENT_SELECT = `SELECT e.id, e.name, e.content, e.is_quality, e.is_safety, e.status,
-                             e.source_type, e.source_id, e.draft_conclusion,
-                             e.completed_at, e.created_at, p.name AS project_name,
+                             e.source_type, e.source_id, e.source_record_id, e.draft_conclusion,
+                             e.completed_at, e.created_at, e.submitted_at, e.due_at,
+                             p.name AS project_name,
                              f.processing_time, f.recipient, f.cc, f.reason,
                              f.content AS form_content, f.archive,
-                             f.is_quality AS form_is_quality, f.is_safety AS form_is_safety
+                             f.is_quality AS form_is_quality, f.is_safety AS form_is_safety,
+                             d.group_code AS record_group_code, d.sub_type AS record_sub_type,
+                             d.record_date::text AS record_date
                       FROM project_events e
                       INNER JOIN projects p ON p.tenant_id = e.tenant_id AND p.id = e.project_id
-                      INNER JOIN notice_contact_forms f
+                      LEFT JOIN notice_contact_forms f
                         ON f.tenant_id = e.tenant_id AND f.project_id = e.project_id
-                       AND f.id = e.source_id`;
+                       AND f.id = e.source_id
+                      LEFT JOIN daily_records d
+                        ON d.tenant_id = e.tenant_id AND d.project_id = e.project_id
+                       AND d.id = e.source_record_id`;
 
 function sourceFormOf(row: ProjectEventRow): ProjectEventSourceForm {
   return {
-    kind: row.source_type,
+    kind: row.source_type === 'contact_form' ? 'contact_form' : 'notice',
     processingTime: row.processing_time ?? '',
     recipient: row.recipient,
     cc: row.cc,
@@ -117,6 +153,21 @@ function sourceFormOf(row: ProjectEventRow): ProjectEventSourceForm {
   };
 }
 
+function sourceRecordOf(row: ProjectEventRow): ProjectEventSourceRecord {
+  return {
+    kind: 'record',
+    groupCode: row.record_group_code ?? '',
+    subType: row.record_sub_type ?? '',
+    recordDate: row.record_date ?? '',
+  };
+}
+
+function eventSourceOf(row: ProjectEventRow): ProjectEventSource {
+  return row.source_type === 'notice' || row.source_type === 'contact_form'
+    ? sourceFormOf(row)
+    : sourceRecordOf(row);
+}
+
 function toEventListItem(row: ProjectEventRow): ProjectEventListItem {
   return {
     id: row.id,
@@ -126,12 +177,14 @@ function toEventListItem(row: ProjectEventRow): ProjectEventListItem {
     isSafety: row.is_safety,
     status: row.status,
     sourceKind: row.source_type,
-    sourceId: row.source_id,
+    sourceId: row.source_id ?? row.source_record_id ?? '',
     draftConclusion: row.draft_conclusion,
     completedAt: row.completed_at,
     createdAt: row.created_at,
+    submittedAt: row.submitted_at,
+    dueAt: row.due_at,
     projectName: row.project_name,
-    source: sourceFormOf(row),
+    source: eventSourceOf(row),
   };
 }
 
@@ -270,16 +323,23 @@ export async function updateProjectEventType(
        SET is_quality = $4, is_safety = $5
        WHERE tenant_id = $1 AND project_id = $2 AND id = $3
        RETURNING id, name, content, is_quality, is_safety, status, source_type, source_id,
-                 draft_conclusion, completed_at, created_at
+                 source_record_id, draft_conclusion, completed_at, created_at, submitted_at,
+                 due_at
      )
      SELECT e.id, e.name, e.content, e.is_quality, e.is_safety, e.status,
-            e.source_type, e.source_id, e.draft_conclusion, e.completed_at, e.created_at,
+            e.source_type, e.source_id, e.source_record_id, e.draft_conclusion,
+            e.completed_at, e.created_at, e.submitted_at, e.due_at,
             p.name AS project_name, f.processing_time, f.recipient, f.cc, f.reason,
             f.content AS form_content, f.archive,
-            f.is_quality AS form_is_quality, f.is_safety AS form_is_safety
+            f.is_quality AS form_is_quality, f.is_safety AS form_is_safety,
+            d.group_code AS record_group_code, d.sub_type AS record_sub_type,
+            d.record_date::text AS record_date
      FROM e
      INNER JOIN projects p ON p.tenant_id = $1 AND p.id = $2
-     INNER JOIN notice_contact_forms f ON f.tenant_id = $1 AND f.project_id = $2 AND f.id = e.source_id`,
+     LEFT JOIN notice_contact_forms f
+       ON f.tenant_id = $1 AND f.project_id = $2 AND f.id = e.source_id
+     LEFT JOIN daily_records d
+       ON d.tenant_id = $1 AND d.project_id = $2 AND d.id = e.source_record_id`,
     [scope.tenantId, scope.projectId, eventId, input.isQuality, input.isSafety],
   );
   const row = result.rows[0];

@@ -110,6 +110,7 @@ interface LockedFormRow {
   is_quality: boolean;
   is_safety: boolean;
   project_name: string;
+  created_at: Date;
 }
 
 function eventNamePrefix(kind: NoticeContactFormKind): string {
@@ -156,7 +157,7 @@ export async function decideInstantApproval(
 
     const locked = await tx.query<LockedFormRow>(
       `SELECT f.id, f.kind, f.approval_status, f.reason, f.is_quality, f.is_safety,
-              p.name AS project_name
+              f.created_at, p.name AS project_name
        FROM notice_contact_forms f
        INNER JOIN daily_records d
          ON d.tenant_id = f.tenant_id AND d.project_id = f.project_id
@@ -206,11 +207,11 @@ export async function decideInstantApproval(
       const inserted = await tx.query<{ id: string }>(
         `INSERT INTO project_events
            (tenant_id, project_id, source_type, source_id, name, content,
-            is_quality, is_safety, status)
+            is_quality, is_safety, status, submitted_at, due_at)
          VALUES (
            $1, $2, $3, $4,
            $5 || ' ' || to_char(NOW() AT TIME ZONE 'Asia/Shanghai', 'YYYY.MM.DD'),
-           $6, $7, $8, 0
+           $6, $7, $8, 0, $9, NOW()
          )
          RETURNING id`,
         [
@@ -222,6 +223,7 @@ export async function decideInstantApproval(
           form.reason,
           form.is_quality,
           form.is_safety,
+          form.created_at,
         ],
       );
       eventId = inserted.rows[0]?.id ?? null;

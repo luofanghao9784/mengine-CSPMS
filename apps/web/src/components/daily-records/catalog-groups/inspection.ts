@@ -124,6 +124,12 @@ export const inspectionGroup: RecordGroupDef = {
           maxLength: TEXT_LIMIT,
           placeholder: "如：复查并留存照片",
         },
+        {
+          id: "reminderTime",
+          label: "提醒时间设置",
+          type: "datetime",
+          required: false,
+        },
       ],
     },
     {
@@ -169,6 +175,12 @@ export const inspectionGroup: RecordGroupDef = {
           required: true,
           maxLength: TEXT_LIMIT,
           placeholder: "如：复查防护恢复情况",
+        },
+        {
+          id: "reminderTime",
+          label: "提醒时间设置",
+          type: "datetime",
+          required: false,
         },
       ],
     },
