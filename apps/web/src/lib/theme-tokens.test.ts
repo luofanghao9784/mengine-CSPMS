@@ -109,6 +109,16 @@ describe("主题令牌", () => {
       expect(contrast(dot, bg)).toBeGreaterThanOrEqual(2)
     }
   })
+
+  it("根节点按主题声明 color-scheme，原生控件在深色下不再按浅色绘制", () => {
+    function colorScheme(selector: string): string | undefined {
+      const match = /(?:^|\n)\s*color-scheme\s*:\s*([a-z-]+)\s*;/u.exec(block(selector))
+      return match?.[1]
+    }
+
+    expect(colorScheme(":root")).toBe("light")
+    expect(colorScheme(".dark")).toBe("dark")
+  })
 })
 
 describe("WCAG AA 对比度", () => {

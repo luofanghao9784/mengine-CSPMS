@@ -50,7 +50,7 @@ export function highlightSearchText(text: string, terms: readonly string[]): Rea
   const parts = text.split(new RegExp(`(${patterns.join("|")})`, "giu"))
   return parts.map((part, index) =>
     index % 2 === 1 ? (
-      <mark key={`${index}-${part}`} className="rounded bg-amber-200/70 px-0.5 text-inherit">
+      <mark key={`${index}-${part}`} className="rounded bg-amber-200/70 px-0.5 text-inherit dark:bg-amber-500/30">
         {part}
       </mark>
     ) : (

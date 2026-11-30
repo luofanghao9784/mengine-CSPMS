@@ -15,6 +15,7 @@ import { cn } from "cn"
 import { EmptyState } from "@/components/business/empty-state"
 import { PageTransition, motionVars, useReducedMotion } from "@/components/motion"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { ThemeToggle } from "./theme-toggle"
 import {
   findActiveItem,
   resolveNavIcon,
@@ -298,14 +299,26 @@ export function AppShell({
         data-slot="shell-sidebar"
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "hidden shrink-0 flex-col overflow-x-hidden bg-sidebar text-sidebar-foreground lg:flex",
+          "relative hidden shrink-0 flex-col overflow-x-hidden bg-sidebar text-sidebar-foreground lg:flex",
           reduced ? "" : "shell-rail",
         )}
         style={railStyle}
       >
+        <span
+          aria-hidden="true"
+          data-slot="shell-sidebar-topline"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent dark:via-brand-400/60"
+        />
         <ShellSidebarProvider value={railSidebarContext}>
           <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground">
+            <span
+              data-slot="shell-logo"
+              style={motionVars("reveal") as CSSProperties}
+              className={cn(
+                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-xs font-semibold text-primary-foreground",
+                reduced ? "" : "shell-logo-shine",
+              )}
+            >
               梦
             </span>
             {!collapsed && <span className="truncate text-[13px] font-semibold">{title}</span>}
@@ -330,7 +343,12 @@ export function AppShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b bg-card px-4">
+        {/* `backdrop-blur` 会形成层叠上下文；没有 z-index 时整个顶栏会被内容区里 z-10 的
+            总览 Hero / DotGrid 盖住，用户菜单下拉因此点不到。固定抬到内容区之上。 */}
+        <header
+          data-slot="shell-header"
+          className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-md dark:bg-ink-950/55"
+        >
           <button
             type="button"
             aria-label="打开导航"
@@ -355,11 +373,14 @@ export function AppShell({
             )}
           </button>
           <h1 className="truncate text-sm font-medium">{title}</h1>
-          {headerActions ? (
-            <div data-slot="shell-header-actions" className="ml-auto flex items-center gap-2">
-              {headerActions}
-            </div>
-          ) : null}
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            {headerActions ? (
+              <div data-slot="shell-header-actions" className="flex items-center gap-2">
+                {headerActions}
+              </div>
+            ) : null}
+          </div>
           <div
             data-slot="shell-user-placeholder"
             className={cn(
