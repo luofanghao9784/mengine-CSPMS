@@ -26,6 +26,7 @@ export const DATA_ERROR_CODES = {
   recordStatusConflict: 'DATA_RECORD_STATUS_CONFLICT',
   projectNotWritable: 'DATA_PROJECT_NOT_WRITABLE',
   hazardReferenceInvalid: 'DATA_HAZARD_REFERENCE_INVALID',
+  personnelNotFound: 'DATA_PERSONNEL_NOT_FOUND',
   noticeAlreadyDecided: 'DATA_NOTICE_ALREADY_DECIDED',
   noticeConflict: 'DATA_NOTICE_CONFLICT',
 } as const;

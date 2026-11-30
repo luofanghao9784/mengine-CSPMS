@@ -453,7 +453,7 @@ describe('F-42 每日记录审查审核与检查分组', () => {
           { groupCode: 'check', subType: 'migrant_worker', content: { ...MIGRANT_CONTENT, replied: 'yes' } },
           // 多余字段
           { groupCode: 'review', subType: 'company_qualification', content: { ...COMPANY_CONTENT, extra: '不允许' } },
-          { groupCode: 'review', subType: 'personnel_qualification', content: { ...PERSONNEL_CONTENT, personnel: [{ post: '木工', name: '测试-人员甲（演示）', idCard: '110101199001010000' }] } },
+          { groupCode: 'review', subType: 'personnel_qualification', content: { ...PERSONNEL_CONTENT, personnel: [{ post: '木工', name: '测试-人员甲（演示）', idCard: '12345' }] } },
           { groupCode: 'review', subType: 'construction_plan', content: { ...PLAN_CONTENT, extra: '不允许' } },
           { groupCode: 'check', subType: 'periodic', content: { ...PERIODIC_CONTENT, extra: '不允许' } },
           { groupCode: 'check', subType: 'special', content: { ...SPECIAL_CONTENT, extra: '不允许' } },

@@ -85,10 +85,10 @@ describe("F-42 审查审核表单", () => {
     await renderPage(harness)
 
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
-    expect(screen.getByRole("tab", { name: /施工人员管理.*待接入/u })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    )
+    expect(screen.getByRole("tab", { name: "施工人员管理" })).toBeEnabled()
+    expect(
+      screen.getAllByRole("tab").filter((tab) => tab.textContent === "施工人员管理"),
+    ).toHaveLength(1)
     await user.click(screen.getByRole("button", { name: "添加记录" }))
 
     fireEvent.change(screen.getByLabelText(/报审单位（资质单位名称）/u), {
@@ -149,7 +149,7 @@ describe("F-42 审查审核表单", () => {
     )
   })
 
-  it("人员资格审查：进场人员表格含电话、证书与有效期列", async () => {
+  it("人员资格审查：进场人员表格含电话号码、身份证号、证书与有效期限列", async () => {
     const user = userEvent.setup()
     const harness = createApi()
     await renderPage(harness)
@@ -162,18 +162,21 @@ describe("F-42 审查审核表单", () => {
       target: { value: "演示劳务分包-乙（测试）" },
     })
     await user.click(screen.getByRole("button", { name: "添加人员" }))
-    fireEvent.change(screen.getByLabelText("岗位"), { target: { value: "木工" } })
+    fireEvent.change(screen.getByLabelText("岗位名称"), { target: { value: "木工" } })
     fireEvent.change(screen.getByLabelText("姓名"), {
       target: { value: "测试-人员甲（演示）" },
     })
-    fireEvent.change(screen.getByLabelText("电话"), { target: { value: "19900000001" } })
+    fireEvent.change(screen.getByLabelText("电话号码"), { target: { value: "19900000001" } })
+    fireEvent.change(screen.getByLabelText("身份证号"), {
+      target: { value: "12345" },
+    })
     fireEvent.change(screen.getByLabelText("证书名称"), {
       target: { value: "岗位证书（测试）" },
     })
     fireEvent.change(screen.getByLabelText("证书编号"), {
       target: { value: "TES-A-001（测试）" },
     })
-    fireEvent.change(screen.getByLabelText("有效期"), { target: { value: "2027-12-31" } })
+    fireEvent.change(screen.getByLabelText("证书有效期限"), { target: { value: "2027-12-31" } })
 
     fireEvent.change(screen.getByLabelText(/审查人（专监）/u), {
       target: { value: "测试-审查人（演示）" },
@@ -185,6 +188,15 @@ describe("F-42 审查审核表单", () => {
       target: { value: "同意进场（测试）" },
     })
 
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "进场人员信息表第 1 行身份证号格式不正确",
+    )
+    expect(harness.create).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText("身份证号"), {
+      target: { value: "11010119900101001x" },
+    })
     await user.click(screen.getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
@@ -202,6 +214,7 @@ describe("F-42 审查审核表单", () => {
               post: "木工",
               name: "测试-人员甲（演示）",
               phone: "19900000001",
+              idCard: "11010119900101001x",
               certificateName: "岗位证书（测试）",
               certificateNo: "TES-A-001（测试）",
               validUntil: "2027-12-31",

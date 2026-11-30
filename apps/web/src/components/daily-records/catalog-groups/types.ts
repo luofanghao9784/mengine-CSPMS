@@ -135,11 +135,21 @@ export interface RecordPendingSubTypeDef {
   readonly label: string
 }
 
+/** 不按通用记录表单渲染的独立页签（如「施工人员管理」）。 */
+export interface RecordSpecialTabDef {
+  readonly code: string
+  readonly label: string
+  /** 在该子类型页签之后插入；不填则排在全部记录子类型之后。 */
+  readonly afterSubType?: string
+}
+
 export interface RecordGroupDef {
   readonly code: string
   readonly label: string
   readonly enabled: boolean
   readonly subTypes: readonly RecordSubTypeDef[]
+  /** 独立页签，与记录子类型一起按顺序展示。 */
+  readonly specialTabs?: readonly RecordSpecialTabDef[]
   /** 子类型页签末尾显示为禁用并标「待接入」。 */
   readonly pendingSubTypes?: readonly RecordPendingSubTypeDef[]
 }

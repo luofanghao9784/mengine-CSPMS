@@ -38,6 +38,7 @@ export type {
   RecordPendingSubTypeDef,
   RecordSelectFieldDef,
   RecordSelectOption,
+  RecordSpecialTabDef,
   RecordSubTypeDef,
   RecordTableColumnDef,
   RecordTableFieldDef,

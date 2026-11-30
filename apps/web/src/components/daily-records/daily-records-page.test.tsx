@@ -722,10 +722,7 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
     expect(screen.getByRole("tab", { name: "危大巡视" })).toBeEnabled()
 
     fireEvent.click(screen.getByRole("tab", { name: "审查审核" }))
-    expect(screen.getByRole("tab", { name: /施工人员管理.*待接入/u })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    )
+    expect(screen.getByRole("tab", { name: "施工人员管理" })).toBeEnabled()
 
     const allGroups = [
       "施工情况",
