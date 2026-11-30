@@ -430,6 +430,7 @@ function renderProjectWorkspacePage(
         permissions={permissions}
         api={dailyRecordsApi}
         weatherApi={projectHomeApi}
+        projectName={subtitle}
       />
     )
   }

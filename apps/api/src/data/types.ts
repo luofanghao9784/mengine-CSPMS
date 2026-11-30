@@ -1,3 +1,5 @@
+import type { NoticeContactFormRecord } from './notice-contact-forms.ts';
+
 export interface UserRecord {
   readonly id: string;
   readonly phone: string;
@@ -109,6 +111,7 @@ export interface DailyRecordRecord {
   readonly id: string;
   readonly tenantId: string;
   readonly projectId: string;
+  readonly projectName: string;
   readonly groupCode: string;
   readonly subType: string;
   readonly recordDate: string;
@@ -124,6 +127,9 @@ export interface DailyRecordRecord {
   readonly decidedAt: Date | null;
   readonly decidedByUserId: string | null;
   readonly returnReason: string | null;
+  /** F-56 公共尾部；列表接口不读取，详情接口才有值。 */
+  readonly contactForm?: NoticeContactFormRecord | null;
+  readonly notice?: NoticeContactFormRecord | null;
 }
 
 export interface ProjectMemberRecord {
