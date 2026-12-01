@@ -31,6 +31,7 @@ export const DATA_ERROR_CODES = {
   noticeConflict: 'DATA_NOTICE_CONFLICT',
   recordAttachmentInvalid: 'DATA_RECORD_ATTACHMENT_INVALID',
   recordAttachmentLimitExceeded: 'DATA_RECORD_ATTACHMENT_LIMIT_EXCEEDED',
+  recordFormUploadNotAllowed: 'DATA_RECORD_FORM_UPLOAD_NOT_ALLOWED',
   watermarkTooLong: 'DATA_RECORD_WATERMARK_TOO_LONG',
 } as const;
 

@@ -134,6 +134,17 @@ export interface RecordTailCapability {
   readonly watermark: boolean
 }
 
+/**
+ * F-71 子表单自带的命名上传框，与后端 `DailyRecordUploadField` 同名同义。
+ * 每个框按钮文字都是「上传文件」，单框最多 3 个；前端不需要归档目录 id。
+ */
+export interface RecordUploadFieldDef {
+  readonly code: string
+  readonly label: string
+  readonly kind: "file" | "image"
+  readonly max: number
+}
+
 export interface RecordSubTypeDef {
   readonly code: string
   readonly label: string
@@ -142,6 +153,8 @@ export interface RecordSubTypeDef {
   readonly validate?: (content: Readonly<Record<string, unknown>>) => string | null
   /** F-70 尾部能力例外；缺省表示四项全有。 */
   readonly tail?: RecordTailCapability
+  /** F-71 专用上传字段；缺省表示该子表单没有专用上传。 */
+  readonly uploads?: readonly RecordUploadFieldDef[]
 }
 
 export interface RecordPendingSubTypeDef {

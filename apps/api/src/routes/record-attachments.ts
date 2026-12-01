@@ -501,7 +501,8 @@ export function registerRecordAttachmentRoutes(
           }
 
           let mimeType: string;
-          if (query.slot === 'record_file') {
+          // F-71：form_file 与尾部 record_file 同一白名单与文件头校验。
+          if (query.slot === 'record_file' || query.slot === 'form_file') {
             const extension = normalizeEventReplyFileExtension(originalName);
             if (extension === null) {
               sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, FILE_ALLOWED_MESSAGE);

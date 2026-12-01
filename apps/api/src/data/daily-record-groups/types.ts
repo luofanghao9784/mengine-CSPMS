@@ -24,6 +24,20 @@ export interface DailyRecordTailCapability {
   readonly watermark: boolean;
 }
 
+/**
+ * F-71 子表单自带的命名上传框（立达口径：每个框按钮文字都是「上传文件」，
+ * 单框最多 3 个文件，保存时按字段分别归档到指定立达目录）。
+ *
+ * `archiveFolderCode` 为 null 表示该字段不归档；暂存与不归档字段都不产生副本。
+ */
+export interface DailyRecordUploadField {
+  readonly code: string;
+  readonly label: string;
+  readonly kind: 'file' | 'image';
+  readonly max: number;
+  readonly archiveFolderCode: string | null;
+}
+
 export interface DailyRecordSubTypeModule {
   readonly code: string;
   readonly label: string;
@@ -31,6 +45,8 @@ export interface DailyRecordSubTypeModule {
   readonly summary: (content: DailyRecordContent) => string;
   /** F-70 尾部能力例外；缺省表示四项全有。 */
   readonly tail?: DailyRecordTailCapability;
+  /** F-71 专用上传字段；缺省表示该子表单没有专用上传。 */
+  readonly uploads?: readonly DailyRecordUploadField[];
 }
 
 export interface DailyRecordGroupModule {

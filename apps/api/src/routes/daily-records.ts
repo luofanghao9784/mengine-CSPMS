@@ -71,6 +71,12 @@ const watermarkSchema = z
 /** F-65 记录尾部「上传文件 / 上传图片」的 id 列表；具体上限在业务层按槽位校验。 */
 const attachmentIdsSchema = z.array(z.string().uuid()).max(50);
 
+/** F-71 表单专用上传：字段代码 → id 列表；字段与上限在业务层按子表单配置校验。 */
+const formUploadsSchema = z.record(
+  z.string().min(1).max(64),
+  z.array(z.string().uuid()).max(50),
+);
+
 /**
  * F-56 公共尾部单据。选「是」时处理时间与事由必填（我方口径：立达必填规则未获取），
  * 其余字段可空，两个勾选框可为 false 但字段本身必须存在。
@@ -131,6 +137,7 @@ const createBodySchema = z
     fileIds: attachmentIdsSchema.optional(),
     imageIds: attachmentIdsSchema.optional(),
     watermark: watermarkSchema.nullable().optional(),
+    formUploads: formUploadsSchema.optional(),
   })
   .strict();
 
@@ -146,6 +153,7 @@ const updateBodySchema = z
     fileIds: attachmentIdsSchema.optional(),
     imageIds: attachmentIdsSchema.optional(),
     watermark: watermarkSchema.nullable().optional(),
+    formUploads: formUploadsSchema.optional(),
   })
   .strict();
 
@@ -291,6 +299,15 @@ function handleKnownError(
         error.message,
       );
       return true;
+    case DATA_ERROR_CODES.recordFormUploadNotAllowed:
+      sendError(
+        reply,
+        requestId,
+        400,
+        ERROR_CODES.recordFormUploadNotAllowed,
+        error.message,
+      );
+      return true;
     case DATA_ERROR_CODES.watermarkTooLong:
       sendError(reply, requestId, 400, ERROR_CODES.recordWatermarkTooLong, error.message);
       return true;
@@ -368,6 +385,7 @@ function presentDailyRecordDetail(record: DailyRecordRecord) {
     files: record.files ?? [],
     images: record.images ?? [],
     watermark: record.watermark ?? null,
+    formUploads: record.formUploads ?? {},
   };
 }
 
@@ -557,6 +575,7 @@ export function registerDailyRecordRoutes(
           ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
           ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
           ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
+          ...(body.formUploads === undefined ? {} : { formUploads: body.formUploads }),
           recordTailArchive: { storageDir: deps.fileStorageDir },
         }));
       if (record === undefined) return;
@@ -612,6 +631,7 @@ export function registerDailyRecordRoutes(
           ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
           ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
           ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
+          ...(body.formUploads === undefined ? {} : { formUploads: body.formUploads }),
           recordTailArchive: { storageDir: deps.fileStorageDir },
         }));
       if (record === undefined) return;

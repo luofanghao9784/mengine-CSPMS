@@ -25,11 +25,13 @@ import type {
   DailyRecordGroupModule,
   DailyRecordSubTypeModule,
   DailyRecordTailCapability,
+  DailyRecordUploadField,
 } from './daily-record-groups/types.ts';
 
 export type {
   DailyRecordContent,
   DailyRecordTailCapability,
+  DailyRecordUploadField,
 } from './daily-record-groups/types.ts';
 
 /** 按任务口径固定顺序排列；F-41～F-43 只需替换对应占位行。 */
@@ -134,6 +136,14 @@ export const FULL_DAILY_RECORD_TAIL_CAPABILITY: DailyRecordTailCapability = {
   images: true,
   watermark: true,
 };
+
+/** F-71 读取某子表单的专用上传字段；缺省表示没有专用上传。 */
+export function dailyRecordUploadFields(
+  groupCode: string,
+  subType: string,
+): readonly DailyRecordUploadField[] {
+  return findSubTypeModule(groupCode, subType)?.uploads ?? [];
+}
 
 /** 读取某子表单的尾部能力；未知子类型按默认全有处理（内容校验会先拒绝）。 */
 export function dailyRecordTailCapability(

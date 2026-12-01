@@ -24,6 +24,7 @@ import type {
   RecordGroupDef,
   RecordSubTypeDef,
   RecordTailCapability,
+  RecordUploadFieldDef,
 } from "./catalog-groups/types"
 
 export type {
@@ -49,6 +50,7 @@ export type {
   RecordTailCapability,
   RecordTextareaFieldDef,
   RecordTextFieldDef,
+  RecordUploadFieldDef,
 } from "./catalog-groups/types"
 
 export type DailyRecordStatus = "draft" | "submitted" | "approved" | "returned"
@@ -105,6 +107,13 @@ export function recordTailCapability(
   subType: RecordSubTypeDef | null | undefined,
 ): RecordTailCapability {
   return subType?.tail ?? FULL_RECORD_TAIL_CAPABILITY
+}
+
+/** F-71 子表单的专用上传字段；缺省表示没有。 */
+export function recordUploadFields(
+  subType: RecordSubTypeDef | null | undefined,
+): readonly RecordUploadFieldDef[] {
+  return subType?.uploads ?? []
 }
 
 export function recordGroupLabel(groupCode: string): string {

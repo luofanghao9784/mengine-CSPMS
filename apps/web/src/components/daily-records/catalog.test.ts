@@ -6,6 +6,7 @@ import {
   findRecordSubType,
   recordGroupLabel,
   recordTailCapability,
+  recordUploadFields,
 } from "./catalog"
 
 describe("F-40 前端每日记录分组注册表", () => {
@@ -160,6 +161,18 @@ describe("F-40 前端每日记录分组注册表", () => {
         images: true,
         watermark: true,
       },
+      "acceptance.division": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      "acceptance.unit": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
     })
     expect(recordTailCapability(findRecordSubType("inspection", "quality"))).toEqual({
       noticeForm: true,
@@ -173,5 +186,36 @@ describe("F-40 前端每日记录分组注册表", () => {
       images: true,
       watermark: true,
     })
+  })
+
+  it("F-71 专用上传字段与后端预期表逐条一致，其余子表单没有", () => {
+    const allUploads = Object.fromEntries(
+      DAILY_RECORD_GROUPS.flatMap((group) =>
+        group.subTypes
+          .filter((subType) => (subType.uploads?.length ?? 0) > 0)
+          .map((subType) => [`${group.code}.${subType.code}`, subType.uploads]),
+      ),
+    )
+    // 后端 `apps/api/src/data/daily-records-catalog.test.ts` 用同一张期望表锁定，防止两边漂移。
+    expect(allUploads).toEqual({
+      "acceptance.division": [
+        { code: "engineering_quality_assessment_report", label: "质量评估报告、验收方案", kind: "file", max: 3 },
+        { code: "inspection_report", label: "验收报验资料", kind: "file", max: 3 },
+        { code: "acceptance_record_form_of_the_supervisory_department", label: "主管部门验收记录单", kind: "file", max: 3 },
+        { code: "meeting_minutes", label: "会议纪要", kind: "file", max: 3 },
+        { code: "rectification_reply", label: "整改回复", kind: "file", max: 3 },
+      ],
+      "acceptance.unit": [
+        { code: "engineering_quality_assessment_report", label: "工程质量评估报告", kind: "file", max: 3 },
+        { code: "acceptance_plan", label: "验收方案", kind: "file", max: 3 },
+        { code: "acceptance_reporting_material", label: "验收报验资料", kind: "file", max: 3 },
+        { code: "supervisory_department_acceptance_record", label: "主管部门验收记录单", kind: "file", max: 3 },
+        { code: "meeting_minutes", label: "会议纪要", kind: "file", max: 3 },
+        { code: "rectification_reply", label: "整改回复", kind: "file", max: 3 },
+        { code: "archiv", label: "备案表", kind: "file", max: 3 },
+      ],
+    })
+    expect(recordUploadFields(findRecordSubType("inspection", "quality"))).toEqual([])
+    expect(recordUploadFields(undefined)).toEqual([])
   })
 })
