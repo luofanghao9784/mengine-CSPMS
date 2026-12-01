@@ -314,7 +314,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                 <button
                   type="button"
                   disabled={!hasFilters}
-                  className="inline-flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] text-brand-700 transition-colors hover:text-brand-800 disabled:cursor-not-allowed disabled:text-muted-foreground dark:text-brand-300 dark:hover:text-brand-200"
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] text-brand-700 transition-colors hover:text-brand-800 disabled:cursor-not-allowed disabled:text-muted-foreground dark:text-brand-300 dark:hover:text-brand-200 dark:disabled:text-muted-foreground"
                   onClick={clearFilters}
                 >
                   清除筛选
