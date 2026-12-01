@@ -173,6 +173,18 @@ describe("F-40 前端每日记录分组注册表", () => {
         images: true,
         watermark: true,
       },
+      "review.personnel_qualification": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      "review.construction_plan": {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
     })
     expect(recordTailCapability(findRecordSubType("inspection", "quality"))).toEqual({
       noticeForm: true,
@@ -214,8 +226,23 @@ describe("F-40 前端每日记录分组注册表", () => {
         { code: "rectification_reply", label: "整改回复", kind: "file", max: 3 },
         { code: "archiv", label: "备案表", kind: "file", max: 3 },
       ],
+      "review.personnel_qualification": [
+        { code: "system_roster", label: "上传系统花名册文件", kind: "file", max: 3 },
+        { code: "original_roster", label: "上传原始花名册文件", kind: "file", max: 3 },
+        { code: "qualification_verification_of_unit_personnel", label: "人员资格报审表及报审资料", kind: "file", max: 3 },
+        { code: "statistics_of_construction_personnel", label: "施工人员统计表", kind: "file", max: 3 },
+      ],
+      "review.construction_plan": [
+        { code: "organization_design_review", label: "施工组织设计审验记录表及报审资料", kind: "file", max: 3 },
+        { code: "non_major_construction_plan_review", label: "施工方案(非危大)审验记录表及报审资料", kind: "file", max: 3 },
+        { code: "project_start_review", label: "工程开工报审表及报审资料", kind: "file", max: 3 },
+        { code: "project_resume_review", label: "工程复工报审表及报审资料", kind: "file", max: 3 },
+        { code: "inspection_plan_review", label: "施工检测计划、检测方案审验记录表及报审资料", kind: "file", max: 3 },
+        { code: "schedule_plan_review", label: "施工进度计划报审表及报审资料", kind: "file", max: 3 },
+      ],
     })
     expect(recordUploadFields(findRecordSubType("inspection", "quality"))).toEqual([])
     expect(recordUploadFields(undefined)).toEqual([])
+    expect(recordUploadFields(findRecordSubType("review", "company_qualification"))).toEqual([])
   })
 })

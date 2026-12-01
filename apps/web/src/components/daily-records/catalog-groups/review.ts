@@ -1,4 +1,4 @@
-import type { RecordGroupDef } from "./types"
+import type { RecordGroupDef, RecordUploadFieldDef } from "./types"
 
 const TEXT_LIMIT = 500
 const LONG_TEXT_LIMIT = 2000
@@ -51,6 +51,41 @@ function validatePersonnelIdCards(content: Readonly<Record<string, unknown>>): s
   }
   return null
 }
+
+/**
+ * F-72 非危大施工方案审查专用上传（立达键名与标签；前端不需要归档目录 id）。
+ *
+ * 六项「不归档」是我方口径：立达代码把它们传到目录 42～46，但这些 id 在立达自己的
+ * 目录树里是「监理工作总结 / 其它 / 监理机构人员资料 / 工程开工令 / 工程暂停令」，
+ * 与字段不符；同名目录（f64～f69）属于推断，未经确认，不使用。
+ */
+const CONSTRUCTION_PLAN_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "organization_design_review", label: "施工组织设计审验记录表及报审资料", kind: "file", max: 3 },
+  { code: "non_major_construction_plan_review", label: "施工方案(非危大)审验记录表及报审资料", kind: "file", max: 3 },
+  { code: "project_start_review", label: "工程开工报审表及报审资料", kind: "file", max: 3 },
+  { code: "project_resume_review", label: "工程复工报审表及报审资料", kind: "file", max: 3 },
+  { code: "inspection_plan_review", label: "施工检测计划、检测方案审验记录表及报审资料", kind: "file", max: 3 },
+  { code: "schedule_plan_review", label: "施工进度计划报审表及报审资料", kind: "file", max: 3 },
+]
+
+/**
+ * F-72 人员资格审查专用上传（立达新增页口径）。
+ * 两个花名册字段同立达不归档；报审表与统计表按立达新增页目录 71/72 归档。
+ */
+const PERSONNEL_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "system_roster", label: "上传系统花名册文件", kind: "file", max: 3 },
+  { code: "original_roster", label: "上传原始花名册文件", kind: "file", max: 3 },
+  { code: "qualification_verification_of_unit_personnel", label: "人员资格报审表及报审资料", kind: "file", max: 3 },
+  { code: "statistics_of_construction_personnel", label: "施工人员统计表", kind: "file", max: 3 },
+]
+
+/** F-72 立达这两张表没有公共尾部「上传文件:」，其余三项保持。 */
+const REVIEW_FORM_TAIL = {
+  noticeForm: true,
+  files: false,
+  images: true,
+  watermark: true,
+} as const
 
 export const reviewGroup: RecordGroupDef = {
   code: "review",
@@ -187,6 +222,8 @@ export const reviewGroup: RecordGroupDef = {
         ...REVIEW_TAIL_FIELDS,
       ],
       validate: validatePersonnelIdCards,
+      uploads: PERSONNEL_UPLOADS,
+      tail: REVIEW_FORM_TAIL,
     },
     {
       code: "construction_plan",
@@ -218,6 +255,8 @@ export const reviewGroup: RecordGroupDef = {
         },
         ...REVIEW_TAIL_FIELDS,
       ],
+      uploads: CONSTRUCTION_PLAN_UPLOADS,
+      tail: REVIEW_FORM_TAIL,
     },
   ],
 }
