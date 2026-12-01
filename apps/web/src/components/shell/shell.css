@@ -16,25 +16,7 @@
     height var(--motion-duration) var(--motion-ease);
 }
 
-/* 侧栏 logo 入场扫光：只播一遍，减少动态效果时不挂类、样式里也不再播放。 */
-.shell-logo-shine {
-  position: relative;
-}
-
-.shell-logo-shine::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, 0.55) 50%, transparent 70%);
-  transform: translateX(-120%);
-  animation: shell-logo-shine-sweep var(--motion-duration) var(--motion-ease) both;
-}
-
-@keyframes shell-logo-shine-sweep {
-  to {
-    transform: translateX(120%);
-  }
-}
+/* 侧栏 logo 与顶部装饰已按 F-74 换皮简化为纯色块，不再播放扫光。 */
 
 @keyframes shell-drawer-in {
   from {
@@ -66,11 +48,6 @@
   .shell-rail,
   .shell-nav-indicator {
     transition: none;
-  }
-
-  .shell-logo-shine::after {
-    animation: none;
-    opacity: 0;
   }
 
   .shell-drawer-panel,

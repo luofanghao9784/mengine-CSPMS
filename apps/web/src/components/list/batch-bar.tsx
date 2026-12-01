@@ -78,7 +78,7 @@ function BatchBar({
         role="toolbar"
         aria-label="批量操作"
         className={cn(
-          "flex flex-wrap items-center gap-3 rounded-xl bg-muted/80 px-4 py-3 text-sm ring-1 ring-foreground/10",
+          "flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm shadow-xs",
           className
         )}
         style={motionVars("fast") as CSSProperties}
