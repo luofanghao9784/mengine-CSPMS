@@ -157,7 +157,7 @@ function OverviewPager({
             aria-current={item === current ? "page" : undefined}
             onClick={() => onPageChange(item)}
             className={cn(
-              "tnum flex size-8 items-center justify-center rounded-[6.4px] border bg-card text-[13px] transition-colors",
+              "flex size-8 items-center justify-center rounded-[6.4px] border bg-card text-[13px] transition-colors",
               item === current
                 ? "border-brand-500 bg-brand-50 font-semibold text-brand-700 dark:bg-[rgba(229,103,26,0.12)] dark:text-brand-300"
                 : "border-border text-muted-foreground hover:text-foreground",
@@ -390,10 +390,14 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   className="shrink-0"
                   disabled={reducedMotion}
                 >
-                  <Button type="submit" className="group/query h-9 px-4">
+                  <Button
+                    type="submit"
+                    className="group/query h-9 gap-1.5 px-4 text-[13px] leading-[1.5] font-medium"
+                  >
                     查询
                     <ArrowRight
                       aria-hidden="true"
+                      strokeWidth={1.75}
                       className="size-4 group-hover/query:translate-x-0.5"
                       style={{ transition: cssTransition("transform", "fast") }}
                     />
@@ -411,7 +415,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
               <p
                 data-slot="overview-result-summary"
-                className="ml-auto text-[13px] text-muted-foreground tnum"
+                className="ml-auto text-[13px] leading-[1.5] text-muted-foreground"
               >
                 {data === null
                   ? ""
