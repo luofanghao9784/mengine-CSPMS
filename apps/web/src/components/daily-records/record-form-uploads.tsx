@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 
 import { RecordFileItem, type RecordTailAttachmentDraft } from "./record-tail-uploads"
+import { NoticeImageWall } from "./record-images"
 import type { RecordUploadFieldDef } from "./catalog"
 import type {
   DailyRecordsBlobResult,
@@ -36,7 +37,6 @@ export interface RecordFormUploadApi {
 }
 
 const FILE_ACCEPT = ".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
-const IMAGE_ACCEPT = ".jpg,.jpeg,.png"
 
 export function createEmptyRecordFormUploadsDraft(
   fields: readonly RecordUploadFieldDef[],
@@ -72,7 +72,7 @@ export function validateRecordFormUploadsDraft(
 ): string | null {
   for (const field of fields) {
     if ((draft[field.code] ?? []).length > field.max) {
-      return `${field.label}最多 ${field.max} 个`
+      return `${field.label}最多 ${field.max} ${field.kind === "file" ? "个" : "张"}`
     }
   }
   return null
@@ -156,61 +156,84 @@ function RecordFormFieldUploader({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {canUpload ? (
-          <input
-            ref={inputRef}
-            id={inputId}
-            type="file"
-            accept={field.kind === "image" ? IMAGE_ACCEPT : FILE_ACCEPT}
-            multiple
-            className="sr-only"
-            aria-label={`${field.label}：`}
-            disabled={uploading || atLimit}
-            onChange={(event) => {
-              const selected = Array.from(event.target.files ?? [])
-              if (selected.length > 0) void addFiles(selected)
-            }}
-          />
-        ) : null}
-        <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
-          {field.label}：
-        </Label>
-        {canUpload ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={uploading || atLimit}
-            onClick={() => inputRef.current?.click()}
-          >
-            <Plus className="size-3.5" aria-hidden="true" />
-            上传文件
-          </Button>
-        ) : null}
-        {atLimit ? (
-          <p className="text-xs text-muted-foreground">最多 {field.max} 个</p>
-        ) : null}
-      </div>
-      {files.length > 0 ? (
-        <ul className="space-y-1">
-          {files.map((file) => (
-            <RecordFileItem
-              key={file.id}
-              file={file}
-              editable={editable}
-              api={api}
-              onRemove={removeFile}
-            />
-          ))}
-        </ul>
-      ) : null}
-      {uploading ? <p className="text-xs text-muted-foreground">文件上传中…</p> : null}
-      {error !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      ) : null}
+      {field.kind === "image" ? (
+        <NoticeImageWall
+          label={`${field.label}：`}
+          max={field.max}
+          images={files}
+          editable={editable}
+          upload={canUpload ? (file: File) => upload(field, file) : undefined}
+          preview={api?.preview}
+          onUploaded={(uploaded) => {
+            onChange([
+              ...files,
+              ...uploaded.map((image) => ({ ...image, staged: true })),
+            ])
+          }}
+          onRemove={(imageId) => {
+            const target = files.find((file) => file.id === imageId)
+            if (target !== undefined) removeFile(target)
+          }}
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {canUpload ? (
+              <input
+                ref={inputRef}
+                id={inputId}
+                type="file"
+                accept={FILE_ACCEPT}
+                multiple
+                className="sr-only"
+                aria-label={`${field.label}：`}
+                disabled={uploading || atLimit}
+                onChange={(event) => {
+                  const selected = Array.from(event.target.files ?? [])
+                  if (selected.length > 0) void addFiles(selected)
+                }}
+              />
+            ) : null}
+            <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
+              {field.label}：
+            </Label>
+            {canUpload ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={uploading || atLimit}
+                onClick={() => inputRef.current?.click()}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                上传文件
+              </Button>
+            ) : null}
+            {atLimit ? (
+              <p className="text-xs text-muted-foreground">最多 {field.max} 个</p>
+            ) : null}
+          </div>
+          {files.length > 0 ? (
+            <ul className="space-y-1">
+              {files.map((file) => (
+                <RecordFileItem
+                  key={file.id}
+                  file={file}
+                  editable={editable}
+                  api={api}
+                  onRemove={removeFile}
+                />
+              ))}
+            </ul>
+          ) : null}
+          {uploading ? <p className="text-xs text-muted-foreground">文件上传中…</p> : null}
+          {error !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          ) : null}
+        </>
+      )}
     </div>
   )
 }
@@ -223,7 +246,7 @@ export interface RecordFormUploadsSectionProps {
   readonly api?: RecordFormUploadApi
 }
 
-/** 新增/编辑弹窗：按字段顺序渲染「<标签>:」+ 文件列表 + 「上传文件」按钮。 */
+/** 新增/编辑弹窗：按字段顺序渲染「<标签>:」+ 文件列表 + 「上传文件」按钮；图片字段复用图片卡片墙。 */
 export function RecordFormUploadsSection({
   fields,
   draft,

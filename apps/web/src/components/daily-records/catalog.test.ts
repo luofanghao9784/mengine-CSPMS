@@ -145,7 +145,7 @@ describe("F-40 前端每日记录分组注册表", () => {
       },
       "check.migrant_worker": {
         noticeForm: false,
-        files: true,
+        files: false,
         images: false,
         watermark: false,
       },
@@ -200,7 +200,7 @@ describe("F-40 前端每日记录分组注册表", () => {
     })
   })
 
-  it("F-71 专用上传字段与后端预期表逐条一致，其余子表单没有", () => {
+  it("F-71/F-73 专用上传字段与后端预期表逐条一致，其余子表单没有", () => {
     const allUploads = Object.fromEntries(
       DAILY_RECORD_GROUPS.flatMap((group) =>
         group.subTypes
@@ -239,6 +239,16 @@ describe("F-40 前端每日记录分组注册表", () => {
         { code: "project_resume_review", label: "工程复工报审表及报审资料", kind: "file", max: 3 },
         { code: "inspection_plan_review", label: "施工检测计划、检测方案审验记录表及报审资料", kind: "file", max: 3 },
         { code: "schedule_plan_review", label: "施工进度计划报审表及报审资料", kind: "file", max: 3 },
+      ],
+      "check.external": [
+        { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: 9 },
+        { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: 9 },
+      ],
+      "check.migrant_worker": [
+        { code: "real_name_roster", label: "上传农民工实名制花名册", kind: "file", max: 3 },
+        { code: "attendance_record", label: "上传实名制通道打卡记录", kind: "file", max: 3 },
+        { code: "spot_check_form", label: "上传农民工现场抽查表", kind: "file", max: 3 },
+        { code: "other_check_record", label: "上传其他检查记录", kind: "file", max: 3 },
       ],
     })
     expect(recordUploadFields(findRecordSubType("inspection", "quality"))).toEqual([])

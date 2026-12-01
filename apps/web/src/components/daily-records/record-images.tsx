@@ -105,6 +105,10 @@ export interface NoticeImageWallProps {
   readonly images: readonly NoticeContactFormImage[]
   /** 已审批、无编辑权限、查看详情时为 false：只显示缩略图与大图。 */
   readonly editable: boolean
+  /** F-73 表单专用上传的图片字段可传自己的标签（含末尾冒号）；缺省与 F-64 单据图片一致。 */
+  readonly label?: string
+  /** F-73 表单专用上传的图片字段可传自己的上限；缺省沿用单据图片上限 9 张。 */
+  readonly max?: number
   readonly upload?: (file: File) => Promise<DailyRecordsResult<NoticeContactFormImage>>
   readonly preview?: (imageId: string) => Promise<DailyRecordsBlobResult>
   readonly onUploaded: (images: readonly NoticeContactFormImage[]) => void
@@ -115,6 +119,8 @@ export interface NoticeImageWallProps {
 export function NoticeImageWall({
   images,
   editable,
+  label = "上传图片：",
+  max = RECORD_IMAGE_MAX_COUNT,
   upload,
   preview,
   onUploaded,
@@ -125,13 +131,13 @@ export function NoticeImageWall({
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const canUpload = editable && upload !== undefined
-  const atLimit = images.length >= RECORD_IMAGE_MAX_COUNT
+  const atLimit = images.length >= max
 
   const addFiles = async (files: readonly File[]) => {
     if (upload === undefined) return
-    const remaining = RECORD_IMAGE_MAX_COUNT - images.length
+    const remaining = max - images.length
     const accepted = files.slice(0, Math.max(remaining, 0))
-    if (files.length > accepted.length) setError(`最多 ${RECORD_IMAGE_MAX_COUNT} 张`)
+    if (files.length > accepted.length) setError(`最多 ${max} 张`)
     else setError(undefined)
     if (accepted.length === 0) {
       if (inputRef.current !== null) inputRef.current.value = ""
@@ -170,7 +176,7 @@ export function NoticeImageWall({
             accept="image/jpeg,image/png"
             multiple
             className="sr-only"
-            aria-label="上传图片："
+            aria-label={label}
             disabled={uploading || atLimit}
             onChange={(event) => {
               const files = Array.from(event.target.files ?? [])
@@ -179,7 +185,7 @@ export function NoticeImageWall({
           />
         ) : null}
         <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
-          上传图片：
+          {label}
         </Label>
         <button
           type="button"
@@ -201,7 +207,7 @@ export function NoticeImageWall({
           />
         ))}
       </div>
-      {atLimit ? <p className="text-xs text-muted-foreground">最多 {RECORD_IMAGE_MAX_COUNT} 张</p> : null}
+      {atLimit ? <p className="text-xs text-muted-foreground">最多 {max} 张</p> : null}
       {uploading ? <p className="text-xs text-muted-foreground">图片上传中…</p> : null}
       {error !== undefined ? (
         <p role="alert" className="text-xs text-destructive">
