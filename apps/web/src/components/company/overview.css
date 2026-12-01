@@ -42,6 +42,20 @@
   animation: overview-sparkline-draw var(--motion-duration) var(--motion-ease) forwards;
 }
 
+/* 面积图渐变填充随折线一起淡入。 */
+@keyframes overview-area-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.overview-area-fade {
+  animation: overview-area-fade var(--motion-duration) var(--motion-ease) both;
+}
+
 @keyframes overview-shimmer {
   from {
     background-position: 200% 0;
@@ -123,13 +137,66 @@
 
 /* 项目卡：登录卡同款质感，悬停上浮 + 顶部橙线。 */
 .overview-card {
+  box-shadow:
+    0 0 0 1px rgba(19, 23, 31, 0.06),
+    0 1px 2px rgba(19, 23, 31, 0.04),
+    0 1px 3px rgba(19, 23, 31, 0.06);
   transition:
     transform var(--motion-duration) var(--motion-ease),
     box-shadow var(--motion-duration) var(--motion-ease);
 }
 
+.dark .overview-card {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
 .overview-card:hover {
   transform: translate3d(0, -3px, 0);
+  box-shadow:
+    0 0 0 1px rgba(229, 103, 26, 0.35),
+    0 25px 50px -12px rgba(19, 23, 31, 0.25);
+}
+
+.dark .overview-card:hover {
+  box-shadow:
+    0 0 0 1px rgba(229, 103, 26, 0.35),
+    0 25px 50px -12px rgba(0, 0, 0, 0.6);
+}
+
+/*
+ * 筛选条的「项目状态」下拉：设计稿是原生 <select>，箭头用前景色、14px、线宽 2。
+ * 设计稿 `.f` 的 8px 间距是「项目状态」标签与 select 之间的，由外层容器负责；
+ * 触发器内部值文字与箭头的间距固定 2px，这样 86px 宽度下最长选项「结束申请中」
+ * （13px × 5 字 = 65px）正好放下：86 − 4（pl）− 1（pr）− 14（箭头）− 2 = 65px。
+ * 间距只在这里定义，不再用 Tailwind 的 gap 工具类覆盖（选择器优先级更高，会失效）。
+ */
+[data-slot="overview-filters"] [data-slot="select-trigger"] {
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+[data-slot="overview-filters"] [data-slot="select-trigger"] > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--foreground);
+  stroke-width: 2;
+}
+
+/* 筛选条：与项目卡同一套 ring + 阴影。 */
+.overview-filters {
+  box-shadow:
+    0 0 0 1px rgba(19, 23, 31, 0.06),
+    0 1px 2px rgba(19, 23, 31, 0.04),
+    0 1px 3px rgba(19, 23, 31, 0.06);
+}
+
+.dark .overview-filters {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .overview-card::after {
@@ -153,6 +220,7 @@
   .overview-grow,
   .overview-shimmer,
   .overview-sparkline-draw,
+  .overview-area-fade,
   .overview-status-pulse > span[aria-hidden="true"] {
     animation: none;
   }

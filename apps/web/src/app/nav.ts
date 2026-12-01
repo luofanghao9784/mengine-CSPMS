@@ -12,7 +12,7 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
         {
           id: "company-overview",
           label: "项目总览",
-          icon: "gauge",
+          icon: "layout-dashboard",
           path: "/company/overview",
           requires: PERMISSION.companyOverviewView,
         },

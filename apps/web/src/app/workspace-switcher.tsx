@@ -169,21 +169,30 @@ export function WorkspaceSwitcher({
             aria-haspopup="listbox"
             data-slot="workspace-switcher-trigger"
             className={cn(
-              "w-full gap-2 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-              collapsed ? "size-8 justify-center px-0" : "justify-start px-2",
+              // 设计稿 .tenant 无边框；Button 基类自带 1px 透明边框 + bg-clip-padding，
+              // 会让整块下移 1px，这里显式去掉。
+              "w-full justify-start gap-2 rounded-lg border-0 bg-ink-800 px-2.5 py-2 text-left text-sidebar-foreground transition-colors hover:bg-[#3d4858] hover:text-sidebar-foreground aria-expanded:bg-[#3d4858] aria-expanded:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50",
+              collapsed ? "size-8 justify-center p-0" : "h-auto",
             )}
           />
         }
       >
-        {currentProjectId !== null ? (
-          <FolderKanban aria-hidden="true" className="size-4 shrink-0" />
-        ) : (
-          <Building2 aria-hidden="true" className="size-4 shrink-0" />
-        )}
+        <span
+          aria-hidden="true"
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-[6.4px] bg-brand-400/15 text-brand-400"
+        >
+          {currentProjectId !== null ? (
+            <FolderKanban className="size-[13px]" />
+          ) : (
+            <Building2 className="size-[13px]" />
+          )}
+        </span>
         {!collapsed && (
           <>
-            <span className="truncate text-left text-xs font-medium">{triggerLabel}</span>
-            <ChevronsUpDown aria-hidden="true" className="ml-auto size-3.5 shrink-0 opacity-60" />
+            <span className="min-w-0 flex-1 truncate text-left text-[12.5px] font-medium">
+              {triggerLabel}
+            </span>
+            <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-400" />
           </>
         )}
         {collapsed && <span className="sr-only">打开工作区切换器</span>}

@@ -81,13 +81,13 @@ interface OverviewProjectBody {
   readonly siteLocation: string | null;
   readonly supervisionLog: null;
   readonly safetyLog: null;
-  readonly hazardousWorks: null;
-  readonly eventHandling: null;
+  readonly hazards: { readonly total: number; readonly active: number };
+  readonly events: { readonly handled: number; readonly pending: number };
+  readonly workers: { readonly count: number; readonly trend: readonly number[] };
   readonly investmentProgress: string | null;
   readonly contractAmount: null;
   readonly constructionProgress: string | null;
   readonly feeProgress: null;
-  readonly workerCount: null;
 }
 
 interface OverviewTrendPointBody {
@@ -207,6 +207,103 @@ async function retimeEvents(db: Db, projectId: string, times: readonly string[])
       times[index],
     ]);
   }
+}
+
+/** 插入一条危大记录；status 0 未进行 / 1 进行中 / 2 已完成。 */
+async function insertHazard(
+  db: Db,
+  input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly userId: string;
+    readonly status: number;
+    readonly part: string;
+  },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO hazard_projects
+       (tenant_id, project_id, category, content, part, is_super_danger, declaration_date,
+        status, created_by_user_id)
+     VALUES ($1, $2, 0, '演示-危大条目（测试）', $3, false, '2026-03-01'::date, $4, $5)`,
+    [input.tenantId, input.projectId, input.part, input.status, input.userId],
+  );
+}
+
+/** 插入一条通知单来源的事件；status 0 待办 / 1 已完成 / 2 未通过。 */
+async function insertEvent(
+  db: Db,
+  input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly userId: string;
+    readonly status: number;
+    readonly suffix: string;
+  },
+): Promise<void> {
+  const record = await db.query<{ id: string }>(
+    `INSERT INTO daily_records
+       (tenant_id, project_id, group_code, sub_type, record_date, content, summary,
+        status, created_by_user_id)
+     VALUES ($1, $2, 'construction', 'environment', '2026-04-01',
+             '{"weatherOk":true}'::jsonb, $3, 'submitted', $4)
+     RETURNING id`,
+    [input.tenantId, input.projectId, `演示记录-${input.suffix}（测试）`, input.userId],
+  );
+  const recordId = record.rows[0]?.id;
+  if (recordId === undefined) throw new Error('插入每日记录失败');
+  const form = await db.query<{ id: string }>(
+    `INSERT INTO notice_contact_forms
+       (tenant_id, project_id, daily_record_id, kind, processing_time, recipient, cc,
+        reason, content, archive, is_quality, is_safety, approval_status, created_by_user_id)
+     VALUES ($1, $2, $3, 'notice', '2026-04-01', '演示单位（测试）', NULL,
+             $4, '演示内容（测试）', false, true, false, 'approved', $5)
+     RETURNING id`,
+    [input.tenantId, input.projectId, recordId, `演示事由-${input.suffix}（测试）`, input.userId],
+  );
+  const formId = form.rows[0]?.id;
+  if (formId === undefined) throw new Error('插入单据失败');
+  await db.query(
+    `INSERT INTO project_events
+       (tenant_id, project_id, source_type, source_id, name, content,
+        is_quality, is_safety, status, completed_at, submitted_at, due_at)
+     VALUES ($1, $2, 'notice', $3, $4, '演示事由（测试）',
+             true, false, $5::smallint,
+             CASE WHEN $5::int = 1 THEN NOW() ELSE NULL END, NOW(), NOW())`,
+    [
+      input.tenantId,
+      input.projectId,
+      formId,
+      `通知单-${input.suffix}（测试）`,
+      input.status,
+    ],
+  );
+}
+
+/** 插入一名施工人员；entry_time 为空时用 created_at 的 UTC+8 日期作为进场日。 */
+async function insertWorker(
+  db: Db,
+  input: {
+    readonly tenantId: string;
+    readonly projectId: string;
+    readonly name: string;
+    readonly entryTime: string | null;
+    readonly screenTime: string | null;
+    readonly createdAt: string;
+  },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO construction_workers
+       (tenant_id, name, entry_time, screen_time, project_id, created_at)
+     VALUES ($1, $2, $3::date, $4::date, $5, $6::timestamptz)`,
+    [
+      input.tenantId,
+      input.name,
+      input.entryTime,
+      input.screenTime,
+      input.projectId,
+      input.createdAt,
+    ],
+  );
 }
 
 async function setup(config: DatabaseSuite['config'], suffix: string): Promise<TestContext> {
@@ -470,7 +567,7 @@ describe('F-34 公司首页项目总览接口', () => {
           closing: 1,
           total: 4,
         });
-        expect(body.trend.points).toHaveLength(14);
+        expect(body.trend.points).toHaveLength(12);
         expect(body.trend.points[body.trend.points.length - 1]?.total).toBe(4);
         for (const point of body.trend.points) {
           expect(point.total).toBe(point.negotiating + point.inProgress + point.closing);
@@ -723,7 +820,7 @@ describe('F-34 公司首页项目总览接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收4：近 3 月趋势按状态事件还原，固定 now 下 14 点与 delta 正确', async () => {
+    it('验收4：近 3 月趋势按状态事件还原，固定 now 下 12 个月度点与 delta 正确', async () => {
       const ctx = await setup(config, 'trend');
       try {
         const fixedNow = new Date('2026-07-15T02:00:00.000Z');
@@ -790,59 +887,43 @@ describe('F-34 公司首页项目总览接口', () => {
           { userId: ctx.fixture.plainUserId, kind: 'staff', roleCode: 'company_admin' },
           fixedNow,
         );
-        expect(admin.trend.points).toHaveLength(14);
+        expect(admin.trend.points).toHaveLength(12);
         expect(admin.trend.points.map((point) => point.date)).toEqual([
+          '2025-08-15',
+          '2025-09-15',
+          '2025-10-15',
+          '2025-11-15',
+          '2025-12-15',
+          '2026-01-15',
+          '2026-02-15',
+          '2026-03-15',
           '2026-04-15',
-          '2026-04-22',
-          '2026-04-29',
-          '2026-05-06',
-          '2026-05-13',
-          '2026-05-20',
-          '2026-05-27',
-          '2026-06-03',
-          '2026-06-10',
-          '2026-06-17',
-          '2026-06-24',
-          '2026-07-01',
-          '2026-07-08',
+          '2026-05-15',
+          '2026-06-15',
           '2026-07-15',
         ]);
-        expect(admin.trend.points[0]).toEqual({
+        expect(admin.trend.points[8]).toEqual({
           date: '2026-04-15',
           negotiating: 2,
           inProgress: 2,
           closing: 0,
           total: 4,
         });
-        expect(admin.trend.points[3]).toEqual({
-          date: '2026-05-06',
+        expect(admin.trend.points[9]).toEqual({
+          date: '2026-05-15',
           negotiating: 1,
           inProgress: 3,
           closing: 0,
           total: 4,
         });
-        expect(admin.trend.points[7]).toEqual({
-          date: '2026-06-03',
+        expect(admin.trend.points[10]).toEqual({
+          date: '2026-06-15',
           negotiating: 1,
           inProgress: 2,
           closing: 1,
           total: 4,
         });
-        expect(admin.trend.points[10]).toEqual({
-          date: '2026-06-24',
-          negotiating: 2,
-          inProgress: 2,
-          closing: 1,
-          total: 5,
-        });
-        expect(admin.trend.points[12]).toEqual({
-          date: '2026-07-08',
-          negotiating: 1,
-          inProgress: 3,
-          closing: 1,
-          total: 5,
-        });
-        expect(admin.trend.points[13]).toEqual({
+        expect(admin.trend.points[11]).toEqual({
           date: '2026-07-15',
           negotiating: 1,
           inProgress: 4,
@@ -863,14 +944,14 @@ describe('F-34 公司首页项目总览接口', () => {
           { userId: ctx.fixture.plainUserId, kind: 'staff', roleCode: 'company_user' },
           fixedNow,
         );
-        expect(plain.trend.points[0]).toEqual({
+        expect(plain.trend.points[8]).toEqual({
           date: '2026-04-15',
           negotiating: 1,
           inProgress: 0,
           closing: 0,
           total: 1,
         });
-        expect(plain.trend.points[13]).toEqual({
+        expect(plain.trend.points[11]).toEqual({
           date: '2026-07-15',
           negotiating: 1,
           inProgress: 1,
@@ -928,14 +1009,14 @@ describe('F-34 公司首页项目总览接口', () => {
           inProgress: (at(baseline, '2026-04-15')?.inProgress ?? 0) + 1,
           total: (at(baseline, '2026-04-15')?.total ?? 0) + 1,
         });
-        // 05-06：结束申请中多 1 个。
-        expect(at(after, '2026-05-06')).toEqual({
-          ...at(baseline, '2026-05-06'),
-          closing: (at(baseline, '2026-05-06')?.closing ?? 0) + 1,
-          total: (at(baseline, '2026-05-06')?.total ?? 0) + 1,
+        // 05-15：结束申请中多 1 个。
+        expect(at(after, '2026-05-15')).toEqual({
+          ...at(baseline, '2026-05-15'),
+          closing: (at(baseline, '2026-05-15')?.closing ?? 0) + 1,
+          total: (at(baseline, '2026-05-15')?.total ?? 0) + 1,
         });
-        // 06-03 起已结束：与基线相同，今天的点也不计入它。
-        expect(at(after, '2026-06-03')).toEqual(at(baseline, '2026-06-03'));
+        // 06-15 起已结束：与基线相同，今天的点也不计入它。
+        expect(at(after, '2026-06-15')).toEqual(at(baseline, '2026-06-15'));
         expect(at(after, '2026-07-15')).toEqual(at(baseline, '2026-07-15'));
         expect(after.counts).toEqual(baseline.counts);
         expect(after.trend.delta.total).toBe(baseline.trend.delta.total - 1);
@@ -1006,11 +1087,12 @@ describe('F-34 公司首页项目总览接口', () => {
           expect(project.pendingMetrics).toEqual([...OVERVIEW_PENDING_METRIC_KEYS]);
           expect(project.supervisionLog).toBeNull();
           expect(project.safetyLog).toBeNull();
-          expect(project.hazardousWorks).toBeNull();
-          expect(project.eventHandling).toBeNull();
+          expect(project.hazards).toEqual({ total: 0, active: 0 });
+          expect(project.events).toEqual({ handled: 0, pending: 0 });
+          expect(project.workers.count).toBe(0);
+          expect(project.workers.trend).toEqual(Array.from({ length: 12 }, () => 0));
           expect(project.contractAmount).toBeNull();
           expect(project.feeProgress).toBeNull();
-          expect(project.workerCount).toBeNull();
           expect(Number.isInteger(project.daysSinceStart)).toBe(true);
           expect(project.daysSinceStart).toBeGreaterThanOrEqual(0);
         }
@@ -1019,6 +1101,107 @@ describe('F-34 公司首页项目总览接口', () => {
           (project) => project.id === ctx.fixture.projectInProgressBId,
         );
         expect(future?.daysSinceStart).toBe(0);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收10/11：危大、事件、施工人数按项目与可见性统计，跨项目跨公司双向隔离', async () => {
+      const ctx = await setup(config, 'live_metrics');
+      try {
+        const fixedNow = new Date('2026-07-15T02:00:00.000Z');
+        const tenantA = ctx.fixture.tenantAId;
+        const userId = ctx.fixture.plainUserId;
+        const projectA = ctx.fixture.projectInProgressAId;
+        const projectHidden = ctx.fixture.projectInProgressBId;
+
+        // 可见项目 A：危大 3 条（2 条进行中）、事件 3 条（2 已处理 / 1 待办）。
+        await insertHazard(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 1, part: '演示部位一（测试）' });
+        await insertHazard(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 1, part: '演示部位二（测试）' });
+        await insertHazard(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 0, part: '演示部位三（测试）' });
+        await insertEvent(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 0, suffix: '甲一' });
+        await insertEvent(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 1, suffix: '甲二' });
+        await insertEvent(ctx.db, { tenantId: tenantA, projectId: projectA, userId, status: 2, suffix: '甲三' });
+
+        // 施工人数：全部以 UTC+8 自然日判断在场。
+        // 甲一 7/8 进场、未出场；甲二无进场时间，按 created_at 计入全部点；
+        // 甲三 1/1 进场、6/1 出场（出场日当天不算在场）。
+        await insertWorker(ctx.db, { tenantId: tenantA, projectId: projectA, name: '演示-工人甲一（测试）', entryTime: '2026-07-08', screenTime: null, createdAt: '2026-07-08T02:00:00Z' });
+        await insertWorker(ctx.db, { tenantId: tenantA, projectId: projectA, name: '演示-工人甲二（测试）', entryTime: null, screenTime: null, createdAt: '2026-01-01T02:00:00Z' });
+        await insertWorker(ctx.db, { tenantId: tenantA, projectId: projectA, name: '演示-工人甲三（测试）', entryTime: '2026-01-01', screenTime: '2026-06-01', createdAt: '2026-01-01T02:00:00Z' });
+
+        // 同公司另一个项目（普通成员不在册）：只给管理员看，数值不能混进 A。
+        await insertHazard(ctx.db, { tenantId: tenantA, projectId: projectHidden, userId, status: 1, part: '演示部位-隐藏（测试）' });
+        await insertEvent(ctx.db, { tenantId: tenantA, projectId: projectHidden, userId, status: 0, suffix: '隐藏' });
+
+        // 乙公司项目：两家都要有同类数据，双向都看不到对方。
+        await insertHazard(ctx.db, {
+          tenantId: ctx.fixture.tenantBId,
+          projectId: ctx.fixture.tenantBProjectId,
+          userId,
+          status: 1,
+          part: '演示部位-乙公司（测试）',
+        });
+        await insertWorker(ctx.db, {
+          tenantId: ctx.fixture.tenantBId,
+          projectId: ctx.fixture.tenantBProjectId,
+          name: '演示-工人乙一（测试）',
+          entryTime: '2026-01-01',
+          screenTime: null,
+          createdAt: '2026-01-01T02:00:00Z',
+        });
+
+        const admin = await getCompanyOverview(
+          ctx.db,
+          tScope(tenantA),
+          { page: 1, pageSize: 50 },
+          { userId, kind: 'staff', roleCode: 'company_admin' },
+          fixedNow,
+        );
+        const adminA = admin.projects.find((project) => project.id === projectA);
+        expect(adminA?.hazards).toEqual({ total: 3, active: 2 });
+        expect(adminA?.events).toEqual({ handled: 2, pending: 1 });
+        expect(adminA?.workers).toEqual({
+          count: 2,
+          trend: [2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 2, 2],
+        });
+        expect(admin.projects.map((project) => project.id)).toContain(projectHidden);
+        expect(admin.projects.map((project) => project.id)).not.toContain(
+          ctx.fixture.tenantBProjectId,
+        );
+
+        const plain = await getCompanyOverview(
+          ctx.db,
+          tScope(tenantA),
+          { page: 1, pageSize: 50 },
+          { userId, kind: 'staff', roleCode: 'company_user' },
+          fixedNow,
+        );
+        expect(plain.projects.map((project) => project.id)).not.toContain(projectHidden);
+        const plainA = plain.projects.find((project) => project.id === projectA);
+        // 隐藏项目的危大/事件不能混进可见项目，数字与管理员看 A 时一致。
+        expect(plainA?.hazards).toEqual({ total: 3, active: 2 });
+        expect(plainA?.events).toEqual({ handled: 2, pending: 1 });
+        expect(plainA?.workers.trend).toEqual(adminA?.workers.trend);
+
+        const tenantB = await getCompanyOverview(
+          ctx.db,
+          tScope(ctx.fixture.tenantBId),
+          { page: 1, pageSize: 50 },
+          {
+            userId: ctx.fixture.plainUserId,
+            kind: 'staff',
+            roleCode: 'company_admin',
+          },
+          fixedNow,
+        );
+        expect(tenantB.projects.map((project) => project.id)).not.toContain(projectA);
+        const projectB = tenantB.projects.find(
+          (project) => project.id === ctx.fixture.tenantBProjectId,
+        );
+        expect(projectB?.hazards).toEqual({ total: 1, active: 1 });
+        expect(projectB?.events).toEqual({ handled: 0, pending: 0 });
+        expect(projectB?.workers.count).toBe(1);
       } finally {
         await ctx.close();
       }

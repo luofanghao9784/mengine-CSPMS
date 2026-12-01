@@ -225,20 +225,8 @@ export function AppRouter({
     [accessSource, workspaceMode, match],
   )
 
-  const mergedHeaderActions = useMemo(() => {
-    if (accessSource.status !== "authenticated") {
-      return headerActions
-    }
-    if (headerActions === undefined) {
-      return <WorkspaceCommandHost accessSource={accessSource} />
-    }
-    return (
-      <>
-        <WorkspaceCommandHost accessSource={accessSource} />
-        {headerActions}
-      </>
-    )
-  }, [accessSource, headerActions])
+  const headerSearch =
+    accessSource.status === "authenticated" ? <WorkspaceCommandHost accessSource={accessSource} /> : undefined
   const [loginError, setLoginError] = useState<string | undefined>()
   const [loginNotice, setLoginNotice] = useState<string | undefined>()
   const [loginSubmitting, setLoginSubmitting] = useState(false)
@@ -340,7 +328,8 @@ export function AppRouter({
         title="选择项目（演示）"
         pageTitle="选择项目"
         roleName={roleName}
-        headerActions={mergedHeaderActions}
+        headerActions={headerActions}
+        headerSearch={headerSearch}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
@@ -358,7 +347,8 @@ export function AppRouter({
         canAccess={companyAccess}
         pageTitle={COMPANY_PAGES[match.section]?.title}
         roleName={roleName}
-        headerActions={mergedHeaderActions}
+        headerActions={headerActions}
+        headerSearch={headerSearch}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
@@ -385,7 +375,8 @@ export function AppRouter({
         canAccess={projectAccess}
         pageTitle={PROJECT_PAGES[match.section]?.title}
         roleName={roleName}
-        headerActions={mergedHeaderActions}
+        headerActions={headerActions}
+        headerSearch={headerSearch}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >

@@ -30,7 +30,7 @@ import { defaultCollapsedStorage, navigateTo, useCollapsedState, usePathname } f
 import "./shell.css"
 
 /** 展开 / 折叠两种宽度（取自设计稿），本 PR 只在这里定义一次。 */
-export const SIDEBAR_WIDTH_PX = { expanded: 248, collapsed: 64 } as const
+export const SIDEBAR_WIDTH_PX = { expanded: 232, collapsed: 64 } as const
 
 const RAIL_ID = "shell-sidebar"
 const LG_MEDIA_QUERY = "(min-width: 1024px)"
@@ -133,7 +133,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           data-active-id={activeId}
           data-motion-state={reduced ? "static" : "animated"}
           className={cn(
-            "pointer-events-none absolute top-0 left-0 w-[3px] rounded-r-full bg-sidebar-primary",
+            "pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-sidebar-accent",
             reduced ? "" : "shell-nav-indicator",
           )}
           style={motionVars("normal") as CSSProperties}
@@ -145,8 +145,8 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           <div key={group.id} data-slot="shell-nav-group">
             <div
               className={cn(
-                "flex h-6 items-center text-[11px] font-medium text-sidebar-foreground/50",
-                collapsed ? "justify-center" : "px-2.5",
+                "flex items-center px-2.5 pb-1.5 text-[11px] font-medium text-ink-500",
+                collapsed ? "justify-center" : "",
               )}
             >
               {collapsed ? (
@@ -155,7 +155,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                 (group.label ?? "")
               )}
             </div>
-            <div className="space-y-0.5">
+            <div>
               {group.items.map((item) => {
                 const Icon = resolveNavIcon(item.icon)
                 const active = item.id === activeId
@@ -178,14 +178,17 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                     onFocus={(event) => showTooltip(item, event.currentTarget)}
                     onBlur={() => setTooltip(null)}
                     className={cn(
-                      "relative flex h-8 w-full items-center gap-2.5 rounded-lg text-[13px] transition-colors",
+                      "relative z-10 flex h-9 w-full items-center gap-2.5 rounded-lg text-[13px] transition-colors",
                       collapsed ? "justify-center" : "px-2.5",
                       active
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
-                        : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground",
+                        ? "text-white"
+                        : "text-ink-300 hover:bg-white/[0.04] hover:text-white",
                     )}
                   >
-                    <Icon aria-hidden="true" className={cn("size-4 shrink-0", active && "text-sidebar-primary")} />
+                    <Icon
+                      aria-hidden="true"
+                      className={cn("size-4 shrink-0", active && "text-brand-400")}
+                    />
                     {collapsed ? (
                       <span className="sr-only">{item.label}</span>
                     ) : (
@@ -204,7 +207,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           role="tooltip"
           id={`shell-nav-tooltip-${tooltip.id}`}
           data-slot="shell-nav-tooltip"
-          className="fixed z-50 -translate-y-1/2 rounded-md bg-ink-950 px-2 py-1 text-xs whitespace-nowrap text-ink-50 shadow-md"
+          className="fixed z-50 -translate-y-1/2 rounded-md bg-ink-950 px-2 py-1 text-[12px] leading-[1.5] whitespace-nowrap text-ink-50 shadow-md"
           style={{ top: tooltip.top, left: tooltip.left }}
         >
           {tooltip.label}
@@ -242,6 +245,11 @@ export interface AppShellProps {
    */
   headerActions?: ReactNode
   /**
+   * 顶栏「搜索」区域：渲染在面包屑之后、角色徽章之前，并自动靠右推挤。
+   * 不传时布局与 F-08 完全一致。
+   */
+  headerSearch?: ReactNode
+  /**
    * 侧栏顶部、主导航上方的自定义区域（如工作区切换器，F-30b）。
    * 不传时布局与 F-08 完全一致。
    */
@@ -268,6 +276,7 @@ export function AppShell({
   pathname,
   className,
   headerActions,
+  headerSearch,
   sidebarHeader,
   sidebarFooter,
   children,
@@ -309,7 +318,7 @@ export function AppShell({
         data-slot="shell-sidebar"
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "relative hidden shrink-0 flex-col overflow-x-hidden bg-sidebar text-sidebar-foreground lg:flex",
+          "relative hidden shrink-0 flex-col overflow-x-hidden border-r border-sidebar-border bg-sidebar px-3 pb-3 text-sidebar-foreground lg:flex",
           reduced ? "" : "shell-rail",
         )}
         style={railStyle}
@@ -320,12 +329,12 @@ export function AppShell({
           className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent dark:via-brand-400/60"
         />
         <ShellSidebarProvider value={railSidebarContext}>
-          <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
+          <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-1")}>
             <span
               data-slot="shell-logo"
               style={motionVars("reveal") as CSSProperties}
               className={cn(
-                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-xs font-semibold text-primary-foreground",
+                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-600 text-[12px] leading-[1.5] font-semibold text-white",
                 reduced ? "" : "shell-logo-shine",
               )}
             >
@@ -336,12 +345,20 @@ export function AppShell({
           {sidebarHeader ? (
             <div
               data-slot="shell-sidebar-header"
-              className={cn("shrink-0 px-3 pb-2", collapsed && "flex justify-center px-0")}
+              className={cn("shrink-0 pb-1.5", collapsed && "flex justify-center")}
             >
               {sidebarHeader}
             </div>
           ) : null}
-          <nav aria-label="主导航" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pb-3">
+          {/*
+            `-mx-3 px-3` 让导航的 padding box 覆盖整个侧栏宽度：
+            选中指示器的橙条用 `left:-12px` 定位到侧栏最左边缘，
+            overflow 裁剪发生在 padding edge，不加这两项时橙条会被裁掉。
+          */}
+          <nav
+            aria-label="主导航"
+            className="-mx-3 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-4"
+          >
             <SidebarNav groups={groups} activeId={activeId} collapsed={collapsed} />
           </nav>
           {sidebarFooter ? (
@@ -357,14 +374,14 @@ export function AppShell({
             总览 Hero / DotGrid 盖住，用户菜单下拉因此点不到。固定抬到内容区之上。 */}
         <header
           data-slot="shell-header"
-          className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-md dark:bg-ink-950/55"
+          className="relative z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-white/80 px-6 backdrop-blur-md dark:bg-ink-950/55"
         >
           <button
             type="button"
             aria-label="打开导航"
             aria-expanded={drawerOpen}
             onClick={() => setDrawerOpen(true)}
-            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted lg:hidden"
+            className="inline-flex size-9 items-center justify-center rounded-[6.4px] text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
           >
             <Menu aria-hidden="true" className="size-4" />
           </button>
@@ -374,7 +391,7 @@ export function AppShell({
             aria-expanded={!collapsed}
             aria-controls={RAIL_ID}
             onClick={toggle}
-            className="hidden size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted lg:inline-flex"
+            className="hidden size-9 items-center justify-center rounded-[6.4px] text-muted-foreground hover:bg-muted hover:text-foreground lg:inline-flex"
           >
             {collapsed ? (
               <PanelLeftOpen aria-hidden="true" className="size-4" />
@@ -384,22 +401,24 @@ export function AppShell({
           </button>
           <nav
             aria-label="面包屑"
-            className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground"
+            className="block min-w-0 truncate text-[13px] leading-[1.5] text-muted-foreground"
           >
-            <span className="shrink-0">工作台</span>{" "}
-            <span aria-hidden="true" className="text-muted-foreground/60">
+            工作台{" "}
+            <span aria-hidden="true" className="text-muted-foreground">
               /
             </span>{" "}
-            <span
-              data-slot="shell-breadcrumb-current"
-              className="truncate font-medium text-foreground"
-            >
+            <span data-slot="shell-breadcrumb-current" className="font-medium text-foreground">
               {currentTitle}
             </span>
           </nav>
           {/* 页面标题保留在 DOM 里供读屏与既有用例使用，视觉上由面包屑承担。 */}
           <h1 className="sr-only">{currentTitle}</h1>
-          <div className="ml-auto flex items-center gap-2">
+          {headerSearch ? (
+            <div data-slot="shell-header-search" className="ml-auto flex min-w-0 items-center">
+              {headerSearch}
+            </div>
+          ) : null}
+          <div className={cn("flex items-center gap-3", headerSearch ? "" : "ml-auto")}>
             {roleName ? (
               <span
                 data-slot="shell-role-badge"
@@ -416,7 +435,7 @@ export function AppShell({
               disabled
               aria-label="通知"
               title="通知功能暂未开放"
-              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-50"
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[6.4px] border border-border bg-card text-muted-foreground"
             >
               <Bell aria-hidden="true" className="size-4" />
             </button>
@@ -426,7 +445,7 @@ export function AppShell({
               </div>
             ) : null}
           </div>
-          {headerActions ? null : (
+          {headerActions || headerSearch ? null : (
             <div
               data-slot="shell-user-placeholder"
               className="ml-auto flex items-center gap-2 rounded-md py-1 pr-1 pl-2"
@@ -435,14 +454,14 @@ export function AppShell({
               <Avatar size="sm">
                 <AvatarFallback>测</AvatarFallback>
               </Avatar>
-              <span className="hidden text-xs text-muted-foreground sm:inline">测试-用户（演示）</span>
+              <span className="hidden text-[12px] leading-[1.5] text-muted-foreground sm:inline">测试-用户（演示）</span>
               <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
             </div>
           )}
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          <PageTransition key={path} className="p-6">
+          <PageTransition key={path} className="px-6 pt-5 pb-10">
             {children}
           </PageTransition>
         </main>

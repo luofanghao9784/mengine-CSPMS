@@ -44,6 +44,7 @@ function AuthenticatedAppRouter() {
     session.state.status === "authenticated" ? (
       <UserMenu
         displayName={session.state.me.user.displayName}
+        phoneMasked={session.state.me.user.phoneMasked}
         onLogout={handleLogout}
         onPasswordChanged={handlePasswordChanged}
       />

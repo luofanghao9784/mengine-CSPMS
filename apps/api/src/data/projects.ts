@@ -274,17 +274,15 @@ export async function listProjectsPage(
 
 /**
  * 公司首页项目总览仍无数据来源的指标键；顺序即前端展示顺序。
- * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」。
- * 危大、事件、合同、监理费、施工人数本任务不做，保留键位供后续接入。
+ * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」；
+ * 监理合同金额、监理费进度款在仓库里没有对应字段/模块，同样保持「待接入」。
+ * 危大工程、事件处理、施工人数已接入真实数据（F-82），不再列入待接入键。
  */
 export const OVERVIEW_PENDING_METRIC_KEYS = [
   'supervisionLog',
   'safetyLog',
-  'hazardousWorks',
-  'eventHandling',
   'contractAmount',
   'feeProgress',
-  'workerCount',
 ] as const;
 
 export type OverviewPendingMetricKey = (typeof OVERVIEW_PENDING_METRIC_KEYS)[number];
@@ -295,12 +293,27 @@ export type OverviewPendingMetrics = Readonly<Record<OverviewPendingMetricKey, n
 const OVERVIEW_PENDING_METRICS: OverviewPendingMetrics = {
   supervisionLog: null,
   safetyLog: null,
-  hazardousWorks: null,
-  eventHandling: null,
   contractAmount: null,
   feeProgress: null,
-  workerCount: null,
 };
+
+/** 危大工程：项目下全部条目与进行中（立达 status=1）条目数。 */
+export interface OverviewProjectHazards {
+  readonly total: number;
+  readonly active: number;
+}
+
+/** 事件处理：与事件列表「已处理」筛选同口径，status IN (1,2) 计已处理，0 计待办。 */
+export interface OverviewProjectEvents {
+  readonly handled: number;
+  readonly pending: number;
+}
+
+/** 施工人数：今天在场人数 + 近 12 周在场人数（每 7 天一个点，最后一点为今天）。 */
+export interface OverviewProjectWorkers {
+  readonly count: number;
+  readonly trend: readonly number[];
+}
 
 export interface OverviewProjectPosition {
   readonly position: ProjectPosition;
@@ -326,6 +339,12 @@ export type CompanyOverviewProject = {
   readonly constructionProgress: string | null;
   /** 投资完成比例，与项目首页 `computeInvestmentCompletionRatio` 同口径。 */
   readonly investmentProgress: string | null;
+  /** 危大工程条目数与在施数（真实数据，无记录时为 0）。 */
+  readonly hazards: OverviewProjectHazards;
+  /** 事件已处理 / 待办数（真实数据，无记录时为 0）。 */
+  readonly events: OverviewProjectEvents;
+  /** 施工人数与近 12 周趋势（真实数据，无记录时 count 为 0、趋势全 0）。 */
+  readonly workers: OverviewProjectWorkers;
   /** 仍待接入的指标键；前端按具体字段渲染，不再显示「N 项指标」占位。 */
   readonly pendingMetrics: readonly OverviewPendingMetricKey[];
 } & OverviewPendingMetrics;
@@ -359,7 +378,7 @@ export interface CompanyOverviewQuery {
 export interface CompanyOverviewResult {
   readonly tenant: { readonly id: string; readonly name: string };
   readonly counts: CompanyOverviewCounts;
-  /** 近 3 个月每 7 天一个点，共 14 个点，最后一点为今天。 */
+  /** 近 3 个月趋势：12 个月度点，最后一点为今天。 */
   readonly trend: CompanyOverviewTrend;
   readonly projects: readonly CompanyOverviewProject[];
   /** 当前筛选条件下的项目总数（分页用）。 */
@@ -368,7 +387,6 @@ export interface CompanyOverviewResult {
   readonly pageSize: number;
 }
 
-const OVERVIEW_TIMEZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -409,11 +427,51 @@ export function daysSinceStart(startDate: string, now: Date = new Date()): numbe
   if (!Number.isFinite(start)) {
     return 0;
   }
-  const todayKey = new Date(now.getTime() + OVERVIEW_TIMEZONE_OFFSET_MS)
-    .toISOString()
-    .slice(0, 10);
+  const todayKey = localDateInUtc8(now);
   const today = Date.parse(`${todayKey}T00:00:00Z`);
   return Math.max(0, Math.floor((today - start) / DAY_MS));
+}
+
+/** 在 `YYYY-MM-DD` 上加减自然日，按 UTC 零点计算，不受进程时区影响。 */
+function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const base = Date.parse(`${dateKey}T00:00:00Z`);
+  return new Date(base + deltaDays * DAY_MS).toISOString().slice(0, 10);
+}
+
+/**
+ * 总览趋势的 12 个月度点：第 k 点 = 今天（UTC+8）往前 (11−k) 个月。
+ * 日号沿用今天的日号；目标月没有这一天时取当月最后一天（如 3 月 31 日 → 2 月 28/29 日）。
+ */
+export function overviewTrendMonthDates(now: Date = new Date()): string[] {
+  const todayKey = localDateInUtc8(now);
+  const [yearText, monthText, dayText] = todayKey.split('-');
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const dates: string[] = [];
+  for (let index = 0; index < OVERVIEW_TREND_POINT_COUNT; index += 1) {
+    const monthsBack = OVERVIEW_TREND_POINT_COUNT - 1 - index;
+    const monthIndex = year * 12 + (month - 1) - monthsBack;
+    const targetYear = Math.floor(monthIndex / 12);
+    const targetMonth = (monthIndex % 12) + 1;
+    // 下个月第 0 天 = 本月最后一天。
+    const lastDay = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+    const targetDay = Math.min(day, lastDay);
+    dates.push(
+      `${String(targetYear).padStart(4, '0')}-${String(targetMonth).padStart(2, '0')}-${String(
+        targetDay,
+      ).padStart(2, '0')}`,
+    );
+  }
+  return dates;
+}
+
+/** 施工人数近 12 周的点：第 k 点 = 今天（UTC+8）往前 (11−k)×7 天，最后一点是今天。 */
+export function overviewWorkerTrendDates(now: Date = new Date()): string[] {
+  const todayKey = localDateInUtc8(now);
+  return Array.from({ length: OVERVIEW_WORKER_TREND_POINT_COUNT }, (_, index) =>
+    shiftDateKey(todayKey, -(OVERVIEW_WORKER_TREND_POINT_COUNT - 1 - index) * 7),
+  );
 }
 
 interface OverviewCountsRow {
@@ -436,6 +494,11 @@ function toCompanyOverviewProject(
   row: OverviewProjectRow,
   now: Date,
   approvedValues: ReadonlyMap<string, string>,
+  metrics: {
+    readonly hazards: ReadonlyMap<string, OverviewProjectHazards>;
+    readonly events: ReadonlyMap<string, OverviewProjectEvents>;
+    readonly workers: ReadonlyMap<string, OverviewProjectWorkers>;
+  },
 ): CompanyOverviewProject {
   const today = localDateInUtc8(now);
   const siteLocation =
@@ -463,14 +526,21 @@ function toCompanyOverviewProject(
       row.building_installation_investment,
       approvedValues.get(row.id) ?? '0.00',
     ),
+    hazards: metrics.hazards.get(row.id) ?? { total: 0, active: 0 },
+    events: metrics.events.get(row.id) ?? { handled: 0, pending: 0 },
+    workers: metrics.workers.get(row.id) ?? {
+      count: 0,
+      trend: Array.from({ length: OVERVIEW_WORKER_TREND_POINT_COUNT }, () => 0),
+    },
     pendingMetrics: OVERVIEW_PENDING_METRIC_KEYS,
     ...OVERVIEW_PENDING_METRICS,
   };
 }
 
-/** 近 3 个月趋势的固定形状：14 个点、每 7 天一个，最后一点是今天（UTC+8）。 */
-export const OVERVIEW_TREND_POINT_COUNT = 14;
-export const OVERVIEW_TREND_STEP_DAYS = 7;
+/** 近 3 月趋势的固定形状：12 个月度点，最后一点是今天（UTC+8）。 */
+export const OVERVIEW_TREND_POINT_COUNT = 12;
+/** 施工人数趋势：12 个周点。 */
+export const OVERVIEW_WORKER_TREND_POINT_COUNT = 12;
 
 interface OverviewTrendRow {
   date: string;
@@ -491,20 +561,17 @@ interface OverviewTrendRow {
  *   否则近 3 月内已结束的项目会从历史点消失，导致历史偏低、增量偏高；
  * - T 取 Asia/Shanghai 当天的次日 00:00（即当地 24:00）。
  *
- * 一条 SQL 完成：抽样点用 generate_series 生成，可见性与计数/列表共用同一套条件。
+ * 一条 SQL 完成：抽样点用 `overviewTrendMonthDates` 算好后传入，可见性与计数/列表共用同一套条件。
  */
 async function getOverviewTrend(
   db: Db,
   visibilityParams: readonly [string, boolean, string],
   now: Date,
 ): Promise<CompanyOverviewTrend> {
+  const dates = overviewTrendMonthDates(now);
   const result = await db.query<OverviewTrendRow>(
     `WITH bounds AS (
-       SELECT (
-         ($4::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
-         - ((${OVERVIEW_TREND_POINT_COUNT - 1} - g.i) * ${OVERVIEW_TREND_STEP_DAYS})
-       )::date AS d
-       FROM generate_series(0, ${OVERVIEW_TREND_POINT_COUNT - 1}) AS g(i)
+       SELECT unnest($4::date[]) AS d
      ),
      visible AS (
        SELECT p.id, p.status, p.created_at
@@ -542,7 +609,7 @@ async function getOverviewTrend(
      LEFT JOIN states s ON s.d = b.d
      GROUP BY b.d
      ORDER BY b.d`,
-    [...visibilityParams, now.toISOString()],
+    [...visibilityParams, dates],
   );
 
   const points: CompanyOverviewTrendPoint[] = result.rows.map((row) => ({
@@ -552,23 +619,124 @@ async function getOverviewTrend(
     closing: row.closing,
     total: row.negotiating + row.in_progress + row.closing,
   }));
-  const first = points[0];
+  // 「近 3 月」 = 第 12 点 − 第 9 点（即今天与 3 个月前同日的差）。
+  const recent = points[points.length - 4];
   const last = points[points.length - 1];
   const delta: CompanyOverviewTrendDelta = {
-    negotiating: (last?.negotiating ?? 0) - (first?.negotiating ?? 0),
-    inProgress: (last?.inProgress ?? 0) - (first?.inProgress ?? 0),
-    closing: (last?.closing ?? 0) - (first?.closing ?? 0),
-    total: (last?.total ?? 0) - (first?.total ?? 0),
+    negotiating: (last?.negotiating ?? 0) - (recent?.negotiating ?? 0),
+    inProgress: (last?.inProgress ?? 0) - (recent?.inProgress ?? 0),
+    closing: (last?.closing ?? 0) - (recent?.closing ?? 0),
+    total: (last?.total ?? 0) - (recent?.total ?? 0),
   };
   return { points, delta };
+}
+
+/** 当页项目的危大工程与事件统计：固定一条批量查询，不随页大小产生 N+1。 */
+async function getOverviewLiveMetrics(
+  db: Db,
+  scope: TenantScope,
+  projectIds: readonly string[],
+): Promise<{
+  hazards: Map<string, OverviewProjectHazards>;
+  events: Map<string, OverviewProjectEvents>;
+}> {
+  const hazards = new Map<string, OverviewProjectHazards>();
+  const events = new Map<string, OverviewProjectEvents>();
+  if (projectIds.length === 0) return { hazards, events };
+
+  const hazardRows = await db.query<{
+    project_id: string;
+    total: number;
+    active: number;
+  }>(
+    `SELECT project_id,
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE status = 1)::int AS active
+     FROM hazard_projects
+     WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+     GROUP BY project_id`,
+    [scope.tenantId, projectIds],
+  );
+  for (const row of hazardRows.rows) {
+    hazards.set(row.project_id, { total: row.total, active: row.active });
+  }
+
+  const eventRows = await db.query<{
+    project_id: string;
+    handled: number;
+    pending: number;
+  }>(
+    `SELECT project_id,
+            COUNT(*) FILTER (WHERE status IN (1, 2))::int AS handled,
+            COUNT(*) FILTER (WHERE status = 0)::int AS pending
+     FROM project_events
+     WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+     GROUP BY project_id`,
+    [scope.tenantId, projectIds],
+  );
+  for (const row of eventRows.rows) {
+    events.set(row.project_id, { handled: row.handled, pending: row.pending });
+  }
+
+  return { hazards, events };
+}
+
+/**
+ * 当页项目的施工人数：今天在场人数 + 近 12 周趋势。
+ *
+ * 某日 D 在场 = `COALESCE(entry_time, created_at 的 UTC+8 日期) <= D`
+ * 且 `screen_time IS NULL OR screen_time > D`（进场时间 / 出场时间）。
+ * 一条查询取回全部 12 个周点，缺失点补 0，不随页大小产生 N+1。
+ */
+async function getOverviewWorkerMetrics(
+  db: Db,
+  scope: TenantScope,
+  projectIds: readonly string[],
+  now: Date,
+): Promise<Map<string, OverviewProjectWorkers>> {
+  const workerMetrics = new Map<string, OverviewProjectWorkers>();
+  if (projectIds.length === 0) return workerMetrics;
+
+  const dates = overviewWorkerTrendDates(now);
+  const result = await db.query<{ project_id: string; date: string; count: number }>(
+    `WITH bounds AS (
+       SELECT unnest($3::date[]) AS d
+     )
+     SELECT w.project_id, to_char(b.d, 'YYYY-MM-DD') AS date, COUNT(*)::int AS count
+     FROM construction_workers w
+     CROSS JOIN bounds b
+     WHERE w.tenant_id = $1
+       AND w.project_id = ANY($2::uuid[])
+       AND COALESCE(w.entry_time, (w.created_at AT TIME ZONE 'Asia/Shanghai')::date) <= b.d
+       AND (w.screen_time IS NULL OR w.screen_time > b.d)
+     GROUP BY w.project_id, b.d
+     ORDER BY w.project_id, b.d`,
+    [scope.tenantId, projectIds, dates],
+  );
+
+  const countsByProject = new Map<string, Map<string, number>>();
+  for (const row of result.rows) {
+    const byDate = countsByProject.get(row.project_id) ?? new Map<string, number>();
+    byDate.set(row.date, row.count);
+    countsByProject.set(row.project_id, byDate);
+  }
+  for (const projectId of projectIds) {
+    const byDate = countsByProject.get(projectId);
+    const trend = dates.map((date) => byDate?.get(date) ?? 0);
+    workerMetrics.set(projectId, {
+      count: trend[trend.length - 1] ?? 0,
+      trend,
+    });
+  }
+  return workerMetrics;
 }
 
 /**
  * 公司首页项目总览：只读聚合本公司商议中 / 进行中 / 结束申请中三类项目。
  *
- * 固定查询次数（租户、计数、趋势、当页项目、当页累计产值、筛选总数），
+ * 固定查询次数（租户、计数、趋势、当页项目、当页累计产值、当页危大/事件、当页施工人数、筛选总数），
  * 不随页大小产生 N+1：计数与趋势始终统计全部可见的三态项目，
- * 不受名称与状态筛选影响。
+ * 不受名称与状态筛选影响；危大/事件/施工人数只批量统计当页项目。
  */
 export async function getCompanyOverview(
   db: Db,
@@ -711,13 +879,20 @@ export async function getCompanyOverview(
     scope,
     itemsResult.rows.map((row) => row.id),
   );
+  const projectIds = itemsResult.rows.map((row) => row.id);
+  const liveMetrics = await getOverviewLiveMetrics(db, scope, projectIds);
+  const workerMetrics = await getOverviewWorkerMetrics(db, scope, projectIds, now);
 
   return {
     tenant,
     counts,
     trend,
     projects: itemsResult.rows.map((row) =>
-      toCompanyOverviewProject(row, now, approvedValues),
+      toCompanyOverviewProject(row, now, approvedValues, {
+        hazards: liveMetrics.hazards,
+        events: liveMetrics.events,
+        workers: workerMetrics,
+      }),
     ),
     total: countResult.rows[0]?.total ?? 0,
     page: query.page,

@@ -4,11 +4,8 @@ import { apiRequest, type ApiResult } from "./client"
 export const OVERVIEW_METRIC_KEYS = [
   "supervisionLog",
   "safetyLog",
-  "hazardousWorks",
-  "eventHandling",
   "contractAmount",
   "feeProgress",
-  "workerCount",
 ] as const
 
 export type OverviewMetricKey = (typeof OVERVIEW_METRIC_KEYS)[number]
@@ -26,6 +23,27 @@ export const OVERVIEW_PROJECT_STATUS_LABELS: Record<OverviewProjectStatus, strin
 export type OverviewPosition = {
   position: string
   displayName: string
+}
+
+export type OverviewProjectHazards = {
+  /** 本项目危大工程条目数。 */
+  total: number
+  /** 进行中（立达 status=1）条目数。 */
+  active: number
+}
+
+export type OverviewProjectEvents = {
+  /** 已处理（status IN (1,2)）。 */
+  handled: number
+  /** 待办（status=0）。 */
+  pending: number
+}
+
+export type OverviewProjectWorkers = {
+  /** 今天在场人数。 */
+  count: number
+  /** 近 12 周在场人数，最后一点为今天。 */
+  trend: number[]
 }
 
 export type OverviewCounts = {
@@ -60,14 +78,20 @@ export type CompanyOverviewProject = {
   constructionProgress: string | null
   /** 投资完成比例，与项目首页同口径。 */
   investmentProgress: string | null
-  /** 前端不再用它渲染「N 项指标待接入」，保留以便识别仍未接入的指标。 */
+  /** 危大工程条目数与在施数（真实数据）。 */
+  hazards: OverviewProjectHazards
+  /** 事件已处理 / 待办数（真实数据）。 */
+  events: OverviewProjectEvents
+  /** 施工人数与近 12 周趋势（真实数据）。 */
+  workers: OverviewProjectWorkers
+  /** 前端按具体字段渲染尚未接入的指标，不再显示「N 项指标」占位。 */
   pendingMetrics: OverviewMetricKey[]
 } & Record<OverviewMetricKey, null>
 
 export type CompanyOverview = {
   tenant: { id: string; name: string }
   counts: OverviewCounts
-  /** 近 3 个月每 7 天一个点，共 14 个点；接口失败/旧数据时可能没有。 */
+  /** 近 3 个月 12 个月度点（最后一点为今天）；接口失败/旧数据时可能没有。 */
   trend?: CompanyOverviewTrend
   projects: CompanyOverviewProject[]
   total: number

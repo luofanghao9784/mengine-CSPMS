@@ -80,15 +80,16 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         aria-label="搜索与切换"
         aria-keyshortcuts="Control+K Meta+K"
         onClick={() => setOpen(true)}
-        className="hidden h-9 w-[300px] justify-start gap-2 rounded-lg border-border bg-card px-3 text-muted-foreground shadow-none hover:bg-card hover:text-foreground lg:inline-flex dark:bg-ink-900/40"
+        className="hidden h-9 w-[320px] justify-start gap-2 rounded-[6.4px] border-border bg-card px-2.5 text-muted-foreground shadow-none hover:border-ink-300 hover:bg-card hover:text-foreground focus-visible:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/25 lg:inline-flex dark:bg-ink-900/40"
       >
         <Search aria-hidden="true" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal">
+        {/* 设计稿用浏览器默认占位色 #757575，浅色/深色一致 */}
+        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal text-[#757575]">
           搜索项目、切换项目…
         </span>
         <kbd
           aria-hidden="true"
-          className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground"
+          className="rounded-[4px] border border-border bg-muted px-1.5 py-px font-sans text-[11px] leading-[1.5] font-normal text-muted-foreground"
         >
           ⌘K
         </kbd>

@@ -16,6 +16,28 @@
     height var(--motion-duration) var(--motion-ease);
 }
 
+/* 选中态整块底由指示器承担；橙条贴在侧栏最左边缘（导航容器本身离侧栏边缘 12px）。
+ * 用 data-slot 选择器而不是动效类：减少动态效果时不挂 `.shell-nav-indicator`，
+ * 橙条仍然要显示（上一个版本因此看不到橙条）。 */
+[data-slot="shell-nav-indicator"]::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: -12px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--brand-500);
+  box-shadow: 0 0 12px rgba(229, 103, 26, 0.8);
+}
+
+/* 深色侧栏：半透明石板灰 + 模糊，右边框更淡。 */
+.dark [data-slot="shell-sidebar"] {
+  background-color: rgba(35, 43, 54, 0.6);
+  backdrop-filter: blur(12px);
+  border-right-color: rgba(255, 255, 255, 0.06);
+}
+
 /* 侧栏 logo 入场扫光：只播一遍，减少动态效果时不挂类、样式里也不再播放。 */
 .shell-logo-shine {
   position: relative;

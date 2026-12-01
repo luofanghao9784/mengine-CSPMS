@@ -12,6 +12,7 @@ import {
   Gauge,
   HardHat,
   Home,
+  LayoutDashboard,
   Library,
   Search,
   Users,
@@ -53,6 +54,7 @@ export type NavAccessCheck = (requirement: string) => boolean
 /** 已收录的图标名。新增菜单时在这里登记，避免字符串散落在组件里。 */
 const NAV_ICONS: Readonly<Record<string, LucideIcon>> = {
   gauge: Gauge,
+  "layout-dashboard": LayoutDashboard,
   "clipboard-list": ClipboardList,
   circle: Circle,
   "folder-kanban": FolderKanban,

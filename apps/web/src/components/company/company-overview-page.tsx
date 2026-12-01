@@ -1,12 +1,13 @@
-import { type CSSProperties, useEffect, useState } from "react"
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, Search } from "lucide-react"
 import { cn } from "cn"
 
 import { EmptyState } from "@/components/business/empty-state"
-import { Pagination } from "@/components/business/pagination"
+import { pageItems } from "@/components/business/pagination"
 import { CardGridSkeleton } from "@/components/business/skeletons"
 import {
   MOTION_STAGGER_MS,
+  SlidingIndicator,
   cssTransition,
   DotGrid,
   Magnet,
@@ -42,8 +43,16 @@ export type CompanyOverviewPageApi = {
 
 const defaultApi: CompanyOverviewPageApi = { listCompanyOverview }
 
-const PAGE_SIZE = 10
+const PAGE_SIZE = 6
 const ALL_STATUS_VALUE = "__all__"
+
+const STATUS_OPTIONS = [
+  { value: ALL_STATUS_VALUE, label: "全部" },
+  ...OVERVIEW_PROJECT_STATUSES.map((status) => ({
+    value: status,
+    label: OVERVIEW_PROJECT_STATUS_LABELS[status],
+  })),
+] as const
 
 type LoadState = "loading" | "ready" | "empty" | "error"
 
@@ -51,6 +60,115 @@ const REVEAL_DURATION = motionVars("reveal")["--motion-duration"]
 
 function errorMessage(error: { readonly message: string }): string {
   return error.message.length > 0 ? error.message : "请稍后重试"
+}
+
+/** 状态分段：滑动底块按当前按钮的实际几何定位，减少动态效果时由 SlidingIndicator 关掉过渡。 */
+function StatusSegments({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (next: string) => void
+}) {
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>())
+  const [pill, setPill] = useState({ x: 0, width: 0 })
+
+  useLayoutEffect(() => {
+    const place = () => {
+      const active = itemRefs.current.get(value)
+      if (active === undefined) return
+      setPill({ x: active.offsetLeft, width: active.offsetWidth })
+    }
+    place()
+    window.addEventListener("resize", place)
+    return () => window.removeEventListener("resize", place)
+  }, [value])
+
+  return (
+    <div
+      data-slot="overview-status-segments"
+      role="group"
+      aria-label="项目状态快捷筛选"
+      className="relative flex rounded-lg bg-muted p-[3px]"
+    >
+      <SlidingIndicator
+        x={pill.x}
+        width={pill.width}
+        className="top-[3px] bottom-[3px] rounded-md bg-card shadow-[0_1px_2px_rgba(19,23,31,0.08),0_0_0_1px_rgba(19,23,31,0.04)] dark:bg-ink-700"
+      />
+      {STATUS_OPTIONS.map((option) => {
+        const active = value === option.value
+        return (
+          <button
+            key={option.value}
+            ref={(element) => {
+              if (element) itemRefs.current.set(option.value, element)
+              else itemRefs.current.delete(option.value)
+            }}
+            type="button"
+            data-status={option.value}
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "relative z-10 h-[30px] rounded-md px-3 text-[13px] whitespace-nowrap transition-colors",
+              active ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** 总览分页：只显示页码按钮，居中 32×32，页多时按现有 pageItems 折叠。 */
+function OverviewPager({
+  total,
+  page,
+  pageSize,
+  onPageChange,
+}: {
+  total: number
+  page: number
+  pageSize: number
+  onPageChange: (next: number) => void
+}) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const current = Math.min(Math.max(1, page), pageCount)
+  if (pageCount <= 1) return null
+
+  return (
+    <nav
+      data-slot="overview-pager"
+      aria-label="分页"
+      className="mt-5 flex items-center justify-center gap-1.5"
+    >
+      {pageItems(current, pageCount).map((item, index) =>
+        item === "gap" ? (
+          <span key={`gap-${index}`} aria-hidden="true" className="px-1 text-[13px] text-muted-foreground">
+            …
+          </span>
+        ) : (
+          <button
+            key={item}
+            type="button"
+            aria-label={`第 ${item} 页`}
+            aria-current={item === current ? "page" : undefined}
+            onClick={() => onPageChange(item)}
+            className={cn(
+              "flex size-8 items-center justify-center rounded-[6.4px] border bg-card text-[13px] transition-colors",
+              item === current
+                ? "border-brand-500 bg-brand-50 font-semibold text-brand-700 dark:bg-[rgba(229,103,26,0.12)] dark:text-brand-300"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {item}
+          </button>
+        ),
+      )}
+    </nav>
+  )
 }
 
 export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOverviewPageApi }) {
@@ -128,7 +246,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         >
           <DotGrid
             dotSize={3}
-            gap={22}
+            gap={19}
             baseColor="#2c3442"
             activeColor="#e5671a"
             proximity={150}
@@ -145,7 +263,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         />
       </div>
 
-      <div className="relative z-10 flex flex-col gap-4">
+      <div className="relative z-10 flex flex-col">
         <OverviewHero
           tenantName={data?.tenant.name ?? null}
           counts={data?.counts ?? null}
@@ -162,8 +280,8 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
           >
             <AlertTriangle className="size-6 text-destructive" aria-hidden="true" />
             <div>
-              <p className="text-sm font-medium">项目总览加载失败</p>
-              <p className="mt-1 text-xs text-muted-foreground">{loadError ?? "请稍后重试。"}</p>
+              <p className="text-[14px] leading-[1.5] font-medium">项目总览加载失败</p>
+              <p className="mt-1 text-[12px] leading-[1.5] text-muted-foreground">{loadError ?? "请稍后重试。"}</p>
             </div>
             <Button
               size="sm"
@@ -183,7 +301,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
               data-slot="overview-filters"
               aria-label="项目筛选"
               className={cn(
-                "flex flex-wrap items-center gap-2.5 rounded-xl bg-card p-2.5 ring-1 ring-foreground/10 shadow-sm dark:bg-ink-900/55 dark:ring-white/10 dark:backdrop-blur-md",
+                "overview-filters mb-4 flex flex-wrap items-center gap-2.5 rounded-[11.2px] bg-card p-3 dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
                 reducedMotion ? "" : "overview-enter",
               )}
               style={
@@ -202,7 +320,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   setAppliedQ(nameInput.trim())
                 }}
               >
-                <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5 dark:bg-ink-900/40">
+                <div className="flex h-9 items-center gap-2 rounded-[6.4px] border border-border bg-card px-2.5 transition-colors focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/25 dark:bg-ink-900/40">
                   <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <label
                     htmlFor="overview-project-q"
@@ -210,16 +328,17 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   >
                     项目名称
                   </label>
+                  {/* 设计稿用浏览器默认占位色 #757575，浅色/深色一致 */}
                   <input
                     id="overview-project-q"
                     value={nameInput}
                     placeholder="按项目名称筛选"
-                    className="h-8 w-40 border-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground focus-visible:outline-none"
+                    className="h-8 w-[170px] border-0 bg-transparent text-[13px] outline-none placeholder:text-[#757575] focus-visible:outline-none"
                     onChange={(event) => setNameInput(event.target.value)}
                   />
                 </div>
 
-                <div className="flex h-9 items-center gap-2 rounded-lg border border-border bg-card px-2.5 dark:bg-ink-900/40">
+                <div className="flex h-9 items-center gap-2 rounded-[6.4px] border border-border bg-card px-2.5 transition-colors focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500/25 dark:bg-ink-900/40">
                   <label
                     htmlFor="overview-project-status"
                     className="text-[13px] font-medium whitespace-nowrap"
@@ -242,7 +361,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   >
                     <SelectTrigger
                       id="overview-project-status"
-                      className="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
+                      className="h-8 w-[86px] justify-between border-0 bg-transparent pr-px pl-1 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent [&_svg]:size-3.5 [&_svg]:text-foreground"
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -257,42 +376,13 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   </Select>
                 </div>
 
-                <div
-                  data-slot="overview-status-segments"
-                  role="group"
-                  aria-label="项目状态快捷筛选"
-                  className="flex items-center rounded-lg bg-muted p-0.5"
-                >
-                  {[
-                    { value: ALL_STATUS_VALUE, label: "全部" },
-                    ...OVERVIEW_PROJECT_STATUSES.map((status) => ({
-                      value: status,
-                      label: OVERVIEW_PROJECT_STATUS_LABELS[status],
-                    })),
-                  ].map((option) => {
-                    const active = statusFilter === option.value
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        data-status={option.value}
-                        aria-pressed={active}
-                        onClick={() => {
-                          setStatusFilter(option.value)
-                          setPage(1)
-                        }}
-                        className={cn(
-                          "h-7 rounded-md px-2.5 text-[12px] whitespace-nowrap transition-colors",
-                          active
-                            ? "bg-card font-medium text-foreground shadow-sm dark:bg-ink-700"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        {option.label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <StatusSegments
+                  value={statusFilter}
+                  onChange={(next) => {
+                    setStatusFilter(next)
+                    setPage(1)
+                  }}
+                />
 
                 <Magnet
                   padding={40}
@@ -301,10 +391,14 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   className="shrink-0"
                   disabled={reducedMotion}
                 >
-                  <Button type="submit" className="group/query h-9 px-4">
+                  <Button
+                    type="submit"
+                    className="group/query h-9 gap-1.5 rounded-[6.4px] border-0 px-4 text-[13px] leading-[1.5] font-medium"
+                  >
                     查询
                     <ArrowRight
                       aria-hidden="true"
+                      strokeWidth={1.75}
                       className="size-4 group-hover/query:translate-x-0.5"
                       style={{ transition: cssTransition("transform", "fast") }}
                     />
@@ -313,8 +407,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
                 <button
                   type="button"
-                  disabled={!hasFilters}
-                  className="inline-flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] text-brand-700 transition-colors hover:text-brand-800 disabled:cursor-not-allowed disabled:text-muted-foreground dark:text-brand-300 dark:hover:text-brand-200 dark:disabled:text-muted-foreground"
+                  className="inline-flex h-9 shrink-0 items-center rounded-[6.4px] px-3 text-[13px] text-brand-700 transition-colors hover:underline hover:underline-offset-4 dark:text-brand-300"
                   onClick={clearFilters}
                 >
                   清除筛选
@@ -323,11 +416,13 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
               <p
                 data-slot="overview-result-summary"
-                className="ml-auto text-xs text-muted-foreground tnum"
+                className="ml-auto text-[13px] leading-[1.5] text-muted-foreground"
               >
                 {data === null
                   ? ""
-                  : `共 ${data.total} 个项目 · 本页 ${data.projects.length} 个`}
+                  : hasFilters
+                    ? `筛选出 ${data.total} 个项目`
+                    : `共 ${data.total} 个项目 · 本页 ${data.projects.length} 个`}
               </p>
             </section>
 
@@ -356,7 +451,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
             )}
 
             {data !== null && data.total > 0 ? (
-              <Pagination
+              <OverviewPager
                 total={data.total}
                 page={page}
                 pageSize={PAGE_SIZE}
