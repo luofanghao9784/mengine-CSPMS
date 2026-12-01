@@ -401,16 +401,13 @@ export function AppShell({
           </button>
           <nav
             aria-label="面包屑"
-            className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground"
+            className="block min-w-0 truncate text-[13px] leading-[1.5] text-muted-foreground"
           >
-            <span className="shrink-0">工作台</span>{" "}
-            <span aria-hidden="true" className="text-muted-foreground/60">
+            工作台{" "}
+            <span aria-hidden="true" className="text-muted-foreground">
               /
             </span>{" "}
-            <span
-              data-slot="shell-breadcrumb-current"
-              className="truncate font-medium text-foreground"
-            >
+            <span data-slot="shell-breadcrumb-current" className="font-medium text-foreground">
               {currentTitle}
             </span>
           </nav>

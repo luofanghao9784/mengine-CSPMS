@@ -360,7 +360,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   >
                     <SelectTrigger
                       id="overview-project-status"
-                      className="h-8 w-[87px] justify-between gap-0.5 border-0 bg-transparent pr-px pl-1 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent [&_svg]:size-3.5 [&_svg]:text-foreground"
+                      className="h-8 w-[86px] justify-between border-0 bg-transparent pr-px pl-1 text-[13px] shadow-none focus-visible:ring-0 dark:bg-transparent [&_svg]:size-3.5 [&_svg]:text-foreground"
                     >
                       <SelectValue />
                     </SelectTrigger>

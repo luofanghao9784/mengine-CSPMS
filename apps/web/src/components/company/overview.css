@@ -166,11 +166,14 @@
 }
 
 /*
- * 筛选条的「项目状态」下拉：设计稿是原生 <select>，箭头用前景色、14px、线宽 2，
- * 与当前值间距 8px。组件库的 ChevronDown 默认 16px 弱化灰，这里在筛选条范围内覆盖。
+ * 筛选条的「项目状态」下拉：设计稿是原生 <select>，箭头用前景色、14px、线宽 2。
+ * 设计稿 `.f` 的 8px 间距是「项目状态」标签与 select 之间的，由外层容器负责；
+ * 触发器内部值文字与箭头的间距固定 2px，这样 86px 宽度下最长选项「结束申请中」
+ * （13px × 5 字 = 65px）正好放下：86 − 4（pl）− 1（pr）− 14（箭头）− 2 = 65px。
+ * 间距只在这里定义，不再用 Tailwind 的 gap 工具类覆盖（选择器优先级更高，会失效）。
  */
 [data-slot="overview-filters"] [data-slot="select-trigger"] {
-  gap: 8px;
+  gap: 2px;
   font-size: 13px;
   line-height: 1.5;
 }
