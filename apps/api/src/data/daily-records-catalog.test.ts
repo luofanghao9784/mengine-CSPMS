@@ -17,6 +17,7 @@ import {
   dailyRecordGroupLabel,
   dailyRecordSubTypeLabel,
   dailyRecordTailCapability,
+  dailyRecordUploadFields,
   disallowedDailyRecordTailItems,
   parseDailyRecordContent,
 } from './daily-records-catalog.ts';
@@ -199,6 +200,18 @@ describe('F-40 每日记录分组注册表', () => {
         images: true,
         watermark: true,
       },
+      'acceptance.division': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      'acceptance.unit': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
     });
     expect(dailyRecordTailCapability('inspection', 'quality')).toEqual({
       noticeForm: true,
@@ -251,6 +264,104 @@ describe('F-40 每日记录分组注册表', () => {
         watermark: '演示水印（测试）',
       }),
     ).toEqual([]);
+  });
+
+  it('F-71 只有分部/单位工程验收有专用上传，字段与立达口径逐条一致', () => {
+    const allUploads = Object.fromEntries(
+      DAILY_RECORD_GROUP_MODULES.flatMap((group) =>
+        'pending' in group
+          ? []
+          : group.subTypes
+            .filter((subType) => (subType.uploads?.length ?? 0) > 0)
+            .map((subType) => [`${group.code}.${subType.code}`, subType.uploads]),
+      ),
+    );
+    expect(allUploads).toEqual({
+      'acceptance.division': [
+        {
+          code: 'engineering_quality_assessment_report',
+          label: '质量评估报告、验收方案',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f29',
+        },
+        {
+          code: 'inspection_report',
+          label: '验收报验资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f30',
+        },
+        {
+          code: 'acceptance_record_form_of_the_supervisory_department',
+          label: '主管部门验收记录单',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f31',
+        },
+        {
+          code: 'meeting_minutes',
+          label: '会议纪要',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f32',
+        },
+        {
+          code: 'rectification_reply',
+          label: '整改回复',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f33',
+        },
+      ],
+      'acceptance.unit': [
+        {
+          code: 'engineering_quality_assessment_report',
+          label: '工程质量评估报告',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'acceptance_plan',
+          label: '验收方案',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f36',
+        },
+        {
+          code: 'acceptance_reporting_material',
+          label: '验收报验资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f37',
+        },
+        {
+          code: 'supervisory_department_acceptance_record',
+          label: '主管部门验收记录单',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f38',
+        },
+        {
+          code: 'meeting_minutes',
+          label: '会议纪要',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f39',
+        },
+        {
+          code: 'rectification_reply',
+          label: '整改回复',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f40',
+        },
+        { code: 'archiv', label: '备案表', kind: 'file', max: 3, archiveFolderCode: null },
+      ],
+    });
+    expect(dailyRecordUploadFields('inspection', 'quality')).toEqual([]);
+    expect(dailyRecordUploadFields('acceptance', 'safety')).toEqual([]);
   });
 
   it('审批类型中文名从注册表取，未知代码回退「每日记录」', () => {

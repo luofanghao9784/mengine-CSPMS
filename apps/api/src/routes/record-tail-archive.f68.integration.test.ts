@@ -448,13 +448,30 @@ describe('F-68 记录尾部附件归档', () => {
         await ctx.db.query(`DELETE FROM document_files WHERE source_record_attachment_id IS NOT NULL`);
         const divisionFile = await upload(ctx, ctx.token.inspector, 'record_file', '演示分部文件（测试）.pdf', PDF);
         const divisionImage = await upload(ctx, ctx.token.inspector, 'record_image', '演示分部图片（测试）.jpeg', Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+        // F-71：立达分部/单位工程验收没有公共尾部「上传文件」，传非空 fileIds 整笔 400。
+        const rejectedTailFiles = await ctx.app.inject({
+          method: 'POST',
+          url: `/projects/${ctx.fixture.tenantA.projectAId}/records`,
+          headers: auth(ctx.token.inspector),
+          payload: {
+            groupCode: 'acceptance',
+            subType: 'division',
+            recordDate: '2026-04-03',
+            content: DIVISION_CONTENT,
+            action: 'submit',
+            fileIds: [divisionFile.id],
+            imageIds: [divisionImage.id],
+          },
+        });
+        expect(rejectedTailFiles.statusCode).toBe(400);
+        expect(rejectedTailFiles.json<{ code: string }>().code).toBe('RECORD_TAIL_ITEM_NOT_ALLOWED');
+        expect(await archiveRows(ctx)).toEqual([]);
         await createRecord(ctx, ctx.token.inspector, {
           groupCode: 'acceptance',
           subType: 'division',
           recordDate: '2026-04-03',
           content: DIVISION_CONTENT,
           action: 'submit',
-          fileIds: [divisionFile.id],
           imageIds: [divisionImage.id],
         });
         rows = await archiveRows(ctx);

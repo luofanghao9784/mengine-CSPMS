@@ -111,7 +111,8 @@ function saveBlob(blob: Blob, fileName: string): void {
   URL.revokeObjectURL(url)
 }
 
-function RecordFileItem({
+/** F-71 专用上传复用同一文件行样式（预览 / 下载 / 移除 / 已归档提示）。 */
+export function RecordFileItem({
   file,
   editable,
   api,

@@ -136,6 +136,8 @@ export interface DailyRecordRecord {
   readonly images?: readonly RecordTailAttachmentSummary[];
   /** F-65 水印内容；列表接口不读取。 */
   readonly watermark?: string | null;
+  /** F-71 表单专用上传字段；列表接口不读取，按字段代码分组。 */
+  readonly formUploads?: Readonly<Record<string, readonly RecordTailAttachmentSummary[]>>;
 }
 
 export interface ProjectMemberRecord {

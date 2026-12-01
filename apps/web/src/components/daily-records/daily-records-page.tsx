@@ -50,6 +50,7 @@ import {
   recordGroupLabel,
   recordStatusLabel,
   recordTailCapability,
+  recordUploadFields,
   type DailyRecordStatus,
   type RecordDateFieldDef,
   type RecordFieldDef,
@@ -73,6 +74,16 @@ import {
   type NoticeContactFormStatuses,
 } from "./notice-contact-forms"
 import { RecordContentView } from "./record-content-view"
+import {
+  RecordFormUploadsSection,
+  RecordFormUploadsView,
+  createEmptyRecordFormUploadsDraft,
+  recordFormUploadsDraftFromRecord,
+  recordFormUploadsWriteInput,
+  validateRecordFormUploadsDraft,
+  type RecordFormUploadApi,
+  type RecordFormUploadsDraft,
+} from "./record-form-uploads"
 import {
   RecordTailUploadsSection,
   RecordTailUploadsView,
@@ -396,6 +407,27 @@ export function DailyRecordsPage({
         : { download: (id: string) => download(projectId, id) }),
     }
   }, [api, projectId])
+
+  /** F-71 表单专用上传：上传接口按字段类型选 form_file / form_image，其余复用。 */
+  const formUploadApi = useMemo<RecordFormUploadApi>(() => {
+    const upload = api.uploadRecordFormUploadAttachment
+    const remove = api.deleteRecordAttachment
+    const preview = api.previewRecordAttachment
+    const download = api.downloadRecordAttachment
+    return {
+      ...(upload === undefined
+        ? {}
+        : {
+          upload: (field: { readonly kind: "file" | "image" }, file: File) =>
+            upload(projectId, field.kind === "file" ? "form_file" : "form_image", file),
+        }),
+      ...(remove === undefined ? {} : { remove: (id: string) => remove(projectId, id) }),
+      ...(preview === undefined ? {} : { preview: (id: string) => preview(projectId, id) }),
+      ...(download === undefined
+        ? {}
+        : { download: (id: string) => download(projectId, id) }),
+    }
+  }, [api, projectId])
   const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
   const [contractorNames, setContractorNames] = useState<readonly string[]>([])
   const [unitOptions, setUnitOptions] = useState<readonly string[]>([])
@@ -504,6 +536,7 @@ export function DailyRecordsPage({
   const [tailDraft, setTailDraft] = useState<RecordTailAttachmentsDraft>(
     createEmptyRecordTailDraft,
   )
+  const [formUploadDraft, setFormUploadDraft] = useState<RecordFormUploadsDraft>({})
 
   const [detail, setDetail] = useState<DailyRecordItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DailyRecordItem | null>(null)
@@ -617,6 +650,9 @@ export function DailyRecordsPage({
     setArrayRows(createEmptyTableRows(activeSubType))
     setContactFormDrafts(createEmptyNoticeContactFormDrafts())
     setTailDraft(createEmptyRecordTailDraft())
+    setFormUploadDraft(
+      createEmptyRecordFormUploadsDraft(recordUploadFields(activeSubType)),
+    )
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -669,6 +705,9 @@ export function DailyRecordsPage({
       images: capability.images ? storedTail.images : [],
       watermark: capability.watermark ? storedTail.watermark : "",
     })
+    setFormUploadDraft(
+      recordFormUploadsDraftFromRecord(recordUploadFields(definition), row.formUploads),
+    )
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -704,6 +743,7 @@ export function DailyRecordsPage({
       ...contactFormDrafts.notice.images,
       ...tailDraft.files,
       ...tailDraft.images,
+      ...Object.values(formUploadDraft).flat(),
     ]
       .filter((item) => item.staged)
       .map((item) => item.id)
@@ -718,7 +758,7 @@ export function DailyRecordsPage({
         }
       }
     })()
-  }, [api, contactFormDrafts, projectId, tailDraft])
+  }, [api, contactFormDrafts, formUploadDraft, projectId, tailDraft])
 
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
     if (formSubType === null || formBusy) return false
@@ -741,6 +781,12 @@ export function DailyRecordsPage({
     const tailValidation = validateRecordTailDraft(tailDraft)
     if (tailValidation !== null) {
       setFormError(tailValidation)
+      return false
+    }
+    const uploadFields = recordUploadFields(formSubType)
+    const formUploadValidation = validateRecordFormUploadsDraft(uploadFields, formUploadDraft)
+    if (formUploadValidation !== null) {
+      setFormError(formUploadValidation)
       return false
     }
     const tailInput = recordTailWriteInput(tailDraft)
@@ -769,6 +815,9 @@ export function DailyRecordsPage({
         ...(capability.files ? { fileIds: tailInput.fileIds } : {}),
         ...(capability.images ? { imageIds: tailInput.imageIds } : {}),
         ...(capability.watermark ? { watermark: tailInput.watermark } : {}),
+        ...(uploadFields.length === 0
+          ? {}
+          : { formUploads: recordFormUploadsWriteInput(uploadFields, formUploadDraft) }),
       }
       const result = editing === null
         ? await api.create(projectId, input)
@@ -978,11 +1027,13 @@ export function DailyRecordsPage({
 
   const formTail = recordTailCapability(formSubType)
   const showTailUploads = formTail.files || formTail.images || formTail.watermark
+  const formUploadFields = recordUploadFields(formSubType)
 
   const detailSubType = detail === null
     ? undefined
     : findRecordSubType(detail.groupCode, detail.subType)
   const detailTail = recordTailCapability(detailSubType)
+  const detailUploadFields = recordUploadFields(detailSubType)
 
   const deleteTargetSubType = deleteTarget === null
     ? undefined
@@ -1098,6 +1149,7 @@ export function DailyRecordsPage({
             setFormError(undefined)
             setContactFormDrafts(createEmptyNoticeContactFormDrafts())
             setTailDraft(createEmptyRecordTailDraft())
+            setFormUploadDraft({})
           }
         }}
         title={editing === null ? "添加记录" : "编辑记录"}
@@ -1163,6 +1215,18 @@ export function DailyRecordsPage({
           )
         }}
       >
+        {formSubType !== null && formUploadFields.length > 0 ? (
+          <RecordFormUploadsSection
+            fields={formUploadFields}
+            draft={formUploadDraft}
+            onChange={(next) => {
+              setFormUploadDraft(next)
+              setFormDirty(true)
+            }}
+            disabled={formBusy}
+            api={formUploadApi}
+          />
+        ) : null}
         {formSubType !== null && formTail.noticeForm ? (
           <NoticeContactFormSection
             drafts={contactFormDrafts}
@@ -1220,6 +1284,13 @@ export function DailyRecordsPage({
             subType={detailSubType}
             content={detail.content}
             recordDate={detail.recordDate}
+          />
+        ) : null}
+        {detail !== null && detailUploadFields.length > 0 ? (
+          <RecordFormUploadsView
+            fields={detailUploadFields}
+            formUploads={detail.formUploads}
+            api={formUploadApi}
           />
         ) : null}
         {detail !== null ? (

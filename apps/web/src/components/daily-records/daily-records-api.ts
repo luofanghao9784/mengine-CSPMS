@@ -12,6 +12,7 @@ import type {
   HazardOption,
   NoticeContactFormImage,
   NoticeContactFormKind,
+  RecordFormUploadSlot,
   RecordTailAttachmentSlot,
 } from "./types"
 
@@ -152,6 +153,11 @@ export function createDailyRecordsApi(
       uploadAttachment(projectId, SLOT_BY_KIND[kind], file),
     uploadRecordTailAttachment: async (projectId, slot: RecordTailAttachmentSlot, file) =>
       uploadAttachment(projectId, slot, file),
+    uploadRecordFormUploadAttachment: async (
+      projectId: string,
+      slot: RecordFormUploadSlot,
+      file,
+    ) => uploadAttachment(projectId, slot, file),
     deleteRecordAttachment: async (projectId, imageId) => {
       const result = await request<undefined>(
         recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}`),

@@ -21,11 +21,16 @@ import {
   type NoticeContactFormWriteInput,
 } from './notice-contact-forms.ts';
 import {
+  listRecordFormUploads,
   listRecordTailAttachments,
+  syncRecordFormUploads,
   syncRecordTailAttachments,
+  type RecordFormUploadChanges,
+  type RecordFormUploadWriteInput,
   type RecordTailAttachmentChanges,
 } from './record-attachments.ts';
 import {
+  archiveRecordFormUploads,
   archiveRecordTailAttachments,
   type RecordTailArchiveOptions,
 } from './record-tail-archive.ts';
@@ -236,7 +241,19 @@ export async function findDailyRecordById(
   if (row === undefined) return null;
   const forms = await findNoticeContactForms(db, scope, recordId);
   const tail = await listRecordTailAttachments(db, scope, recordId);
-  return { ...toDailyRecordRecord(row, viewerUserId), ...forms, ...tail };
+  const formUploads = await listRecordFormUploads(
+    db,
+    scope,
+    recordId,
+    row.group_code,
+    row.sub_type,
+  );
+  return {
+    ...toDailyRecordRecord(row, viewerUserId),
+    ...forms,
+    ...tail,
+    formUploads,
+  };
 }
 
 export interface CreateDailyRecordInput {
@@ -254,6 +271,8 @@ export interface CreateDailyRecordInput {
   readonly fileIds?: readonly string[];
   readonly imageIds?: readonly string[];
   readonly watermark?: string | null;
+  /** F-71 表单专用上传；缺省等于全空（新建记录本来没有附件）。 */
+  readonly formUploads?: RecordFormUploadWriteInput;
   /**
    * F-68 提交时把记录尾部附件按立达目录归档；不传则只保存附件。
    * 路由传 FILE_STORAGE_DIR，测试可注入 copyFile 模拟复制失败。
@@ -282,6 +301,28 @@ async function archiveSubmittedRecordTail(
   await archiveRecordTailAttachments(tx, scope, recordId, {
     ...options,
     ...(archiveAll ? {} : { attachmentIds }),
+  });
+}
+
+/**
+ * F-71：记录已提交时按字段归档表单专用上传。
+ * 与 F-68 同一口径：首次提交/退回重提归档全部未归档附件；已提交记录再编辑只归档本次
+ * 新转正的附件，手工删掉副本后不会被补回。不归档字段（目录为 null）跳过。
+ */
+async function archiveSubmittedRecordFormUploads(
+  tx: Db,
+  scope: ProjectScope,
+  recordId: string,
+  status: DailyRecordStatus,
+  changes: RecordFormUploadChanges,
+  options: Pick<RecordTailArchiveOptions, 'storageDir' | 'copyFile'> | undefined,
+  archiveAll: boolean,
+): Promise<void> {
+  if (status !== 'submitted' || options === undefined) return;
+  if (!archiveAll && changes.claimedIds.length === 0) return;
+  await archiveRecordFormUploads(tx, scope, recordId, {
+    ...options,
+    ...(archiveAll ? {} : { attachmentIds: changes.claimedIds }),
   });
 }
 
@@ -337,12 +378,30 @@ export async function createDailyRecord(
       ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
       ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
+    const formUploadChanges = await syncRecordFormUploads(
+      tx,
+      scope,
+      id,
+      input.createdByUserId,
+      input.groupCode,
+      input.subType,
+      input.formUploads,
+    );
     await archiveSubmittedRecordTail(
       tx,
       scope,
       id,
       input.status,
       tailChanges,
+      input.recordTailArchive,
+      true,
+    );
+    await archiveSubmittedRecordFormUploads(
+      tx,
+      scope,
+      id,
+      input.status,
+      formUploadChanges,
       input.recordTailArchive,
       true,
     );
@@ -368,6 +427,8 @@ export interface UpdateDailyRecordInput {
   readonly fileIds?: readonly string[];
   readonly imageIds?: readonly string[];
   readonly watermark?: string | null;
+  /** F-71 表单专用上传；缺省表示全部字段保持既有附件。 */
+  readonly formUploads?: RecordFormUploadWriteInput;
   /** F-68 提交时归档记录尾部附件；已提交记录只归档本次新转正的附件。 */
   readonly recordTailArchive?: Pick<RecordTailArchiveOptions, 'storageDir' | 'copyFile'>;
 }
@@ -483,12 +544,30 @@ export async function updateDailyRecord(
       ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
       ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
+    const formUploadChanges = await syncRecordFormUploads(
+      tx,
+      scope,
+      recordId,
+      input.actorUserId,
+      current.group_code,
+      current.sub_type,
+      input.formUploads,
+    );
     await archiveSubmittedRecordTail(
       tx,
       scope,
       recordId,
       nextStatus,
       tailChanges,
+      input.recordTailArchive,
+      current.status !== 'submitted',
+    );
+    await archiveSubmittedRecordFormUploads(
+      tx,
+      scope,
+      recordId,
+      nextStatus,
+      formUploadChanges,
       input.recordTailArchive,
       current.status !== 'submitted',
     );

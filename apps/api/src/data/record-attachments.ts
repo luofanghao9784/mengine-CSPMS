@@ -13,15 +13,18 @@
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import { archiveFolderNameOf } from './archive-catalog.ts';
+import { dailyRecordUploadFields } from './daily-records-catalog.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 
-/** 单据图片与记录尾部文件 / 图片的槽位。 */
+/** 单据图片、记录尾部文件 / 图片，以及 F-71 表单专用上传的槽位。 */
 export const RECORD_ATTACHMENT_SLOTS = [
   'contact_form_image',
   'notice_image',
   'record_file',
   'record_image',
+  'form_file',
+  'form_image',
 ] as const;
 
 export type RecordAttachmentSlot = (typeof RECORD_ATTACHMENT_SLOTS)[number];
@@ -30,6 +33,15 @@ export type RecordAttachmentSlot = (typeof RECORD_ATTACHMENT_SLOTS)[number];
 export const RECORD_TAIL_FILE_SLOT = 'record_file';
 /** 记录尾部「上传图片」槽位。 */
 export const RECORD_TAIL_IMAGE_SLOT = 'record_image';
+/** F-71 表单专用「上传文件」槽位。 */
+export const RECORD_FORM_FILE_SLOT = 'form_file';
+/** F-71 表单专用「上传图片」槽位（本批只落地文件字段，底座同时支持图片）。 */
+export const RECORD_FORM_IMAGE_SLOT = 'form_image';
+/** 表单专用上传槽位 → 字段类型。 */
+export const RECORD_FORM_SLOT_OF_KIND = {
+  file: RECORD_FORM_FILE_SLOT,
+  image: RECORD_FORM_IMAGE_SLOT,
+} as const;
 
 /** 我方口径：单据图片最多 9 张（立达不限张数）。 */
 export const RECORD_ATTACHMENT_MAX_IMAGES = 9;
@@ -77,6 +89,8 @@ export interface RecordAttachmentRecord extends RecordAttachmentSummary {
   readonly dailyRecordId: string | null;
   readonly noticeContactFormId: string | null;
   readonly slot: string;
+  /** F-71 专用上传字段代码；尾部与单据图片为 null。 */
+  readonly fieldCode: string | null;
   readonly storageKey: string;
   readonly sha256: string;
   readonly mimeType: string;
@@ -118,6 +132,7 @@ interface AttachmentRow {
   daily_record_id: string | null;
   notice_contact_form_id: string | null;
   slot: string;
+  field_code: string | null;
   file_name: string;
   storage_key: string;
   size_bytes: string;
@@ -129,7 +144,7 @@ interface AttachmentRow {
 }
 
 const ATTACHMENT_SELECT = `SELECT id, tenant_id, project_id, daily_record_id, notice_contact_form_id,
-                                   slot, file_name, storage_key, size_bytes, sha256, mime_type,
+                                   slot, field_code, file_name, storage_key, size_bytes, sha256, mime_type,
                                    uploaded_by_user_id, created_at, claimed_at
                             FROM record_attachments`;
 
@@ -150,6 +165,7 @@ function toRecord(row: AttachmentRow): RecordAttachmentRecord {
     dailyRecordId: row.daily_record_id,
     noticeContactFormId: row.notice_contact_form_id,
     slot: row.slot,
+    fieldCode: row.field_code,
     storageKey: row.storage_key,
     sha256: row.sha256,
     mimeType: row.mime_type,
@@ -180,7 +196,7 @@ export async function createRecordAttachment(
           mime_type, uploaded_by_user_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id, tenant_id, project_id, daily_record_id, notice_contact_form_id,
-                 slot, file_name, storage_key, size_bytes, sha256, mime_type,
+                 slot, field_code, file_name, storage_key, size_bytes, sha256, mime_type,
                  uploaded_by_user_id, created_at, claimed_at`,
       [
         scope.tenantId,
@@ -305,8 +321,8 @@ export async function listRecordTailAttachments(
 ): Promise<RecordTailAttachments> {
   const result = await db.query<TailAttachmentRow>(
     `SELECT ra.id, ra.tenant_id, ra.project_id, ra.daily_record_id, ra.notice_contact_form_id,
-            ra.slot, ra.file_name, ra.storage_key, ra.size_bytes, ra.sha256, ra.mime_type,
-            ra.uploaded_by_user_id, ra.created_at, ra.claimed_at,
+            ra.slot, ra.field_code, ra.file_name, ra.storage_key, ra.size_bytes, ra.sha256,
+            ra.mime_type, ra.uploaded_by_user_id, ra.created_at, ra.claimed_at,
             df.folder_code AS archive_folder_code
      FROM record_attachments ra
      LEFT JOIN document_files df ON df.source_record_attachment_id = ra.id
@@ -330,9 +346,10 @@ export async function listRecordTailAttachments(
   return { files, images };
 }
 
-interface LockedTailAttachmentRow {
+interface LockedSlotAttachmentRow {
   id: string;
   slot: string;
+  field_code: string | null;
   claimed_at: Date | null;
   uploaded_by_user_id: string;
   daily_record_id: string | null;
@@ -340,40 +357,52 @@ interface LockedTailAttachmentRow {
 }
 
 /**
- * 把某一槽位的记录尾部附件同步为 `ids` 表示的那一组：
- * - 只允许本人暂存行，或已属于这张记录的行；
+ * 把某一槽位（可选字段代码）的附件同步为 `ids` 表示的那一组：
+ * - 只允许本人暂存行，或已属于这张记录（同一字段）的行；
  * - 槽位必须一致（防止拿单据图片或另一类附件冒充）；
- * - 新行转正，不在列表里的旧行删除（物理文件交给孤儿清理）。
+ * - 新行转正并写入 field_code，不在列表里的旧行删除（物理文件交给孤儿清理）。
  * 任一 id 不合法整笔抛错，由调用方的事务回滚。
  */
-async function syncRecordTailSlot(
+async function syncRecordSlot(
   db: Db,
   scope: ProjectScope,
   recordId: string,
   actorUserId: string,
-  slot: typeof RECORD_TAIL_FILE_SLOT | typeof RECORD_TAIL_IMAGE_SLOT,
+  slot: string,
+  fieldCode: string | null,
   ids: readonly string[],
   maxCount: number,
   label: string,
+  unit: '个' | '张',
 ): Promise<readonly string[]> {
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length > maxCount) {
     throw new DataError(
       DATA_ERROR_CODES.recordAttachmentLimitExceeded,
-      `${label}最多 ${maxCount} ${slot === RECORD_TAIL_FILE_SLOT ? '个' : '张'}`,
+      `${label}最多 ${maxCount} ${unit}`,
     );
   }
   if (uniqueIds.length === 0) {
-    await db.query(
-      `DELETE FROM record_attachments
-       WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4`,
-      [scope.tenantId, scope.projectId, recordId, slot],
-    );
+    if (fieldCode === null) {
+      await db.query(
+        `DELETE FROM record_attachments
+         WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4`,
+        [scope.tenantId, scope.projectId, recordId, slot],
+      );
+    } else {
+      await db.query(
+        `DELETE FROM record_attachments
+         WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4
+           AND field_code = $5`,
+        [scope.tenantId, scope.projectId, recordId, slot, fieldCode],
+      );
+    }
     return [];
   }
 
-  const rows = await db.query<LockedTailAttachmentRow>(
-    `SELECT id, slot, claimed_at, uploaded_by_user_id, daily_record_id, notice_contact_form_id
+  const rows = await db.query<LockedSlotAttachmentRow>(
+    `SELECT id, slot, field_code, claimed_at, uploaded_by_user_id, daily_record_id,
+            notice_contact_form_id
      FROM record_attachments
      WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
      FOR UPDATE`,
@@ -389,7 +418,8 @@ async function syncRecordTailSlot(
     const stagedOwn = row.claimed_at === null && row.uploaded_by_user_id === actorUserId;
     const belongsToRecord = row.claimed_at !== null
       && row.daily_record_id === recordId
-      && row.notice_contact_form_id === null;
+      && row.notice_contact_form_id === null
+      && (fieldCode === null || row.field_code === fieldCode);
     if (!stagedOwn && !belongsToRecord) {
       throw new DataError(DATA_ERROR_CODES.recordAttachmentInvalid, `${label}不可用于这张记录`);
     }
@@ -397,19 +427,52 @@ async function syncRecordTailSlot(
 
   const claimed = await db.query<{ id: string }>(
     `UPDATE record_attachments
-     SET claimed_at = NOW(), daily_record_id = $3, notice_contact_form_id = NULL
+     SET claimed_at = NOW(), daily_record_id = $3, notice_contact_form_id = NULL, field_code = $5
      WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($4::uuid[])
        AND claimed_at IS NULL
      RETURNING id`,
-    [scope.tenantId, scope.projectId, recordId, uniqueIds],
+    [scope.tenantId, scope.projectId, recordId, uniqueIds, fieldCode],
   );
-  await db.query(
-    `DELETE FROM record_attachments
-     WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4
-       AND NOT (id = ANY($5::uuid[]))`,
-    [scope.tenantId, scope.projectId, recordId, slot, uniqueIds],
-  );
+  if (fieldCode === null) {
+    await db.query(
+      `DELETE FROM record_attachments
+       WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4
+         AND NOT (id = ANY($5::uuid[]))`,
+      [scope.tenantId, scope.projectId, recordId, slot, uniqueIds],
+    );
+  } else {
+    await db.query(
+      `DELETE FROM record_attachments
+       WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4
+         AND field_code = $5 AND NOT (id = ANY($6::uuid[]))`,
+      [scope.tenantId, scope.projectId, recordId, slot, fieldCode, uniqueIds],
+    );
+  }
   return claimed.rows.map((row) => row.id);
+}
+
+async function syncRecordTailSlot(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  actorUserId: string,
+  slot: typeof RECORD_TAIL_FILE_SLOT | typeof RECORD_TAIL_IMAGE_SLOT,
+  ids: readonly string[],
+  maxCount: number,
+  label: string,
+): Promise<readonly string[]> {
+  return syncRecordSlot(
+    db,
+    scope,
+    recordId,
+    actorUserId,
+    slot,
+    null,
+    ids,
+    maxCount,
+    label,
+    slot === RECORD_TAIL_FILE_SLOT ? '个' : '张',
+  );
 }
 
 export interface RecordTailAttachmentChanges {
@@ -452,6 +515,125 @@ export async function syncRecordTailAttachments(
       '图片',
     );
   return { claimedFileIds, claimedImageIds };
+}
+
+/** F-71 表单专用上传：字段代码 → 已保存附件（按字段顺序，未上传的字段为空数组）。 */
+export type RecordFormUploadAttachments = Readonly<
+  Record<string, readonly RecordTailAttachmentSummary[]>
+>;
+
+/** F-71 保存时携带的专用上传字段；缺省的键表示保持该字段既有附件。 */
+export type RecordFormUploadWriteInput = Readonly<Record<string, readonly string[]>>;
+
+interface FormAttachmentRow extends TailAttachmentRow {
+  field_code: string | null;
+}
+
+/**
+ * F-71 详情里的表单专用上传；只返回已转正行，按字段顺序分组，跨项目、跨公司查不到。
+ * 历史数据里已不存在的字段代码也照常返回，避免内容「消失」。
+ */
+export async function listRecordFormUploads(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  groupCode: string,
+  subType: string,
+): Promise<RecordFormUploadAttachments> {
+  const grouped: Record<string, RecordTailAttachmentSummary[]> = {};
+  for (const field of dailyRecordUploadFields(groupCode, subType)) {
+    grouped[field.code] = [];
+  }
+  const result = await db.query<FormAttachmentRow>(
+    `SELECT ra.id, ra.tenant_id, ra.project_id, ra.daily_record_id, ra.notice_contact_form_id,
+            ra.slot, ra.field_code, ra.file_name, ra.storage_key, ra.size_bytes, ra.sha256,
+            ra.mime_type, ra.uploaded_by_user_id, ra.created_at, ra.claimed_at,
+            df.folder_code AS archive_folder_code
+     FROM record_attachments ra
+     LEFT JOIN document_files df ON df.source_record_attachment_id = ra.id
+     WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
+       AND ra.slot IN ($4, $5)
+       AND ra.claimed_at IS NOT NULL
+     ORDER BY ra.created_at ASC, ra.id ASC`,
+    [scope.tenantId, scope.projectId, recordId, RECORD_FORM_FILE_SLOT, RECORD_FORM_IMAGE_SLOT],
+  );
+  for (const row of result.rows) {
+    if (row.field_code === null) continue;
+    const item: RecordTailAttachmentSummary = {
+      ...toSummary(row),
+      archiveFolderName:
+        row.archive_folder_code === null ? null : archiveFolderNameOf(row.archive_folder_code),
+    };
+    (grouped[row.field_code] ??= []).push(item);
+  }
+  return grouped;
+}
+
+export interface RecordFormUploadChanges {
+  /** 本次保存新转正的表单专用上传附件 id（用于提交时归档）。 */
+  readonly claimedIds: readonly string[];
+}
+
+/**
+ * F-71 在记录保存的同一事务内同步表单专用上传字段。
+ * - 键必须是该子表单配置的字段代码，否则 400 RECORD_FORM_UPLOAD_NOT_ALLOWED；
+ * - 缺省（undefined）表示全部保持；给了某个键表示用新列表替换该字段；
+ * - 同一附件不能出现在两个字段；每个字段数量由目录上限约束。
+ */
+export async function syncRecordFormUploads(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  actorUserId: string,
+  groupCode: string,
+  subType: string,
+  input: RecordFormUploadWriteInput | undefined,
+): Promise<RecordFormUploadChanges> {
+  if (input === undefined) return { claimedIds: [] };
+  const fields = dailyRecordUploadFields(groupCode, subType);
+  const requestedCodes = Object.keys(input);
+  if (requestedCodes.length === 0) return { claimedIds: [] };
+  const fieldByCode = new Map(fields.map((field) => [field.code, field] as const));
+  const unknown = requestedCodes.filter((code) => !fieldByCode.has(code));
+  if (unknown.length > 0) {
+    throw new DataError(
+      DATA_ERROR_CODES.recordFormUploadNotAllowed,
+      `该记录表单不支持上传字段：${unknown.join('、')}`,
+    );
+  }
+
+  const seen = new Set<string>();
+  for (const ids of Object.values(input)) {
+    for (const id of ids) {
+      if (seen.has(id)) {
+        throw new DataError(
+          DATA_ERROR_CODES.recordAttachmentInvalid,
+          '同一附件不能出现在多个上传字段',
+        );
+      }
+      seen.add(id);
+    }
+  }
+
+  const claimedIds: string[] = [];
+  for (const [code, ids] of Object.entries(input)) {
+    const field = fieldByCode.get(code);
+    if (field === undefined) continue;
+    const claimed = await syncRecordSlot(
+      db,
+      scope,
+      recordId,
+      actorUserId,
+      RECORD_FORM_SLOT_OF_KIND[field.kind],
+      field.code,
+      ids,
+      field.max,
+      field.label,
+      field.kind === 'file' ? '个' : '张',
+    );
+    claimedIds.push(...claimed);
+  }
+  return { claimedIds };
 }
 
 /** 运维命令清理全部租户/项目的范围；不是用户访问范围，不能从请求构造。 */

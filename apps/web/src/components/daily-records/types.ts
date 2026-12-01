@@ -27,6 +27,8 @@ export interface DailyRecordItem {
   readonly images?: readonly NoticeContactFormImage[]
   /** F-65 水印内容；列表接口不返回。 */
   readonly watermark?: string | null
+  /** F-71 表单专用上传；列表接口不返回，详情接口按字段代码分组。 */
+  readonly formUploads?: Readonly<Record<string, readonly NoticeContactFormImage[]>>
 }
 
 export type NoticeContactFormKind = "contact_form" | "notice"
@@ -60,6 +62,9 @@ export interface NoticeContactFormImage {
 
 /** F-65 记录尾部槽位：上传文件、上传图片。 */
 export type RecordTailAttachmentSlot = "record_file" | "record_image"
+
+/** F-71 表单专用上传槽位：上传文件、上传图片。 */
+export type RecordFormUploadSlot = "form_file" | "form_image"
 
 export interface NoticeContactFormRecord extends NoticeContactFormValues {
   readonly id: string
@@ -102,6 +107,8 @@ export interface DailyRecordWriteInput {
   readonly imageIds?: readonly string[]
   /** F-65 水印内容；缺省表示不动，空串按未填写保存。 */
   readonly watermark?: string | null
+  /** F-71 表单专用上传；每个字段提交完整 id 列表，缺省表示全部保持。 */
+  readonly formUploads?: Readonly<Record<string, readonly string[]>>
 }
 
 export type DailyRecordsResult<T> =
@@ -154,6 +161,12 @@ export interface DailyRecordsApi {
     projectId: string,
     attachmentId: string,
   ): Promise<DailyRecordsBlobResult>
+  /** F-71 上传表单专用文件 / 图片到暂存；旧调用方不实现时隐藏上传按钮。 */
+  uploadRecordFormUploadAttachment?(
+    projectId: string,
+    slot: RecordFormUploadSlot,
+    file: File,
+  ): Promise<DailyRecordsResult<NoticeContactFormImage>>
 }
 
 export interface HazardOption {

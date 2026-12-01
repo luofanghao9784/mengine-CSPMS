@@ -27,8 +27,14 @@ import {
 } from '../files/file-types.ts';
 import { createStorageKey, resolveStoragePath } from '../files/storage.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
+import { dailyRecordUploadFields } from './daily-records-catalog.ts';
 import type { Db } from './db.ts';
-import { RECORD_TAIL_FILE_SLOT, RECORD_TAIL_IMAGE_SLOT } from './record-attachments.ts';
+import {
+  RECORD_FORM_FILE_SLOT,
+  RECORD_FORM_IMAGE_SLOT,
+  RECORD_TAIL_FILE_SLOT,
+  RECORD_TAIL_IMAGE_SLOT,
+} from './record-attachments.ts';
 
 export interface RecordTailArchiveTarget {
   readonly groupCode: string;
@@ -236,26 +242,143 @@ export async function archiveRecordTailAttachments(
   );
   if (attachments.length === 0) return;
 
-  const rootDir = options.storageDir;
+  const entries: ArchiveAttachmentEntry[] = [];
+  for (const attachment of attachments) {
+    const folderCode =
+      attachment.slot === RECORD_TAIL_FILE_SLOT
+        ? target.fileFolderCode
+        : target.imageFolderCode;
+    if (folderCode !== null) entries.push({ attachment, folderCode });
+  }
+  if (entries.length === 0) return;
+  await archiveAttachmentEntries(
+    db,
+    scope,
+    options.storageDir,
+    entries,
+    options.copyFile ?? copyFile,
+  );
+}
+
+interface ArchiveAttachmentEntry {
+  readonly attachment: TailAttachmentRow;
+  readonly folderCode: string;
+}
+
+interface NewFormAttachmentRow extends TailAttachmentRow {
+  field_code: string | null;
+}
+
+async function listNewFormAttachments(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  attachmentIds: readonly string[] | undefined,
+): Promise<readonly NewFormAttachmentRow[]> {
+  const params: unknown[] = [
+    scope.tenantId,
+    scope.projectId,
+    recordId,
+    [RECORD_FORM_FILE_SLOT, RECORD_FORM_IMAGE_SLOT],
+  ];
+  let idCondition = '';
+  if (attachmentIds !== undefined) {
+    params.push([...attachmentIds]);
+    idCondition = `AND ra.id = ANY($${params.length}::uuid[])`;
+  }
+  const result = await db.query<NewFormAttachmentRow>(
+    `SELECT ra.id, ra.slot, ra.field_code, ra.file_name, ra.storage_key, ra.size_bytes,
+            ra.sha256, ra.mime_type, ra.uploaded_by_user_id
+     FROM record_attachments ra
+     WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
+       AND ra.slot = ANY($4::text[])
+       AND ra.field_code IS NOT NULL
+       AND ra.claimed_at IS NOT NULL
+       ${idCondition}
+       AND NOT EXISTS (
+         SELECT 1 FROM document_files df WHERE df.source_record_attachment_id = ra.id
+       )
+     ORDER BY ra.created_at ASC, ra.id ASC
+     FOR UPDATE`,
+    params,
+  );
+  return result.rows;
+}
+
+/**
+ * F-71：把表单专用上传按字段 `archiveFolderCode` 归档到立达目录。
+ * 目录为 null 的字段跳过；与 F-68 共用复制、写 document_files 与回滚逻辑。
+ */
+export async function archiveRecordFormUploads(
+  db: Db,
+  scope: ProjectScope,
+  recordId: string,
+  options: RecordTailArchiveOptions,
+): Promise<void> {
+  const record = await db.query<{ group_code: string; sub_type: string }>(
+    `SELECT group_code, sub_type FROM daily_records
+     WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+    [scope.tenantId, scope.projectId, recordId],
+  );
+  const row = record.rows[0];
+  if (row === undefined) return;
+  const uploads = dailyRecordUploadFields(row.group_code, row.sub_type);
+  if (uploads.length === 0) return;
+  const folderByCode = new Map(
+    uploads.map((field) => [field.code, field.archiveFolderCode] as const),
+  );
+  const attachments = await listNewFormAttachments(
+    db,
+    scope,
+    recordId,
+    options.attachmentIds,
+  );
+  const entries: ArchiveAttachmentEntry[] = [];
+  for (const attachment of attachments) {
+    if (attachment.field_code === null) continue;
+    const folderCode = folderByCode.get(attachment.field_code);
+    if (folderCode === undefined || folderCode === null) continue;
+    entries.push({ attachment, folderCode });
+  }
+  if (entries.length === 0) return;
+  await archiveAttachmentEntries(
+    db,
+    scope,
+    options.storageDir,
+    entries,
+    options.copyFile ?? copyFile,
+  );
+}
+
+/** 把已确定目录的附件复制到正式存储并写 `document_files`；调用方必须在事务中。 */
+async function archiveAttachmentEntries(
+  db: Db,
+  scope: ProjectScope,
+  storageDir: string,
+  entries: readonly ArchiveAttachmentEntry[],
+  copy: (sourceAbsolutePath: string, tempAbsolutePath: string) => Promise<void>,
+): Promise<void> {
+  const rootDir = storageDir;
   const tempDir = path.join(path.resolve(rootDir), 'tmp');
   await mkdir(tempDir, { recursive: true });
-  const copy = options.copyFile ?? copyFile;
   const copies: PendingCopy[] = [];
   const renamed: string[] = [];
 
   try {
     // 先全部复制到 tmp/：复制失败时还没有任何正式文件与归档行。
-    for (const attachment of attachments) {
-      const folderCode =
-        attachment.slot === RECORD_TAIL_FILE_SLOT
-          ? target.fileFolderCode
-          : target.imageFolderCode;
-      if (folderCode === null) continue;
+    for (const entry of entries) {
+      const attachment = entry.attachment;
       const storageKey = createStorageKey(scope.tenantId, scope.projectId);
       const tempPath = path.join(tempDir, `${randomUUID()}.part`);
       const finalPath = resolveStoragePath(rootDir, storageKey);
       await copy(resolveStoragePath(rootDir, attachment.storage_key), tempPath);
-      copies.push({ attachment, storageKey, tempPath, finalPath, folderCode });
+      copies.push({
+        attachment,
+        storageKey,
+        tempPath,
+        finalPath,
+        folderCode: entry.folderCode,
+      });
     }
 
     // 写归档副本行；唯一索引兜底，重复保存不会重复归档。

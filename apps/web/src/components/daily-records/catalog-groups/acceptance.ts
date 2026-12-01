@@ -1,4 +1,4 @@
-import type { RecordFieldDef, RecordGroupDef } from "./types"
+import type { RecordFieldDef, RecordGroupDef, RecordUploadFieldDef } from "./types"
 
 const TEXT_LIMIT = 500
 const LONG_TEXT_LIMIT = 2000
@@ -293,6 +293,33 @@ const hazardAcceptanceFields: readonly RecordFieldDef[] = [
   },
 ]
 
+/** F-71 分部/单位工程验收专用上传（立达键名与标签；前端不需要归档目录 id）。 */
+const DIVISION_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "engineering_quality_assessment_report", label: "质量评估报告、验收方案", kind: "file", max: 3 },
+  { code: "inspection_report", label: "验收报验资料", kind: "file", max: 3 },
+  { code: "acceptance_record_form_of_the_supervisory_department", label: "主管部门验收记录单", kind: "file", max: 3 },
+  { code: "meeting_minutes", label: "会议纪要", kind: "file", max: 3 },
+  { code: "rectification_reply", label: "整改回复", kind: "file", max: 3 },
+]
+
+const UNIT_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "engineering_quality_assessment_report", label: "工程质量评估报告", kind: "file", max: 3 },
+  { code: "acceptance_plan", label: "验收方案", kind: "file", max: 3 },
+  { code: "acceptance_reporting_material", label: "验收报验资料", kind: "file", max: 3 },
+  { code: "supervisory_department_acceptance_record", label: "主管部门验收记录单", kind: "file", max: 3 },
+  { code: "meeting_minutes", label: "会议纪要", kind: "file", max: 3 },
+  { code: "rectification_reply", label: "整改回复", kind: "file", max: 3 },
+  { code: "archiv", label: "备案表", kind: "file", max: 3 },
+]
+
+/** F-71 立达这两张表没有公共尾部「上传文件:」，其余三项保持。 */
+const ACCEPTANCE_DIVISION_TAIL = {
+  noticeForm: true,
+  files: false,
+  images: true,
+  watermark: true,
+} as const
+
 export const acceptanceGroup: RecordGroupDef = {
   code: "acceptance",
   label: "验收情况",
@@ -321,12 +348,16 @@ export const acceptanceGroup: RecordGroupDef = {
       label: "分部工程验收",
       fields: acceptanceFields(),
       validate: validateAcceptance,
+      uploads: DIVISION_UPLOADS,
+      tail: ACCEPTANCE_DIVISION_TAIL,
     },
     {
       code: "unit",
       label: "单位工程验收",
       fields: acceptanceFields(),
       validate: validateAcceptance,
+      uploads: UNIT_UPLOADS,
+      tail: ACCEPTANCE_DIVISION_TAIL,
     },
     {
       code: "hazard",
