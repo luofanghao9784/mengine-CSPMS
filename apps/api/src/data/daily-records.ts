@@ -23,7 +23,12 @@ import {
 import {
   listRecordTailAttachments,
   syncRecordTailAttachments,
+  type RecordTailAttachmentChanges,
 } from './record-attachments.ts';
+import {
+  archiveRecordTailAttachments,
+  type RecordTailArchiveOptions,
+} from './record-tail-archive.ts';
 import type { DailyRecordRecord, ProjectStatus } from './types.ts';
 
 interface DailyRecordRow {
@@ -249,6 +254,35 @@ export interface CreateDailyRecordInput {
   readonly fileIds?: readonly string[];
   readonly imageIds?: readonly string[];
   readonly watermark?: string | null;
+  /**
+   * F-68 提交时把记录尾部附件按立达目录归档；不传则只保存附件。
+   * 路由传 FILE_STORAGE_DIR，测试可注入 copyFile 模拟复制失败。
+   */
+  readonly recordTailArchive?: Pick<RecordTailArchiveOptions, 'storageDir' | 'copyFile'>;
+}
+
+/**
+ * F-68：记录已提交时归档尾部附件。
+ * - 首次提交（新建即提交、暂存转提交、退回后重新提交）归档该记录全部未归档附件；
+ * - 已提交记录再编辑只归档本次新转正的附件，避免手工删掉的副本被补回。
+ * 在调用方事务内执行，归档失败会连同记录状态一起回滚。
+ */
+async function archiveSubmittedRecordTail(
+  tx: Db,
+  scope: ProjectScope,
+  recordId: string,
+  status: DailyRecordStatus,
+  changes: RecordTailAttachmentChanges,
+  options: Pick<RecordTailArchiveOptions, 'storageDir' | 'copyFile'> | undefined,
+  archiveAll: boolean,
+): Promise<void> {
+  if (status !== 'submitted' || options === undefined) return;
+  const attachmentIds = [...changes.claimedFileIds, ...changes.claimedImageIds];
+  if (!archiveAll && attachmentIds.length === 0) return;
+  await archiveRecordTailAttachments(tx, scope, recordId, {
+    ...options,
+    ...(archiveAll ? {} : { attachmentIds }),
+  });
 }
 
 /** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
@@ -299,10 +333,19 @@ export async function createDailyRecord(
       contactForm: input.contactForm ?? null,
       notice: input.notice ?? null,
     });
-    await syncRecordTailAttachments(tx, scope, id, input.createdByUserId, {
+    const tailChanges = await syncRecordTailAttachments(tx, scope, id, input.createdByUserId, {
       ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
       ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
+    await archiveSubmittedRecordTail(
+      tx,
+      scope,
+      id,
+      input.status,
+      tailChanges,
+      input.recordTailArchive,
+      true,
+    );
     const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
     if (record === null) {
       throw new Error('新建每日记录后未能读回');
@@ -325,6 +368,8 @@ export interface UpdateDailyRecordInput {
   readonly fileIds?: readonly string[];
   readonly imageIds?: readonly string[];
   readonly watermark?: string | null;
+  /** F-68 提交时归档记录尾部附件；已提交记录只归档本次新转正的附件。 */
+  readonly recordTailArchive?: Pick<RecordTailArchiveOptions, 'storageDir' | 'copyFile'>;
 }
 
 /**
@@ -434,10 +479,19 @@ export async function updateDailyRecord(
       contactForm: input.contactForm,
       notice: input.notice,
     });
-    await syncRecordTailAttachments(tx, scope, recordId, input.actorUserId, {
+    const tailChanges = await syncRecordTailAttachments(tx, scope, recordId, input.actorUserId, {
       ...(input.fileIds === undefined ? {} : { fileIds: input.fileIds }),
       ...(input.imageIds === undefined ? {} : { imageIds: input.imageIds }),
     });
+    await archiveSubmittedRecordTail(
+      tx,
+      scope,
+      recordId,
+      nextStatus,
+      tailChanges,
+      input.recordTailArchive,
+      current.status !== 'submitted',
+    );
 
     const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);
     if (record === null) {

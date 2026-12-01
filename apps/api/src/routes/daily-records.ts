@@ -158,6 +158,8 @@ const recordIdParamSchema = z.object({ rid: z.string().uuid() });
 export interface DailyRecordRoutesDeps {
   readonly db: Db | null;
   readonly logger: AppLogger;
+  /** F-68 提交时归档尾部附件用的存储根目录。 */
+  readonly fileStorageDir: string;
 }
 
 interface RequestScope {
@@ -527,6 +529,7 @@ export function registerDailyRecordRoutes(
           ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
           ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
           ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
+          recordTailArchive: { storageDir: deps.fileStorageDir },
         }));
       if (record === undefined) return;
 
@@ -578,6 +581,7 @@ export function registerDailyRecordRoutes(
           ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
           ...(body.imageIds === undefined ? {} : { imageIds: body.imageIds }),
           ...(body.watermark === undefined ? {} : { watermark: body.watermark }),
+          recordTailArchive: { storageDir: deps.fileStorageDir },
         }));
       if (record === undefined) return;
 

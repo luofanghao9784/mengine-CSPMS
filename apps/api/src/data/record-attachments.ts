@@ -12,6 +12,7 @@
  */
 
 import type { ProjectScope } from '../permissions/scope.ts';
+import { archiveFolderNameOf } from './archive-catalog.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 
@@ -83,10 +84,15 @@ export interface RecordAttachmentRecord extends RecordAttachmentSummary {
   readonly claimedAt: Date | null;
 }
 
+/** F-68 记录尾部附件：已归档时带上归档目录名，只读详情显示「已归档：目录名」。 */
+export interface RecordTailAttachmentSummary extends RecordAttachmentSummary {
+  readonly archiveFolderName: string | null;
+}
+
 /** F-65 记录尾部：已保存的文件与图片，均按上传时间升序。 */
 export interface RecordTailAttachments {
-  readonly files: readonly RecordAttachmentSummary[];
-  readonly images: readonly RecordAttachmentSummary[];
+  readonly files: readonly RecordTailAttachmentSummary[];
+  readonly images: readonly RecordTailAttachmentSummary[];
 }
 
 /** 记录尾部保存时的 id 列表；字段缺省表示该类附件不动。 */
@@ -284,27 +290,40 @@ export async function listRecordAttachmentImages(
   return grouped;
 }
 
+interface TailAttachmentRow extends AttachmentRow {
+  archive_folder_code: string | null;
+}
+
 /**
  * 记录详情里的尾部文件与图片；只返回已转正行，跨项目、跨公司查不到。
- * 列表接口不调用，避免多一次查询。
+ * 列表接口不调用，避免多一次查询。F-68 顺带带出已归档副本的目录名。
  */
 export async function listRecordTailAttachments(
   db: Db,
   scope: ProjectScope,
   recordId: string,
 ): Promise<RecordTailAttachments> {
-  const result = await db.query<AttachmentRow>(
-    `${ATTACHMENT_SELECT}
-     WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3
-       AND slot IN ($4, $5)
-       AND claimed_at IS NOT NULL
-     ORDER BY created_at ASC, id ASC`,
+  const result = await db.query<TailAttachmentRow>(
+    `SELECT ra.id, ra.tenant_id, ra.project_id, ra.daily_record_id, ra.notice_contact_form_id,
+            ra.slot, ra.file_name, ra.storage_key, ra.size_bytes, ra.sha256, ra.mime_type,
+            ra.uploaded_by_user_id, ra.created_at, ra.claimed_at,
+            df.folder_code AS archive_folder_code
+     FROM record_attachments ra
+     LEFT JOIN document_files df ON df.source_record_attachment_id = ra.id
+     WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
+       AND ra.slot IN ($4, $5)
+       AND ra.claimed_at IS NOT NULL
+     ORDER BY ra.created_at ASC, ra.id ASC`,
     [scope.tenantId, scope.projectId, recordId, RECORD_TAIL_FILE_SLOT, RECORD_TAIL_IMAGE_SLOT],
   );
-  const files: RecordAttachmentSummary[] = [];
-  const images: RecordAttachmentSummary[] = [];
+  const files: RecordTailAttachmentSummary[] = [];
+  const images: RecordTailAttachmentSummary[] = [];
   for (const row of result.rows) {
-    const item = toSummary(row);
+    const item: RecordTailAttachmentSummary = {
+      ...toSummary(row),
+      archiveFolderName:
+        row.archive_folder_code === null ? null : archiveFolderNameOf(row.archive_folder_code),
+    };
     if (row.slot === RECORD_TAIL_FILE_SLOT) files.push(item);
     else images.push(item);
   }
@@ -336,7 +355,7 @@ async function syncRecordTailSlot(
   ids: readonly string[],
   maxCount: number,
   label: string,
-): Promise<void> {
+): Promise<readonly string[]> {
   const uniqueIds = [...new Set(ids)];
   if (uniqueIds.length > maxCount) {
     throw new DataError(
@@ -350,7 +369,7 @@ async function syncRecordTailSlot(
        WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND slot = $4`,
       [scope.tenantId, scope.projectId, recordId, slot],
     );
-    return;
+    return [];
   }
 
   const rows = await db.query<LockedTailAttachmentRow>(
@@ -376,11 +395,12 @@ async function syncRecordTailSlot(
     }
   }
 
-  await db.query(
+  const claimed = await db.query<{ id: string }>(
     `UPDATE record_attachments
      SET claimed_at = NOW(), daily_record_id = $3, notice_contact_form_id = NULL
      WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($4::uuid[])
-       AND claimed_at IS NULL`,
+       AND claimed_at IS NULL
+     RETURNING id`,
     [scope.tenantId, scope.projectId, recordId, uniqueIds],
   );
   await db.query(
@@ -389,6 +409,14 @@ async function syncRecordTailSlot(
        AND NOT (id = ANY($5::uuid[]))`,
     [scope.tenantId, scope.projectId, recordId, slot, uniqueIds],
   );
+  return claimed.rows.map((row) => row.id);
+}
+
+export interface RecordTailAttachmentChanges {
+  /** 本次保存新转正的记录尾部文件 id（用于提交时归档）。 */
+  readonly claimedFileIds: readonly string[];
+  /** 本次保存新转正的记录尾部图片 id（用于提交时归档）。 */
+  readonly claimedImageIds: readonly string[];
 }
 
 /** 在记录保存的同一事务内转正/删除尾部文件与图片；缺省的一类不动。 */
@@ -398,9 +426,10 @@ export async function syncRecordTailAttachments(
   recordId: string,
   actorUserId: string,
   input: RecordTailAttachmentWriteInput,
-): Promise<void> {
-  if (input.fileIds !== undefined) {
-    await syncRecordTailSlot(
+): Promise<RecordTailAttachmentChanges> {
+  const claimedFileIds = input.fileIds === undefined
+    ? []
+    : await syncRecordTailSlot(
       db,
       scope,
       recordId,
@@ -410,9 +439,9 @@ export async function syncRecordTailAttachments(
       RECORD_ATTACHMENT_MAX_FILES,
       '文件',
     );
-  }
-  if (input.imageIds !== undefined) {
-    await syncRecordTailSlot(
+  const claimedImageIds = input.imageIds === undefined
+    ? []
+    : await syncRecordTailSlot(
       db,
       scope,
       recordId,
@@ -422,7 +451,7 @@ export async function syncRecordTailAttachments(
       RECORD_ATTACHMENT_MAX_RECORD_IMAGES,
       '图片',
     );
-  }
+  return { claimedFileIds, claimedImageIds };
 }
 
 /** 运维命令清理全部租户/项目的范围；不是用户访问范围，不能从请求构造。 */

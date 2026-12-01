@@ -1,5 +1,5 @@
 import type { NoticeContactFormRecord } from './notice-contact-forms.ts';
-import type { RecordAttachmentSummary } from './record-attachments.ts';
+import type { RecordTailAttachmentSummary } from './record-attachments.ts';
 
 export interface UserRecord {
   readonly id: string;
@@ -132,8 +132,8 @@ export interface DailyRecordRecord {
   readonly contactForm?: NoticeContactFormRecord | null;
   readonly notice?: NoticeContactFormRecord | null;
   /** F-65 记录尾部上传文件 / 图片；列表接口不读取，详情接口才有值。 */
-  readonly files?: readonly RecordAttachmentSummary[];
-  readonly images?: readonly RecordAttachmentSummary[];
+  readonly files?: readonly RecordTailAttachmentSummary[];
+  readonly images?: readonly RecordTailAttachmentSummary[];
   /** F-65 水印内容；列表接口不读取。 */
   readonly watermark?: string | null;
 }
