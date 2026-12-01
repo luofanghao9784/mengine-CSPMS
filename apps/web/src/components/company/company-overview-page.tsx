@@ -149,6 +149,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         <OverviewHero
           tenantName={data?.tenant.name ?? null}
           counts={data?.counts ?? null}
+          trend={data?.trend ?? null}
           loading={loadState === "loading"}
           reducedMotion={reducedMotion}
         />
@@ -256,6 +257,43 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   </Select>
                 </div>
 
+                <div
+                  data-slot="overview-status-segments"
+                  role="group"
+                  aria-label="项目状态快捷筛选"
+                  className="flex items-center rounded-lg bg-muted p-0.5"
+                >
+                  {[
+                    { value: ALL_STATUS_VALUE, label: "全部" },
+                    ...OVERVIEW_PROJECT_STATUSES.map((status) => ({
+                      value: status,
+                      label: OVERVIEW_PROJECT_STATUS_LABELS[status],
+                    })),
+                  ].map((option) => {
+                    const active = statusFilter === option.value
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        data-status={option.value}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setStatusFilter(option.value)
+                          setPage(1)
+                        }}
+                        className={cn(
+                          "h-7 rounded-md px-2.5 text-[12px] whitespace-nowrap transition-colors",
+                          active
+                            ? "bg-card font-medium text-foreground shadow-sm dark:bg-ink-700"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    )
+                  })}
+                </div>
+
                 <Magnet
                   padding={40}
                   maxOffset={6}
@@ -273,21 +311,23 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   </Button>
                 </Magnet>
 
-                {hasFilters ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="text-brand-700 hover:text-brand-800 dark:text-brand-300 dark:hover:text-brand-200"
-                    onClick={clearFilters}
-                  >
-                    清除筛选
-                  </Button>
-                ) : null}
+                <button
+                  type="button"
+                  disabled={!hasFilters}
+                  className="inline-flex h-8 shrink-0 items-center rounded-lg px-2.5 text-[13px] text-brand-700 transition-colors hover:text-brand-800 disabled:cursor-not-allowed disabled:text-muted-foreground dark:text-brand-300 dark:hover:text-brand-200 dark:disabled:text-muted-foreground"
+                  onClick={clearFilters}
+                >
+                  清除筛选
+                </button>
               </form>
 
-              <p className="ml-auto text-xs text-muted-foreground tnum">
-                {data === null ? "" : `共 ${data.total} 个项目`}
+              <p
+                data-slot="overview-result-summary"
+                className="ml-auto text-xs text-muted-foreground tnum"
+              >
+                {data === null
+                  ? ""
+                  : `共 ${data.total} 个项目 · 本页 ${data.projects.length} 个`}
               </p>
             </section>
 

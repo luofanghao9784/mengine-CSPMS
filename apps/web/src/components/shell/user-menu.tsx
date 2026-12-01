@@ -192,7 +192,9 @@ function UserMenuDropdown({
         <Avatar size="sm">
           <AvatarFallback>{initialsFromDisplayName(displayName)}</AvatarFallback>
         </Avatar>
-        <span className="hidden max-w-[8rem] truncate text-xs text-muted-foreground sm:inline">{displayName}</span>
+        <span className="hidden min-w-0 flex-col items-start leading-tight sm:flex">
+          <span className="max-w-[8rem] truncate text-[13px] font-medium">{displayName}</span>
+        </span>
         <ChevronDown
           aria-hidden="true"
           className={cn("size-3.5 text-muted-foreground", open ? "rotate-180" : "")}

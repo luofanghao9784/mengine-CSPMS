@@ -35,6 +35,13 @@ import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
 import { ApiError, NetworkError } from "@/lib/api/errors"
 
+import {
+  PROJECT_ROLE_DISPLAY_NAMES,
+  TENANT_ROLE_DISPLAY_NAMES,
+  type ProjectRoleCode,
+  type TenantRoleCode,
+} from "@mengine/shared"
+
 import { anonymousAccessSource, type AccessSource } from "./access-source"
 import { ForbiddenPage, NotFoundPage } from "./error-pages"
 import { formatLoginErrorMessage } from "./login-errors"
@@ -76,6 +83,30 @@ export interface AppRouterProps {
   projectHomeApi?: ProjectHomeApi
   /** 事件提醒数据源；测试注入假实现，生产走默认接口适配器。 */
   eventsApi?: EventsApi
+}
+
+/**
+ * 顶栏角色徽标：项目页优先取真实项目角色，其余取当前公司的真实角色；
+ * 外部联系人等没有角色的情况返回 null，不显示徽标、也不写死任何角色名。
+ */
+function resolveRoleDisplayName(
+  accessSource: AccessSource,
+  mode: "company" | "project" | "projects-list" | "none",
+  match: RouteMatch,
+): string | null {
+  const workspace = accessSource.workspace
+  if (workspace === null || workspace === undefined) return null
+
+  if (mode === "project" && match.kind === "project") {
+    const project = workspace.projects.find((row) => row.projectId === match.pid)
+    if (project?.role !== null && project?.role !== undefined) {
+      return PROJECT_ROLE_DISPLAY_NAMES[project.role as ProjectRoleCode] ?? null
+    }
+  }
+
+  const tenant = workspace.tenants.find((row) => row.tenantId === workspace.currentTenantId)
+  if (tenant?.role === null || tenant?.role === undefined) return null
+  return TENANT_ROLE_DISPLAY_NAMES[tenant.role as TenantRoleCode] ?? null
 }
 
 function readBrowserLocation(): string {
@@ -189,6 +220,10 @@ export function AppRouter({
           ? "project"
           : "none"
   const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(accessSource, workspaceMode)
+  const roleName = useMemo(
+    () => resolveRoleDisplayName(accessSource, workspaceMode, match),
+    [accessSource, workspaceMode, match],
+  )
 
   const mergedHeaderActions = useMemo(() => {
     if (accessSource.status !== "authenticated") {
@@ -303,6 +338,8 @@ export function AppRouter({
         nav={{ groups: [] }}
         canAccess={() => false}
         title="选择项目（演示）"
+        pageTitle="选择项目"
+        roleName={roleName}
         headerActions={mergedHeaderActions}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
@@ -319,6 +356,8 @@ export function AppRouter({
         key="shell-company"
         nav={COMPANY_NAV_CONFIG}
         canAccess={companyAccess}
+        pageTitle={COMPANY_PAGES[match.section]?.title}
+        roleName={roleName}
         headerActions={mergedHeaderActions}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
@@ -344,6 +383,8 @@ export function AppRouter({
         key={shellKeyForPath(pathname)}
         nav={buildProjectNav(match.pid)}
         canAccess={projectAccess}
+        pageTitle={PROJECT_PAGES[match.section]?.title}
+        roleName={roleName}
         headerActions={mergedHeaderActions}
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}

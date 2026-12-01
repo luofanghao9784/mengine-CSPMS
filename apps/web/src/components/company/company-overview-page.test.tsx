@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ApiResult } from "@/lib/api/client"
-import type { CompanyOverview, CompanyOverviewProject } from "@/lib/api/company-overview"
+import type {
+  CompanyOverview,
+  CompanyOverviewProject,
+  CompanyOverviewTrend,
+} from "@/lib/api/company-overview"
 import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
 import { ApiError } from "@/lib/api/errors"
 import { stubCanvas2d, stubMatchMedia } from "@/test/motion-env"
@@ -29,14 +33,14 @@ const PROJECT_A: CompanyOverviewProject = {
   ],
   partyCount: 2,
   pendingMetrics: [...OVERVIEW_METRIC_KEYS],
-  siteLocation: null,
+  siteLocation: "演示建设地点-甲（测试）",
+  constructionProgress: "53.70",
+  investmentProgress: null,
   supervisionLog: null,
   safetyLog: null,
   hazardousWorks: null,
   eventHandling: null,
-  investmentProgress: null,
   contractAmount: null,
-  constructionProgress: null,
   feeProgress: null,
   workerCount: null,
 }
@@ -53,12 +57,31 @@ const PROJECT_B: CompanyOverviewProject = {
   chiefSupervisor: null,
   positions: [{ position: "inspector", displayName: "测试-监理员甲（演示）" }],
   partyCount: 0,
+  siteLocation: null,
+  constructionProgress: "0.00",
+  investmentProgress: "20.00",
+}
+
+function trendPoints(): CompanyOverviewTrend["points"] {
+  return Array.from({ length: 14 }, (_, index) => ({
+    date: `2026-07-${String(index + 1).padStart(2, "0")}`,
+    negotiating: index,
+    inProgress: index + 1,
+    closing: 0,
+    total: index * 2 + 1,
+  }))
+}
+
+const TREND: CompanyOverviewTrend = {
+  points: trendPoints(),
+  delta: { negotiating: -1, inProgress: 2, closing: 0, total: 1 },
 }
 
 function overviewData(projects: CompanyOverviewProject[] = [PROJECT_A, PROJECT_B]): CompanyOverview {
   return {
     tenant: { id: "44444444-4444-4444-8444-444444444444", name: "测试-监理公司甲（演示）" },
     counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+    trend: TREND,
     projects,
     total: projects.length,
     page: 1,
@@ -123,34 +146,50 @@ describe("公司首页项目总览：内容展示", () => {
     expect(within(first).queryByText("未指定")).not.toBeInTheDocument()
   })
 
-  it("待接入改成一块占位：只出现一次「待接入」，列出全部指标名且不渲染任何数字", async () => {
-    render(<CompanyOverviewPage api={createApi(() => success(overviewData([PROJECT_A])))} />)
+  it("项目卡显示建设/投资圆环、建设地点与待接入日志；null 显示未填，0 显示 0%", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
     await screen.findByText("演示项目-甲（测试）")
 
-    const placeholders = document.querySelectorAll('[data-slot="overview-pending"]')
-    expect(placeholders).toHaveLength(1)
-    const pending = placeholders[0] as HTMLElement
-    expect(within(pending).getByText("10 项指标待接入")).toBeInTheDocument()
-    expect(within(pending).getByText("对应模块产生数据后自动汇总")).toBeInTheDocument()
+    const cards = document.querySelectorAll('[data-slot="overview-project"]')
+    expect(cards).toHaveLength(2)
+    const first = cards[0] as HTMLElement
+    const second = cards[1] as HTMLElement
 
-    const metrics = pending.querySelectorAll('[data-slot="pending-metric"]')
-    expect(metrics).toHaveLength(10)
-    for (const metric of metrics) {
-      expect(metric.textContent).not.toMatch(/\d/u)
-      expect(metric.getAttribute("title")).toMatch(/^待.+模块接入$/u)
-    }
-    const labels = [...metrics].map((metric) => metric.textContent ?? "")
-    expect(labels).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining("建设地点"),
-        expect.stringContaining("监理日志"),
-        expect.stringContaining("施工人数"),
-        expect.stringContaining("监理合同金额"),
-      ]),
+    const firstConstruction = within(first).getByText("建设进度").closest(
+      '[data-slot="overview-progress"]',
     )
-    // 占位里只有标题这一次「待接入」，不再逐行重复。
-    expect((pending.textContent ?? "").match(/待接入/gu)).toHaveLength(1)
-    expect(pending.querySelectorAll('[data-slot="overview-metric-value"]')).toHaveLength(0)
+    expect(firstConstruction).toHaveAttribute("data-progress-kind", "construction")
+    expect(firstConstruction).toHaveAttribute("data-has-value", "true")
+    expect(within(firstConstruction as HTMLElement).getByText("53.7%")).toBeInTheDocument()
+
+    const firstInvestment = within(first).getByText("投资进度").closest(
+      '[data-slot="overview-progress"]',
+    )
+    expect(firstInvestment).toHaveAttribute("data-has-value", "false")
+    expect(within(firstInvestment as HTMLElement).getByText("未填")).toBeInTheDocument()
+    expect(
+      firstInvestment?.querySelector('[data-slot="overview-progress-value"]'),
+    ).toBeNull()
+
+    const secondConstruction = within(second).getByText("建设进度").closest(
+      '[data-slot="overview-progress"]',
+    )
+    expect(within(secondConstruction as HTMLElement).getByText("0%")).toBeInTheDocument()
+
+    expect(within(first).getByText("演示建设地点-甲（测试）")).toBeInTheDocument()
+    expect(within(second).getByText("未填")).toBeInTheDocument()
+
+    const logs = first.querySelectorAll('[data-slot="overview-log"]')
+    expect(logs).toHaveLength(2)
+    for (const log of logs) {
+      expect(log.textContent).toContain("待接入")
+      expect(log.textContent).not.toMatch(/\d/u)
+    }
+
+    expect(document.querySelectorAll('[data-slot="overview-pending"]')).toHaveLength(0)
+    expect(screen.queryByText(/项指标待接入/u)).not.toBeInTheDocument()
+    expect(screen.queryByText("危大工程")).not.toBeInTheDocument()
+    expect(screen.queryByText("监理合同金额")).not.toBeInTheDocument()
   })
 
   it("无项目时显示空状态，筛选后为空也有用例", async () => {
@@ -201,28 +240,33 @@ describe("公司首页项目总览：装饰层不拦截指针", () => {
 })
 
 describe("公司首页项目总览：统计与进度", () => {
-  it("比例条按状态数 / 三态合计计算，total 为 0 时为 0", async () => {
-    render(
-      <CompanyOverviewPage
-        api={createApi(() =>
-          success({
-            ...overviewData(),
-            counts: { negotiating: 0, inProgress: 2, closing: 1, total: 4 },
-          }),
-        )}
-      />,
+  it("统计卡显示「近 3 月」增量与纯 SVG 趋势线；没有 trend 时不画线", async () => {
+    const { unmount } = render(
+      <CompanyOverviewPage api={createApi(() => success(overviewData()))} />,
     )
     await screen.findByText("演示项目-甲（测试）")
 
-    const width = (key: string) =>
-      (document.querySelector(
-        `[data-slot="overview-ratio-fill"][data-count-key="${key}"]`,
-      ) as HTMLElement | null)?.style.width
+    const statCards = document.querySelectorAll('[data-slot="overview-count"]')
+    expect(statCards).toHaveLength(4)
+    expect(statCards[0]?.textContent).toContain("近 3 月")
+    expect(statCards[0]?.textContent).toContain("+1")
+    expect(statCards[1]?.textContent).toContain("−1")
+    expect(statCards[2]?.textContent).toContain("+2")
+    expect(statCards[3]?.textContent).toContain("+0")
+    expect(document.querySelectorAll('[data-slot="overview-sparkline"]')).toHaveLength(4)
+    for (const line of document.querySelectorAll('[data-slot="overview-sparkline-line"]')) {
+      expect(line.getAttribute("d")).toMatch(/^M/u)
+    }
+    unmount()
 
-    expect(width("total")).toBe("100%")
-    expect(width("inProgress")).toBe("50%")
-    expect(width("closing")).toBe("25%")
-    expect(width("negotiating")).toBe("0%")
+    render(
+      <CompanyOverviewPage
+        api={createApi(() => success({ ...overviewData(), trend: undefined }))}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+    expect(document.querySelectorAll('[data-slot="overview-sparkline"]')).toHaveLength(0)
+    expect(screen.queryByText(/近 3 月/u)).not.toBeInTheDocument()
   })
 
   it("有结束日期时显示周期进度条，没有结束日期时不显示", async () => {
@@ -264,6 +308,36 @@ describe("公司首页项目总览：统计与进度", () => {
 })
 
 describe("公司首页项目总览：筛选与导航", () => {
+  it("状态分段按钮与下拉联动、清除筛选，并显示接口返回的总数与本页数", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    expect(screen.getByText("共 2 个项目 · 本页 2 个")).toBeInTheDocument()
+    const clear = screen.getByRole("button", { name: "清除筛选" })
+    expect(clear).toBeDisabled()
+
+    const negotiating = screen.getByRole("button", { name: "商议中" })
+    expect(negotiating).toHaveAttribute("aria-pressed", "false")
+    await user.click(negotiating)
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "negotiating", page: 1 }),
+      )
+    })
+    expect(negotiating).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled()
+
+    await user.click(screen.getByRole("button", { name: "清除筛选" }))
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined, q: undefined, page: 1 }),
+      )
+    })
+    expect(screen.getByRole("button", { name: "清除筛选" })).toBeDisabled()
+  })
+
   it("名称搜索与状态筛选都会带给接口，并回到第一页", async () => {
     const user = userEvent.setup()
     const api = createApi(() => success(overviewData()))

@@ -26,6 +26,22 @@
   animation: overview-grow-width var(--motion-duration) var(--motion-ease) both;
 }
 
+/* 统计卡趋势线：按路径长度描边；减少动态效果时在下方 media 查询里关闭。 */
+@keyframes overview-sparkline-draw {
+  from {
+    stroke-dashoffset: 400;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.overview-sparkline-draw {
+  stroke-dasharray: 400;
+  stroke-dashoffset: 400;
+  animation: overview-sparkline-draw var(--motion-duration) var(--motion-ease) forwards;
+}
+
 @keyframes overview-shimmer {
   from {
     background-position: 200% 0;
@@ -136,6 +152,7 @@
   .overview-enter,
   .overview-grow,
   .overview-shimmer,
+  .overview-sparkline-draw,
   .overview-status-pulse > span[aria-hidden="true"] {
     animation: none;
   }

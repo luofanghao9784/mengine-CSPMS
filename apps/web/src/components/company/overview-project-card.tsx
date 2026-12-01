@@ -1,5 +1,5 @@
 import { type CSSProperties, type MouseEvent } from "react"
-import { Layers, Users } from "lucide-react"
+import { MapPin, NotebookPen, ShieldCheck, Users } from "lucide-react"
 import { cn } from "cn"
 
 import { StatusTag } from "@/components/business/status-tag"
@@ -7,7 +7,6 @@ import { MOTION_STAGGER_MS, SpotlightCard, motionVars } from "@/components/motio
 import {
   OVERVIEW_PROJECT_STATUS_LABELS,
   type CompanyOverviewProject,
-  type OverviewMetricKey,
 } from "@/lib/api/company-overview"
 
 import { navigateToProjectHome } from "@/app/project-navigation"
@@ -18,19 +17,6 @@ export const POSITION_LABELS: Record<string, string> = {
   safety_supervisor: "安全监理",
   inspector: "监理员",
   external: "外部",
-}
-
-export const METRIC_DEFINITIONS: Record<OverviewMetricKey, { label: string; hint: string }> = {
-  siteLocation: { label: "建设地点", hint: "待项目档案模块接入" },
-  supervisionLog: { label: "监理日志（已填/应填）", hint: "待每日记录模块接入" },
-  safetyLog: { label: "安全日志（已填/应填）", hint: "待每日记录模块接入" },
-  hazardousWorks: { label: "危大工程", hint: "待危大管理模块接入" },
-  eventHandling: { label: "事件处理", hint: "待事件提醒模块接入" },
-  investmentProgress: { label: "投资进度", hint: "待造价模块接入" },
-  contractAmount: { label: "监理合同金额", hint: "待合同模块接入" },
-  constructionProgress: { label: "建设进度", hint: "待施工进度模块接入" },
-  feeProgress: { label: "监理费进度款", hint: "待合同模块接入" },
-  workerCount: { label: "施工人数", hint: "待施工人员模块接入" },
 }
 
 export type OverviewProjectCardProps = {
@@ -71,52 +57,91 @@ export function projectPeriodPercent(project: CompanyOverviewProject): number | 
 
 const initialOf = (name: string): string => Array.from(name.trim())[0] ?? "?"
 
-function PendingMetrics({
-  metrics,
-  reducedMotion,
+/** 比例字段保留两位小数，展示为百分数；整数不补小数位。 */
+export function formatRatioPercent(value: string | null): string | null {
+  if (value === null) return null
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return null
+  const rounded = Math.round(numeric * 100) / 100
+  return `${rounded.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%`
+}
+
+/**
+ * 建设进度 / 投资进度圆环。
+ * 值为 null 时显示「未填」并只保留灰色空环，不按 0% 画比例。
+ */
+function ProgressRing({
+  kind,
+  label,
+  value,
 }: {
-  metrics: OverviewMetricKey[]
-  reducedMotion: boolean
+  kind: "construction" | "investment"
+  label: string
+  value: string | null
 }) {
-  if (metrics.length === 0) return null
+  const percentText = formatRatioPercent(value)
+  const numeric = percentText === null ? null : Number(value)
+  const clamped = numeric === null ? 0 : Math.min(100, Math.max(0, numeric))
+  const radius = 18
+  const circumference = 2 * Math.PI * radius
 
   return (
     <div
-      data-slot="overview-pending"
-      className="relative overflow-hidden rounded-lg border border-dashed border-ink-300 p-3 dark:border-white/15"
+      data-slot="overview-progress"
+      data-progress-kind={kind}
+      data-has-value={percentText === null ? "false" : "true"}
+      className="flex items-center gap-2.5 rounded-lg bg-muted p-2.5 dark:bg-white/[0.04]"
     >
-      <p className="flex items-center gap-1.5 text-[13px] font-semibold">
-        <Layers aria-hidden="true" className="size-3.5 text-brand-600 dark:text-brand-400" />
-        {metrics.length} 项指标待接入
-      </p>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">
-        对应模块产生数据后自动汇总
-      </p>
-      <div aria-hidden="true" className="mt-2 flex flex-col gap-1.5">
-        {[88, 70, 52].map((width) => (
-          <span
-            key={width}
-            className={cn("block h-2 rounded", reducedMotion ? "bg-muted" : "overview-shimmer")}
-            style={{ width: `${width}%` }}
+      <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" className="shrink-0">
+        <circle
+          className="stroke-ink-200 dark:stroke-white/10"
+          cx="22"
+          cy="22"
+          r={radius}
+          fill="none"
+          strokeWidth="4"
+        />
+        {percentText === null ? null : (
+          <circle
+            data-slot="overview-progress-value"
+            data-progress-kind={kind}
+            className="stroke-brand-500"
+            cx="22"
+            cy="22"
+            r={radius}
+            fill="none"
+            strokeWidth="4"
+            strokeLinecap="round"
+            strokeDasharray={circumference.toFixed(2)}
+            strokeDashoffset={(circumference * (1 - clamped / 100)).toFixed(2)}
+            transform="rotate(-90 22 22)"
           />
-        ))}
+        )}
+      </svg>
+      <div className="min-w-0">
+        <b className="block text-[18px] leading-tight font-semibold tracking-[-0.02em] tnum">
+          {percentText ?? "未填"}
+        </b>
+        <span className="text-xs text-muted-foreground">{label}</span>
       </div>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {metrics.map((metric) => {
-          const definition = METRIC_DEFINITIONS[metric]
-          return (
-            <span
-              key={metric}
-              data-slot="pending-metric"
-              data-metric={metric}
-              title={definition.hint}
-              className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-            >
-              {definition.label}
-            </span>
-          )
-        })}
-      </div>
+    </div>
+  )
+}
+
+/** 监理日志、安全日志没有对应模块，立达也没有「应填」规则，统一显示「待接入」。 */
+function PendingLog({ kind, label }: { kind: "supervision" | "safety"; label: string }) {
+  const Icon = kind === "supervision" ? NotebookPen : ShieldCheck
+  return (
+    <div
+      data-slot="overview-log"
+      data-log={kind}
+      className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 dark:border-white/10"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="shrink-0 text-xs font-medium text-muted-foreground">待接入</span>
     </div>
   )
 }
@@ -174,6 +199,11 @@ export function OverviewProjectCard({
         />
       </div>
 
+      <div className="grid grid-cols-2 gap-2.5">
+        <ProgressRing kind="construction" label="建设进度" value={project.constructionProgress} />
+        <ProgressRing kind="investment" label="投资进度" value={project.investmentProgress} />
+      </div>
+
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
         <div className="col-span-2">
           <dt className="text-muted-foreground">项目周期</dt>
@@ -214,6 +244,15 @@ export function OverviewProjectCard({
             <span>{project.memberCount} 人</span>
             <span aria-hidden="true"> · </span>
             <span>{project.partyCount} 家</span>
+          </dd>
+        </div>
+        <div className="col-span-2">
+          <dt className="flex items-center gap-1 text-muted-foreground">
+            <MapPin aria-hidden="true" className="size-3" />
+            建设地点
+          </dt>
+          <dd className="mt-0.5 truncate text-[13px]" title={project.siteLocation ?? undefined}>
+            {project.siteLocation ?? "未填"}
           </dd>
         </div>
       </dl>
@@ -268,7 +307,10 @@ export function OverviewProjectCard({
         </div>
       </div>
 
-      <PendingMetrics metrics={project.pendingMetrics} reducedMotion={reducedMotion} />
+      <div className="grid grid-cols-2 gap-2">
+        <PendingLog kind="supervision" label="监理日志" />
+        <PendingLog kind="safety" label="安全日志" />
+      </div>
     </SpotlightCard>
   )
 }

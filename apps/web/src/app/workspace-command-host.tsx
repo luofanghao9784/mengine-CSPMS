@@ -77,13 +77,21 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
       <Button
         type="button"
         variant="outline"
-        size="sm"
-        className="hidden gap-2 sm:inline-flex"
+        aria-label="搜索与切换"
         aria-keyshortcuts="Control+K Meta+K"
         onClick={() => setOpen(true)}
+        className="hidden h-9 w-[300px] justify-start gap-2 rounded-lg border-border bg-card px-3 text-muted-foreground shadow-none hover:bg-card hover:text-foreground lg:inline-flex dark:bg-ink-900/40"
       >
-        <Search aria-hidden="true" className="size-3.5" />
-        <span className="text-xs">搜索与切换</span>
+        <Search aria-hidden="true" className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal">
+          搜索项目、切换项目…
+        </span>
+        <kbd
+          aria-hidden="true"
+          className="rounded border border-border bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground"
+        >
+          ⌘K
+        </kbd>
       </Button>
       <CommandPalette
         open={open}

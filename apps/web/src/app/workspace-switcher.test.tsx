@@ -142,6 +142,20 @@ describe("验收 5：切换项目后清理离开项目的缓存", () => {
 })
 
 describe("验收 6：⌘K 切换项目", () => {
+  it("正向：顶栏宽搜索框保留命令面板触发器与快捷键标记，点击可打开面板", async () => {
+    const user = userEvent.setup()
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    window.history.pushState({}, "", "/company/overview")
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+
+    const trigger = screen.getByRole("button", { name: "搜索与切换" })
+    expect(trigger).toHaveTextContent("搜索项目、切换项目…")
+    expect(trigger).toHaveTextContent("⌘K")
+    expect(trigger).toHaveAttribute("aria-keyshortcuts", "Control+K Meta+K")
+
+    await user.click(trigger)
+    expect(await screen.findByRole("dialog", { name: "命令面板" })).toBeInTheDocument()
+  })
   it("正向：搜索项目名后跳转到对应 home", async () => {
     const user = userEvent.setup()
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)

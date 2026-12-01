@@ -28,6 +28,25 @@ function demoOverviewApi(): CompanyOverviewPageApi {
       data: {
         tenant: { id: "demo-tenant-01", name: "测试-监理公司（演示）" },
         counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+        trend: {
+          points: [
+            {
+              date: "2026-07-01",
+              negotiating: 0,
+              inProgress: 1,
+              closing: 0,
+              total: 1,
+            },
+            {
+              date: "2026-07-08",
+              negotiating: 1,
+              inProgress: 1,
+              closing: 0,
+              total: 2,
+            },
+          ],
+          delta: { negotiating: 1, inProgress: 0, closing: 0, total: 1 },
+        },
         projects: [
           {
             id: "demo-pid-001",
@@ -46,13 +65,13 @@ function demoOverviewApi(): CompanyOverviewPageApi {
             partyCount: 1,
             pendingMetrics: [...OVERVIEW_METRIC_KEYS],
             siteLocation: null,
+            constructionProgress: null,
+            investmentProgress: null,
             supervisionLog: null,
             safetyLog: null,
             hazardousWorks: null,
             eventHandling: null,
-            investmentProgress: null,
             contractAmount: null,
-            constructionProgress: null,
             feeProgress: null,
             workerCount: null,
           },
@@ -321,6 +340,22 @@ describe("公司管理员（演示）", () => {
     )
     const links = within(rail()).getAllByRole("link")
     expect(links).toHaveLength(6)
+  })
+
+  it("顶栏面包屑取页面配置标题，角色徽标取当前公司真实角色", async () => {
+    window.history.pushState({}, "", "/company/overview")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/company/overview"
+        companyOverviewApi={demoOverviewApi()}
+      />,
+    )
+
+    const breadcrumb = screen.getByRole("navigation", { name: "面包屑" })
+    expect(breadcrumb).toHaveTextContent("工作台 / 项目总览")
+    expect(await screen.findByText("公司管理员")).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="shell-role-badge"]')).not.toBeNull()
   })
 
   it("已登录访问 /login 跳到落点", async () => {
