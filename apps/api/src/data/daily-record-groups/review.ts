@@ -19,7 +19,11 @@ import {
   type TableColumnModule,
 } from './fields.ts';
 import { contentText } from './summary.ts';
-import type { DailyRecordContent, DailyRecordGroupModule } from './types.ts';
+import type {
+  DailyRecordContent,
+  DailyRecordGroupModule,
+  DailyRecordUploadField,
+} from './types.ts';
 
 export const REVIEW_ITEM_RESULT_OPTIONS = [
   { value: 'conform', label: '符合' },
@@ -97,6 +101,102 @@ const constructionPlanSchema = z
   })
   .strict();
 
+/**
+ * F-72 非危大施工方案审查专用上传（立达前端源码核对的键名、标签与上限）。
+ *
+ * 六项「不归档」是我方口径：立达代码把它们传到目录 42～46，但这些 id 在立达自己的
+ * 目录树里是「监理工作总结 / 其它 / 监理机构人员资料 / 工程开工令 / 工程暂停令」，
+ * 与字段不符；同名目录（f64～f69）属于推断，未经确认，不使用。
+ */
+const CONSTRUCTION_PLAN_UPLOADS: readonly DailyRecordUploadField[] = [
+  {
+    code: 'organization_design_review',
+    label: '施工组织设计审验记录表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'non_major_construction_plan_review',
+    label: '施工方案(非危大)审验记录表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'project_start_review',
+    label: '工程开工报审表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'project_resume_review',
+    label: '工程复工报审表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'inspection_plan_review',
+    label: '施工检测计划、检测方案审验记录表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'schedule_plan_review',
+    label: '施工进度计划报审表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+];
+
+/**
+ * F-72 人员资格审查专用上传（立达新增页口径）。
+ * 两个花名册字段同立达不归档；报审表与统计表按立达新增页目录 71/72 归档
+ * （立达编辑页用 48/49，目录名为「监理通知单」，不符，不采用）。
+ */
+const PERSONNEL_UPLOADS: readonly DailyRecordUploadField[] = [
+  {
+    code: 'system_roster',
+    label: '上传系统花名册文件',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'original_roster',
+    label: '上传原始花名册文件',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'qualification_verification_of_unit_personnel',
+    label: '人员资格报审表及报审资料',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: 'f71',
+  },
+  {
+    code: 'statistics_of_construction_personnel',
+    label: '施工人员统计表',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: 'f72',
+  },
+];
+
+/** F-72 立达这两张表没有公共尾部「上传文件:」，其余三项保持。 */
+const REVIEW_FORM_TAIL = {
+  noticeForm: true,
+  files: false,
+  images: true,
+  watermark: true,
+} as const;
+
 function scopePreview(content: DailyRecordContent): string {
   return [...contentText(content, 'contractScope')].slice(0, 30).join('');
 }
@@ -134,6 +234,8 @@ export const reviewGroup: DailyRecordGroupModule = {
       schema: personnelQualificationSchema,
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'unit')}｜进场人员 ${personnelCount(content)} 人`,
+      uploads: PERSONNEL_UPLOADS,
+      tail: REVIEW_FORM_TAIL,
     },
     {
       code: 'construction_plan',
@@ -141,6 +243,8 @@ export const reviewGroup: DailyRecordGroupModule = {
       schema: constructionPlanSchema,
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'planName')}｜${contentText(content, 'applicantUnit')}`,
+      uploads: CONSTRUCTION_PLAN_UPLOADS,
+      tail: REVIEW_FORM_TAIL,
     },
   ],
 };

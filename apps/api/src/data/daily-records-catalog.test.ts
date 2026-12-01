@@ -212,6 +212,18 @@ describe('F-40 每日记录分组注册表', () => {
         images: true,
         watermark: true,
       },
+      'review.personnel_qualification': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
+      'review.construction_plan': {
+        noticeForm: true,
+        files: false,
+        images: true,
+        watermark: true,
+      },
     });
     expect(dailyRecordTailCapability('inspection', 'quality')).toEqual({
       noticeForm: true,
@@ -359,9 +371,84 @@ describe('F-40 每日记录分组注册表', () => {
         },
         { code: 'archiv', label: '备案表', kind: 'file', max: 3, archiveFolderCode: null },
       ],
+      'review.personnel_qualification': [
+        {
+          code: 'system_roster',
+          label: '上传系统花名册文件',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'original_roster',
+          label: '上传原始花名册文件',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'qualification_verification_of_unit_personnel',
+          label: '人员资格报审表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f71',
+        },
+        {
+          code: 'statistics_of_construction_personnel',
+          label: '施工人员统计表',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: 'f72',
+        },
+      ],
+      'review.construction_plan': [
+        {
+          code: 'organization_design_review',
+          label: '施工组织设计审验记录表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'non_major_construction_plan_review',
+          label: '施工方案(非危大)审验记录表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'project_start_review',
+          label: '工程开工报审表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'project_resume_review',
+          label: '工程复工报审表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'inspection_plan_review',
+          label: '施工检测计划、检测方案审验记录表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'schedule_plan_review',
+          label: '施工进度计划报审表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+      ],
     });
     expect(dailyRecordUploadFields('inspection', 'quality')).toEqual([]);
     expect(dailyRecordUploadFields('acceptance', 'safety')).toEqual([]);
+    expect(dailyRecordUploadFields('review', 'company_qualification')).toEqual([]);
   });
 
   it('审批类型中文名从注册表取，未知代码回退「每日记录」', () => {
