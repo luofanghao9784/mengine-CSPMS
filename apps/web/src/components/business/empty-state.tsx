@@ -35,7 +35,7 @@ function EmptyState({
         className
       )}
     >
-      <div className="flex size-12 items-center justify-center rounded-lg border border-dashed border-border bg-muted/50 text-muted-foreground">
+      <div className="flex size-12 items-center justify-center rounded-xl border border-dashed bg-muted/50 text-muted-foreground">
         <Inbox aria-hidden="true" className="size-5" />
       </div>
       <p className="mt-4 text-sm font-medium text-foreground">{title}</p>

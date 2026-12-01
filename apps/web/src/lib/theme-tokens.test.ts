@@ -74,7 +74,7 @@ function contrast(foreground: string, background: string): number {
 }
 
 describe("主题令牌", () => {
-  it("钢蓝色阶与石板灰色阶各 11 档齐全", () => {
+  it("工地橙色阶与石板灰色阶各 11 档齐全", () => {
     for (const step of STEPS) {
       expect(hex(light.get(`--brand-${step}`), `--brand-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)
       expect(hex(light.get(`--ink-${step}`), `--ink-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)

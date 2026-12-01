@@ -24,7 +24,7 @@ export function WorkspaceSidebarActions({
       return null
     }
     return (
-      <div className={cn("border-t border-sidebar-border p-3", collapsed && "flex justify-center")}>
+      <div className={cn("border-t border-sidebar-border/50 p-3", collapsed && "flex justify-center")}>
         <Button
           type="button"
           variant="ghost"
@@ -48,7 +48,7 @@ export function WorkspaceSidebarActions({
   }
 
   return (
-    <div className={cn("border-t border-sidebar-border p-3", collapsed && "flex justify-center")}>
+    <div className={cn("border-t border-sidebar-border/50 p-3", collapsed && "flex justify-center")}>
       <Button
         type="button"
         variant="ghost"
