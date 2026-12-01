@@ -392,7 +392,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                 >
                   <Button
                     type="submit"
-                    className="group/query h-9 gap-1.5 px-4 text-[13px] leading-[1.5] font-medium"
+                    className="group/query h-9 gap-1.5 rounded-[6.4px] border-0 px-4 text-[13px] leading-[1.5] font-medium"
                   >
                     查询
                     <ArrowRight
