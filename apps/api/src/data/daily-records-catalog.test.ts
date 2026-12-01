@@ -184,7 +184,7 @@ describe('F-40 每日记录分组注册表', () => {
       },
       'check.migrant_worker': {
         noticeForm: false,
-        files: true,
+        files: false,
         images: false,
         watermark: false,
       },
@@ -256,6 +256,12 @@ describe('F-40 每日记录分组注册表', () => {
     expect(
       disallowedDailyRecordTailItems('check', 'migrant_worker', { watermark: '演示水印（测试）' }),
     ).toEqual(['水印内容']);
+    // F-73 纠正 F-70：农民工专项检查没有公共尾部「上传文件」，上传走表单自带上传框。
+    expect(
+      disallowedDailyRecordTailItems('check', 'migrant_worker', {
+        fileIds: ['11111111-1111-4111-8111-111111111111'],
+      }),
+    ).toEqual(['上传文件']);
     expect(
       disallowedDailyRecordTailItems('payment_claim', 'investment_advice', {
         contactForm: null,
@@ -278,7 +284,7 @@ describe('F-40 每日记录分组注册表', () => {
     ).toEqual([]);
   });
 
-  it('F-71 只有分部/单位工程验收有专用上传，字段与立达口径逐条一致', () => {
+  it('F-71/F-73 专用上传字段与立达口径逐条一致，其余子表单没有', () => {
     const allUploads = Object.fromEntries(
       DAILY_RECORD_GROUP_MODULES.flatMap((group) =>
         'pending' in group
@@ -440,6 +446,52 @@ describe('F-40 每日记录分组注册表', () => {
         {
           code: 'schedule_plan_review',
           label: '施工进度计划报审表及报审资料',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+      ],
+      'check.external': [
+        {
+          code: 'external_check_record',
+          label: '上传外部检查记录',
+          kind: 'image',
+          max: 9,
+          archiveFolderCode: 'f99',
+        },
+        {
+          code: 'sign_in_photos',
+          label: '上传检查签到表及人员照片',
+          kind: 'image',
+          max: 9,
+          archiveFolderCode: null,
+        },
+      ],
+      'check.migrant_worker': [
+        {
+          code: 'real_name_roster',
+          label: '上传农民工实名制花名册',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'attendance_record',
+          label: '上传实名制通道打卡记录',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'spot_check_form',
+          label: '上传农民工现场抽查表',
+          kind: 'file',
+          max: 3,
+          archiveFolderCode: null,
+        },
+        {
+          code: 'other_check_record',
+          label: '上传其他检查记录',
           kind: 'file',
           max: 3,
           archiveFolderCode: null,

@@ -1,4 +1,4 @@
-import type { RecordGroupDef } from "./types"
+import type { RecordGroupDef, RecordUploadFieldDef } from "./types"
 
 const TEXT_LIMIT = 500
 const LONG_TEXT_LIMIT = 2000
@@ -104,6 +104,20 @@ const PERIOD_FIELDS = [
   },
 ] as const
 
+/** F-73 外部检查专用上传（立达键名与标签；前端不需要归档目录 id）。 */
+const EXTERNAL_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: 9 },
+  { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: 9 },
+]
+
+/** F-73 农民工专项检查专用上传（立达键名与标签；四项都只留在记录里，不归档）。 */
+const MIGRANT_WORKER_UPLOADS: readonly RecordUploadFieldDef[] = [
+  { code: "real_name_roster", label: "上传农民工实名制花名册", kind: "file", max: 3 },
+  { code: "attendance_record", label: "上传实名制通道打卡记录", kind: "file", max: 3 },
+  { code: "spot_check_form", label: "上传农民工现场抽查表", kind: "file", max: 3 },
+  { code: "other_check_record", label: "上传其他检查记录", kind: "file", max: 3 },
+]
+
 export const checkGroup: RecordGroupDef = {
   code: "check",
   label: "检查",
@@ -191,8 +205,9 @@ export const checkGroup: RecordGroupDef = {
         },
       ],
       validate: replyDateRule,
-      // F-70 立达 check_external：有联系单/通知单与水印，没有上传文件、上传图片。
+      // F-70 立达 check_external：有联系单/通知单与水印，没有公共尾部上传文件、上传图片。
       tail: { noticeForm: true, files: false, images: false, watermark: true },
+      uploads: EXTERNAL_UPLOADS,
     },
     {
       code: "migrant_worker",
@@ -236,8 +251,11 @@ export const checkGroup: RecordGroupDef = {
           defaultBoolean: false,
         },
       ],
-      // F-70 立达 check_migrant_worker：只有上传文件。
-      tail: { noticeForm: false, files: true, images: false, watermark: false },
+      // F-73 纠正 F-70：立达农民工专项检查没有公共尾部「上传文件:」
+      // （上一批把上传框的按钮文字误认成尾部）；四项公共尾部全无，
+      // 上传改由表单自带的命名上传框承担。
+      tail: { noticeForm: false, files: false, images: false, watermark: false },
+      uploads: MIGRANT_WORKER_UPLOADS,
     },
   ],
 }

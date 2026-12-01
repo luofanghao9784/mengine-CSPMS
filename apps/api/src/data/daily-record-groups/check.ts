@@ -2,7 +2,8 @@
  * 检查分组（F-42）。
  *
  * 四个子类型共用 `group_code = check`：周期检查、专项检查、外部检查、农民工专项检查。
- * 回复日期不得早于检查日期，跨字段规则用 superRefine 写；上传类字段（花名册、打卡记录等）不做。
+ * 回复日期不得早于检查日期，跨字段规则用 superRefine 写。
+ * F-73 按立达口径给外部检查、农民工专项检查加表单自带的命名上传框。
  */
 
 import { z } from 'zod';
@@ -20,7 +21,11 @@ import {
   type TableColumnModule,
 } from './fields.ts';
 import { contentText } from './summary.ts';
-import type { DailyRecordContent, DailyRecordGroupModule } from './types.ts';
+import type {
+  DailyRecordContent,
+  DailyRecordGroupModule,
+  DailyRecordUploadField,
+} from './types.ts';
 
 export const CHECK_CATEGORY_OPTIONS = [
   { value: 'quality', label: '质量类' },
@@ -98,6 +103,66 @@ const migrantWorkerSchema = z
   })
   .strict();
 
+/**
+ * F-73 外部检查专用上传（立达前端源码核对的键名、标签与目录）。
+ * 立达未限张数，我方口径沿用记录图片上限 9 张。
+ * - 外部检查记录进 f99（立达目录名「外部检查记录」，新增与编辑页一致）；
+ * - 检查签到表及人员照片按立达不归档。
+ */
+const EXTERNAL_UPLOADS: readonly DailyRecordUploadField[] = [
+  {
+    code: 'external_check_record',
+    label: '上传外部检查记录',
+    kind: 'image',
+    max: 9,
+    archiveFolderCode: 'f99',
+  },
+  {
+    code: 'sign_in_photos',
+    label: '上传检查签到表及人员照片',
+    kind: 'image',
+    max: 9,
+    archiveFolderCode: null,
+  },
+];
+
+/**
+ * F-73 农民工专项检查专用上传（立达前端源码核对的键名、标签与目录）。
+ * 立达把抽查表、其他检查记录传到目录 126，但 126 在立达目录树里是
+ * 「施工机械、设备、仪器管理台账」，与字段不符；花名册的目录在新增/编辑页不一致。
+ * 我方口径：四项都只留在记录里，不归档（不编目录 id）。
+ */
+const MIGRANT_WORKER_UPLOADS: readonly DailyRecordUploadField[] = [
+  {
+    code: 'real_name_roster',
+    label: '上传农民工实名制花名册',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'attendance_record',
+    label: '上传实名制通道打卡记录',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'spot_check_form',
+    label: '上传农民工现场抽查表',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+  {
+    code: 'other_check_record',
+    label: '上传其他检查记录',
+    kind: 'file',
+    max: 3,
+    archiveFolderCode: null,
+  },
+];
+
 function problemCount(content: DailyRecordContent): number {
   const problems = content['problems'];
   return Array.isArray(problems) ? problems.length : 0;
@@ -129,8 +194,9 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'external',
       label: '外部检查',
       schema: externalSchema,
-      // F-70 立达 check_external：有联系单/通知单与水印，没有上传文件、上传图片。
+      // F-70 立达 check_external：有联系单/通知单与水印，没有公共尾部上传文件、上传图片。
       tail: { noticeForm: true, files: false, images: false, watermark: true },
+      uploads: EXTERNAL_UPLOADS,
       summary: (content: DailyRecordContent) =>
         `${categoryLabel(contentText(content, 'category'))}｜${contentText(content, 'reason')}｜${contentText(content, 'checkUnit')}｜${contentText(content, 'checkDate')}`,
     },
@@ -138,8 +204,11 @@ export const checkGroup: DailyRecordGroupModule = {
       code: 'migrant_worker',
       label: '农民工专项检查',
       schema: migrantWorkerSchema,
-      // F-70 立达 check_migrant_worker：只有上传文件。
-      tail: { noticeForm: false, files: true, images: false, watermark: false },
+      // F-73 纠正 F-70：立达农民工专项检查没有公共尾部「上传文件:」
+      // （上一批把上传框的按钮文字误认成尾部）；四项公共尾部全无，
+      // 上传改由表单自带的命名上传框承担。
+      tail: { noticeForm: false, files: false, images: false, watermark: false },
+      uploads: MIGRANT_WORKER_UPLOADS,
       summary: (content: DailyRecordContent) =>
         `${contentText(content, 'checkDate')}｜${contentText(content, 'inspector')}｜${contentText(content, 'content')}`,
     },

@@ -143,13 +143,13 @@ describe("F-70 公共尾部按子表单显隐", () => {
     })
   })
 
-  it("验收3：农民工专项检查只有上传文件", async () => {
+  it("验收3：农民工专项检查没有公共尾部（F-73 纠正：上传改由表单自带上传框）", async () => {
     const user = userEvent.setup()
     await renderPage(createHarness([]))
     const dialog = await openSubTypeForm(user, "检查", "农民工专项检查")
     expectTailItems(dialog, {
       noticeForm: false,
-      files: true,
+      files: false,
       images: false,
       watermark: false,
     })
