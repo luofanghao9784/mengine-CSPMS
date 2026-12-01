@@ -198,12 +198,12 @@ function UserMenuDropdown({
         >
           {initialsFromDisplayName(displayName)}
         </span>
-        <span className="hidden min-w-0 flex-col items-start leading-tight sm:flex">
+        <span className="hidden min-w-0 flex-col items-start sm:flex">
           <span className="max-w-[8rem] truncate text-[13px] leading-[1.2] font-medium">
             {displayName}
           </span>
           {phoneMasked === undefined ? null : (
-            <span className="max-w-[8rem] truncate text-[11px] text-muted-foreground">
+            <span className="max-w-[8rem] truncate text-[11px] leading-[1.5] text-muted-foreground">
               {phoneMasked}
             </span>
           )}
@@ -220,7 +220,7 @@ function UserMenuDropdown({
             type="button"
             role="menuitem"
             variant="ghost"
-            className="h-8 w-full justify-start gap-2 px-2 text-xs font-normal"
+            className="h-8 w-full justify-start gap-2 px-2 text-[12px] leading-[1.5] font-normal"
             onClick={onChangePassword}
           >
             <KeyRound aria-hidden="true" className="size-3.5" />
@@ -230,7 +230,7 @@ function UserMenuDropdown({
             type="button"
             role="menuitem"
             variant="ghost"
-            className="h-8 w-full justify-start gap-2 px-2 text-xs font-normal"
+            className="h-8 w-full justify-start gap-2 px-2 text-[12px] leading-[1.5] font-normal"
             onClick={() => void onLogout()}
           >
             <LogOut aria-hidden="true" className="size-3.5" />

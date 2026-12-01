@@ -127,7 +127,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
         />
       </div>
 
-      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs">
+      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[12px] leading-[1.5]">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-500" />
         <ShinyText text="工程监理 · 公司项目总览" color="#9aa3b2" shineColor="#ffffff" />
       </span>
@@ -206,7 +206,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
                     duration="reveal"
                     data-slot="overview-count-value"
                   />
-                  <small className="ml-1 text-xs font-normal text-ink-400">个</small>
+                  <small className="ml-1 text-[12px] font-normal text-ink-400">个</small>
                 </p>
                 {delta === undefined ? null : (
                   <span

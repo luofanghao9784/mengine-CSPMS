@@ -144,7 +144,7 @@ function ProgressRing({
             </>
           )}
         </b>
-        <span className="text-xs text-muted-foreground">{label}</span>
+        <span className="text-[12px] leading-[1.5] text-muted-foreground">{label}</span>
       </div>
     </div>
   )
@@ -203,7 +203,7 @@ function PendingMetric({
       data-metric={metric}
       className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
     >
-      <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+      <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
         <Icon aria-hidden="true" className="size-[13px] shrink-0" />
         {label}
         {sub === undefined ? null : <em className="text-[11px] not-italic opacity-80">{sub}</em>}
@@ -266,7 +266,7 @@ export function OverviewProjectCard({
               {project.name}
             </a>
           </h3>
-          <p className="mt-0.5 text-xs text-muted-foreground tnum">{project.code}</p>
+          <p className="mt-0.5 text-[12px] leading-[1.5] text-muted-foreground tnum">{project.code}</p>
         </div>
         <StatusTag
           status={statusLabel}
@@ -282,7 +282,7 @@ export function OverviewProjectCard({
         <ProgressRing kind="investment" label="投资进度" value={project.investmentProgress} />
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-3.5 gap-y-2 text-xs">
+      <dl className="grid grid-cols-2 gap-x-3.5 gap-y-2 text-[12px] leading-[1.5]">
         <div className="col-span-2">
           <dt className="text-muted-foreground">项目周期</dt>
           <dd className="mt-px text-[13px] font-medium tnum">
@@ -339,7 +339,8 @@ export function OverviewProjectCard({
           )}
           <div className="min-w-0">
             <p className="block text-[11px] leading-[1.2] text-muted-foreground">总监</p>
-            <p className="truncate text-[13px] font-medium">{chief?.displayName ?? "未指定"}</p>
+            {/* 设计稿的姓名是行内 <b>，行盒被 14px 父级 strut 撑到 21px（14×1.5），这里显式对齐。 */}
+            <p className="truncate text-[13px] leading-[21px] font-medium">{chief?.displayName ?? "未指定"}</p>
           </div>
         </div>
 
@@ -379,7 +380,7 @@ export function OverviewProjectCard({
           data-metric="siteLocation"
           className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
         >
-          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
             <MapPin aria-hidden="true" className="size-[13px] shrink-0" />
             建设地点
           </span>
@@ -405,7 +406,7 @@ export function OverviewProjectCard({
           data-metric="hazards"
           className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
         >
-          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
             <Siren aria-hidden="true" className="size-[13px] shrink-0" />
             危大工程
           </span>
@@ -425,7 +426,7 @@ export function OverviewProjectCard({
           data-metric="events"
           className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
         >
-          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
             <Bell aria-hidden="true" className="size-[13px] shrink-0" />
             事件处理
           </span>
@@ -446,7 +447,7 @@ export function OverviewProjectCard({
           data-metric="workers"
           className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
         >
-          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
             <HardHat aria-hidden="true" className="size-[13px] shrink-0" />
             施工人数
             <em className="text-[11px] not-italic opacity-80">近 12 周</em>

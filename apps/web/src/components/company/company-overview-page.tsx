@@ -280,8 +280,8 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
           >
             <AlertTriangle className="size-6 text-destructive" aria-hidden="true" />
             <div>
-              <p className="text-sm font-medium">项目总览加载失败</p>
-              <p className="mt-1 text-xs text-muted-foreground">{loadError ?? "请稍后重试。"}</p>
+              <p className="text-[14px] leading-[1.5] font-medium">项目总览加载失败</p>
+              <p className="mt-1 text-[12px] leading-[1.5] text-muted-foreground">{loadError ?? "请稍后重试。"}</p>
             </div>
             <Button
               size="sm"

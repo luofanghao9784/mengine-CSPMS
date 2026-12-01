@@ -155,7 +155,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                 (group.label ?? "")
               )}
             </div>
-            <div className="space-y-0.5">
+            <div>
               {group.items.map((item) => {
                 const Icon = resolveNavIcon(item.icon)
                 const active = item.id === activeId
@@ -207,7 +207,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           role="tooltip"
           id={`shell-nav-tooltip-${tooltip.id}`}
           data-slot="shell-nav-tooltip"
-          className="fixed z-50 -translate-y-1/2 rounded-md bg-ink-950 px-2 py-1 text-xs whitespace-nowrap text-ink-50 shadow-md"
+          className="fixed z-50 -translate-y-1/2 rounded-md bg-ink-950 px-2 py-1 text-[12px] leading-[1.5] whitespace-nowrap text-ink-50 shadow-md"
           style={{ top: tooltip.top, left: tooltip.left }}
         >
           {tooltip.label}
@@ -334,7 +334,7 @@ export function AppShell({
               data-slot="shell-logo"
               style={motionVars("reveal") as CSSProperties}
               className={cn(
-                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-600 text-xs font-semibold text-white",
+                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-600 text-[12px] leading-[1.5] font-semibold text-white",
                 reduced ? "" : "shell-logo-shine",
               )}
             >
@@ -350,7 +350,15 @@ export function AppShell({
               {sidebarHeader}
             </div>
           ) : null}
-          <nav aria-label="主导航" className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-4">
+          {/*
+            `-mx-3 px-3` 让导航的 padding box 覆盖整个侧栏宽度：
+            选中指示器的橙条用 `left:-12px` 定位到侧栏最左边缘，
+            overflow 裁剪发生在 padding edge，不加这两项时橙条会被裁掉。
+          */}
+          <nav
+            aria-label="主导航"
+            className="-mx-3 min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-4"
+          >
             <SidebarNav groups={groups} activeId={activeId} collapsed={collapsed} />
           </nav>
           {sidebarFooter ? (
@@ -449,7 +457,7 @@ export function AppShell({
               <Avatar size="sm">
                 <AvatarFallback>测</AvatarFallback>
               </Avatar>
-              <span className="hidden text-xs text-muted-foreground sm:inline">测试-用户（演示）</span>
+              <span className="hidden text-[12px] leading-[1.5] text-muted-foreground sm:inline">测试-用户（演示）</span>
               <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
             </div>
           )}

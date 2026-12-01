@@ -16,8 +16,10 @@
     height var(--motion-duration) var(--motion-ease);
 }
 
-/* 选中态整块底由指示器承担；橙条贴在侧栏最左边缘（导航容器本身离侧栏边缘 12px）。 */
-.shell-nav-indicator::before {
+/* 选中态整块底由指示器承担；橙条贴在侧栏最左边缘（导航容器本身离侧栏边缘 12px）。
+ * 用 data-slot 选择器而不是动效类：减少动态效果时不挂 `.shell-nav-indicator`，
+ * 橙条仍然要显示（上一个版本因此看不到橙条）。 */
+[data-slot="shell-nav-indicator"]::before {
   content: "";
   position: absolute;
   top: 9px;

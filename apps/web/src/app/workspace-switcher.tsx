@@ -169,7 +169,9 @@ export function WorkspaceSwitcher({
             aria-haspopup="listbox"
             data-slot="workspace-switcher-trigger"
             className={cn(
-              "w-full justify-start gap-2 rounded-lg bg-ink-800 px-2.5 py-2 text-left text-sidebar-foreground transition-colors hover:bg-[#3d4858] hover:text-sidebar-foreground aria-expanded:bg-[#3d4858] aria-expanded:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50",
+              // 设计稿 .tenant 无边框；Button 基类自带 1px 透明边框 + bg-clip-padding，
+              // 会让整块下移 1px，这里显式去掉。
+              "w-full justify-start gap-2 rounded-lg border-0 bg-ink-800 px-2.5 py-2 text-left text-sidebar-foreground transition-colors hover:bg-[#3d4858] hover:text-sidebar-foreground aria-expanded:bg-[#3d4858] aria-expanded:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50",
               collapsed ? "size-8 justify-center p-0" : "h-auto",
             )}
           />

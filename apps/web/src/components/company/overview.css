@@ -165,6 +165,23 @@
     0 25px 50px -12px rgba(0, 0, 0, 0.6);
 }
 
+/*
+ * 筛选条的「项目状态」下拉：设计稿是原生 <select>，箭头用前景色、14px、线宽 2，
+ * 与当前值间距 8px。组件库的 ChevronDown 默认 16px 弱化灰，这里在筛选条范围内覆盖。
+ */
+[data-slot="overview-filters"] [data-slot="select-trigger"] {
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+[data-slot="overview-filters"] [data-slot="select-trigger"] > svg {
+  width: 14px;
+  height: 14px;
+  color: var(--foreground);
+  stroke-width: 2;
+}
+
 /* 筛选条：与项目卡同一套 ring + 阴影。 */
 .overview-filters {
   box-shadow:
