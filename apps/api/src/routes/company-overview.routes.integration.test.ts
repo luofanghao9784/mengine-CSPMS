@@ -883,6 +883,67 @@ describe('F-34 公司首页项目总览接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
+    it('验收4（补）：近 3 月内已结束的项目仍计入其结束前的历史点，不计入今天', async () => {
+      const ctx = await setup(config, 'trend_closed');
+      try {
+        const fixedNow = new Date('2026-07-15T02:00:00.000Z');
+        const tenantId = ctx.fixture.tenantAId;
+        await ctx.db.query(
+          `UPDATE projects SET created_at = '2026-01-01T00:00:00Z' WHERE tenant_id = $1`,
+          [tenantId],
+        );
+        const actor = {
+          userId: ctx.fixture.plainUserId,
+          kind: 'staff',
+          roleCode: 'company_admin',
+        } as const;
+        const baseline = await getCompanyOverview(
+          ctx.db,
+          tScope(tenantId),
+          { page: 1, pageSize: 50 },
+          actor,
+          fixedNow,
+        );
+
+        // 已结束项目：3 月进入进行中，5 月 1 日申请结束，6 月 1 日结束。
+        await retimeEvents(ctx.db, ctx.fixture.projectClosedId, [
+          '2026-03-01T12:00:00Z',
+          '2026-03-15T12:00:00Z',
+          '2026-05-01T12:00:00Z',
+          '2026-06-01T12:00:00Z',
+        ]);
+        const after = await getCompanyOverview(
+          ctx.db,
+          tScope(tenantId),
+          { page: 1, pageSize: 50 },
+          actor,
+          fixedNow,
+        );
+
+        const at = (result: typeof after, date: string) =>
+          result.trend.points.find((point) => point.date === date);
+        // 04-15：进行中多 1 个。
+        expect(at(after, '2026-04-15')).toEqual({
+          ...at(baseline, '2026-04-15'),
+          inProgress: (at(baseline, '2026-04-15')?.inProgress ?? 0) + 1,
+          total: (at(baseline, '2026-04-15')?.total ?? 0) + 1,
+        });
+        // 05-06：结束申请中多 1 个。
+        expect(at(after, '2026-05-06')).toEqual({
+          ...at(baseline, '2026-05-06'),
+          closing: (at(baseline, '2026-05-06')?.closing ?? 0) + 1,
+          total: (at(baseline, '2026-05-06')?.total ?? 0) + 1,
+        });
+        // 06-03 起已结束：与基线相同，今天的点也不计入它。
+        expect(at(after, '2026-06-03')).toEqual(at(baseline, '2026-06-03'));
+        expect(at(after, '2026-07-15')).toEqual(at(baseline, '2026-07-15'));
+        expect(after.counts).toEqual(baseline.counts);
+        expect(after.trend.delta.total).toBe(baseline.trend.delta.total - 1);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
     it('验收7/8：项目卡字段与项目首页同口径，缺数据为 null，daysSinceStart 按 UTC+8', async () => {
       const ctx = await setup(config, 'metrics');
       try {

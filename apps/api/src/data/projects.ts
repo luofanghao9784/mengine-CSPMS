@@ -371,9 +371,12 @@ export interface CompanyOverviewResult {
 const OVERVIEW_TIMEZONE_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const OVERVIEW_VISIBLE_WHERE = `
-  WHERE p.tenant_id = $1
-    AND p.status IN ('negotiating', 'in_progress', 'closing')
+/**
+ * 成员可见性条件（不含当前状态过滤）：本公司，且有全公司查看权或是项目在册成员。
+ * 趋势按历史状态还原，必须包含现已结束的项目，因此不能带当前状态条件。
+ */
+const OVERVIEW_MEMBER_VISIBLE = `
+  p.tenant_id = $1
     AND (
       $2::boolean OR EXISTS (
         SELECT 1
@@ -389,6 +392,12 @@ const OVERVIEW_VISIBLE_WHERE = `
           AND u.is_active = TRUE
       )
     )
+`;
+
+/** 计数与列表：成员可见且当前处于三态。 */
+const OVERVIEW_VISIBLE_WHERE = `
+  WHERE ${OVERVIEW_MEMBER_VISIBLE}
+    AND p.status IN ('negotiating', 'in_progress', 'closing')
 `;
 
 /**
@@ -478,6 +487,8 @@ interface OverviewTrendRow {
  * - T 之前没有事件时，取 T 之后第一条事件的 `from_status`；
  * - 没有任何事件时取 `projects.status`；
  * - 项目 `created_at > T` 时在该点不计入；
+ * - 候选项目为成员可见的全部项目（含现已结束的），只按各点还原出的状态计三态，
+ *   否则近 3 月内已结束的项目会从历史点消失，导致历史偏低、增量偏高；
  * - T 取 Asia/Shanghai 当天的次日 00:00（即当地 24:00）。
  *
  * 一条 SQL 完成：抽样点用 generate_series 生成，可见性与计数/列表共用同一套条件。
@@ -498,7 +509,7 @@ async function getOverviewTrend(
      visible AS (
        SELECT p.id, p.status, p.created_at
        FROM projects p
-       ${OVERVIEW_VISIBLE_WHERE}
+       WHERE ${OVERVIEW_MEMBER_VISIBLE}
      ),
      states AS (
        SELECT b.d, v.id,
