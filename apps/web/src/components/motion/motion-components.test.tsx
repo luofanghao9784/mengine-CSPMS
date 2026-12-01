@@ -212,6 +212,19 @@ describe("DotGrid 可见性与卸载", () => {
     Object.defineProperty(document, "hidden", { configurable: true, value: false })
   })
 
+  it("尺寸为 0（所在层 display:none）时不建网格、不绘制，也不排帧", () => {
+    stubMatchMedia(false)
+    const frames = stubAnimationFrame()
+    const canvas2d = stubCanvas2d({ width: 0, height: 0 })
+
+    const { container } = render(<DotGrid proximity={100} />)
+    expect(container.querySelector("canvas")).not.toBeNull()
+    expect(canvas2d.paints()).toBe(0)
+
+    window.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 10, clientY: 10 }))
+    expect(frames.pending()).toBe(0)
+  })
+
   it("卸载后取消 rAF，并移除全部监听", () => {
     stubMatchMedia(false)
     const frames = stubAnimationFrame()

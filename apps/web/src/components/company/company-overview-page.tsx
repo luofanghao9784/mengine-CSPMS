@@ -263,6 +263,44 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         />
       </div>
 
+      {/* 浅色模式的同一套氛围：点阵与光晕只在浅色显示，深色下整层隐藏且不参与绘制。 */}
+      <div
+        aria-hidden="true"
+        data-slot="overview-backdrop-light"
+        className="pointer-events-none absolute inset-0 z-0 block overflow-hidden dark:hidden"
+      >
+        <div
+          aria-hidden="true"
+          data-slot="overview-backdrop-light-dotgrid-mask"
+          className="pointer-events-none absolute inset-0 [mask-image:radial-gradient(ellipse_80%_70%_at_40%_30%,black,transparent)]"
+        >
+          <DotGrid
+            dotSize={3}
+            gap={19}
+            baseColor="#d3d9e2"
+            activeColor="#e5671a"
+            proximity={150}
+            strength={0.7}
+          />
+        </div>
+        <span
+          aria-hidden="true"
+          data-slot="overview-backdrop-light-glow"
+          data-glow="left"
+          className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-500/[0.09] blur-[120px]"
+        />
+        <span
+          aria-hidden="true"
+          data-slot="overview-backdrop-light-glow"
+          data-glow="right"
+          className={cn(
+            "pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-500/[0.1] blur-[120px]",
+            reducedMotion ? "" : "overview-ambience-breathe",
+          )}
+          style={motionVars("slow") as CSSProperties}
+        />
+      </div>
+
       <div className="relative z-10 flex flex-col">
         <OverviewHero
           tenantName={data?.tenant.name ?? null}
@@ -301,7 +339,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
               data-slot="overview-filters"
               aria-label="项目筛选"
               className={cn(
-                "overview-filters mb-4 flex flex-wrap items-center gap-2.5 rounded-[11.2px] bg-card p-3 dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
+                "overview-filters mb-4 flex flex-wrap items-center gap-2.5 rounded-[11.2px] bg-white/[0.72] p-3 backdrop-blur-[10px] dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
                 reducedMotion ? "" : "overview-enter",
               )}
               style={

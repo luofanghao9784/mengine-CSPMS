@@ -276,6 +276,56 @@ describe("公司首页项目总览：装饰层不拦截指针", () => {
   })
 })
 
+describe("公司首页项目总览：浅色氛围层", () => {
+  it("浅色层 aria-hidden 且不拦截指针，点阵遮罩与两团光晕和深色层同位置同尺寸", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
+    await screen.findByText("测试-监理公司甲（演示）")
+
+    const light = document.querySelector('[data-slot="overview-backdrop-light"]')
+    expect(light).not.toBeNull()
+    expect(light).toHaveAttribute("aria-hidden", "true")
+    expect(light).toHaveClass("pointer-events-none", "dark:hidden")
+
+    const mask = light?.querySelector('[data-slot="overview-backdrop-light-dotgrid-mask"]')
+    expect(mask).toHaveAttribute("aria-hidden", "true")
+    expect(mask).toHaveClass("pointer-events-none")
+    expect(mask?.className).toContain(
+      "[mask-image:radial-gradient(ellipse_80%_70%_at_40%_30%,black,transparent)]",
+    )
+    expect(light?.querySelector("canvas")).not.toBeNull()
+
+    const glows = light?.querySelectorAll('[data-slot="overview-backdrop-light-glow"]') ?? []
+    expect(glows).toHaveLength(2)
+    const left = glows[0] as HTMLElement
+    const right = glows[1] as HTMLElement
+    expect(left).toHaveClass("-bottom-48", "-left-24", "size-[560px]", "blur-[120px]")
+    expect(right).toHaveClass("-top-52", "-right-28", "size-[480px]", "blur-[120px]")
+    expect(right).toHaveClass("overview-ambience-breathe")
+    expect(left).not.toHaveClass("overview-ambience-breathe")
+    for (const glow of glows) {
+      expect(glow).toHaveClass("pointer-events-none")
+      expect(glow).toHaveAttribute("aria-hidden", "true")
+    }
+
+    // 深色层原样保留：仍是 hidden dark:block + 两个光晕。
+    const dark = document.querySelector('[data-slot="overview-backdrop"]')
+    expect(dark).toHaveClass("hidden", "dark:block")
+    expect(dark?.querySelectorAll(":scope > span")).toHaveLength(2)
+  })
+
+  it("减少动态效果：浅色光晕不挂呼吸动画类", async () => {
+    stubMatchMedia(true)
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
+    await screen.findByText("测试-监理公司甲（演示）")
+
+    const right = document.querySelector(
+      '[data-slot="overview-backdrop-light-glow"][data-glow="right"]',
+    )
+    expect(right).not.toBeNull()
+    expect(right).not.toHaveClass("overview-ambience-breathe")
+  })
+})
+
 describe("公司首页项目总览：统计与进度", () => {
   it("统计卡显示「近 3 月」增量与纯 SVG 趋势线；没有 trend 时不画线", async () => {
     const { unmount } = render(
