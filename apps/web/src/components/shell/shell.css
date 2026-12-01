@@ -18,12 +18,14 @@
 
 /* 选中态整块底由指示器承担；橙条贴在侧栏最左边缘（导航容器本身离侧栏边缘 12px）。
  * 用 data-slot 选择器而不是动效类：减少动态效果时不挂 `.shell-nav-indicator`，
- * 橙条仍然要显示（上一个版本因此看不到橙条）。 */
+ * 橙条仍然要显示（上一个版本因此看不到橙条）。
+ * F-83：项高 36 → 40px，橙条按指示器块高垂直居中、自身高度固定 18px（40px 下上下各留 11px）。 */
 [data-slot="shell-nav-indicator"]::before {
   content: "";
   position: absolute;
-  top: 9px;
-  bottom: 9px;
+  top: 50%;
+  height: 18px;
+  transform: translateY(-50%);
   left: -12px;
   width: 3px;
   border-radius: 0 3px 3px 0;

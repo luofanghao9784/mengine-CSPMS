@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe("验收 1：折叠 / 展开", () => {
-  it("正向：点折叠按钮后宽度变 64px，再点回 232px", async () => {
+  it("正向：点折叠按钮后宽度变 64px，再点回 248px", async () => {
     const user = userEvent.setup()
     renderShell()
 
@@ -99,6 +99,48 @@ describe("验收 1：折叠 / 展开", () => {
     await user.hover(within(rail()).getByRole("link", { name: "测试-总览（演示）" }))
 
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
+  })
+})
+
+describe("F-83：侧栏字号放大（老板反馈：侧栏与右侧正文观感一致）", () => {
+  it("正向：导航项 14px / 行高 1.5、图标 18px、项高 40px，项与项之间仍无间距", () => {
+    renderShell({ pathname: "/test-overview" })
+
+    const items = within(mainNav()).getAllByRole("link")
+    expect(items).toHaveLength(2)
+    for (const item of items) {
+      expect(item).toHaveClass("h-10")
+      expect(item).toHaveClass("text-[14px]")
+      expect(item).toHaveClass("leading-[1.5]")
+      expect(item.querySelector("svg")).toHaveClass("size-[18px]")
+    }
+    // 同一分组内两项是相邻兄弟：中间没有额外间距包裹层，节距就是项高 40px。
+    expect(items[0]?.nextElementSibling).toBe(items[1])
+  })
+
+  it("正向：分组标题 12px、品牌名 15px，展开宽度 248px", () => {
+    renderShell()
+
+    expect(SIDEBAR_WIDTH_PX.expanded).toBe(248)
+    expect(rail()).toHaveStyle({ width: "248px" })
+    expect(within(mainNav()).getByText("测试分组（演示）")).toHaveClass(
+      "text-[12px]",
+      "leading-[1.5]",
+    )
+    expect(within(rail()).getByText("梦擎监理管理系统")).toHaveClass("text-[15px]", "leading-[1.5]")
+  })
+
+  it("正向：折叠态图标仍居中、项高 40px", async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole("button", { name: "折叠侧栏" }))
+
+    for (const item of within(mainNav()).getAllByRole("link")) {
+      expect(item).toHaveClass("h-10")
+      expect(item).toHaveClass("justify-center")
+      expect(item.querySelector("svg")).toHaveClass("size-[18px]")
+    }
   })
 })
 

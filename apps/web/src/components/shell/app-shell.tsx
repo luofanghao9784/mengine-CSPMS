@@ -29,8 +29,12 @@ import { ShellSidebarProvider } from "./shell-sidebar-context"
 import { defaultCollapsedStorage, navigateTo, useCollapsedState, usePathname } from "./shell-state"
 import "./shell.css"
 
-/** 展开 / 折叠两种宽度（取自设计稿），本 PR 只在这里定义一次。 */
-export const SIDEBAR_WIDTH_PX = { expanded: 232, collapsed: 64 } as const
+/**
+ * 展开 / 折叠两种宽度，本 PR 只在这里定义一次。
+ * F-83：展开宽度由设计稿的 232px 放大到 248px（老板要求侧栏字号与右侧正文观感一致），
+ * 保证 14px 下「演示建设监理有限公司」这类 10 字公司名与导航项都不被截断。
+ */
+export const SIDEBAR_WIDTH_PX = { expanded: 248, collapsed: 64 } as const
 
 const RAIL_ID = "shell-sidebar"
 const LG_MEDIA_QUERY = "(min-width: 1024px)"
@@ -145,7 +149,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           <div key={group.id} data-slot="shell-nav-group">
             <div
               className={cn(
-                "flex items-center px-2.5 pb-1.5 text-[11px] font-medium text-ink-500",
+                "flex items-center px-2.5 pb-1.5 text-[12px] leading-[1.5] font-medium text-ink-500",
                 collapsed ? "justify-center" : "",
               )}
             >
@@ -178,7 +182,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                     onFocus={(event) => showTooltip(item, event.currentTarget)}
                     onBlur={() => setTooltip(null)}
                     className={cn(
-                      "relative z-10 flex h-9 w-full items-center gap-2.5 rounded-lg text-[13px] transition-colors",
+                      "relative z-10 flex h-10 w-full items-center gap-2.5 rounded-lg text-[14px] leading-[1.5] transition-colors",
                       collapsed ? "justify-center" : "px-2.5",
                       active
                         ? "text-white"
@@ -187,7 +191,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                   >
                     <Icon
                       aria-hidden="true"
-                      className={cn("size-4 shrink-0", active && "text-brand-400")}
+                      className={cn("size-[18px] shrink-0", active && "text-brand-400")}
                     />
                     {collapsed ? (
                       <span className="sr-only">{item.label}</span>
@@ -340,7 +344,7 @@ export function AppShell({
             >
               梦
             </span>
-            {!collapsed && <span className="truncate text-[13px] font-semibold">{title}</span>}
+            {!collapsed && <span className="truncate text-[15px] leading-[1.5] font-semibold">{title}</span>}
           </div>
           {sidebarHeader ? (
             <div
@@ -485,7 +489,7 @@ export function AppShell({
           >
             <ShellSidebarProvider value={drawerSidebarContext}>
               <div className="flex h-14 shrink-0 items-center justify-between px-4">
-                <span className="truncate text-[13px] font-semibold">{title}</span>
+                <span className="truncate text-[15px] leading-[1.5] font-semibold">{title}</span>
                 <Drawer.Close
                   aria-label="关闭导航抽屉"
                   className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
