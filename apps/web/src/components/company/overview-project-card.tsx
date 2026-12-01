@@ -1,5 +1,14 @@
-import { type CSSProperties, type MouseEvent } from "react"
-import { MapPin, NotebookPen, ShieldCheck, Users } from "lucide-react"
+import { type CSSProperties, type MouseEvent, type ReactNode } from "react"
+import {
+  Banknote,
+  Bell,
+  HardHat,
+  MapPin,
+  NotebookPen,
+  ShieldCheck,
+  Siren,
+  Wallet,
+} from "lucide-react"
 import { cn } from "cn"
 
 import { StatusTag } from "@/components/business/status-tag"
@@ -10,6 +19,8 @@ import {
 } from "@/lib/api/company-overview"
 
 import { navigateToProjectHome } from "@/app/project-navigation"
+
+import { buildSparkline } from "./overview-hero"
 
 export const POSITION_LABELS: Record<string, string> = {
   chief_supervisor: "总监",
@@ -43,7 +54,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** 入场用 reveal，悬停等微交互仍走 slow；两个时长都从令牌取，不写毫秒。 */
 const REVEAL_DURATION = motionVars("reveal")["--motion-duration"]
 
-/** 周期进度只按服务端给的开工天数 / 起止日期折算，没有结束日期就不显示。 */
+/**
+ * 周期进度只按服务端给的开工天数 / 起止日期折算。
+ * 没有结束日期时返回 null：卡片只画底轨，不猜工期。
+ */
 export function projectPeriodPercent(project: CompanyOverviewProject): number | null {
   if (project.endDate === null) return null
   const start = Date.parse(`${project.startDate}T00:00:00Z`)
@@ -57,19 +71,14 @@ export function projectPeriodPercent(project: CompanyOverviewProject): number | 
 
 const initialOf = (name: string): string => Array.from(name.trim())[0] ?? "?"
 
-/** 比例字段保留两位小数，展示为百分数；整数不补小数位。 */
-export function formatRatioPercent(value: string | null): string | null {
+/** 比例字段转数字；非法值按无数据处理。 */
+function ratioNumber(value: string | null): number | null {
   if (value === null) return null
   const numeric = Number(value)
-  if (!Number.isFinite(numeric)) return null
-  const rounded = Math.round(numeric * 100) / 100
-  return `${rounded.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%`
+  return Number.isFinite(numeric) ? numeric : null
 }
 
-/**
- * 建设进度 / 投资进度圆环。
- * 值为 null 时显示「未填」并只保留灰色空环，不按 0% 画比例。
- */
+/** 建设进度 / 投资进度圆环：44px、线宽 4、橙到深橙渐变、圆头；无数据只留底轨。 */
 function ProgressRing({
   kind,
   label,
@@ -79,33 +88,39 @@ function ProgressRing({
   label: string
   value: string | null
 }) {
-  const percentText = formatRatioPercent(value)
-  const numeric = percentText === null ? null : Number(value)
+  const numeric = ratioNumber(value)
   const clamped = numeric === null ? 0 : Math.min(100, Math.max(0, numeric))
-  const radius = 18
+  const radius = 20
   const circumference = 2 * Math.PI * radius
+  const gradientId = `overview-ring-gradient-${kind}`
 
   return (
     <div
       data-slot="overview-progress"
       data-progress-kind={kind}
-      data-has-value={percentText === null ? "false" : "true"}
+      data-has-value={numeric === null ? "false" : "true"}
       className="flex items-center gap-2.5 rounded-lg bg-muted p-2.5 dark:bg-white/[0.04]"
     >
       <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" className="shrink-0">
+        <defs>
+          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#f98a53" />
+            <stop offset="1" stopColor="#bf4e00" />
+          </linearGradient>
+        </defs>
         <circle
-          className="stroke-ink-200 dark:stroke-white/10"
+          className="stroke-ink-200 dark:stroke-white/[0.08]"
           cx="22"
           cy="22"
           r={radius}
           fill="none"
           strokeWidth="4"
         />
-        {percentText === null ? null : (
+        {numeric === null ? null : (
           <circle
             data-slot="overview-progress-value"
             data-progress-kind={kind}
-            className="stroke-brand-500"
+            stroke={`url(#${gradientId})`}
             cx="22"
             cy="22"
             r={radius}
@@ -119,8 +134,15 @@ function ProgressRing({
         )}
       </svg>
       <div className="min-w-0">
-        <b className="block text-[18px] leading-tight font-semibold tracking-[-0.02em] tnum">
-          {percentText ?? "未填"}
+        <b className="block text-[18px] leading-[1.1] font-semibold tracking-[-0.02em] tnum">
+          {numeric === null ? (
+            <span className="font-medium text-muted-foreground">未填</span>
+          ) : (
+            <>
+              {Math.round(clamped)}
+              <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">%</small>
+            </>
+          )}
         </b>
         <span className="text-xs text-muted-foreground">{label}</span>
       </div>
@@ -128,20 +150,69 @@ function ProgressRing({
   )
 }
 
-/** 监理日志、安全日志没有对应模块，立达也没有「应填」规则，统一显示「待接入」。 */
-function PendingLog({ kind, label }: { kind: "supervision" | "safety"; label: string }) {
-  const Icon = kind === "supervision" ? NotebookPen : ShieldCheck
+function MetricChip({
+  tone,
+  children,
+}: {
+  tone: "bad" | "ok" | "neutral"
+  children: ReactNode
+}) {
+  return (
+    <span
+      className={cn(
+        "ml-1.5 rounded-full px-1.5 py-px text-[11px] font-medium",
+        tone === "bad" && "bg-tone-rose-bg text-tone-rose-fg",
+        tone === "ok" && "bg-tone-emerald-bg text-tone-emerald-fg",
+        tone === "neutral" && "bg-muted text-muted-foreground",
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+function EmptyTrack() {
+  return (
+    <span
+      aria-hidden="true"
+      className="mt-1.5 block h-[3px] overflow-hidden rounded-[3px] bg-ink-200 dark:bg-white/[0.08]"
+    />
+  )
+}
+
+/**
+ * 无数据来源的指标：版式与设计稿一致，数字位显示「—」，旁边标「待接入」。
+ * 监理日志、安全日志、监理合同金额、监理费进度款在仓库里没有对应字段/模块。
+ */
+function PendingMetric({
+  metric,
+  label,
+  icon: Icon,
+  sub,
+  track,
+}: {
+  metric: "supervisionLog" | "safetyLog" | "contractAmount" | "feeProgress"
+  label: string
+  icon: typeof NotebookPen
+  sub?: string
+  track: boolean
+}) {
   return (
     <div
-      data-slot="overview-log"
-      data-log={kind}
-      className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 dark:border-white/10"
+      data-slot="overview-metric"
+      data-metric={metric}
+      className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
     >
-      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="truncate">{label}</span>
+      <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+        <Icon aria-hidden="true" className="size-[13px] shrink-0" />
+        {label}
+        {sub === undefined ? null : <em className="text-[11px] not-italic opacity-80">{sub}</em>}
       </span>
-      <span className="shrink-0 text-xs font-medium text-muted-foreground">待接入</span>
+      <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em]">
+        <span className="text-muted-foreground">—</span>
+        <MetricChip tone="neutral">待接入</MetricChip>
+      </div>
+      {track ? <EmptyTrack /> : null}
     </div>
   )
 }
@@ -156,6 +227,10 @@ export function OverviewProjectCard({
   const inProgress = project.status === "in_progress"
   const chief = project.chiefSupervisor
   const periodPercent = projectPeriodPercent(project)
+  const nonChiefPositions = project.positions.filter(
+    (position) => position.position !== "chief_supervisor",
+  )
+  const workerSparkline = buildSparkline(project.workers.trend, 84, 22)
 
   return (
     <SpotlightCard
@@ -164,7 +239,7 @@ export function OverviewProjectCard({
       spotlightSize={280}
       disabled={reducedMotion}
       className={cn(
-        "overview-card group/card flex flex-col gap-3.5 rounded-xl bg-card p-4 text-card-foreground ring-1 ring-foreground/10 shadow-sm dark:bg-ink-900/55 dark:ring-white/10 dark:backdrop-blur-md",
+        "overview-card group/card flex flex-col rounded-[11.2px] bg-card p-[18px] text-card-foreground dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
         reducedMotion ? "" : "overview-enter",
       )}
       style={
@@ -175,9 +250,9 @@ export function OverviewProjectCard({
         } as CSSProperties
       }
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2.5">
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold leading-snug tracking-[-0.01em]">
+          <h3 className="truncate text-[15px] font-semibold leading-[1.4] tracking-[-0.01em]">
             <a
               href={`/projects/${project.id}/home`}
               data-slot="overview-project-link"
@@ -195,26 +270,30 @@ export function OverviewProjectCard({
         </div>
         <StatusTag
           status={statusLabel}
-          className={cn(inProgress && !reducedMotion ? "overview-status-pulse" : undefined)}
+          className={cn(
+            "h-6 rounded-full px-[9px] ring-0",
+            inProgress && !reducedMotion ? "overview-status-pulse" : undefined,
+          )}
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="mt-3.5 mb-3 grid grid-cols-2 gap-2.5">
         <ProgressRing kind="construction" label="建设进度" value={project.constructionProgress} />
         <ProgressRing kind="investment" label="投资进度" value={project.investmentProgress} />
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+      <dl className="grid grid-cols-2 gap-x-3.5 gap-y-2 text-xs">
         <div className="col-span-2">
           <dt className="text-muted-foreground">项目周期</dt>
-          <dd className="mt-0.5 text-[13px] tnum">
+          <dd className="mt-px text-[13px] font-medium tnum">
             {project.startDate} 至 {project.endDate ?? "未定"}
           </dd>
-          {periodPercent === null ? null : (
-            <span
-              aria-hidden="true"
-              className="mt-1.5 block h-1 overflow-hidden rounded bg-ink-200 dark:bg-white/10"
-            >
+          <span
+            data-slot="overview-period-track"
+            aria-hidden="true"
+            className="mt-1.5 block h-1 overflow-hidden rounded bg-ink-200 dark:bg-white/[0.08]"
+          >
+            {periodPercent === null ? null : (
               <span
                 data-slot="overview-period-fill"
                 className={cn(
@@ -229,87 +308,172 @@ export function OverviewProjectCard({
                   } as CSSProperties
                 }
               />
-            </span>
-          )}
+            )}
+          </span>
         </div>
         <div>
           <dt className="text-muted-foreground">开工天数</dt>
-          <dd className="mt-0.5 text-[13px] tnum">
+          <dd className="mt-px text-[13px] font-medium tnum">
             {project.daysSinceStart > 0 ? `已开工 ${project.daysSinceStart} 天` : "尚未开工"}
           </dd>
         </div>
         <div>
           <dt className="text-muted-foreground">现场人员 / 参建单位</dt>
-          <dd className="mt-0.5 text-[13px] tnum">
+          <dd className="mt-px text-[13px] font-medium tnum">
             <span>{project.memberCount} 人</span>
             <span aria-hidden="true"> · </span>
             <span>{project.partyCount} 家</span>
           </dd>
         </div>
-        <div className="col-span-2">
-          <dt className="flex items-center gap-1 text-muted-foreground">
-            <MapPin aria-hidden="true" className="size-3" />
-            建设地点
-          </dt>
-          <dd className="mt-0.5 truncate text-[13px]" title={project.siteLocation ?? undefined}>
-            {project.siteLocation ?? "未填"}
-          </dd>
-        </div>
       </dl>
 
-      <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+      <div className="mt-3.5 mb-3 flex items-center justify-between border-t border-border pt-3">
         <div className="flex min-w-0 items-center gap-2">
           {chief === null ? null : (
             <span
               aria-hidden="true"
-              className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-600 text-[11px] font-semibold text-white"
+              className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-600 text-[12px] font-semibold text-white"
             >
               {initialOf(chief.displayName)}
             </span>
           )}
           <div className="min-w-0">
-            <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Users aria-hidden="true" className="size-3" />
-              总监
-            </p>
+            <p className="block text-[11px] leading-[1.2] text-muted-foreground">总监</p>
             <p className="truncate text-[13px] font-medium">{chief?.displayName ?? "未指定"}</p>
           </div>
         </div>
 
-        <div data-slot="overview-positions" className="flex flex-col items-end gap-1">
-          <span className="text-[11px] text-muted-foreground">现场岗位</span>
-          {project.positions.length === 0 ? (
-            <span className="text-xs text-muted-foreground">暂无在职岗位</span>
-          ) : (
-            <ul aria-label={`${project.name}现场岗位`} className="flex -space-x-1.5">
-              {project.positions.map((position) => {
-                const positionLabel = POSITION_LABELS[position.position] ?? position.position
-                return (
-                  <li
-                    key={`${position.position}-${position.displayName}`}
-                    data-tip={`${positionLabel} · ${position.displayName}`}
-                    className="group/pos relative flex size-6 items-center justify-center rounded-full bg-muted text-[11px] font-medium text-foreground ring-2 ring-card dark:bg-ink-800 dark:ring-ink-900"
+        {nonChiefPositions.length === 0 ? null : (
+          <ul
+            aria-label={`${project.name}现场岗位`}
+            data-slot="overview-positions"
+            className="flex -space-x-1.5"
+          >
+            {nonChiefPositions.map((position) => {
+              const positionLabel = POSITION_LABELS[position.position] ?? position.position
+              return (
+                <li
+                  key={`${position.position}-${position.displayName}`}
+                  data-tip={`${positionLabel} · ${position.displayName}`}
+                  className="group/pos relative flex size-[26px] items-center justify-center rounded-full bg-ink-100 text-[11px] font-medium text-ink-700 ring-2 ring-card transition-transform hover:z-10 hover:-translate-y-[3px] dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-900"
+                >
+                  <span aria-hidden="true">{initialOf(position.displayName)}</span>
+                  <span className="sr-only">{positionLabel}</span>
+                  <span className="sr-only">{position.displayName}</span>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-[130%] left-1/2 z-10 hidden -translate-x-1/2 rounded-md bg-ink-900 px-2 py-1 text-[12px] font-normal whitespace-nowrap text-white shadow-lg group-hover/pos:block"
                   >
-                    <span aria-hidden="true">{initialOf(position.displayName)}</span>
-                    <span className="sr-only">{positionLabel}</span>
-                    <span className="sr-only">{position.displayName}</span>
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-md bg-ink-900 px-2 py-1 text-[11px] font-normal text-ink-50 shadow-lg group-hover/pos:block"
-                    >
-                      {positionLabel} · {position.displayName}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
+                    {positionLabel} · {position.displayName}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <PendingLog kind="supervision" label="监理日志" />
-        <PendingLog kind="safety" label="安全日志" />
+        <div
+          data-slot="overview-metric"
+          data-metric="siteLocation"
+          className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+        >
+          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+            <MapPin aria-hidden="true" className="size-[13px] shrink-0" />
+            建设地点
+          </span>
+          <span
+            className="min-w-0 truncate text-[13px] font-medium"
+            title={project.siteLocation ?? undefined}
+          >
+            {project.siteLocation ?? "未填"}
+          </span>
+        </div>
+
+        <PendingMetric
+          metric="supervisionLog"
+          label="监理日志"
+          icon={NotebookPen}
+          sub="已填/应填"
+          track
+        />
+        <PendingMetric metric="safetyLog" label="安全日志" icon={ShieldCheck} sub="已填/应填" track />
+
+        <div
+          data-slot="overview-metric"
+          data-metric="hazards"
+          className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+        >
+          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+            <Siren aria-hidden="true" className="size-[13px] shrink-0" />
+            危大工程
+          </span>
+          <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
+            {project.hazards.total}
+            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">项</small>
+            {project.hazards.active > 0 ? (
+              <MetricChip tone="bad">{project.hazards.active} 在施</MetricChip>
+            ) : (
+              <MetricChip tone="ok">无在施</MetricChip>
+            )}
+          </div>
+        </div>
+
+        <div
+          data-slot="overview-metric"
+          data-metric="events"
+          className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+        >
+          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+            <Bell aria-hidden="true" className="size-[13px] shrink-0" />
+            事件处理
+          </span>
+          <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
+            {project.events.handled}
+            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">已处理</small>
+            {project.events.pending > 0 ? (
+              <MetricChip tone="bad">{project.events.pending} 待办</MetricChip>
+            ) : null}
+          </div>
+        </div>
+
+        <PendingMetric metric="contractAmount" label="监理合同金额" icon={Banknote} track={false} />
+        <PendingMetric metric="feeProgress" label="监理费进度款" icon={Wallet} track />
+
+        <div
+          data-slot="overview-metric"
+          data-metric="workers"
+          className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+        >
+          <span className="flex items-center gap-[5px] text-xs whitespace-nowrap text-muted-foreground">
+            <HardHat aria-hidden="true" className="size-[13px] shrink-0" />
+            施工人数
+            <em className="text-[11px] not-italic opacity-80">近 12 周</em>
+          </span>
+          {workerSparkline === null ? null : (
+            <svg
+              data-slot="overview-worker-sparkline"
+              aria-hidden="true"
+              width="84"
+              height="22"
+              viewBox="0 0 84 22"
+              className="shrink-0"
+            >
+              <path
+                className={cn(
+                  "fill-none stroke-brand-500 [stroke-width:1.5]",
+                  reducedMotion ? "" : "overview-sparkline-draw",
+                )}
+                d={workerSparkline.line}
+              />
+            </svg>
+          )}
+          <span className="text-[14px] font-semibold tracking-[-0.01em] whitespace-nowrap tnum">
+            {project.workers.count}
+            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">人</small>
+          </span>
+        </div>
       </div>
     </SpotlightCard>
   )

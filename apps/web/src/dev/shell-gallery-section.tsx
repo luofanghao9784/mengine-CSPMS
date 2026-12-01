@@ -26,7 +26,7 @@ export function ShellGallerySection() {
     <div id="shell" className="grid gap-5">
       <ShellSection
         title="应用外壳（F-08）"
-        hint="可折叠侧栏（248px / 64px，状态记入 localStorage）、顶栏用户菜单占位、内容区；导航由外部配置注入。"
+        hint="可折叠侧栏（232px / 64px，状态记入 localStorage）、顶栏用户菜单占位、内容区；导航由外部配置注入。"
       >
         <label className="mb-4 flex w-fit items-center gap-2 text-xs text-muted-foreground">
           <input

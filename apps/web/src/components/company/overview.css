@@ -42,6 +42,20 @@
   animation: overview-sparkline-draw var(--motion-duration) var(--motion-ease) forwards;
 }
 
+/* 面积图渐变填充随折线一起淡入。 */
+@keyframes overview-area-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.overview-area-fade {
+  animation: overview-area-fade var(--motion-duration) var(--motion-ease) both;
+}
+
 @keyframes overview-shimmer {
   from {
     background-position: 200% 0;
@@ -123,13 +137,46 @@
 
 /* 项目卡：登录卡同款质感，悬停上浮 + 顶部橙线。 */
 .overview-card {
+  box-shadow:
+    0 0 0 1px rgba(19, 23, 31, 0.06),
+    0 1px 2px rgba(19, 23, 31, 0.04),
+    0 1px 3px rgba(19, 23, 31, 0.06);
   transition:
     transform var(--motion-duration) var(--motion-ease),
     box-shadow var(--motion-duration) var(--motion-ease);
 }
 
+.dark .overview-card {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
 .overview-card:hover {
   transform: translate3d(0, -3px, 0);
+  box-shadow:
+    0 0 0 1px rgba(229, 103, 26, 0.35),
+    0 25px 50px -12px rgba(19, 23, 31, 0.25);
+}
+
+.dark .overview-card:hover {
+  box-shadow:
+    0 0 0 1px rgba(229, 103, 26, 0.35),
+    0 25px 50px -12px rgba(0, 0, 0, 0.6);
+}
+
+/* 筛选条：与项目卡同一套 ring + 阴影。 */
+.overview-filters {
+  box-shadow:
+    0 0 0 1px rgba(19, 23, 31, 0.06),
+    0 1px 2px rgba(19, 23, 31, 0.04),
+    0 1px 3px rgba(19, 23, 31, 0.06);
+}
+
+.dark .overview-filters {
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .overview-card::after {
@@ -153,6 +200,7 @@
   .overview-grow,
   .overview-shimmer,
   .overview-sparkline-draw,
+  .overview-area-fade,
   .overview-status-pulse > span[aria-hidden="true"] {
     animation: none;
   }

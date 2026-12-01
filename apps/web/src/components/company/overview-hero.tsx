@@ -91,7 +91,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
   return (
     <section
       data-slot="overview-hero"
-      className="relative isolate overflow-hidden rounded-2xl bg-ink-950 px-5 pt-6 pb-5 text-white ring-1 ring-white/10 dark:overflow-visible dark:rounded-none dark:bg-transparent dark:px-1 dark:pt-3 dark:pb-2 dark:ring-0"
+      className="relative isolate mb-[18px] overflow-hidden rounded-[14.4px] bg-ink-950 px-7 pt-[26px] pb-6 text-white dark:overflow-visible dark:rounded-none dark:bg-transparent dark:px-1 dark:pt-2.5 dark:pb-1.5"
     >
       {/* 浅色模式下 Hero 自己就是一块登录页；深色模式交给页面背景，这里不再叠一层点阵。 */}
       <div
@@ -141,7 +141,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
         className="mt-3.5 block text-[34px] font-semibold leading-[1.15] tracking-[-0.025em] text-white dark:text-[40px]"
       />
 
-      <p className="mt-1.5 max-w-2xl text-sm leading-7 text-ink-300">
+      <p className="mt-1.5 max-w-2xl text-sm leading-[1.75] text-ink-300">
         {tenantName !== null ? (
           <>
             <span>{tenantName}</span>
@@ -157,7 +157,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
       <section
         data-slot="overview-counts"
         aria-label="项目状态计数"
-        className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        className="mt-[22px] grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
         {COUNT_CARDS.map((card, index) => {
           const value = counts?.[card.key]
@@ -179,7 +179,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
               spotlightSize={320}
               disabled={reducedMotion}
               className={cn(
-                "overview-stat relative rounded-xl p-4 ring-1 ring-inset ring-white/10 backdrop-blur-sm hover:ring-brand-400/35",
+                "overview-stat relative rounded-[11.2px] px-4 pt-[14px] pb-[10px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] backdrop-blur-[6px] hover:shadow-[inset_0_0_0_1px_rgba(249,138,83,0.35)]",
                 index === 0 ? "overview-stat-main" : "",
                 reducedMotion ? "" : "overview-enter",
               )}
@@ -229,10 +229,23 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
                   viewBox="0 0 240 34"
                   preserveAspectRatio="none"
                 >
+                  <defs>
+                    <linearGradient
+                      id={`overview-area-gradient-${card.key}`}
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop offset="0%" stopColor="#e5671a" stopOpacity="0.35" />
+                      <stop offset="100%" stopColor="#e5671a" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
                   <path
-                    className="stroke-brand-400/80"
+                    data-slot="overview-sparkline-area"
+                    className={reducedMotion ? "" : "overview-area-fade"}
                     d={sparkline.area}
-                    fill="rgba(229, 103, 26, 0.12)"
+                    fill={`url(#overview-area-gradient-${card.key})`}
                     stroke="none"
                   />
                   <path

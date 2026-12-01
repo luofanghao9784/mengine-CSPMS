@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe("验收 1：折叠 / 展开", () => {
-  it("正向：点折叠按钮后宽度变 64px，再点回 248px", async () => {
+  it("正向：点折叠按钮后宽度变 64px，再点回 232px", async () => {
     const user = userEvent.setup()
     renderShell()
 

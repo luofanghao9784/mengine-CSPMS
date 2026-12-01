@@ -36,13 +36,16 @@ const PROJECT_A: CompanyOverviewProject = {
   siteLocation: "演示建设地点-甲（测试）",
   constructionProgress: "53.70",
   investmentProgress: null,
+  hazards: { total: 3, active: 2 },
+  events: { handled: 5, pending: 1 },
+  workers: {
+    count: 12,
+    trend: Array.from({ length: 12 }, (_, index) => index),
+  },
   supervisionLog: null,
   safetyLog: null,
-  hazardousWorks: null,
-  eventHandling: null,
   contractAmount: null,
   feeProgress: null,
-  workerCount: null,
 }
 
 const PROJECT_B: CompanyOverviewProject = {
@@ -60,10 +63,13 @@ const PROJECT_B: CompanyOverviewProject = {
   siteLocation: null,
   constructionProgress: "0.00",
   investmentProgress: "20.00",
+  hazards: { total: 0, active: 0 },
+  events: { handled: 0, pending: 0 },
+  workers: { count: 0, trend: Array.from({ length: 12 }, () => 0) },
 }
 
 function trendPoints(): CompanyOverviewTrend["points"] {
-  return Array.from({ length: 14 }, (_, index) => ({
+  return Array.from({ length: 12 }, (_, index) => ({
     date: `2026-07-${String(index + 1).padStart(2, "0")}`,
     negotiating: index,
     inProgress: index + 1,
@@ -85,7 +91,7 @@ function overviewData(projects: CompanyOverviewProject[] = [PROJECT_A, PROJECT_B
     projects,
     total: projects.length,
     page: 1,
-    pageSize: 10,
+    pageSize: 6,
   }
 }
 
@@ -140,7 +146,7 @@ describe("公司首页项目总览：内容展示", () => {
     expect(within(first).getByText("已开工 12 天")).toBeInTheDocument()
     expect(within(first).getByText("3 人")).toBeInTheDocument()
     expect(within(first).getByText("2 家")).toBeInTheDocument()
-    expect(within(first).getAllByText("测试-总监甲（演示）")).toHaveLength(2)
+    expect(within(first).getAllByText("测试-总监甲（演示）")).toHaveLength(1)
     expect(within(first).getByText("专业监理")).toBeInTheDocument()
     expect(within(first).getByText("测试-专监甲（演示）")).toBeInTheDocument()
     expect(within(first).queryByText("未指定")).not.toBeInTheDocument()
@@ -160,7 +166,7 @@ describe("公司首页项目总览：内容展示", () => {
     )
     expect(firstConstruction).toHaveAttribute("data-progress-kind", "construction")
     expect(firstConstruction).toHaveAttribute("data-has-value", "true")
-    expect(within(firstConstruction as HTMLElement).getByText("53.7%")).toBeInTheDocument()
+    expect(firstConstruction).toHaveTextContent("54%")
 
     const firstInvestment = within(first).getByText("投资进度").closest(
       '[data-slot="overview-progress"]',
@@ -174,22 +180,53 @@ describe("公司首页项目总览：内容展示", () => {
     const secondConstruction = within(second).getByText("建设进度").closest(
       '[data-slot="overview-progress"]',
     )
-    expect(within(secondConstruction as HTMLElement).getByText("0%")).toBeInTheDocument()
+    expect(secondConstruction).toHaveTextContent("0%")
 
     expect(within(first).getByText("演示建设地点-甲（测试）")).toBeInTheDocument()
     expect(within(second).getByText("未填")).toBeInTheDocument()
 
-    const logs = first.querySelectorAll('[data-slot="overview-log"]')
+    const logs = first.querySelectorAll(
+      '[data-metric="supervisionLog"], [data-metric="safetyLog"]',
+    )
     expect(logs).toHaveLength(2)
     for (const log of logs) {
       expect(log.textContent).toContain("待接入")
       expect(log.textContent).not.toMatch(/\d/u)
     }
 
+    const hazards = first.querySelector('[data-metric="hazards"]')
+    expect(hazards?.textContent).toContain("3")
+    expect(hazards?.textContent).toContain("项")
+    expect(hazards?.textContent).toContain("2 在施")
+
+    const events = first.querySelector('[data-metric="events"]')
+    expect(events?.textContent).toContain("5")
+    expect(events?.textContent).toContain("已处理")
+    expect(events?.textContent).toContain("1 待办")
+
+    const workers = first.querySelector('[data-metric="workers"]')
+    expect(workers?.textContent).toContain("12")
+    expect(workers?.textContent).toContain("近 12 周")
+    expect(workers?.querySelector('[data-slot="overview-worker-sparkline"]')).not.toBeNull()
+
+    expect(within(first).getByText("监理合同金额")).toBeInTheDocument()
+    expect(within(first).getByText("监理费进度款")).toBeInTheDocument()
+
+    // 0 也是有效值：不能被当成空值显示成「—」。
+    const secondHazards = second.querySelector('[data-metric="hazards"]')
+    expect(secondHazards?.textContent).toContain("0")
+    expect(secondHazards?.textContent).toContain("项")
+    expect(secondHazards?.textContent).toContain("无在施")
+    const secondEvents = second.querySelector('[data-metric="events"]')
+    expect(secondEvents?.textContent).toContain("0")
+    expect(secondEvents?.textContent).toContain("已处理")
+    expect(secondEvents?.textContent).not.toContain("待办")
+    const secondWorkers = second.querySelector('[data-metric="workers"]')
+    expect(secondWorkers?.textContent).toContain("0")
+    expect(secondWorkers?.textContent).toContain("人")
+
     expect(document.querySelectorAll('[data-slot="overview-pending"]')).toHaveLength(0)
     expect(screen.queryByText(/项指标待接入/u)).not.toBeInTheDocument()
-    expect(screen.queryByText("危大工程")).not.toBeInTheDocument()
-    expect(screen.queryByText("监理合同金额")).not.toBeInTheDocument()
   })
 
   it("无项目时显示空状态，筛选后为空也有用例", async () => {
@@ -286,6 +323,10 @@ describe("公司首页项目总览：统计与进度", () => {
     const cards = document.querySelectorAll('[data-slot="overview-project"]')
     const firstFill = cards[0]?.querySelector<HTMLElement>('[data-slot="overview-period-fill"]')
     expect(firstFill?.style.width).toBe("50%")
+    // 无结束日期：底轨仍在，只是不画填充。
+    expect(
+      (cards[1] as HTMLElement).querySelector('[data-slot="overview-period-track"]'),
+    ).not.toBeNull()
     expect(
       (cards[1] as HTMLElement).querySelector('[data-slot="overview-period-fill"]'),
     ).toBeNull()
@@ -316,7 +357,14 @@ describe("公司首页项目总览：筛选与导航", () => {
 
     expect(screen.getByText("共 2 个项目 · 本页 2 个")).toBeInTheDocument()
     const clear = screen.getByRole("button", { name: "清除筛选" })
-    expect(clear).toBeDisabled()
+    expect(clear).toBeEnabled()
+
+    // 无筛选时「清除筛选」仍可点，但只是空操作：不重新请求、不改状态。
+    const callsBefore = (api.listCompanyOverview as ReturnType<typeof vi.fn>).mock.calls.length
+    await user.click(clear)
+    expect((api.listCompanyOverview as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
+      callsBefore,
+    )
 
     const negotiating = screen.getByRole("button", { name: "商议中" })
     expect(negotiating).toHaveAttribute("aria-pressed", "false")
@@ -327,7 +375,7 @@ describe("公司首页项目总览：筛选与导航", () => {
       )
     })
     expect(negotiating).toHaveAttribute("aria-pressed", "true")
-    expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled()
+    expect(screen.getByText("筛选出 2 个项目")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "清除筛选" }))
     await waitFor(() => {
@@ -335,7 +383,7 @@ describe("公司首页项目总览：筛选与导航", () => {
         expect.objectContaining({ status: undefined, q: undefined, page: 1 }),
       )
     })
-    expect(screen.getByRole("button", { name: "清除筛选" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled()
   })
 
   it("名称搜索与状态筛选都会带给接口，并回到第一页", async () => {
@@ -375,6 +423,46 @@ describe("公司首页项目总览：筛选与导航", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe(`/projects/${PROJECT_A.id}/home`)
     })
+  })
+})
+
+describe("公司首页项目总览：分页与版式", () => {
+  it("每页 6 个：请求带 pageSize=6，分页器只显示居中页码并可切换", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success({ ...overviewData(), total: 13 }))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenCalledWith(expect.objectContaining({ page: 1, pageSize: 6 }))
+    })
+
+    const pager = document.querySelector('[data-slot="overview-pager"]')
+    expect(pager).not.toBeNull()
+    const pageButtons = Array.from(pager?.querySelectorAll("button") ?? [])
+    expect(pageButtons.map((button) => button.textContent)).toEqual(["1", "2", "3"])
+    expect(pageButtons[0]).toHaveAttribute("aria-current", "page")
+
+    await user.click(pageButtons[1] as HTMLButtonElement)
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, pageSize: 6 }),
+      )
+    })
+  })
+
+  it("统计卡趋势线是带渐变填充的面积图 + 1.6px 折线", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const areas = document.querySelectorAll('[data-slot="overview-sparkline-area"]')
+    expect(areas).toHaveLength(4)
+    for (const area of areas) {
+      const fill = area.getAttribute("fill") ?? ""
+      expect(fill).toMatch(/^url\(#overview-area-gradient-/u)
+    }
+    expect(areas[0]?.closest("svg")?.querySelectorAll("stop")).toHaveLength(2)
+    expect(document.querySelectorAll('[data-slot="overview-sparkline-line"]')).toHaveLength(4)
   })
 })
 

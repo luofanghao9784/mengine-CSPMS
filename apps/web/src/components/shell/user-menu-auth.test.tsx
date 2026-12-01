@@ -167,6 +167,8 @@ describe("登录页记住登录", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
+    // 顶栏用户菜单副标题显示当前用户的真实脱敏手机号（不写死演示文案）。
+    expect(screen.getByText("000****0001")).toBeInTheDocument()
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     for (const storage of [window.localStorage, window.sessionStorage]) {

@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react"
-import { ChevronDown, KeyRound, LogOut } from "lucide-react"
-import { cn } from "cn"
+import { KeyRound, LogOut } from "lucide-react"
 
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog/types"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import { cssTransition } from "@/components/motion"
 import { apiRequest } from "@/lib/api/client"
 import { ApiError } from "@/lib/api/errors"
 import { validatePasswordChange } from "@/lib/password-policy"
 
 export interface UserMenuProps {
   readonly displayName: string
+  /** 当前用户的脱敏手机号，显示在姓名下方；不传时只显示姓名。 */
+  readonly phoneMasked?: string
   readonly onLogout: () => void | Promise<void>
   readonly onPasswordChanged: () => void | Promise<void>
 }
@@ -31,7 +30,7 @@ function initialsFromDisplayName(name: string): string {
   return trimmed.slice(0, 1)
 }
 
-export function UserMenu({ displayName, onLogout, onPasswordChanged }: UserMenuProps) {
+export function UserMenu({ displayName, phoneMasked, onLogout, onPasswordChanged }: UserMenuProps) {
   const menuId = useId()
   const rootRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -117,6 +116,7 @@ export function UserMenu({ displayName, onLogout, onPasswordChanged }: UserMenuP
         rootRef={rootRef}
         menuId={menuId}
         displayName={displayName}
+        phoneMasked={phoneMasked}
         open={open}
         onToggle={() => setOpen((previous) => !previous)}
         onChangePassword={() => {
@@ -163,6 +163,7 @@ interface UserMenuDropdownProps {
   readonly rootRef: RefObject<HTMLDivElement | null>
   readonly menuId: string
   readonly displayName: string
+  readonly phoneMasked?: string
   readonly open: boolean
   readonly onToggle: () => void
   readonly onChangePassword: () => void
@@ -173,6 +174,7 @@ function UserMenuDropdown({
   rootRef,
   menuId,
   displayName,
+  phoneMasked,
   open,
   onToggle,
   onChangePassword,
@@ -186,20 +188,26 @@ function UserMenuDropdown({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={`${menuId}-menu`}
-        className="flex items-center gap-2 rounded-md py-1 pr-1 pl-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex items-center gap-2 rounded-md py-1 pr-1 pl-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
         onClick={onToggle}
       >
-        <Avatar size="sm">
-          <AvatarFallback>{initialsFromDisplayName(displayName)}</AvatarFallback>
-        </Avatar>
-        <span className="hidden min-w-0 flex-col items-start leading-tight sm:flex">
-          <span className="max-w-[8rem] truncate text-[13px] font-medium">{displayName}</span>
-        </span>
-        <ChevronDown
+        <span
           aria-hidden="true"
-          className={cn("size-3.5 text-muted-foreground", open ? "rotate-180" : "")}
-          style={{ transition: cssTransition("transform", "fast") }}
-        />
+          data-slot="shell-user-avatar"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[12px] font-semibold text-white shadow-[0_0_0_2px_var(--card),0_0_0_3px_var(--brand-500)]"
+        >
+          {initialsFromDisplayName(displayName)}
+        </span>
+        <span className="hidden min-w-0 flex-col items-start leading-tight sm:flex">
+          <span className="max-w-[8rem] truncate text-[13px] leading-[1.2] font-medium">
+            {displayName}
+          </span>
+          {phoneMasked === undefined ? null : (
+            <span className="max-w-[8rem] truncate text-[11px] text-muted-foreground">
+              {phoneMasked}
+            </span>
+          )}
+        </span>
       </button>
       {open ? (
         <div
