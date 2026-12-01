@@ -106,7 +106,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
         >
           <DotGrid
             dotSize={3}
-            gap={22}
+            gap={19}
             baseColor="#2c3442"
             activeColor="#e5671a"
             proximity={150}
@@ -215,7 +215,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
                     className="text-[11px] text-ink-400"
                   >
                     近 3 月{" "}
-                    <b className="font-medium text-brand-300 tnum">{formatTrendDelta(delta)}</b>
+                    <b className="font-medium text-brand-300">{formatTrendDelta(delta)}</b>
                   </span>
                 )}
               </div>

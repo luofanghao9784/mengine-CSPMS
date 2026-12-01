@@ -88,7 +88,7 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         </span>
         <kbd
           aria-hidden="true"
-          className="rounded-[4px] border border-border bg-muted px-1.5 py-px text-[11px] font-normal text-muted-foreground"
+          className="rounded-[4px] border border-border bg-muted px-1.5 py-px font-sans text-[11px] leading-[1.5] font-normal text-muted-foreground"
         >
           ⌘K
         </kbd>
