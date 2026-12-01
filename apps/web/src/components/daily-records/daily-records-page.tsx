@@ -49,6 +49,7 @@ import {
   localDateInUtc8,
   recordGroupLabel,
   recordStatusLabel,
+  recordTailCapability,
   type DailyRecordStatus,
   type RecordDateFieldDef,
   type RecordFieldDef,
@@ -651,12 +652,23 @@ export function DailyRecordsPage({
     const definition = findRecordSubType(row.groupCode, row.subType)
     if (definition === undefined) return
     const restored = valuesFromContent(definition, row.content)
+    const capability = recordTailCapability(definition)
+    const storedTail = recordTailDraftFromRecord(row)
     setEditing(row)
     setFormSubType(definition)
     setFormValues({ ...restored.values, recordDate: row.recordDate })
     setArrayRows(restored.arrays)
-    setContactFormDrafts(noticeContactFormDraftsFromRecord(row))
-    setTailDraft(recordTailDraftFromRecord(row))
+    setContactFormDrafts(
+      capability.noticeForm
+        ? noticeContactFormDraftsFromRecord(row)
+        : createEmptyNoticeContactFormDrafts(),
+    )
+    // F-70 只暂存该子表单支持的尾部；不支持的既不上传也不随保存提交。
+    setTailDraft({
+      files: capability.files ? storedTail.files : [],
+      images: capability.images ? storedTail.images : [],
+      watermark: capability.watermark ? storedTail.watermark : "",
+    })
     setFormDirty(false)
     setFormError(undefined)
     setFormOpen(true)
@@ -732,6 +744,7 @@ export function DailyRecordsPage({
       return false
     }
     const tailInput = recordTailWriteInput(tailDraft)
+    const capability = recordTailCapability(formSubType)
 
     setFormBusy(true)
     setFormError(undefined)
@@ -742,15 +755,20 @@ export function DailyRecordsPage({
         recordDate,
         content,
         action,
-        contactForm: isNoticeContactFormDecided(noticeFormStatuses?.contact_form)
-          ? undefined
-          : draftToWriteInput(contactFormDrafts.contact_form),
-        notice: isNoticeContactFormDecided(noticeFormStatuses?.notice)
-          ? undefined
-          : draftToWriteInput(contactFormDrafts.notice),
-        fileIds: tailInput.fileIds,
-        imageIds: tailInput.imageIds,
-        watermark: tailInput.watermark,
+        // F-70 子表单没有的尾部项不提交；编辑历史数据时缺省即原样保留，清空由接口在传空值时处理。
+        ...(capability.noticeForm
+          ? {
+            contactForm: isNoticeContactFormDecided(noticeFormStatuses?.contact_form)
+              ? undefined
+              : draftToWriteInput(contactFormDrafts.contact_form),
+            notice: isNoticeContactFormDecided(noticeFormStatuses?.notice)
+              ? undefined
+              : draftToWriteInput(contactFormDrafts.notice),
+          }
+          : {}),
+        ...(capability.files ? { fileIds: tailInput.fileIds } : {}),
+        ...(capability.images ? { imageIds: tailInput.imageIds } : {}),
+        ...(capability.watermark ? { watermark: tailInput.watermark } : {}),
       }
       const result = editing === null
         ? await api.create(projectId, input)
@@ -958,9 +976,13 @@ export function DailyRecordsPage({
       { id: "content", title: formSubType.label },
     ]
 
+  const formTail = recordTailCapability(formSubType)
+  const showTailUploads = formTail.files || formTail.images || formTail.watermark
+
   const detailSubType = detail === null
     ? undefined
     : findRecordSubType(detail.groupCode, detail.subType)
+  const detailTail = recordTailCapability(detailSubType)
 
   const deleteTargetSubType = deleteTarget === null
     ? undefined
@@ -1141,7 +1163,7 @@ export function DailyRecordsPage({
           )
         }}
       >
-        {formSubType !== null ? (
+        {formSubType !== null && formTail.noticeForm ? (
           <NoticeContactFormSection
             drafts={contactFormDrafts}
             onChange={(next) => {
@@ -1155,7 +1177,7 @@ export function DailyRecordsPage({
             imageApi={noticeImageApi}
           />
         ) : null}
-        {formSubType !== null ? (
+        {formSubType !== null && showTailUploads ? (
           <RecordTailUploadsSection
             draft={tailDraft}
             onChange={(next) => {
@@ -1164,6 +1186,7 @@ export function DailyRecordsPage({
             }}
             disabled={formBusy}
             api={tailAttachmentApi}
+            capability={formTail}
           />
         ) : null}
         {formError !== undefined ? (
@@ -1213,6 +1236,7 @@ export function DailyRecordsPage({
             images={detail.images}
             watermark={detail.watermark}
             api={tailAttachmentApi}
+            capability={detailTail}
           />
         ) : null}
         {detail?.status === "returned" && detail.returnReason !== null ? (

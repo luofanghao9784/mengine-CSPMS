@@ -103,6 +103,8 @@ export const ERROR_CODES = {
   recordAttachmentConflict: 'RECORD_ATTACHMENT_CONFLICT',
   /** 记录尾部水印内容超过 100 字（我方口径）。 */
   recordWatermarkTooLong: 'RECORD_WATERMARK_TOO_LONG',
+  /** 该子表单按立达口径没有这一项公共尾部，请求里却传了非空值。 */
+  recordTailItemNotAllowed: 'RECORD_TAIL_ITEM_NOT_ALLOWED',
   /** 事件不存在，或不属于当前项目（跨项目/跨公司一律不泄露存在性）。 */
   eventNotFound: 'EVENT_NOT_FOUND',
   /** 事件已完成，不能再处理。 */

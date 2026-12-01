@@ -240,6 +240,8 @@ export const paymentClaimGroup: RecordGroupDef = {
     {
       code: "investment_advice",
       label: "投资建议书",
+      // F-70 立达 notice_investment：没有联系单/通知单、上传文件、上传图片、水印内容。
+      tail: { noticeForm: false, files: false, images: false, watermark: false },
       fields: [
         {
           id: "reason",

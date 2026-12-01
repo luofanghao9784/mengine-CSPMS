@@ -123,12 +123,25 @@ export type RecordFieldDef =
   | RecordHazardFieldDef
   | RecordChecklistFieldDef
 
+/**
+ * F-70 记录公共尾部能力，与 `apps/api/src/data/daily-record-groups/types.ts` 同名同义。
+ * `noticeForm` 同时控制工作联系单与通知单；未配置的子表单默认四项全有。
+ */
+export interface RecordTailCapability {
+  readonly noticeForm: boolean
+  readonly files: boolean
+  readonly images: boolean
+  readonly watermark: boolean
+}
+
 export interface RecordSubTypeDef {
   readonly code: string
   readonly label: string
   readonly fields: readonly RecordFieldDef[]
   /** 跨字段规则（如送样时间不得早于取样时间），与后端 superRefine 同步。 */
   readonly validate?: (content: Readonly<Record<string, unknown>>) => string | null
+  /** F-70 尾部能力例外；缺省表示四项全有。 */
+  readonly tail?: RecordTailCapability
 }
 
 export interface RecordPendingSubTypeDef {

@@ -15,8 +15,10 @@ import {
   DAILY_RECORD_GROUP_CODES,
   DAILY_RECORD_STATUSES,
   buildDailyRecordSummary,
+  disallowedDailyRecordTailItems,
   isDailyRecordSubType,
   parseDailyRecordContent,
+  type DailyRecordTailWriteValues,
 } from '../data/daily-records-catalog.ts';
 import {
   DAILY_RECORD_WATERMARK_MAX_LENGTH,
@@ -311,6 +313,29 @@ function parseOrReply<T>(
   return parsed.data;
 }
 
+/**
+ * F-70 立达部分子表单没有某一项公共尾部；请求传了非空值就整笔拒绝，不落库。
+ * null / 空数组 / 空串 / 缺省都放行，历史数据可原样保留或清空。
+ */
+function rejectDisallowedTail(
+  reply: FastifyReply,
+  requestId: string,
+  groupCode: string,
+  subType: string,
+  body: DailyRecordTailWriteValues,
+): boolean {
+  const items = disallowedDailyRecordTailItems(groupCode, subType, body);
+  if (items.length === 0) return false;
+  sendError(
+    reply,
+    requestId,
+    400,
+    ERROR_CODES.recordTailItemNotAllowed,
+    `该记录表单不支持：${items.join('、')}`,
+  );
+  return true;
+}
+
 /** 对外响应不返回 tenant_id / project_id；记录已按项目范围校验。 */
 function presentDailyRecord(record: DailyRecordRecord) {
   return {
@@ -511,6 +536,9 @@ export function registerDailyRecordRoutes(
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '填写内容不合法');
         return;
       }
+      if (rejectDisallowedTail(reply, request.id, body.groupCode, body.subType, body)) {
+        return;
+      }
 
       const context = requestScopeOf(request, reply);
       if (context === null) return;
@@ -560,6 +588,9 @@ export function registerDailyRecordRoutes(
       const subType = body.subType ?? existing.subType;
       if (groupCode !== existing.groupCode || subType !== existing.subType) {
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '分组与子类型不可修改');
+        return;
+      }
+      if (rejectDisallowedTail(reply, request.id, groupCode, subType, body)) {
         return;
       }
       const parsed = parseDailyRecordContent(groupCode, subType, body.content);

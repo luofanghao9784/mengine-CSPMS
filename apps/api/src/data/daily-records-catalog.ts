@@ -24,9 +24,13 @@ import type {
   DailyRecordGroupEntry,
   DailyRecordGroupModule,
   DailyRecordSubTypeModule,
+  DailyRecordTailCapability,
 } from './daily-record-groups/types.ts';
 
-export type { DailyRecordContent } from './daily-record-groups/types.ts';
+export type {
+  DailyRecordContent,
+  DailyRecordTailCapability,
+} from './daily-record-groups/types.ts';
 
 /** 按任务口径固定顺序排列；F-41～F-43 只需替换对应占位行。 */
 export const DAILY_RECORD_GROUP_MODULES = [
@@ -121,6 +125,68 @@ export function dailyRecordSubTypeLabel(
   subType: string,
 ): string | undefined {
   return findGroupEntry(groupCode)?.subTypes.find((item) => item.code === subType)?.label;
+}
+
+/** F-70 未配置例外的子表单默认四项尾部全有。 */
+export const FULL_DAILY_RECORD_TAIL_CAPABILITY: DailyRecordTailCapability = {
+  noticeForm: true,
+  files: true,
+  images: true,
+  watermark: true,
+};
+
+/** 读取某子表单的尾部能力；未知子类型按默认全有处理（内容校验会先拒绝）。 */
+export function dailyRecordTailCapability(
+  groupCode: string,
+  subType: string,
+): DailyRecordTailCapability {
+  return findSubTypeModule(groupCode, subType)?.tail ?? FULL_DAILY_RECORD_TAIL_CAPABILITY;
+}
+
+export interface DailyRecordTailWriteValues {
+  readonly contactForm?: unknown;
+  readonly notice?: unknown;
+  readonly fileIds?: readonly string[];
+  readonly imageIds?: readonly string[];
+  readonly watermark?: string | null;
+}
+
+const TAIL_ITEM_LABELS = {
+  noticeForm: '工作联系单 / 通知单',
+  files: '上传文件',
+  images: '上传图片',
+  watermark: '水印内容',
+} as const;
+
+/**
+ * F-70 校验请求里的公共尾部是否被该子表单允许。
+ *
+ * 只拦「非空」值：null、空数组、空串与缺省都放行，便于历史数据编辑时原样保留或清空。
+ * 返回不允许的中文项名，空数组表示通过。
+ */
+export function disallowedDailyRecordTailItems(
+  groupCode: string,
+  subType: string,
+  values: DailyRecordTailWriteValues,
+): readonly string[] {
+  const capability = dailyRecordTailCapability(groupCode, subType);
+  const items: string[] = [];
+  const hasNoticeForm =
+    (values.contactForm !== null && values.contactForm !== undefined)
+    || (values.notice !== null && values.notice !== undefined);
+  if (!capability.noticeForm && hasNoticeForm) {
+    items.push(TAIL_ITEM_LABELS.noticeForm);
+  }
+  if (!capability.files && (values.fileIds?.length ?? 0) > 0) {
+    items.push(TAIL_ITEM_LABELS.files);
+  }
+  if (!capability.images && (values.imageIds?.length ?? 0) > 0) {
+    items.push(TAIL_ITEM_LABELS.images);
+  }
+  if (!capability.watermark && (values.watermark ?? '').trim().length > 0) {
+    items.push(TAIL_ITEM_LABELS.watermark);
+  }
+  return items;
 }
 
 export type ParsedDailyRecordContent =

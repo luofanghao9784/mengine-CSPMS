@@ -16,6 +16,8 @@ export const materialInspectionGroup: RecordGroupDef = {
     {
       code: "entry",
       label: "材料、构配件、设备报验",
+      // F-70 立达 report_for_inspection：有联系单/通知单、上传文件与水印，没有上传图片。
+      tail: { noticeForm: true, files: true, images: false, watermark: true },
       fields: [
         {
           id: "category",

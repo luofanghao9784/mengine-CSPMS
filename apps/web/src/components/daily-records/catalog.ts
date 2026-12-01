@@ -20,7 +20,11 @@ import { samplingGroup } from "./catalog-groups/sampling"
 import { sideStationGroup } from "./catalog-groups/side-station"
 import { acceptanceGroup } from "./catalog-groups/acceptance"
 import { meetingGroup } from "./catalog-groups/meeting"
-import type { RecordGroupDef } from "./catalog-groups/types"
+import type {
+  RecordGroupDef,
+  RecordSubTypeDef,
+  RecordTailCapability,
+} from "./catalog-groups/types"
 
 export type {
   RecordBooleanFieldDef,
@@ -42,6 +46,7 @@ export type {
   RecordSubTypeDef,
   RecordTableColumnDef,
   RecordTableFieldDef,
+  RecordTailCapability,
   RecordTextareaFieldDef,
   RecordTextFieldDef,
 } from "./catalog-groups/types"
@@ -85,6 +90,21 @@ export function findRecordSubType(
   subType: string,
 ): RecordGroupDef["subTypes"][number] | undefined {
   return findRecordGroup(groupCode)?.subTypes.find((item) => item.code === subType)
+}
+
+/** F-70 未配置例外的子表单默认四项尾部全有。 */
+export const FULL_RECORD_TAIL_CAPABILITY: RecordTailCapability = {
+  noticeForm: true,
+  files: true,
+  images: true,
+  watermark: true,
+}
+
+/** 子表单的尾部能力；未知子类型按默认全有处理。 */
+export function recordTailCapability(
+  subType: RecordSubTypeDef | null | undefined,
+): RecordTailCapability {
+  return subType?.tail ?? FULL_RECORD_TAIL_CAPABILITY
 }
 
 export function recordGroupLabel(groupCode: string): string {
