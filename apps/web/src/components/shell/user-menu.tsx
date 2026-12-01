@@ -204,7 +204,7 @@ function UserMenuDropdown({
           id={`${menuId}-menu`}
           role="menu"
           aria-labelledby={`${menuId}-trigger`}
-          className="absolute top-full right-0 z-50 mt-1 min-w-[10rem] rounded-md border bg-popover p-1 shadow-md"
+          className="absolute top-full right-0 z-50 mt-1 min-w-[10rem] rounded-lg border border-border bg-popover p-1 shadow-lg"
         >
           <Button
             type="button"

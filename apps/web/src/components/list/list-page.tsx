@@ -134,7 +134,7 @@ function ListPage<T extends { id: string }>({
     >
       {filters ? <div data-slot="list-page-filters">{filters}</div> : null}
 
-      <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10">
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
         {loadState === "loading" ? (
           <TableSkeleton rows={skeletonRows} columnWidths={[40, 96, 160, 120, 96]} />
         ) : null}
