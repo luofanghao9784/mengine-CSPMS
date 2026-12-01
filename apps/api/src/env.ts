@@ -232,6 +232,12 @@ export interface ApiEnv {
    */
   readonly FILE_ORPHAN_GRACE_MINUTES?: number | undefined;
   readonly FILE_CLEANUP_INTERVAL_MINUTES?: number | undefined;
+  /**
+   * F-69：原始环境变量里是否显式提供了 `FILE_CLEANUP_INTERVAL_MINUTES`。
+   * 选项字段上默认会补 60，单看数值无法区分「没写」和「写了 60」；测试环境只在
+   * 显式提供且大于 0 时启动定时清理。直接构造 `ApiEnv` 的测试夹具可省略（按未显式处理）。
+   */
+  readonly FILE_CLEANUP_INTERVAL_EXPLICIT?: boolean | undefined;
 }
 
 /** 环境变量校验失败；`problems` 逐条列出变量名与原因。 */
@@ -282,5 +288,9 @@ export function loadEnv(source: Record<string, string | undefined>): ApiEnv {
   return {
     ...data,
     FILE_STORAGE_DIR: data.FILE_STORAGE_DIR ?? DEFAULT_FILE_STORAGE_DIR,
+    // 在 schema 之外单独记录原始来源：`data` 里的数值会被默认值补齐，无法区分真假。
+    FILE_CLEANUP_INTERVAL_EXPLICIT:
+      source.FILE_CLEANUP_INTERVAL_MINUTES !== undefined &&
+      source.FILE_CLEANUP_INTERVAL_MINUTES.trim().length > 0,
   };
 }
