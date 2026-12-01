@@ -83,7 +83,8 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         className="hidden h-9 w-[320px] justify-start gap-2 rounded-[6.4px] border-border bg-card px-2.5 text-muted-foreground shadow-none hover:border-ink-300 hover:bg-card hover:text-foreground focus-visible:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/25 lg:inline-flex dark:bg-ink-900/40"
       >
         <Search aria-hidden="true" className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal">
+        {/* 设计稿用浏览器默认占位色 #757575，浅色/深色一致 */}
+        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal text-[#757575]">
           搜索项目、切换项目…
         </span>
         <kbd

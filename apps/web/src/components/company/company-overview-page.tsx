@@ -328,11 +328,12 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                   >
                     项目名称
                   </label>
+                  {/* 设计稿用浏览器默认占位色 #757575，浅色/深色一致 */}
                   <input
                     id="overview-project-q"
                     value={nameInput}
                     placeholder="按项目名称筛选"
-                    className="h-8 w-[170px] border-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground focus-visible:outline-none"
+                    className="h-8 w-[170px] border-0 bg-transparent text-[13px] outline-none placeholder:text-[#757575] focus-visible:outline-none"
                     onChange={(event) => setNameInput(event.target.value)}
                   />
                 </div>
