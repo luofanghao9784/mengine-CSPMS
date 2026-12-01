@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
+import {
+  computeConstructionProgress,
+  computeInvestmentCompletionRatio,
+  getProjectApprovedValues,
+  localDateInUtc8,
+} from './project-home.ts';
 import type { ProjectPosition, ProjectRecord, ProjectStatus } from './types.ts';
 
 interface ProjectRow {
@@ -266,16 +272,17 @@ export async function listProjectsPage(
   };
 }
 
-/** 公司首页项目总览固定的「待接入」指标键；顺序即前端展示顺序。 */
+/**
+ * 公司首页项目总览仍无数据来源的指标键；顺序即前端展示顺序。
+ * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」。
+ * 危大、事件、合同、监理费、施工人数本任务不做，保留键位供后续接入。
+ */
 export const OVERVIEW_PENDING_METRIC_KEYS = [
-  'siteLocation',
   'supervisionLog',
   'safetyLog',
   'hazardousWorks',
   'eventHandling',
-  'investmentProgress',
   'contractAmount',
-  'constructionProgress',
   'feeProgress',
   'workerCount',
 ] as const;
@@ -286,14 +293,11 @@ export type OverviewPendingMetricKey = (typeof OVERVIEW_PENDING_METRIC_KEYS)[num
 export type OverviewPendingMetrics = Readonly<Record<OverviewPendingMetricKey, null>>;
 
 const OVERVIEW_PENDING_METRICS: OverviewPendingMetrics = {
-  siteLocation: null,
   supervisionLog: null,
   safetyLog: null,
   hazardousWorks: null,
   eventHandling: null,
-  investmentProgress: null,
   contractAmount: null,
-  constructionProgress: null,
   feeProgress: null,
   workerCount: null,
 };
@@ -316,7 +320,13 @@ export type CompanyOverviewProject = {
   readonly chiefSupervisor: ChiefSupervisorSummary | null;
   readonly positions: readonly OverviewProjectPosition[];
   readonly partyCount: number;
-  /** 前端据此渲染「待接入」，与下方各 null 字段一一对应。 */
+  /** 建设地点：工程概况 `construction_site`，空串按 null。 */
+  readonly siteLocation: string | null;
+  /** 建设进度比例，与项目首页 `computeConstructionProgress().ratio` 同口径。 */
+  readonly constructionProgress: string | null;
+  /** 投资完成比例，与项目首页 `computeInvestmentCompletionRatio` 同口径。 */
+  readonly investmentProgress: string | null;
+  /** 仍待接入的指标键；前端按具体字段渲染，不再显示「N 项指标」占位。 */
   readonly pendingMetrics: readonly OverviewPendingMetricKey[];
 } & OverviewPendingMetrics;
 
@@ -325,6 +335,17 @@ export interface CompanyOverviewCounts {
   readonly inProgress: number;
   readonly closing: number;
   readonly total: number;
+}
+
+export interface CompanyOverviewTrendPoint extends CompanyOverviewCounts {
+  readonly date: string;
+}
+
+export type CompanyOverviewTrendDelta = CompanyOverviewCounts;
+
+export interface CompanyOverviewTrend {
+  readonly points: readonly CompanyOverviewTrendPoint[];
+  readonly delta: CompanyOverviewTrendDelta;
 }
 
 export interface CompanyOverviewQuery {
@@ -338,6 +359,8 @@ export interface CompanyOverviewQuery {
 export interface CompanyOverviewResult {
   readonly tenant: { readonly id: string; readonly name: string };
   readonly counts: CompanyOverviewCounts;
+  /** 近 3 个月每 7 天一个点，共 14 个点，最后一点为今天。 */
+  readonly trend: CompanyOverviewTrend;
   readonly projects: readonly CompanyOverviewProject[];
   /** 当前筛选条件下的项目总数（分页用）。 */
   readonly total: number;
@@ -396,12 +419,20 @@ interface OverviewProjectRow extends ProjectRow {
   chief_display_name: string | null;
   party_count: number;
   positions: OverviewProjectPosition[] | null;
+  construction_site: string | null;
+  building_installation_investment: string | null;
 }
 
 function toCompanyOverviewProject(
   row: OverviewProjectRow,
   now: Date,
+  approvedValues: ReadonlyMap<string, string>,
 ): CompanyOverviewProject {
+  const today = localDateInUtc8(now);
+  const siteLocation =
+    row.construction_site !== null && row.construction_site.trim().length > 0
+      ? row.construction_site
+      : null;
   return {
     id: row.id,
     code: row.code,
@@ -417,16 +448,116 @@ function toCompanyOverviewProject(
         : { memberId: row.chief_member_id, displayName: row.chief_display_name },
     positions: row.positions ?? [],
     partyCount: row.party_count,
+    siteLocation,
+    constructionProgress: computeConstructionProgress(row.start_date, row.end_date, today).ratio,
+    investmentProgress: computeInvestmentCompletionRatio(
+      row.building_installation_investment,
+      approvedValues.get(row.id) ?? '0.00',
+    ),
     pendingMetrics: OVERVIEW_PENDING_METRIC_KEYS,
     ...OVERVIEW_PENDING_METRICS,
   };
 }
 
+/** 近 3 个月趋势的固定形状：14 个点、每 7 天一个，最后一点是今天（UTC+8）。 */
+export const OVERVIEW_TREND_POINT_COUNT = 14;
+export const OVERVIEW_TREND_STEP_DAYS = 7;
+
+interface OverviewTrendRow {
+  date: string;
+  negotiating: number;
+  in_progress: number;
+  closing: number;
+}
+
+/**
+ * 按状态事件还原每个抽样点的三态计数。
+ *
+ * 口径（真实数据，不估算）：
+ * - 项目在时刻 T 的状态 = `at <= T` 的最后一条事件的 `to_status`；
+ * - T 之前没有事件时，取 T 之后第一条事件的 `from_status`；
+ * - 没有任何事件时取 `projects.status`；
+ * - 项目 `created_at > T` 时在该点不计入；
+ * - T 取 Asia/Shanghai 当天的次日 00:00（即当地 24:00）。
+ *
+ * 一条 SQL 完成：抽样点用 generate_series 生成，可见性与计数/列表共用同一套条件。
+ */
+async function getOverviewTrend(
+  db: Db,
+  visibilityParams: readonly [string, boolean, string],
+  now: Date,
+): Promise<CompanyOverviewTrend> {
+  const result = await db.query<OverviewTrendRow>(
+    `WITH bounds AS (
+       SELECT (
+         ($4::timestamptz AT TIME ZONE 'Asia/Shanghai')::date
+         - ((${OVERVIEW_TREND_POINT_COUNT - 1} - g.i) * ${OVERVIEW_TREND_STEP_DAYS})
+       )::date AS d
+       FROM generate_series(0, ${OVERVIEW_TREND_POINT_COUNT - 1}) AS g(i)
+     ),
+     visible AS (
+       SELECT p.id, p.status, p.created_at
+       FROM projects p
+       ${OVERVIEW_VISIBLE_WHERE}
+     ),
+     states AS (
+       SELECT b.d, v.id,
+              CASE
+                WHEN v.created_at > ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai') THEN NULL
+                ELSE COALESCE(
+                  (SELECT e.to_status
+                   FROM project_status_events e
+                   WHERE e.tenant_id = $1 AND e.project_id = v.id
+                     AND e.at <= ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+                   ORDER BY e.at DESC, e.id DESC
+                   LIMIT 1),
+                  (SELECT e.from_status
+                   FROM project_status_events e
+                   WHERE e.tenant_id = $1 AND e.project_id = v.id
+                     AND e.at > ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
+                   ORDER BY e.at ASC, e.id ASC
+                   LIMIT 1),
+                  v.status
+                )
+              END AS status
+       FROM bounds b
+       CROSS JOIN visible v
+     )
+     SELECT to_char(b.d, 'YYYY-MM-DD') AS date,
+            COUNT(*) FILTER (WHERE s.status = 'negotiating')::int AS negotiating,
+            COUNT(*) FILTER (WHERE s.status = 'in_progress')::int AS in_progress,
+            COUNT(*) FILTER (WHERE s.status = 'closing')::int AS closing
+     FROM bounds b
+     LEFT JOIN states s ON s.d = b.d
+     GROUP BY b.d
+     ORDER BY b.d`,
+    [...visibilityParams, now.toISOString()],
+  );
+
+  const points: CompanyOverviewTrendPoint[] = result.rows.map((row) => ({
+    date: row.date,
+    negotiating: row.negotiating,
+    inProgress: row.in_progress,
+    closing: row.closing,
+    total: row.negotiating + row.in_progress + row.closing,
+  }));
+  const first = points[0];
+  const last = points[points.length - 1];
+  const delta: CompanyOverviewTrendDelta = {
+    negotiating: (last?.negotiating ?? 0) - (first?.negotiating ?? 0),
+    inProgress: (last?.inProgress ?? 0) - (first?.inProgress ?? 0),
+    closing: (last?.closing ?? 0) - (first?.closing ?? 0),
+    total: (last?.total ?? 0) - (first?.total ?? 0),
+  };
+  return { points, delta };
+}
+
 /**
  * 公司首页项目总览：只读聚合本公司商议中 / 进行中 / 结束申请中三类项目。
  *
- * 固定四次查询（租户、计数、当页项目、筛选总数），不随页大小产生 N+1：
- * 计数始终统计全部可见的三态项目，不受名称与状态筛选影响。
+ * 固定查询次数（租户、计数、趋势、当页项目、当页累计产值、筛选总数），
+ * 不随页大小产生 N+1：计数与趋势始终统计全部可见的三态项目，
+ * 不受名称与状态筛选影响。
  */
 export async function getCompanyOverview(
   db: Db,
@@ -472,6 +603,8 @@ export async function getCompanyOverview(
     total: countsRow.negotiating + countsRow.in_progress + countsRow.closing,
   };
 
+  const trend = await getOverviewTrend(db, visibilityParams, now);
+
   const offset = (query.page - 1) * query.pageSize;
   const itemsResult = await db.query<OverviewProjectRow>(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
@@ -480,8 +613,12 @@ export async function getCompanyOverview(
             chief.member_id AS chief_member_id,
             chief.display_name AS chief_display_name,
             COALESCE(parties.party_count, 0)::int AS party_count,
-            positions.positions
+            positions.positions,
+            prof.construction_site,
+            prof.building_installation_investment
      FROM projects p
+     LEFT JOIN project_profiles prof
+       ON prof.tenant_id = p.tenant_id AND prof.project_id = p.id
      LEFT JOIN LATERAL (
        SELECT COUNT(*)::int AS member_count
        FROM project_members pm
@@ -558,10 +695,19 @@ export async function getCompanyOverview(
     [...visibilityParams, q, status],
   );
 
+  const approvedValues = await getProjectApprovedValues(
+    db,
+    scope,
+    itemsResult.rows.map((row) => row.id),
+  );
+
   return {
     tenant,
     counts,
-    projects: itemsResult.rows.map((row) => toCompanyOverviewProject(row, now)),
+    trend,
+    projects: itemsResult.rows.map((row) =>
+      toCompanyOverviewProject(row, now, approvedValues),
+    ),
     total: countResult.rows[0]?.total ?? 0,
     page: query.page,
     pageSize: query.pageSize,

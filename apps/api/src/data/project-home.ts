@@ -560,6 +560,36 @@ interface PaymentTotalsRow {
   actual_paid_amount: string;
 }
 
+interface ProjectApprovedValueRow {
+  project_id: string;
+  approved_value: string;
+}
+
+/**
+ * 公司总览批量取「累计完成产值」：一次查询按项目分组，不随项目数产生 N+1。
+ * 口径与 `getProjectPaymentTotals` 的 approvedValue 完全一致。
+ */
+export async function getProjectApprovedValues(
+  db: Db,
+  scope: TenantScope,
+  projectIds: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (projectIds.length === 0) return new Map();
+  const result = await db.query<ProjectApprovedValueRow>(
+    `SELECT project_id,
+            COALESCE(SUM(NULLIF(content->>'supervisorApprovedValue', '')::numeric), 0)
+              ::numeric(20, 2)::text AS approved_value
+     FROM daily_records
+     WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+       AND group_code = 'payment_claim'
+       AND sub_type = 'construction_payment'
+       AND status <> 'draft'
+     GROUP BY project_id`,
+    [scope.tenantId, projectIds],
+  );
+  return new Map(result.rows.map((row) => [row.project_id, row.approved_value] as const));
+}
+
 /**
  * 投资指标口径（我方口径，立达计算规则未获取）：
  * 本项目非暂存「施工款项支付情况」（payment_claim / construction_payment）记录的

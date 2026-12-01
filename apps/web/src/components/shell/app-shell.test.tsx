@@ -110,6 +110,48 @@ describe("顶栏", () => {
     expect(screen.getByLabelText("用户菜单占位")).toHaveTextContent("测试-用户（演示）")
   })
 
+  it("正向：面包屑显示「工作台 / 页名」，页名取 pageTitle，标题 h1 仍保留", () => {
+    renderShell({ title: "梦擎监理管理系统", pageTitle: "测试-页名（演示）" })
+
+    const breadcrumb = screen.getByRole("navigation", { name: "面包屑" })
+    expect(breadcrumb).toHaveTextContent("工作台 / 测试-页名（演示）")
+    expect(screen.getByRole("heading", { level: 1, name: "测试-页名（演示）" })).toBeInTheDocument()
+    // 侧栏品牌仍用 title，不被页名替换。
+    expect(within(rail()).getByText("梦擎监理管理系统")).toBeInTheDocument()
+  })
+
+  it("正向：传入真实角色名时显示徽标，不传时不渲染", () => {
+    const first = renderShell({ roleName: "公司管理员" })
+    expect(screen.getByText("公司管理员")).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="shell-role-badge"]')).not.toBeNull()
+    first.unmount()
+
+    renderShell({ roleName: null })
+    expect(document.querySelector('[data-slot="shell-role-badge"]')).toBeNull()
+  })
+
+  it("正向：铃铛是禁用的视觉入口，无红点、无数字、无点击行为", async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    const bell = screen.getByRole("button", { name: "通知" })
+    expect(bell).toBeDisabled()
+    expect(bell).toHaveAttribute("title", "通知功能暂未开放")
+    expect(bell.textContent).toBe("")
+    expect(bell.querySelector("[data-slot='badge']")).toBeNull()
+
+    await user.click(bell)
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+
+  it("反向：传入 headerActions 时真实顶栏不再渲染「测试-用户（演示）」占位", () => {
+    renderShell({ headerActions: <button type="button">真实用户菜单</button> })
+
+    expect(screen.queryByLabelText("用户菜单占位")).not.toBeInTheDocument()
+    expect(screen.queryByText("测试-用户（演示）")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "真实用户菜单" })).toBeInTheDocument()
+  })
+
   it("正向：顶栏有明暗切换按钮，aria-pressed 随切换变化", async () => {
     const user = userEvent.setup()
     renderShell()

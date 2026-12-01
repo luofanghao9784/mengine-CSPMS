@@ -17,11 +17,12 @@ import {
   SpotlightCard,
   motionVars,
 } from "@/components/motion"
-import type { CompanyOverview } from "@/lib/api/company-overview"
+import type { CompanyOverview, CompanyOverviewTrend } from "@/lib/api/company-overview"
 
 export type OverviewHeroProps = {
   tenantName: string | null
   counts: CompanyOverview["counts"] | null
+  trend: CompanyOverviewTrend | null
   loading: boolean
   reducedMotion: boolean
 }
@@ -38,10 +39,36 @@ const COUNT_CARDS: ReadonlyArray<{ key: OverviewCountKey; label: string; icon: L
 /** 入场用 reveal，悬停等微交互仍走 slow；两个时长都从令牌取，不写毫秒。 */
 const REVEAL_DURATION = motionVars("reveal")["--motion-duration"]
 
-/** 占比取整；total 为 0 时按 0% 处理，不做除零以外的任何推断。 */
-export function overviewRatioPercent(value: number, total: number): number {
-  if (total <= 0) return 0
-  return Math.round((value / total) * 100)
+/** 趋势增量显示：正数带「+」，负数用真正的减号「−」，0 显示「+0」。 */
+export function formatTrendDelta(value: number): string {
+  if (value > 0) return `+${value}`
+  if (value < 0) return `−${Math.abs(value)}`
+  return "+0"
+}
+
+/** 纯 SVG 迷你趋势线；少于两个点时返回 null，不画假线。 */
+export function buildSparkline(
+  values: readonly number[],
+  width = 240,
+  height = 34,
+  pad = 2,
+): { line: string; area: string } | null {
+  if (values.length < 2) return null
+  const max = Math.max(...values, 1)
+  const min = Math.min(...values)
+  const span = max - min || 1
+  const points = values.map((value, index) => {
+    const x = pad + (index * (width - pad * 2)) / (values.length - 1)
+    const y = height - pad - ((value - min) / span) * (height - pad * 2)
+    return [x, y] as const
+  })
+  const line = points
+    .map(([x, y], index) => `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`)
+    .join(" ")
+  return {
+    line,
+    area: `${line} L${width - pad} ${height} L${pad} ${height} Z`,
+  }
 }
 
 function StatSkeleton() {
@@ -60,7 +87,7 @@ function StatSkeleton() {
   )
 }
 
-export function OverviewHero({ tenantName, counts, loading, reducedMotion }: OverviewHeroProps) {
+export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion }: OverviewHeroProps) {
   return (
     <section
       data-slot="overview-hero"
@@ -140,7 +167,8 @@ export function OverviewHero({ tenantName, counts, loading, reducedMotion }: Ove
           }
 
           const Icon = card.icon
-          const percent = overviewRatioPercent(value, counts?.total ?? 0)
+          const delta = trend?.delta[card.key]
+          const sparkline = trend === null || trend === undefined ? null : buildSparkline(trend.points.map((point) => point[card.key]))
 
           return (
             <SpotlightCard
@@ -180,32 +208,43 @@ export function OverviewHero({ tenantName, counts, loading, reducedMotion }: Ove
                   />
                   <small className="ml-1 text-xs font-normal text-ink-400">个</small>
                 </p>
-                <span className="text-[11px] text-ink-400">
-                  占三态合计{" "}
-                  <b className="font-medium text-brand-300 tnum">{percent}%</b>
-                </span>
+                {delta === undefined ? null : (
+                  <span
+                    data-slot="overview-delta"
+                    data-count-key={card.key}
+                    className="text-[11px] text-ink-400"
+                  >
+                    近 3 月{" "}
+                    <b className="font-medium text-brand-300 tnum">{formatTrendDelta(delta)}</b>
+                  </span>
+                )}
               </div>
 
-              <span
-                aria-hidden="true"
-                className="mt-2 block h-1 overflow-hidden rounded bg-white/10"
-              >
-                <span
-                  data-slot="overview-ratio-fill"
+              {sparkline === null ? null : (
+                <svg
+                  data-slot="overview-sparkline"
                   data-count-key={card.key}
-                  className={cn(
-                    "block h-full rounded bg-gradient-to-r from-brand-400 to-brand-600",
-                    reducedMotion ? "" : "overview-grow",
-                  )}
-                  style={
-                    {
-                      width: `${percent}%`,
-                      "--overview-width": `${percent}%`,
-                      ...motionVars("reveal"),
-                    } as CSSProperties
-                  }
-                />
-              </span>
+                  aria-hidden="true"
+                  className="mt-1.5 block h-[34px] w-full"
+                  viewBox="0 0 240 34"
+                  preserveAspectRatio="none"
+                >
+                  <path
+                    className="stroke-brand-400/80"
+                    d={sparkline.area}
+                    fill="rgba(229, 103, 26, 0.12)"
+                    stroke="none"
+                  />
+                  <path
+                    data-slot="overview-sparkline-line"
+                    className={cn(
+                      "fill-none stroke-brand-400 [stroke-width:1.6]",
+                      reducedMotion ? "" : "overview-sparkline-draw",
+                    )}
+                    d={sparkline.line}
+                  />
+                </svg>
+              )}
             </SpotlightCard>
           )
         })}

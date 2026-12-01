@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from "react"
 import { Dialog as Drawer } from "@base-ui/react/dialog"
-import { ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
+import { Bell, ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
 import { cn } from "cn"
 
 import { EmptyState } from "@/components/business/empty-state"
@@ -178,11 +178,11 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
                     onFocus={(event) => showTooltip(item, event.currentTarget)}
                     onBlur={() => setTooltip(null)}
                     className={cn(
-                      "relative flex h-8 w-full items-center gap-2.5 rounded-md text-[13px]",
+                      "relative flex h-8 w-full items-center gap-2.5 rounded-lg text-[13px] transition-colors",
                       collapsed ? "justify-center" : "px-2.5",
                       active
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
+                        : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground",
                     )}
                   >
                     <Icon aria-hidden="true" className={cn("size-4 shrink-0", active && "text-sidebar-primary")} />
@@ -219,8 +219,15 @@ export interface AppShellProps {
   nav: NavConfig
   /** `requires` 的判定函数；不传时带 `requires` 的项按不可见处理 */
   canAccess?: NavAccessCheck
-  /** 顶栏标题；侧栏与抽屉顶部也用它，避免两个名字各写一份 */
+  /** 顶栏标题；侧栏品牌也用它，避免两个名字各写一份 */
   title?: string
+  /**
+   * 顶栏面包屑与页面标题（如「项目总览」）；不传时退回 `title`。
+   * 侧栏品牌仍用 `title`，两者分开后页面名不会替换成品牌名。
+   */
+  pageTitle?: string
+  /** 当前角色显示名（来自真实角色目录）；为空时不显示徽标。 */
+  roleName?: string | null
   /**
    * 当前路径的起始值；不传则读 `window.location.pathname`。
    * 它只在挂载时读一次，之后随前进后退与外壳内导航更新；**父组件后续改这个 prop 不会同步**，
@@ -256,6 +263,8 @@ export function AppShell({
   nav,
   canAccess,
   title = "梦擎监理管理系统",
+  pageTitle,
+  roleName,
   pathname,
   className,
   headerActions,
@@ -265,6 +274,7 @@ export function AppShell({
 }: AppShellProps) {
   const reduced = useReducedMotion()
   const path = usePathname(pathname)
+  const currentTitle = pageTitle ?? title
   // 分组与选中项只在配置、判定函数或路径变化时重算，避免每次渲染都换新数组。
   const groups = useMemo(() => visibleNavGroups(nav, canAccess), [nav, canAccess])
   const activeId = useMemo(() => findActiveItem(groups, path)?.id ?? null, [groups, path])
@@ -372,29 +382,63 @@ export function AppShell({
               <PanelLeftClose aria-hidden="true" className="size-4" />
             )}
           </button>
-          <h1 className="truncate text-sm font-medium">{title}</h1>
+          <nav
+            aria-label="面包屑"
+            className="flex min-w-0 items-center gap-2 text-[13px] text-muted-foreground"
+          >
+            <span className="shrink-0">工作台</span>{" "}
+            <span aria-hidden="true" className="text-muted-foreground/60">
+              /
+            </span>{" "}
+            <span
+              data-slot="shell-breadcrumb-current"
+              className="truncate font-medium text-foreground"
+            >
+              {currentTitle}
+            </span>
+          </nav>
+          {/* 页面标题保留在 DOM 里供读屏与既有用例使用，视觉上由面包屑承担。 */}
+          <h1 className="sr-only">{currentTitle}</h1>
           <div className="ml-auto flex items-center gap-2">
+            {roleName ? (
+              <span
+                data-slot="shell-role-badge"
+                className="hidden h-7 items-center gap-1.5 rounded-full bg-brand-50 px-2.5 text-[12px] font-medium text-brand-700 sm:inline-flex dark:bg-brand-400/15 dark:text-brand-300"
+              >
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-500" />
+                {roleName}
+              </span>
+            ) : null}
             <ThemeToggle />
+            {/* 系统暂无通知功能，只保留视觉入口：不可点、无红点、无数字。 */}
+            <button
+              type="button"
+              disabled
+              aria-label="通知"
+              title="通知功能暂未开放"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-50"
+            >
+              <Bell aria-hidden="true" className="size-4" />
+            </button>
             {headerActions ? (
               <div data-slot="shell-header-actions" className="flex items-center gap-2">
                 {headerActions}
               </div>
             ) : null}
           </div>
-          <div
-            data-slot="shell-user-placeholder"
-            className={cn(
-              "flex items-center gap-2 rounded-md py-1 pr-1 pl-2",
-              headerActions ? "" : "ml-auto",
-            )}
-            aria-label="用户菜单占位"
-          >
-            <Avatar size="sm">
-              <AvatarFallback>测</AvatarFallback>
-            </Avatar>
-            <span className="hidden text-xs text-muted-foreground sm:inline">测试-用户（演示）</span>
-            <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
-          </div>
+          {headerActions ? null : (
+            <div
+              data-slot="shell-user-placeholder"
+              className="ml-auto flex items-center gap-2 rounded-md py-1 pr-1 pl-2"
+              aria-label="用户菜单占位"
+            >
+              <Avatar size="sm">
+                <AvatarFallback>测</AvatarFallback>
+              </Avatar>
+              <span className="hidden text-xs text-muted-foreground sm:inline">测试-用户（演示）</span>
+              <ChevronDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
+            </div>
+          )}
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
