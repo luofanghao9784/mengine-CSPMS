@@ -179,20 +179,20 @@ export function WorkspaceSwitcher({
       >
         <span
           aria-hidden="true"
-          className="flex size-[22px] shrink-0 items-center justify-center rounded-[6.4px] bg-brand-400/15 text-brand-400"
+          className="flex size-[24px] shrink-0 items-center justify-center rounded-[6.4px] bg-brand-400/15 text-brand-400"
         >
           {currentProjectId !== null ? (
-            <FolderKanban className="size-[13px]" />
+            <FolderKanban className="size-[14px]" />
           ) : (
-            <Building2 className="size-[13px]" />
+            <Building2 className="size-[14px]" />
           )}
         </span>
         {!collapsed && (
           <>
-            <span className="min-w-0 flex-1 truncate text-left text-[12.5px] font-medium">
+            <span className="min-w-0 flex-1 truncate text-left text-[14px] leading-[1.5] font-medium">
               {triggerLabel}
             </span>
-            <ChevronsUpDown aria-hidden="true" className="size-3.5 shrink-0 text-ink-400" />
+            <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-ink-400" />
           </>
         )}
         {collapsed && <span className="sr-only">打开工作区切换器</span>}
