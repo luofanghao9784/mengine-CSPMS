@@ -204,7 +204,7 @@ export function WorkspaceSwitcher({
                   onKeyDown={onSearchKeyDown}
                   placeholder={layer === "company" ? "搜索公司" : "搜索项目"}
                   aria-label="搜索工作区"
-                  className="h-9 pl-8 text-xs"
+                  className="h-8 pl-8 text-xs"
                   autoFocus
                 />
               </div>

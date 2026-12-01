@@ -185,10 +185,10 @@ function FormDialog({
             ) : null}
           </DialogHeader>
 
-          <div className="max-h-[min(60vh,28rem)] space-y-6 overflow-y-auto pr-2">
+          <div className="max-h-[min(60vh,28rem)] space-y-6 overflow-y-auto pr-1">
             {fieldsByGroup.map(({ group, fields: groupFields }) => (
-              <fieldset key={group.id} className="space-y-4">
-                <legend className="w-full border-b border-border pb-2 text-sm font-medium text-foreground">{group.title}</legend>
+              <fieldset key={group.id} className="space-y-3">
+                <legend className="text-sm font-medium text-foreground">{group.title}</legend>
                 {group.description ? (
                   <p className="text-xs text-muted-foreground">{group.description}</p>
                 ) : null}

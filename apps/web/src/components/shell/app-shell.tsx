@@ -133,7 +133,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           data-active-id={activeId}
           data-motion-state={reduced ? "static" : "animated"}
           className={cn(
-            "pointer-events-none absolute top-0 left-0 w-[2px] rounded-r-full bg-sidebar-primary",
+            "pointer-events-none absolute top-0 left-0 w-[3px] rounded-r-full bg-sidebar-primary",
             reduced ? "" : "shell-nav-indicator",
           )}
           style={motionVars("normal") as CSSProperties}
@@ -145,7 +145,7 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           <div key={group.id} data-slot="shell-nav-group">
             <div
               className={cn(
-                "flex h-6 items-center text-xs font-medium text-ink-500 dark:text-ink-400",
+                "flex h-6 items-center text-[11px] font-medium text-sidebar-foreground/50",
                 collapsed ? "justify-center" : "px-2.5",
               )}
             >
@@ -299,16 +299,25 @@ export function AppShell({
         data-slot="shell-sidebar"
         data-collapsed={collapsed ? "true" : "false"}
         className={cn(
-          "relative hidden shrink-0 flex-col overflow-x-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground lg:flex",
+          "relative hidden shrink-0 flex-col overflow-x-hidden bg-sidebar text-sidebar-foreground lg:flex",
           reduced ? "" : "shell-rail",
         )}
         style={railStyle}
       >
+        <span
+          aria-hidden="true"
+          data-slot="shell-sidebar-topline"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent dark:via-brand-400/60"
+        />
         <ShellSidebarProvider value={railSidebarContext}>
-          <div className={cn("flex h-14 shrink-0 items-center gap-2.5 border-b border-sidebar-border", collapsed ? "justify-center" : "px-4")}>
+          <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-4")}>
             <span
               data-slot="shell-logo"
-              className="relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-primary text-xs font-semibold text-primary-foreground"
+              style={motionVars("reveal") as CSSProperties}
+              className={cn(
+                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-primary text-xs font-semibold text-primary-foreground",
+                reduced ? "" : "shell-logo-shine",
+              )}
             >
               梦
             </span>
@@ -338,7 +347,7 @@ export function AppShell({
             总览 Hero / DotGrid 盖住，用户菜单下拉因此点不到。固定抬到内容区之上。 */}
         <header
           data-slot="shell-header"
-          className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card px-4 backdrop-blur-md"
+          className="relative z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-card/80 px-4 backdrop-blur-md dark:bg-ink-950/55"
         >
           <button
             type="button"
@@ -406,13 +415,13 @@ export function AppShell({
             aria-label="侧边导航"
             data-slot="shell-drawer"
             className={cn(
-              "fixed inset-y-0 left-0 z-50 flex flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground outline-none lg:hidden",
+              "fixed inset-y-0 left-0 z-50 flex flex-col bg-sidebar text-sidebar-foreground outline-none lg:hidden",
               reduced ? "" : "shell-drawer-panel",
             )}
             style={{ ...motionVars("slow"), width: `${SIDEBAR_WIDTH_PX.expanded}px` } as CSSProperties}
           >
             <ShellSidebarProvider value={drawerSidebarContext}>
-              <div className="flex h-14 shrink-0 items-center justify-between border-b border-sidebar-border px-4">
+              <div className="flex h-14 shrink-0 items-center justify-between px-4">
                 <span className="truncate text-[13px] font-semibold">{title}</span>
                 <Drawer.Close
                   aria-label="关闭导航抽屉"

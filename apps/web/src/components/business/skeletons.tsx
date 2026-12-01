@@ -24,7 +24,7 @@ function TableSkeleton({
   const lastColumn = columnWidths.length - 1
 
   return (
-    <div data-slot="table-skeleton" aria-hidden="true" className={cn("divide-y divide-border", className)}>
+    <div data-slot="table-skeleton" aria-hidden="true" className={cn("divide-y", className)}>
       {Array.from({ length: rows }, (_, row) => (
         <div key={row} className={cn("flex items-center gap-6 px-4", rowClassName)}>
           {columnWidths.map((width, column) => (

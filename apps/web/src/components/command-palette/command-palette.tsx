@@ -120,7 +120,7 @@ export function CommandPalette({
         <CommandDialog.Backdrop
           data-slot="cmdk-backdrop"
           className={cn(
-            "fixed inset-0 z-50 bg-ink-950/40",
+            "fixed inset-0 z-50 bg-ink-950/30 backdrop-blur-[2px]",
             reduced ? "" : "cmdk-backdrop-animated",
           )}
           style={panelStyle}
@@ -131,12 +131,12 @@ export function CommandPalette({
           aria-label="命令面板"
           data-slot="cmdk-panel"
           className={cn(
-            "fixed top-[14vh] left-1/2 z-50 flex w-[min(600px,calc(100%-2rem))] flex-col overflow-hidden rounded-lg border border-border bg-card text-card-foreground shadow-lg outline-none",
+            "fixed top-[14vh] left-1/2 z-50 flex w-[min(600px,calc(100%-2rem))] flex-col overflow-hidden rounded-xl border bg-card text-card-foreground shadow-2xl outline-none",
             reduced ? "-translate-x-1/2" : "cmdk-panel-animated",
           )}
           style={panelStyle}
         >
-          <div className="flex h-12 items-center gap-3 border-b border-border px-4">
+          <div className="flex h-12 items-center gap-3 border-b px-4">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <input
               ref={inputRef}
@@ -169,7 +169,7 @@ export function CommandPalette({
             ) : (
               filtered.map((group) => (
                 <div key={group.id} className="pb-1">
-                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                  <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
                     {group.label}
                   </div>
                   {group.items.map((item) => {
@@ -187,7 +187,7 @@ export function CommandPalette({
                         className={cn(
                           "flex h-9 cursor-default items-center gap-3 rounded-md px-2 text-[13px]",
                           selected
-                            ? "bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300"
+                            ? "bg-muted text-foreground"
                             : "text-foreground/80",
                         )}
                       >
@@ -229,7 +229,7 @@ export function CommandPalette({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between border-t bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">
             <span className="flex flex-wrap items-center gap-3">
               <span>
                 <Kbd>↑</Kbd> <Kbd>↓</Kbd> 选择
