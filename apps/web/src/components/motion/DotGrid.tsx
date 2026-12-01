@@ -57,6 +57,7 @@ const mixColor = (from: Rgb, to: Rgb, amount: number): Rgb => {
  * - 只在有位移（指针在场或回弹未停）时跑 rAF，静止后完全停住，不常驻重绘；
  * - 页面不可见（`visibilitychange`）或画布滚出视口时立即取消 rAF；
  * - 系统开启「减少动态效果」时只静态绘制一次，不挂指针监听、不跑 rAF；
+ * - 元素尺寸为 0（例如所在层 display:none）时不建网格、不绘制，恢复尺寸后由 ResizeObserver 补绘；
  * - 卸载时取消 rAF、断开两个 Observer、移除全部监听。
  */
 const DotGrid = ({
@@ -86,8 +87,9 @@ const DotGrid = ({
     const half = dotSize / 2
 
     let dots: Dot[] = []
-    let width = 1
-    let height = 1
+    let width = 0
+    let height = 0
+    let visible = false
     let pointer = { x: 0, y: 0, active: false }
     const eased = { x: 0, y: 0, presence: 0 }
     let hidden = document.hidden
@@ -104,6 +106,15 @@ const DotGrid = ({
 
     const layout = () => {
       const rect = canvas.getBoundingClientRect()
+      // display:none 或尚未布局时尺寸为 0：不建网格、不绘制，避免隐藏层空跑。
+      if (rect.width <= 0 || rect.height <= 0) {
+        visible = false
+        width = 0
+        height = 0
+        dots = []
+        return
+      }
+      visible = true
       width = Math.max(1, Math.round(rect.width))
       height = Math.max(1, Math.round(rect.height))
       const ratio = Math.min(window.devicePixelRatio || 1, 2)
@@ -120,7 +131,7 @@ const DotGrid = ({
     }
 
     const paint = () => {
-      if (!context) return
+      if (!context || !visible) return
       context.clearRect(0, 0, width, height)
       for (const dot of dots) {
         const dx = dot.x - eased.x
@@ -144,7 +155,7 @@ const DotGrid = ({
     }
 
     const loop = createFrameLoop((delta) => {
-      if (hidden || !onScreen) return false
+      if (hidden || !onScreen || !visible) return false
       const follow = Math.min(1, delta / MOTION_FOLLOW_MS)
       eased.x += (pointer.x - eased.x) * follow
       eased.y += (pointer.y - eased.y) * follow
@@ -156,11 +167,12 @@ const DotGrid = ({
     })
 
     const wake = () => {
-      if (hidden || !onScreen || settled()) return
+      if (hidden || !onScreen || !visible || settled()) return
       loop.wake()
     }
 
     const onPointerMove = (event: PointerEvent) => {
+      if (!visible) return
       const rect = canvas.getBoundingClientRect()
       const x = event.clientX - rect.left
       const y = event.clientY - rect.top
@@ -186,6 +198,10 @@ const DotGrid = ({
       typeof ResizeObserver === "function"
         ? new ResizeObserver(() => {
             layout()
+            if (!visible) {
+              loop.stop()
+              return
+            }
             paint()
           })
         : null

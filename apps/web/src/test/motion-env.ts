@@ -145,7 +145,7 @@ export function stubIntersectionObserver() {
 }
 
 /** jsdom 没有实现 canvas 2d，用这个桩让 DotGrid 真正执行绘制代码（而不是在 getContext 处提前返回）。 */
-export function stubCanvas2d() {
+export function stubCanvas2d(size: { width: number; height: number } = { width: 300, height: 200 }) {
   const calls: string[] = []
   const context = {
     setTransform: () => calls.push("setTransform"),
@@ -166,10 +166,10 @@ export function stubCanvas2d() {
     y: 0,
     left: 0,
     top: 0,
-    width: 300,
-    height: 200,
-    right: 300,
-    bottom: 200,
+    width: size.width,
+    height: size.height,
+    right: size.width,
+    bottom: size.height,
     toJSON: () => ({}),
   })
 

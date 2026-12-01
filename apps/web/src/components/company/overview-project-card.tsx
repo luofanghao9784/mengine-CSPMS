@@ -239,7 +239,7 @@ export function OverviewProjectCard({
       spotlightSize={280}
       disabled={reducedMotion}
       className={cn(
-        "overview-card group/card flex flex-col rounded-[11.2px] bg-card p-[18px] text-card-foreground dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
+        "overview-card group/card flex flex-col rounded-[11.2px] bg-white/[0.72] p-[18px] text-card-foreground backdrop-blur-[10px] dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
         reducedMotion ? "" : "overview-enter",
       )}
       style={

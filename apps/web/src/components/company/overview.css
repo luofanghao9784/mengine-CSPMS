@@ -95,6 +95,22 @@
   }
 }
 
+/* 浅色总览氛围：右上光晕缓慢呼吸；只挂在浅色层元素上，深色层不加动画。 */
+@keyframes overview-breathe {
+  from {
+    opacity: 0.6;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+.overview-ambience-breathe {
+  animation: overview-breathe 9s var(--motion-ease, ease-in-out) infinite alternate;
+}
+
 .overview-status-pulse > span[aria-hidden="true"] {
   animation: overview-status-pulse calc(var(--overview-reveal, var(--motion-duration)) * 3)
     var(--motion-ease) infinite;
@@ -221,7 +237,8 @@
   .overview-shimmer,
   .overview-sparkline-draw,
   .overview-area-fade,
-  .overview-status-pulse > span[aria-hidden="true"] {
+  .overview-status-pulse > span[aria-hidden="true"],
+  .overview-ambience-breathe {
     animation: none;
   }
 
