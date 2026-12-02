@@ -30,6 +30,7 @@ import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerPlatformHomeStatsRoutes } from './routes/platform-home-stats.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
+import { registerPlatformProjectApprovalRoutes } from './routes/platform-project-approvals.ts';
 import { registerPlatformTenantRoutes } from './routes/platform-tenants.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
@@ -271,6 +272,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPlatformRoutes(app, { db: appDb, logger });
   registerPlatformHomeStatsRoutes(app, { db: appDb, logger });
   registerPlatformTenantRoutes(app, { db: appDb, logger, env: options.env });
+  registerPlatformProjectApprovalRoutes(app, { db: appDb, logger });
   registerProjectRoutes(app, { db: appDb, logger });
   registerProjectHomeRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
