@@ -21,6 +21,7 @@ import {
   findCredentialById,
   findCredentialByPhone,
   findUserById,
+  recordAuthEvent,
   updatePasswordHash,
 } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
@@ -28,9 +29,12 @@ import type { AppLogger } from '../logging.ts';
 import type { ApiEnv } from '../env.ts';
 import {
   checkLoginRateLimit,
+  checkPasswordChangeRateLimit,
   clearLoginFailuresForPhone,
+  clearPasswordChangeFailuresForUser,
   loginRateLimitPolicyFrom,
   recordLoginFailure,
+  recordPasswordChangeFailure,
 } from '../session/rate-limit.ts';
 
 const MIN_NEW_PASSWORD_CHARS = 8;
@@ -50,6 +54,7 @@ const changePasswordBodySchema = z.object({
 
 const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
 const LOGIN_RATE_LIMITED_MESSAGE = '尝试次数过多，请稍后再试';
+const PASSWORD_CHANGE_RATE_LIMITED_MESSAGE = '修改密码尝试次数过多，请稍后再试';
 
 export interface AuthRoutesDeps {
   readonly env: ApiEnv;
