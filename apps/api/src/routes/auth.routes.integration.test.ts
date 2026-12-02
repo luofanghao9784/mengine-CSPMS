@@ -757,7 +757,8 @@ describe('F-18a 鉴权路由', () => {
               confirmPassword: TEST_PASSWORD_NEW,
             },
           });
-          expect(change.statusCode).toBe(204);
+          expect(change.statusCode).toBe(200);
+          expect(change.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
 
           const stored = await db.query<{ must_change_password: boolean }>(
             `SELECT must_change_password FROM users WHERE phone = $1`,
@@ -780,6 +781,240 @@ describe('F-18a 鉴权路由', () => {
           });
           expect(relogin.statusCode).toBe(200);
           expect(relogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 强制改密后重新签发会话：返回 200 与可用新令牌，旧令牌 401，会话行符合预期',
+      async () => {
+        await withUserHarness('must_change_reissue', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, {
+              phone,
+              displayName: '测试-强制改密-重签',
+              passwordHash: hash,
+            });
+            await db.query(`UPDATE users SET must_change_password = TRUE WHERE id = $1`, [user.id]);
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db, tokenService, logs }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(login.statusCode).toBe(200);
+          const loginBody = login.json<{
+            token: string;
+            mustChangePassword: boolean;
+            user: { id: string; displayName: string };
+          }>();
+          expect(loginBody.mustChangePassword).toBe(true);
+          const oldPayload = await tokenService.verify(loginBody.token);
+
+          const change = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${loginBody.token}` },
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(change.statusCode).toBe(200);
+          const changeBody = change.json<{
+            token: string;
+            expiresAt: string;
+            mustChangePassword: boolean;
+            user: { id: string; displayName: string };
+          }>();
+          expect(changeBody.mustChangePassword).toBe(false);
+          expect(changeBody.user).toEqual({
+            id: loginBody.user.id,
+            displayName: loginBody.user.displayName,
+          });
+          expect(changeBody.token).not.toBe(loginBody.token);
+          expect(Number.isNaN(Date.parse(changeBody.expiresAt))).toBe(false);
+          expect(JSON.stringify(changeBody)).not.toMatch(/password_hash|argon2/u);
+
+          const newPayload = await tokenService.verify(changeBody.token);
+          expect(newPayload.sub).toBe(oldPayload.sub);
+          expect(newPayload.sid).not.toBe(oldPayload.sid);
+          expect(newPayload.tv).toBe(oldPayload.tv + 1);
+          const expectedExpSeconds = Math.floor(Date.parse(changeBody.expiresAt) / 1000);
+          expect(Math.abs(newPayload.exp - expectedExpSeconds)).toBeLessThanOrEqual(1);
+
+          const oldMe = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${loginBody.token}` },
+          });
+          expect(oldMe.statusCode).toBe(401);
+          expect(oldMe.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const newMe = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${changeBody.token}` },
+          });
+          expect(newMe.statusCode).toBe(200);
+          expect(newMe.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword).toBe(
+            false,
+          );
+
+          const stored = await db.query<{ must_change_password: boolean }>(
+            `SELECT must_change_password FROM users WHERE phone = $1`,
+            [phone],
+          );
+          expect(stored.rows[0]?.must_change_password).toBe(false);
+
+          const sessions = await db.query<{ id: string; revoked_at: Date | null }>(
+            `SELECT id, revoked_at FROM auth_sessions WHERE user_id = $1 ORDER BY created_at`,
+            [oldPayload.sub],
+          );
+          expect(sessions.rows).toHaveLength(2);
+          const byId = new Map(sessions.rows.map((row) => [row.id, row]));
+          expect(byId.get(oldPayload.sid)?.revoked_at).not.toBeNull();
+          expect(byId.get(newPayload.sid)?.revoked_at).toBeNull();
+
+          const text = logs();
+          expect(text).not.toContain(TEST_PASSWORD);
+          expect(text).not.toContain(TEST_PASSWORD_NEW);
+          expect(text).not.toContain(changeBody.token);
+          expect(text).not.toContain(newPayload.sid);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 强制改密：旧密码错误仍被拒、会话不受影响；连续错误后限流与主动改密一致',
+      async () => {
+        let startMs = Date.now();
+        setLoginRateLimitNowForTests(() => new Date(startMs), 'test');
+        await withUserHarness('must_change_rate_limit', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, {
+              phone,
+              displayName: '测试-强制改密-限流',
+              passwordHash: hash,
+            });
+            await db.query(`UPDATE users SET must_change_password = TRUE WHERE id = $1`, [user.id]);
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const auth = { authorization: `Bearer ${token}` };
+
+          const firstWrong = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: '测试-强制改密-错误旧口令',
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(firstWrong.statusCode).toBe(400);
+          expect(firstWrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+
+          // 旧密码错误不改密也不吊销，强制改密会话仍可访问 /auth/me。
+          const me = await app.inject({ method: 'GET', url: '/auth/me', headers: auth });
+          expect(me.statusCode).toBe(200);
+          expect(me.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword).toBe(
+            true,
+          );
+
+          for (let attempt = 1; attempt < 5; attempt += 1) {
+            const wrong = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: auth,
+              payload: {
+                oldPassword: '测试-强制改密-错误旧口令',
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(wrong.statusCode).toBe(400);
+            expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+          }
+
+          const locked = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(locked.statusCode).toBe(429);
+          expect(locked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+          expect(Number(locked.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+
+          const lockedRows = await db.query<{ key_type: string; fail_count: number }>(
+            `SELECT key_type, fail_count FROM login_attempts
+             WHERE key_type IN ('password_change_user', 'password_change_ip')
+             ORDER BY key_type`,
+          );
+          expect(lockedRows.rows.map((row) => row.key_type)).toEqual([
+            'password_change_ip',
+            'password_change_user',
+          ]);
+          expect(lockedRows.rows[0]?.fail_count).toBe(5);
+          expect(lockedRows.rows[1]?.fail_count).toBe(5);
+
+          const storedLocked = await db.query<{ must_change_password: boolean }>(
+            `SELECT must_change_password FROM users WHERE phone = $1`,
+            [phone],
+          );
+          expect(storedLocked.rows[0]?.must_change_password).toBe(true);
+
+          startMs += 15 * 60 * 1000 + 1_000;
+          const unlocked = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(unlocked.statusCode).toBe(200);
+          const unlockedBody = unlocked.json<{
+            token: string;
+            mustChangePassword: boolean;
+          }>();
+          expect(unlockedBody.mustChangePassword).toBe(false);
+          expect(unlockedBody.token.length).toBeGreaterThan(20);
+
+          const meNew = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${unlockedBody.token}` },
+          });
+          expect(meNew.statusCode).toBe(200);
+          expect(meNew.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword).toBe(
+            false,
+          );
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
