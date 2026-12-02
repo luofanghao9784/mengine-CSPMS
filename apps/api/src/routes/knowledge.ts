@@ -5,7 +5,8 @@
  * 项目级：`project.standard.view` 查看同一批知识库文件，有 `project.archive.upload`
  * 的人只能上传到「项目上报文件」，只能删除本人上传的文件，其余删除需公司级 manage。
  *
- * 「平台知识库（国标）」由平台维护，我方没有平台级，只读且不接受上传。
+ * 「平台知识库（国标）」由平台级（F-92）维护，公司/项目端只读，可查看、预览、下载
+ * 平台下发的文件，不接受公司或项目上传。
  * 公开方式只做展示、查看和上传时的选择，可见性语义立达未获取（我方口径），不参与过滤。
  */
 
@@ -42,6 +43,13 @@ import {
   type KnowledgeFileRecord,
   type KnowledgePublication,
 } from '../data/knowledge-files.ts';
+import {
+  countPlatformKnowledgeFilesInFolder,
+  findPlatformKnowledgeFileById,
+  incrementPlatformKnowledgeDownloadCount,
+  listPlatformKnowledgeFiles,
+  type PlatformKnowledgeFileRecord,
+} from '../data/platform-knowledge-files.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
@@ -161,6 +169,19 @@ function projectScopeOfRequest(request: FastifyRequest): ProjectScope {
   return scope;
 }
 
+/**
+ * 公司端只读命中平台下发文件：只有 kb270 下的平台文件对公司可见。
+ * 平台文件 id 不在公司 `document_files` 中，先查公司再查平台，避免跨表混用。
+ */
+async function findPlatformKnowledgeFileForCompany(
+  db: Db,
+  fileId: string,
+): Promise<PlatformKnowledgeFileRecord | null> {
+  const file = await findPlatformKnowledgeFileById(db, fileId);
+  if (file === null || file.folderCode !== KNOWLEDGE_PLATFORM_FOLDER_CODE) return null;
+  return file;
+}
+
 function statusCodeOf(error: unknown): number | undefined {
   if (typeof error !== 'object' || error === null || !('statusCode' in error)) {
     return undefined;
@@ -212,13 +233,17 @@ async function tenantCanManageKnowledge(db: Db, request: FastifyRequest): Promis
   );
 }
 
+type PresentableKnowledgeFile = KnowledgeFileRecord | PlatformKnowledgeFileRecord;
+
 function presentKnowledgeFile(
-  file: KnowledgeFileRecord,
+  file: PresentableKnowledgeFile,
   request: FastifyRequest,
   canManage: boolean,
+  deletable = true,
 ) {
   const access = request.access;
   const canDelete =
+    deletable &&
     access !== undefined &&
     (canManage ||
       (file.uploadedByUserId === access.userId &&
@@ -247,7 +272,7 @@ function charLength(value: string): number {
   return [...value].length;
 }
 
-function asciiFallbackName(file: KnowledgeFileRecord): string {
+function asciiFallbackName(file: PresentableKnowledgeFile): string {
   const sanitized = [...file.originalName]
     .map((character) => {
       const code = character.codePointAt(0) ?? 0;
@@ -261,7 +286,7 @@ function asciiFallbackName(file: KnowledgeFileRecord): string {
   return sanitized.length > 0 ? sanitized : `knowledge-${file.id.slice(0, 8)}.${file.extension}`;
 }
 
-function contentDisposition(disposition: 'attachment' | 'inline', file: KnowledgeFileRecord): string {
+function contentDisposition(disposition: 'attachment' | 'inline', file: PresentableKnowledgeFile): string {
   const encoded = encodeURIComponent(file.originalName).replace(
     /['()*]/gu,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -271,7 +296,7 @@ function contentDisposition(disposition: 'attachment' | 'inline', file: Knowledg
 
 function fileResponseHeaders(
   reply: FastifyReply,
-  file: KnowledgeFileRecord,
+  file: PresentableKnowledgeFile,
   disposition: 'attachment' | 'inline',
   sizeBytes: number,
 ): void {
@@ -345,16 +370,20 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
   }
 
   async function sendFolders(request: FastifyRequest, reply: FastifyReply): Promise<void> {
-    const counts = await runWithDb(request, reply, async (db) =>
-      listKnowledgeFolderCounts(db, knowledgeTenantScope(request)),
-    );
-    if (counts === undefined) return;
-    const countByCode = new Map(counts.map((item) => [item.folderCode, item.count]));
+    const result = await runWithDb(request, reply, async (db) => ({
+      counts: await listKnowledgeFolderCounts(db, knowledgeTenantScope(request)),
+      platformCount: await countPlatformKnowledgeFilesInFolder(db, KNOWLEDGE_PLATFORM_FOLDER_CODE),
+    }));
+    if (result === undefined) return;
+    const countByCode = new Map(result.counts.map((item) => [item.folderCode, item.count]));
     reply.type('application/json; charset=utf-8').send({
       folders: KNOWLEDGE_FOLDERS.map((folder) => ({
         code: folder.code,
         name: folder.name,
-        count: countByCode.get(folder.code) ?? 0,
+        count:
+          folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE
+            ? result.platformCount
+            : (countByCode.get(folder.code) ?? 0),
         readOnly: folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE,
       })),
     });
@@ -370,6 +399,18 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     const result = await runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
       const canManage = await tenantCanManageKnowledge(db, request);
+      if (query.folder === KNOWLEDGE_PLATFORM_FOLDER_CODE) {
+        const listed = await listPlatformKnowledgeFiles(db, {
+          folderCodes: [query.folder],
+          from: query.from,
+          to: query.to,
+          keyword:
+            query.keyword === undefined || query.keyword.length === 0 ? undefined : query.keyword,
+          page: query.page,
+          pageSize: query.pageSize,
+        });
+        return { listed, canManage, platform: true as const };
+      }
       const listed = await listKnowledgeFiles(db, scope, {
         folderCodes: [query.folder],
         from: query.from,
@@ -379,11 +420,15 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         page: query.page,
         pageSize: query.pageSize,
       });
-      return { listed, canManage };
+      return { listed, canManage, platform: false as const };
     });
     if (result === undefined) return;
     reply.type('application/json; charset=utf-8').send({
-      items: result.listed.items.map((item) => presentKnowledgeFile(item, request, result.canManage)),
+      items: result.listed.items.map((item) =>
+        result.platform
+          ? presentKnowledgeFile(item as PlatformKnowledgeFileRecord, request, false, false)
+          : presentKnowledgeFile(item as KnowledgeFileRecord, request, result.canManage),
+      ),
       total: result.listed.total,
       page: query.page,
       pageSize: query.pageSize,
@@ -398,9 +443,15 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     const result = await runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
       const file = await findKnowledgeFileById(db, scope, fileId);
-      if (file === null) return { kind: 'not-found' as const };
-      const canManage = await tenantCanManageKnowledge(db, request);
-      return { kind: 'ok' as const, file, canManage };
+      if (file !== null) {
+        const canManage = await tenantCanManageKnowledge(db, request);
+        return { kind: 'ok' as const, file, canManage, platform: false as const };
+      }
+      const platformFile = await findPlatformKnowledgeFileForCompany(db, fileId);
+      if (platformFile !== null) {
+        return { kind: 'ok' as const, file: platformFile, canManage: false, platform: true as const };
+      }
+      return { kind: 'not-found' as const };
     });
     if (result === undefined) return;
     if (result.kind === 'not-found') {
@@ -409,7 +460,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     }
     reply
       .type('application/json; charset=utf-8')
-      .send(presentKnowledgeFile(result.file, request, result.canManage));
+      .send(presentKnowledgeFile(result.file, request, result.canManage, !result.platform));
   }
 
   async function sendDownload(
@@ -419,7 +470,10 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
   ): Promise<void> {
     const loaded = await runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
-      const file = await findKnowledgeFileById(db, scope, fileId);
+      const companyFile = await findKnowledgeFileById(db, scope, fileId);
+      const platformFile =
+        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, fileId) : null;
+      const file = companyFile ?? platformFile;
       if (file === null) return { kind: 'not-found' as const };
       let content: Buffer;
       try {
@@ -431,7 +485,11 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         );
         return { kind: 'not-found' as const };
       }
-      await incrementKnowledgeDownloadCount(db, scope, file.id);
+      if (platformFile !== null) {
+        await incrementPlatformKnowledgeDownloadCount(db, file.id);
+      } else {
+        await incrementKnowledgeDownloadCount(db, scope, file.id);
+      }
       return { kind: 'ok' as const, file, content };
     });
     if (loaded === undefined) return;
@@ -450,7 +508,10 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
   ): Promise<void> {
     const loaded = await runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
-      const file = await findKnowledgeFileById(db, scope, fileId);
+      const companyFile = await findKnowledgeFileById(db, scope, fileId);
+      const platformFile =
+        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, fileId) : null;
+      const file = companyFile ?? platformFile;
       if (file === null) return { kind: 'not-found' as const };
       if (!isArchivePreviewable(file.extension)) return { kind: 'unsupported' as const };
       let content: Buffer;
@@ -558,13 +619,20 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
       if (access === undefined) {
         throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
       }
-      const deleted = await runWithDb(request, reply, async (db) =>
-        deleteKnowledgeFile(db, knowledgeTenantScope(request), params.fileId, {
+      const deleted = await runWithDb(request, reply, async (db) => {
+        const platformFile = await findPlatformKnowledgeFileById(db, params.fileId);
+        if (platformFile !== null) {
+          throw new KnowledgeFileError(
+            KNOWLEDGE_FILE_ERROR_CODES.forbidden,
+            '平台知识库文件只能由平台管理员删除',
+          );
+        }
+        return deleteKnowledgeFile(db, knowledgeTenantScope(request), params.fileId, {
           userId: access.userId,
           canManage: true,
           canDeleteOwn: true,
-        }),
-      );
+        });
+      });
       if (deleted === undefined) return;
       removeStoredFile(request, reply, deleted.storageKey);
       reply.code(204).send();
@@ -649,6 +717,13 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
       }
       const deleted = await runWithDb(request, reply, async (db) => {
+        const platformFile = await findPlatformKnowledgeFileById(db, params.fileId);
+        if (platformFile !== null) {
+          throw new KnowledgeFileError(
+            KNOWLEDGE_FILE_ERROR_CODES.forbidden,
+            '平台知识库文件只能由平台管理员删除',
+          );
+        }
         const scope = tenantScopeOf(projectScopeOfRequest(request));
         const canManage = await tenantCanManageKnowledge(db, request);
         return deleteKnowledgeFile(db, scope, params.fileId, {
