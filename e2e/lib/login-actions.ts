@@ -26,6 +26,19 @@ export async function submitLogin(
   options: SubmitLoginOptions = {},
 ): Promise<void> {
   await page.goto("/login")
+  await submitLoginOnCurrentPage(page, phone, password, options)
+}
+
+/**
+ * 在「当前」登录页提交，不做跳转。
+ * 会话过期回登录页时 URL 带 `returnTo`，必须留在当前页提交才能回跳原路径。
+ */
+export async function submitLoginOnCurrentPage(
+  page: Page,
+  phone: string,
+  password: string,
+  options: SubmitLoginOptions = {},
+): Promise<void> {
   const submit = page.getByRole("button", { name: "登录", exact: true })
   await submit.waitFor({ state: "visible" })
   await expectSubmitEnabled(submit)

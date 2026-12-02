@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useEffect, useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { apiRequest } from "@/lib/api/client"
@@ -33,6 +34,21 @@ const multiTenantMe: MeSuccessBody = {
   ],
   projects: [],
   landing: { path: "/company/overview" },
+}
+
+/**
+ * 模拟公司级页面：认证一完成就由「子组件」的 effect 发首个公司级请求。
+ * React 会先执行子组件 effect、再执行 Provider 的 effect，所以这条路径正是 M1 竞态的现场。
+ */
+function FirstCompanyRequestProbe() {
+  const session = useSession()
+  const fired = useRef(false)
+  useEffect(() => {
+    if (session.state.status !== "authenticated" || fired.current) return
+    fired.current = true
+    void apiRequest("/company/overview")
+  }, [session.state.status])
+  return <div data-testid="status">{session.state.status}</div>
 }
 
 function TenantSwitcherProbe() {
@@ -97,5 +113,31 @@ describe("F-30b 会话 currentTenant 驱动 X-Tenant-Id", () => {
     expect(companyCall).toBeDefined()
     const init = companyCall?.[1] as RequestInit
     expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-tenant-mt-02")
+  })
+
+  it("M1 复现：子组件首个 effect 发出的公司级请求也必须带租户头", async () => {
+    setToken(DEMO_TOKEN, false)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(multiTenantMe), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    render(
+      <SessionProvider>
+        <FirstCompanyRequestProbe />
+      </SessionProvider>,
+    )
+
+    await waitFor(() => {
+      const companyCall = fetchMock.mock.calls.find((call) =>
+        String(call[0]).includes("/company/overview"),
+      )
+      expect(companyCall).toBeDefined()
+      const init = companyCall?.[1] as RequestInit
+      expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-tenant-mt-01")
+    })
   })
 })

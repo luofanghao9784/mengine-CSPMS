@@ -20,6 +20,11 @@ export interface ApiRequestInit {
    * 登录页「修改密码」用刚登录拿到的临时令牌调改密接口，用完即丢弃。
    */
   readonly authToken?: string
+  /**
+   * 主动退出/改密后退出：本次请求的 401 不触发全局「会话过期」通知。
+   * 仅用于 `/auth/logout`，退出流程由调用方清理令牌与会话，不能被被动过期提示覆盖。
+   */
+  readonly skipUnauthorizedNotification?: boolean
 }
 
 export interface ApiClientOptions {
@@ -37,10 +42,18 @@ export const API_BASE_URL = DEFAULT_BASE
 
 const DEFAULT_TIMEOUT_MS = 15_000
 
-let unauthorizedHandler: (() => void) | null = null
+/** 401 回调附带的现场信息：区分「已登录会话过期」与「本来就没登录」。 */
+export interface UnauthorizedNotification {
+  /** 401 发生前是否持有令牌。true 表示已登录会话被服务端拒绝（过期/吊销）。 */
+  readonly hadToken: boolean
+}
+
+let unauthorizedHandler: ((notification: UnauthorizedNotification) => void) | null = null
 let unauthorizedNotifiedGeneration: number | null = null
 
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setUnauthorizedHandler(
+  handler: ((notification: UnauthorizedNotification) => void) | null,
+): void {
   unauthorizedHandler = handler
 }
 
@@ -54,10 +67,27 @@ function handleUnauthorizedForGeneration(tokenGenerationAtRequest: number): void
     return
   }
   unauthorizedNotifiedGeneration = tokenGenerationAtRequest
-  if (getToken() !== null) {
+  const hadToken = getToken() !== null
+  if (hadToken) {
     clearToken()
   }
-  unauthorizedHandler?.()
+  unauthorizedHandler?.({ hadToken })
+}
+
+/** 直连 fetch 发请求前记录当前令牌代次；配合 `notifyUnauthorizedForRequest` 使用。 */
+export function captureTokenGeneration(): number {
+  return getTokenGeneration()
+}
+
+/**
+ * 直连 fetch（知识库上传/下载/预览等）收到 401 时调用：
+ * 旧代次的 401 直接丢弃，不清掉已换新的令牌；同代并发 401 由全局去重只通知一次。
+ */
+export function notifyUnauthorizedForRequest(tokenGenerationAtRequest: number): void {
+  if (getTokenGeneration() !== tokenGenerationAtRequest) {
+    return
+  }
+  handleUnauthorizedForGeneration(tokenGenerationAtRequest)
 }
 
 function rejectMissingToken(requestId: string, tokenGenerationAtRequest: number): ApiResult<never> {
@@ -219,9 +249,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
         if (
           response.status === 401 &&
           !isLoginRequest(path, init) &&
-          getTokenGeneration() === tokenGenerationAtRequest
+          !init.skipUnauthorizedNotification
         ) {
-          handleUnauthorizedForGeneration(tokenGenerationAtRequest)
+          notifyUnauthorizedForRequest(tokenGenerationAtRequest)
         }
 
         return { ok: false, error: apiError }
