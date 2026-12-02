@@ -49,6 +49,7 @@ export interface AccessFixture {
     readonly safetySupervisor: { readonly id: string; readonly phone: string };
     readonly specialUser: { readonly id: string; readonly phone: string };
     readonly otherTenantAdmin: { readonly id: string; readonly phone: string };
+    readonly platformAdmin: { readonly id: string; readonly phone: string };
   };
 }
 
@@ -114,6 +115,13 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
     displayName: '测试-他租户管理（演示）',
     passwordHash,
   });
+  const platformAdmin = await createUser(db, {
+    phone: nextUniqueTestPhone(),
+    displayName: '测试-平台管理员（演示）',
+    passwordHash,
+  });
+  // 纯平台号：只置标记，不挂任何 tenant_members。
+  await db.query(`UPDATE users SET is_platform_admin = TRUE WHERE id = $1`, [platformAdmin.id]);
 
   const ownerA = await createUser(db, {
     phone: nextUniqueTestPhone(),
@@ -333,6 +341,7 @@ export async function seedAccessFixture(db: Db): Promise<AccessFixture> {
       safetySupervisor: { id: safetyUser.id, phone: safetyUser.phone },
       specialUser: { id: specialUser.id, phone: specialUser.phone },
       otherTenantAdmin: { id: otherAdmin.id, phone: otherAdmin.phone },
+      platformAdmin: { id: platformAdmin.id, phone: platformAdmin.phone },
     },
   };
 }

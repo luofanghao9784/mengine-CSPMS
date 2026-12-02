@@ -89,6 +89,7 @@ export function createSessionAccessSource(
 
   const authenticated = session.state.status === "authenticated"
   const landingPath = authenticated ? session.state.me.landing.path : "/login"
+  const isPlatformAdmin = authenticated ? session.state.me.user.isPlatformAdmin : false
 
   let workspace: WorkspaceSwitchData | null = null
   if (authenticated) {
@@ -105,6 +106,7 @@ export function createSessionAccessSource(
   return {
     status: session.state.status,
     landingPath,
+    isPlatformAdmin,
     companyPermissions: () => companyPermissionsFromSession(session),
     projects: mapProjects(session.state),
     projectPermissions: (pid: string) =>

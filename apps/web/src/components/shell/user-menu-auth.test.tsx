@@ -16,7 +16,7 @@ const OLD_PWD = "test-old-654321"
 const NEW_PWD = "test-new-765432"
 
 const companyAdminMe: MeSuccessBody = {
-  user: { id: "测试-用户-01", displayName: DISPLAY, phoneMasked: "000****0001" },
+  user: { id: "测试-用户-01", displayName: DISPLAY, phoneMasked: "000****0001", isPlatformAdmin: false },
   tenants: [
     {
       tenantId: "测试-租户-01",
@@ -43,7 +43,7 @@ const companyAdminMe: MeSuccessBody = {
 }
 
 const externalMeNullRoles: MeSuccessBody = {
-  user: { id: "测试-外部-01", displayName: "演示外部（演示）", phoneMasked: "000****0002" },
+  user: { id: "测试-外部-01", displayName: "演示外部（演示）", phoneMasked: "000****0002", isPlatformAdmin: false },
   tenants: [],
   projects: [
     {

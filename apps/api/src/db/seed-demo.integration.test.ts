@@ -165,6 +165,29 @@ describe('需要真实数据库：F-21 演示种子', () => {
             );
             expect(ownersA.rows[0]?.count).toBe('1');
 
+            const platformPhone = demoAccountByKey('platform_admin').phone;
+            const platformUsers = await db.query<{
+              id: string;
+              display_name: string;
+              is_platform_admin: boolean;
+            }>(
+              `SELECT id, display_name, is_platform_admin FROM users WHERE phone = $1`,
+              [platformPhone],
+            );
+            const platformUser = platformUsers.rows[0];
+            expect(platformUser).toBeDefined();
+            expect(platformUser?.display_name).toBe('测试-平台管理员（演示）');
+            expect(platformUser?.is_platform_admin).toBe(true);
+            const platformMemberships = await db.query<{ count: string }>(
+              `SELECT count(*)::text AS count FROM tenant_members WHERE user_id = $1`,
+              [platformUser!.id],
+            );
+            expect(platformMemberships.rows[0]?.count).toBe('0');
+            const platformAdminCount = await db.query<{ count: string }>(
+              `SELECT count(*)::text AS count FROM users WHERE is_platform_admin = TRUE`,
+            );
+            expect(platformAdminCount.rows[0]?.count).toBe('1');
+
             for (const def of DEMO_TENANT_A_PROJECTS) {
               const project = await db.query<{ id: string; status: ProjectStatus }>(
                 `SELECT id, status FROM projects WHERE tenant_id = $1 AND code = $2`,
@@ -189,7 +212,10 @@ describe('需要真实数据库：F-21 演示种子', () => {
           }
 
           const creds = await readSeedCredentialsFile(credentialsPath);
-          expect(creds?.accounts.length).toBe(13);
+          expect(creds?.accounts.length).toBe(14);
+          const platformCred = creds?.accounts.find((account) => account.key === 'platform_admin');
+          expect(platformCred?.phone).toBe('10000001999');
+          expect(platformCred?.expectedLandingPath).toBe('/platform/home');
         } finally {
           await dropSchema(config.migrationUrl, schema);
           await rm(credDir, { recursive: true, force: true });
@@ -367,12 +393,18 @@ describe('需要真实数据库：F-21 演示种子', () => {
               headers: { authorization: `Bearer ${token}` },
             });
             expect(me.statusCode).toBe(200);
-            const landing = me.json<{ landing: { path: string } }>().landing.path;
+            const meBody = me.json<{
+              landing: { path: string };
+              user: { isPlatformAdmin: boolean };
+            }>();
+            const landing = meBody.landing.path;
             if (account.expectedLandingPath.includes('/projects/') && account.expectedLandingPath.endsWith('/home')) {
               expect(landing).toMatch(/^\/projects\/[0-9a-f-]{36}\/home$/);
             } else {
               expect(landing).toBe(account.expectedLandingPath);
             }
+            expect(meBody.user.isPlatformAdmin).toBe(account.key === 'platform_admin');
+            expect(JSON.stringify(meBody)).not.toMatch(/password_hash|token_version|is_platform_admin/u);
           }
           await handle.app.close();
           await db.close();

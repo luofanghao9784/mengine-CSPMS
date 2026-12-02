@@ -12,7 +12,7 @@ const FAKE_PASSWORD = "test-1234"
 const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
 
 const companyAdminMe: MeSuccessBody = {
-  user: { id: "测试-用户-01", displayName: "演示管理员（演示）", phoneMasked: "000****0001" },
+  user: { id: "测试-用户-01", displayName: "演示管理员（演示）", phoneMasked: "000****0001", isPlatformAdmin: false },
   tenants: [
     {
       tenantId: "测试-租户-01",
@@ -42,6 +42,18 @@ const multiProjectMe: MeSuccessBody = {
     { ...companyAdminMe.projects[0]!, projectId: "demo-pid-002", code: "P-02", name: "测试二（演示）" },
   ],
   landing: { path: "/projects" },
+}
+
+const platformAdminMe: MeSuccessBody = {
+  user: {
+    id: "测试-平台用户-01",
+    displayName: "测试-平台管理员（演示）",
+    phoneMasked: "100****1999",
+    isPlatformAdmin: true,
+  },
+  tenants: [],
+  projects: [],
+  landing: { path: "/platform/home" },
 }
 
 let intersection: ReturnType<typeof stubIntersectionObserver>
@@ -185,6 +197,43 @@ describe("F-23 登录与守卫", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects")
     })
+  })
+
+  it("平台管理员登录落到 /platform/home 并渲染平台首页", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ token: DEMO_TOKEN, expiresAt: "2099-01-01T00:00:00.000Z", user: platformAdminMe.user }),
+      )
+      .mockResolvedValue(jsonResponse(platformAdminMe))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/login")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    await user.type(screen.getByLabelText("电话号"), FAKE_PHONE)
+    await user.type(screen.getByLabelText("密码"), FAKE_PASSWORD)
+    await user.click(screen.getByRole("button", { name: /^登录$/u }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/platform/home")
+    })
+    expect(await screen.findByRole("heading", { level: 2, name: "平台首页" })).toBeInTheDocument()
+  })
+
+  it("非平台账号深链 /platform/home 显示 403", async () => {
+    setToken(DEMO_TOKEN, false)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(companyAdminMe)))
+
+    window.history.pushState({}, "", "/platform/home")
+    render(<App />)
+    act(() => intersection.intersectAll())
+
+    expect(await screen.findByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+    expect(screen.getByText("403")).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/platform/home")
   })
 
   it("记住我开启时刷新保持登录态", async () => {

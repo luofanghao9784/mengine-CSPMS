@@ -26,6 +26,9 @@
 | `a_ext_contractor` | 外部 / 施工单位 | 仅进行中 | `DEMO-A-01` | 进行中项目首页 |
 | `b_owner` | 主管理员 / `company_admin` | — | 乙公司 | `/company/overview` |
 | `b_chief` | `company_user` | 乙公司进行中总监 | `DEMO-B-01` | `/company/overview` |
+| `platform_admin` | 无（纯平台号，不挂任何公司） | — | — | `/platform/home` |
+
+`platform_admin` 的 `users.is_platform_admin = TRUE`，只用于进入 `/platform/*` 门闸演示；不会获得任何公司业务权限。
 
 ## 项目编号与目标状态（租户甲）
 

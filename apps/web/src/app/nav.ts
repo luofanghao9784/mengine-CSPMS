@@ -68,6 +68,28 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
   ],
 }
 
+/**
+ * F-86 平台工作区导航：视觉与公司级同一套 AppShell / token，仅换 IA。
+ * 本 PR 只开「平台首页」；F-87～F-92 的业务页做好后再逐个加入，
+ * 不在这里放指向公司业务页的假链接。
+ */
+export const PLATFORM_NAV_CONFIG: NavConfig = {
+  groups: [
+    {
+      id: "platform-workbench",
+      label: "平台工作台",
+      items: [
+        {
+          id: "platform-home",
+          label: "平台首页",
+          icon: "layout-dashboard",
+          path: "/platform/home",
+        },
+      ],
+    },
+  ],
+}
+
 /** 项目工作区导航：按 pid 生成路径，9 项分 3 组。 */
 export function buildProjectNav(pid: string): NavConfig {
   const base = `/projects/${pid}`

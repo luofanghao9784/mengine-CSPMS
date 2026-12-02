@@ -6,6 +6,8 @@ import { hasAnyCompanyRole, pickPrimaryStaffTenantId } from "./workspace-data"
 
 export interface DemoAccessFixture {
   landingPath: string
+  /** F-86：演示平台号置 true；未填默认 false。 */
+  readonly isPlatformAdmin?: boolean
   companyPermissions: readonly string[]
   projects: readonly DemoProject[]
   /** pid → 权限点列表；不在表内视为 forbidden */
@@ -63,6 +65,7 @@ export function createDemoAccessSource(fixture: DemoAccessFixture): AccessSource
   return {
     status: "authenticated",
     landingPath: fixture.landingPath,
+    isPlatformAdmin: fixture.isPlatformAdmin ?? false,
     companyPermissions: () => new Set(fixture.companyPermissions),
     projects: fixture.projects,
     projectPermissions(pid: string) {
@@ -284,4 +287,16 @@ export const DEMO_EXT_CONTRACTOR: DemoAccessFixture = {
   projectPermissionsById: {
     "demo-pid-001": ["project.home.view"],
   },
+}
+
+/** 纯平台管理员（演示）：无公司角色、无项目，只能进 `/platform/*`。 */
+export const DEMO_PLATFORM_ADMIN: DemoAccessFixture = {
+  landingPath: "/platform/home",
+  isPlatformAdmin: true,
+  companyPermissions: [],
+  tenants: [],
+  currentTenantId: null,
+  projects: [],
+  projectSummaries: [],
+  projectPermissionsById: {},
 }

@@ -17,6 +17,7 @@ import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
+import { PlatformHomePage } from "@/components/platform/platform-home-page"
 import { ProjectHomePage } from "@/components/project-home/project-home-page"
 import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
@@ -46,7 +47,7 @@ import { anonymousAccessSource, type AccessSource } from "./access-source"
 import { ForbiddenPage, NotFoundPage } from "./error-pages"
 import { formatLoginErrorMessage } from "./login-errors"
 import { buildLoginPathWithReturnTo, readReturnToFromSearch } from "./return-to"
-import { buildProjectNav, COMPANY_NAV_CONFIG } from "./nav"
+import { buildProjectNav, COMPANY_NAV_CONFIG, PLATFORM_NAV_CONFIG } from "./nav"
 import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
@@ -352,6 +353,24 @@ export function AppRouter({
         sidebarFooter={sidebarFooter}
       >
         {renderCompanyPage(match.section, accessSource, companyMembersApi, companyOverviewApi)}
+      </AppShell>
+    )
+  }
+
+  if (match.kind === "platform") {
+    if (!accessSource.isPlatformAdmin) {
+      return <ForbiddenPage backPath={accessSource.landingPath} />
+    }
+    return (
+      <AppShell
+        key="shell-platform"
+        nav={PLATFORM_NAV_CONFIG}
+        pageTitle="平台首页"
+        roleName={roleName}
+        headerActions={headerActions}
+        sidebarFooter={sidebarFooter}
+      >
+        {match.section === "home" ? <PlatformHomePage /> : <NotFoundPage />}
       </AppShell>
     )
   }

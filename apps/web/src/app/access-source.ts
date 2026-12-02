@@ -12,6 +12,8 @@ export type ProjectPermissionState = "loading" | "forbidden" | Set<string>
 export interface AccessSource {
   status: "unknown" | "anonymous" | "authenticated"
   landingPath: string
+  /** F-86：平台级门闸只认后端 `/auth/me` 返回的 `user.isPlatformAdmin`。 */
+  isPlatformAdmin: boolean
   companyPermissions(): Set<string>
   projects: readonly DemoProject[]
   projectPermissions(pid: string): ProjectPermissionState
@@ -24,6 +26,7 @@ export interface AccessSource {
 export const unknownAccessSource: AccessSource = {
   status: "unknown",
   landingPath: "/login",
+  isPlatformAdmin: false,
   companyPermissions: () => new Set(),
   projects: [],
   projectPermissions: () => "loading",
@@ -33,6 +36,7 @@ export const unknownAccessSource: AccessSource = {
 export const anonymousAccessSource: AccessSource = {
   status: "anonymous",
   landingPath: "/login",
+  isPlatformAdmin: false,
   companyPermissions: () => new Set(),
   projects: [],
   projectPermissions: () => "forbidden",

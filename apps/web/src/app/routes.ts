@@ -24,6 +24,9 @@ const PROJECT_SECTIONS = new Set([
   "standards",
 ])
 
+/** F-86：本 PR 平台分区只有首页；其余子路径一律 404，避免假业务页。 */
+const PLATFORM_SECTIONS = new Set(["home"])
+
 export function isValidProjectId(pid: string): boolean {
   return PROJECT_ID_PATTERN.test(pid)
 }
@@ -33,6 +36,7 @@ export type RouteMatch =
   | { kind: "login" }
   | { kind: "redirect"; to: string }
   | { kind: "company"; section: string }
+  | { kind: "platform"; section: string }
   | { kind: "projects-list" }
   | { kind: "project"; pid: string; section: string; page?: "weekly" | "monthly" }
   | { kind: "forbidden" }
@@ -70,6 +74,15 @@ export function matchRoute(pathname: string): RouteMatch {
     const companySection = rest[0]
     if (rest.length === 1 && companySection !== undefined && COMPANY_SECTIONS.has(companySection)) {
       return { kind: "company", section: companySection }
+    }
+    return { kind: "not-found" }
+  }
+
+  if (head === "platform") {
+    if (rest.length === 0) return { kind: "redirect", to: "/platform/home" }
+    const platformSection = rest[0]
+    if (rest.length === 1 && platformSection !== undefined && PLATFORM_SECTIONS.has(platformSection)) {
+      return { kind: "platform", section: platformSection }
     }
     return { kind: "not-found" }
   }

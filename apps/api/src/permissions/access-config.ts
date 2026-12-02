@@ -24,11 +24,20 @@ export interface ProjectPermissionRouteAccess {
   readonly projectParam: string;
 }
 
+/**
+ * 平台管理员专用：登录后再校验 `users.is_platform_admin`。
+ * 只给 `/platform/*` 使用，不能替代公司租户权限。
+ */
+export interface PlatformAdminRouteAccess {
+  readonly platformAdmin: true;
+}
+
 export type RouteAccessDeclaration =
   | PublicRouteAccess
   | AuthenticatedRouteAccess
   | TenantPermissionRouteAccess
-  | ProjectPermissionRouteAccess;
+  | ProjectPermissionRouteAccess
+  | PlatformAdminRouteAccess;
 
 export function isPublicAccess(access: RouteAccessDeclaration): access is PublicRouteAccess {
   return 'public' in access && access.public === true;
@@ -50,4 +59,10 @@ export function isProjectPermissionAccess(
   access: RouteAccessDeclaration,
 ): access is ProjectPermissionRouteAccess {
   return 'scope' in access && access.scope === 'project' && 'permission' in access;
+}
+
+export function isPlatformAdminAccess(
+  access: RouteAccessDeclaration,
+): access is PlatformAdminRouteAccess {
+  return 'platformAdmin' in access && access.platformAdmin === true;
 }
