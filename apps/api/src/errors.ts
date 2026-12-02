@@ -28,8 +28,6 @@ export const ERROR_CODES = {
   projectDateRangeInvalid: 'PROJECT_DATE_RANGE_INVALID',
   projectTransitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
   projectDeleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',
-  /** 普通人员岗位人数已满（每岗位在册最多 2 人）。 */
-  projectStaffPositionFull: 'PROJECT_STAFF_POSITION_FULL',
   /** 该成员已在本项目普通人员岗位在册。 */
   projectStaffAlreadyExists: 'PROJECT_STAFF_ALREADY_EXISTS',
   /** 目标行是总监或外部单位成员，或已移出，不能经普通人员接口调整。 */

@@ -24,8 +24,6 @@ export const DATA_ERROR_CODES = {
   invalidDateRange: 'DATA_INVALID_DATE_RANGE',
   projectCodeConflict: 'DATA_PROJECT_CODE_CONFLICT',
   memberHasActiveProjectPosition: 'DATA_MEMBER_HAS_ACTIVE_PROJECT_POSITION',
-  /** 普通人员岗位人数已满（每岗位在册最多 2 人）。 */
-  staffPositionFull: 'DATA_STAFF_POSITION_FULL',
   /** 该成员已在本项目普通人员岗位在册。 */
   staffAlreadyActive: 'DATA_STAFF_ALREADY_ACTIVE',
   /** 目标行是总监/外部单位成员或已移出，不能经普通人员接口调整。 */

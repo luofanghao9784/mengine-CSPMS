@@ -94,9 +94,6 @@ function handleStaffError(error: unknown, reply: FastifyReply, requestId: string
     case DATA_ERROR_CODES.projectClosed:
       sendError(reply, requestId, 409, ERROR_CODES.projectNotEditable, '已结束项目不可编辑');
       return true;
-    case DATA_ERROR_CODES.staffPositionFull:
-      sendError(reply, requestId, 409, ERROR_CODES.projectStaffPositionFull, '该岗位在册人数已满');
-      return true;
     case DATA_ERROR_CODES.staffAlreadyActive:
       sendError(reply, requestId, 409, ERROR_CODES.projectStaffAlreadyExists, '该成员已在本项目在册');
       return true;

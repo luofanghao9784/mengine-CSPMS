@@ -72,9 +72,6 @@ export const PROJECT_STAFF_POSITIONS = [
 
 export type ProjectStaffPosition = (typeof PROJECT_STAFF_POSITIONS)[number];
 
-/** 立达岗位字典「1/2」：同一项目、同一普通岗位在册最多 2 人。 */
-export const PROJECT_STAFF_POSITION_LIMIT = 2;
-
 export interface ProjectStaffMember {
   /** `project_members.id`。 */
   readonly id: string;
@@ -301,7 +298,7 @@ function isProjectStaffPosition(position: ProjectPosition): position is ProjectS
 }
 
 /**
- * 普通人员写操作的统一前置：先锁项目行（串行化岗位人数校验），
+ * 普通人员写操作的统一前置：先锁项目行（串行化写操作），
  * 项目不存在按 404 处理，已结束项目按 409 处理。
  */
 async function lockProjectForStaffWrite(
@@ -322,25 +319,6 @@ async function lockProjectForStaffWrite(
   if (row.status === 'closed') {
     throw new DataError(DATA_ERROR_CODES.projectClosed, '已结束项目不可编辑');
   }
-}
-
-/** 在锁住项目行的事务内统计某岗位在册人数；`excludeId` 用于调整岗位时排除自身。 */
-async function countActiveStaffAtPosition(
-  db: Db,
-  scope: TenantScope,
-  projectId: string,
-  position: ProjectStaffPosition,
-  excludeId: string | null,
-): Promise<number> {
-  const result = await db.query<{ count: number }>(
-    `SELECT COUNT(*)::int AS count
-     FROM project_members
-     WHERE tenant_id = $1 AND project_id = $2
-       AND position = $3 AND is_active = TRUE
-       AND ($4::uuid IS NULL OR id <> $4)`,
-    [scope.tenantId, projectId, position, excludeId],
-  );
-  return result.rows[0]?.count ?? 0;
 }
 
 interface ProjectStaffTargetRow {
@@ -421,7 +399,7 @@ export async function listProjectStaff(
 
 /**
  * 加入普通人员：同一成员此前在本项目被停用（`is_active=false`）时重新启用并改成新岗位。
- * 项目行与成员行都在本事务内加锁，岗位人数上限校验与写入之间不会被并发请求绕过。
+ * 项目行与成员行都在本事务内加锁，写操作之间不会被并发请求交错。
  */
 export async function addProjectStaffMember(
   db: Db,
@@ -450,20 +428,6 @@ export async function addProjectStaffMember(
     const current = existing.rows[0];
     if (current !== undefined && current.is_active) {
       throw new DataError(DATA_ERROR_CODES.staffAlreadyActive, '该成员已在本项目在册');
-    }
-
-    const occupied = await countActiveStaffAtPosition(
-      tx,
-      scope,
-      projectId,
-      input.position,
-      current?.id ?? null,
-    );
-    if (occupied >= PROJECT_STAFF_POSITION_LIMIT) {
-      throw new DataError(
-        DATA_ERROR_CODES.staffPositionFull,
-        `该岗位在册人数已满（最多 ${PROJECT_STAFF_POSITION_LIMIT} 人）`,
-      );
     }
 
     const roleId = await resolveDefaultRoleId(tx, scope, input.position, null);
@@ -530,14 +494,6 @@ export async function updateProjectStaffPosition(
     }
     if (!target.is_active) {
       throw new DataError(DATA_ERROR_CODES.staffTargetNotAllowed, '该成员已不在本项目在册');
-    }
-
-    const occupied = await countActiveStaffAtPosition(tx, scope, projectId, position, target.id);
-    if (occupied >= PROJECT_STAFF_POSITION_LIMIT) {
-      throw new DataError(
-        DATA_ERROR_CODES.staffPositionFull,
-        `该岗位在册人数已满（最多 ${PROJECT_STAFF_POSITION_LIMIT} 人）`,
-      );
     }
 
     const roleId = await resolveDefaultRoleId(tx, scope, position, null);

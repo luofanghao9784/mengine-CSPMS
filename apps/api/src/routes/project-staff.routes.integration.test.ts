@@ -1,8 +1,8 @@
 /**
  * F-96b 公司侧项目普通人员（专业监理工程师 / 安全监理工程师 / 监理员）接口集成用例。
  *
- * 覆盖：增删改查回读、岗位白名单与人数上限、成员资格、已结束项目、总监/外部行不可改、
- * 双向权限、响应脱敏与并发抢名额。
+ * 覆盖：增删改查回读、岗位白名单与同岗位多人、成员资格、已结束项目、总监/外部行不可改、
+ * 双向权限、响应脱敏与并发加入。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -563,30 +563,26 @@ describe('F-96b 项目普通人员接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收2b：每岗位在册第 3 人 409；改岗位撞满 409；腾出名额后可再加', async () => {
+    it('验收2b：同一岗位第 3 人可加入；已有 2 人的岗位仍可调入', async () => {
       const ctx = await setup(config, 'position_limit');
       try {
         const [first, second, third, fourth, fifth] = ctx.fixture.staffMemberIds;
         expect((await addStaffViaApi(ctx, first!, 'prof_supervisor')).statusCode).toBe(201);
         expect((await addStaffViaApi(ctx, second!, 'prof_supervisor')).statusCode).toBe(201);
+        const thirdAdd = await addStaffViaApi(ctx, third!, 'prof_supervisor');
+        expect(thirdAdd.statusCode).toBe(201);
+        expect(thirdAdd.body).toMatchObject({
+          tenantMemberId: third,
+          position: 'prof_supervisor',
+        });
 
-        const overflow = await addStaffViaApi(ctx, third!, 'prof_supervisor');
-        expect(overflow.statusCode).toBe(409);
-        expect(overflow.body).toMatchObject({ code: 'PROJECT_STAFF_POSITION_FULL' });
         const prof = (await getStaff(ctx, ctx.fixture.ownerToken)).filter(
           (item) => item.position === 'prof_supervisor',
         );
-        expect(prof).toHaveLength(2);
-
-        const secondRow = prof.find((item) => item.tenantMemberId === second);
-        expect(secondRow).toBeDefined();
-        const removed = await ctx.app.inject({
-          method: 'DELETE',
-          url: staffMemberPath(ctx.fixture.projectId, secondRow!.id),
-          headers: auth(ctx.fixture.ownerToken, ctx.fixture.tenantAId),
-        });
-        expect(removed.statusCode).toBe(204);
-        expect((await addStaffViaApi(ctx, third!, 'prof_supervisor')).statusCode).toBe(201);
+        expect(prof).toHaveLength(3);
+        expect(prof.map((item) => item.tenantMemberId).sort()).toEqual(
+          [first!, second!, third!].sort(),
+        );
 
         expect((await addStaffViaApi(ctx, fourth!, 'safety_supervisor')).statusCode).toBe(201);
         expect((await addStaffViaApi(ctx, fifth!, 'safety_supervisor')).statusCode).toBe(201);
@@ -594,26 +590,30 @@ describe('F-96b 项目普通人员接口', () => {
         const firstRow = (await getStaff(ctx, ctx.fixture.ownerToken)).find(
           (item) => item.tenantMemberId === first,
         );
-        const patchOverflow = await ctx.app.inject({
+        const moved = await ctx.app.inject({
           method: 'PATCH',
           url: staffMemberPath(ctx.fixture.projectId, firstRow!.id),
           headers: auth(ctx.fixture.ownerToken, ctx.fixture.tenantAId),
           payload: { position: 'safety_supervisor' },
         });
-        expect(patchOverflow.statusCode).toBe(409);
-        expect(patchOverflow.json<{ code: string }>().code).toBe('PROJECT_STAFF_POSITION_FULL');
-
-        const fifthRow = (await getStaff(ctx, ctx.fixture.ownerToken)).find(
-          (item) => item.tenantMemberId === fifth,
-        );
-        const moved = await ctx.app.inject({
-          method: 'PATCH',
-          url: staffMemberPath(ctx.fixture.projectId, fifthRow!.id),
-          headers: auth(ctx.fixture.ownerToken, ctx.fixture.tenantAId),
-          payload: { position: 'inspector' },
-        });
         expect(moved.statusCode).toBe(200);
-        expect(moved.json<StaffItem>().position).toBe('inspector');
+        expect(moved.json<StaffItem>()).toMatchObject({
+          id: firstRow!.id,
+          tenantMemberId: first,
+          position: 'safety_supervisor',
+        });
+
+        const afterMove = await getStaff(ctx, ctx.fixture.ownerToken);
+        const safety = afterMove.filter((item) => item.position === 'safety_supervisor');
+        expect(safety).toHaveLength(3);
+        expect(safety.map((item) => item.tenantMemberId).sort()).toEqual(
+          [first!, fourth!, fifth!].sort(),
+        );
+        const profAfterMove = afterMove.filter((item) => item.position === 'prof_supervisor');
+        expect(profAfterMove).toHaveLength(2);
+        expect(profAfterMove.map((item) => item.tenantMemberId).sort()).toEqual(
+          [second!, third!].sort(),
+        );
       } finally {
         await ctx.close();
       }
@@ -938,7 +938,7 @@ describe('F-96b 项目普通人员接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收8：两个并发 POST 抢同岗位最后一个名额，恰好一个 201、一个 409', async () => {
+    it('验收8：两个不同候选人并发 POST 同一岗位均成功，回读两人都在', async () => {
       const ctx = await setup(config, 'concurrent');
       try {
         expect(
@@ -967,16 +967,15 @@ describe('F-96b 项目普通人员接口', () => {
           }),
         ]);
 
-        const statuses = [first.statusCode, second.statusCode].sort((a, b) => a - b);
-        expect(statuses).toEqual([201, 409]);
-        const rejected = first.statusCode === 409 ? first : second;
-        expect(rejected.json<{ code: string }>().code).toBe('PROJECT_STAFF_POSITION_FULL');
+        expect([first.statusCode, second.statusCode]).toEqual([201, 201]);
 
         const prof = (await getStaff(ctx, ctx.fixture.ownerToken)).filter(
           (item) => item.position === 'prof_supervisor',
         );
-        expect(prof).toHaveLength(2);
-        expect(new Set(prof.map((item) => item.tenantMemberId)).size).toBe(2);
+        expect(prof).toHaveLength(3);
+        const memberIds = new Set(prof.map((item) => item.tenantMemberId));
+        expect(memberIds.has(ctx.fixture.staffMemberIds[1]!)).toBe(true);
+        expect(memberIds.has(ctx.fixture.staffMemberIds[2]!)).toBe(true);
       } finally {
         await ctx.close();
       }
