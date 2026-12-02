@@ -20,7 +20,7 @@ const PENDING_PROJECT: CompanyProject = {
   startDate: "2026-01-01",
   endDate: null,
   memberCount: 3,
-  workerCount: 0,
+  workerCount: 4,
   chiefSupervisor: { memberId: "22222222-2222-4222-8222-222222222222", displayName: "测试-总监甲（演示）" },
 }
 
@@ -108,12 +108,16 @@ describe("公司项目管理页：双向权限", () => {
 
     expect(screen.getByRole("button", { name: "添加项目" })).toBeInTheDocument()
     expect(
-      screen.getByText("施工人数待施工人员模块接入后显示实际人数。"),
-    ).toBeInTheDocument()
+      screen.queryByText("施工人数待施工人员模块接入后显示实际人数。"),
+    ).not.toBeInTheDocument()
     const inProgressRow = screen.getByText("演示项目-进行中（测试）").closest("tr")
     const closedRow = screen.getByText("演示项目-已结束（测试）").closest("tr")
     expect(inProgressRow).not.toBeNull()
     expect(closedRow).not.toBeNull()
+
+    // 施工人数按接口返回值展示，不再固定为 0。
+    expect(within(inProgressRow as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
+    expect(within(closedRow as HTMLElement).getByRole("cell", { name: "0" })).toBeInTheDocument()
 
     expect(within(inProgressRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
     expect(within(inProgressRow as HTMLElement).getByRole("button", { name: "申请结束" })).toBeInTheDocument()
