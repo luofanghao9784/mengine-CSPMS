@@ -35,7 +35,7 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, ext.phone, ext.password)
 
     await expect(page).toHaveURL(/\/projects\/[^/]+\/home$/)
-    await expect(page.getByRole("status")).toContainText("项目首页")
+    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeVisible()
     const nav = companyNav(page)
     await expect(nav.getByRole("link")).toHaveCount(1)
     for (const label of EXTERNAL_PROJECT_NAV_LINK_LABELS) {
