@@ -8,13 +8,17 @@ export type ProjectStatusTarget = {
 /**
  * 前端展示用的合法目标：与后端 `project_status_transitions` 转换表保持一致；
  * 真正的校验仍由后端完成，这里只决定按钮显隐。
+ *
+ * F-89（PC-6）：待审批 → 商议中 / 进行中 改由平台管理员审批（权限点 project.approve
+ * 已从公司管理员移除），公司页面对这两态不再显示审批按钮；结束申请/重新启动等
+ * 公司侧原有操作保持不变。公司接口若仍被调用，后端按权限点返回 403。
  */
 export const PROJECT_STATUS_TRANSITIONS: Record<
   CompanyProjectStatus,
   readonly ProjectStatusTarget[]
 > = {
-  pending_approval: [{ to: "negotiating", label: "通过立项" }],
-  negotiating: [{ to: "in_progress", label: "开工" }],
+  pending_approval: [],
+  negotiating: [],
   in_progress: [{ to: "closing", label: "申请结束" }],
   closing: [
     { to: "closed", label: "确认结束" },
