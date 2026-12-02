@@ -189,13 +189,86 @@ jobs:
           PR_LABELS: ${{ steps.labels.outputs.labels }}
         run: node scripts/check-rules.mjs --base "origin/${{ github.base_ref }}"
 
-  # F-14：PostgreSQL 16 服务容器上跑迁移重放检查与 api 数据库集成用例。
-  # 口令均为 job 内一次性假值，不写入仓库 secrets。
-  # 服务容器在 job 结束时销毁，状态不跨 job 复用。
-  # defaults.run.shell 使用 -euo pipefail，避免 `cmd | tee` 吞掉 cmd 的非零退出码。
-  # api 数据库集成用例超时见 test-support.ts（DATABASE_INTEGRATION_TIMEOUT_MS）。
-  test-db:
-    name: test-db
+  # 第16批 CI 加速：shard-plan 一次性统计「拆分前」的 api 测试文件全集与 e2e 用例总数。
+  # 供 test-db / e2e 汇总 job 核对各分片「不重不漏」。
+  # 该 job 不依赖其它 job，与 lint/typecheck/build/test/rules-check 并行启动。
+  shard-plan:
+    name: shard-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      api_files: ${{ steps.api-plan.outputs.api_files }}
+      api_file_count: ${{ steps.api-plan.outputs.api_file_count }}
+      e2e_total: ${{ steps.e2e-plan.outputs.e2e_total }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建 @mengine/shared（vitest list 收集测试文件所需）
+        run: pnpm --filter @mengine/shared build
+
+      - name: 统计 api 测试文件全集
+        id: api-plan
+        run: |
+          API_FILES=$(cd apps/api && pnpm exec vitest list --dir src --filesOnly | sed '/^$/d' | sort)
+          API_FILE_COUNT=$(printf '%s\n' "$API_FILES" | sed '/^$/d' | wc -l | tr -d ' ')
+          API_FILES_JOINED=$(printf '%s\n' "$API_FILES" | sed '/^$/d' | paste -sd, -)
+          echo "api_files=${API_FILES_JOINED}" >> "$GITHUB_OUTPUT"
+          echo "api_file_count=${API_FILE_COUNT}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### shard-plan：api 测试文件"
+            echo "- 文件数：${API_FILE_COUNT}"
+            echo "- 文件列表：${API_FILES_JOINED}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 用假凭据文件跑 --list：spec 加载时会读 SEED_CREDENTIALS_FILE，缺文件会直接抛错。
+      # e2e_total 取 Playwright 汇总行 `Total: N tests` 的 N。
+      - name: 统计 e2e 用例总数
+        id: e2e-plan
+        run: |
+          CRED_DIR=$(mktemp -d)
+          SEED_CREDENTIALS_FILE="${CRED_DIR}/seed-credentials.json"
+          export SEED_CREDENTIALS_FILE
+          printf '%s\n' '{"version":1,"accounts":[]}' > "$SEED_CREDENTIALS_FILE"
+          LIST_OUTPUT=$(pnpm exec playwright test -c e2e/playwright.config.ts --list --pass-with-no-tests 2>&1)
+          printf '%s\n' "$LIST_OUTPUT"
+          E2E_TOTAL=$(printf '%s\n' "$LIST_OUTPUT" \
+            | sed -E 's/\x1b\[[0-9;]*m//g' \
+            | grep -E '^Total: [0-9]+ tests?' \
+            | tail -1 \
+            | sed -E 's/^Total: ([0-9]+) tests?.*/\1/') || true
+          if [ -z "$E2E_TOTAL" ]; then
+            echo '未能从 playwright --list 输出解析 e2e 用例总数' >&2
+            exit 1
+          fi
+          echo "e2e_total=${E2E_TOTAL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### shard-plan：e2e 用例"
+            echo "- 用例总数：${E2E_TOTAL}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # F-14 / 第16批 CI 加速：test-db 原为一个 job 串行跑 94 个测试文件、924 条用例，
+  # 是单次 CI 最慢的 job。这里拆成 4 个独立并行分片，每个分片各自一个 postgres:16
+  # 服务容器和独立测试库（独立 runner，端口/库名互不冲突），用 vitest --shard=i/4 切分。
+  # 注意：必需检查名仍是汇总 job `test-db`；test-db-shard-1..4 不是必需检查，分支保护不用改。
+  # 各分片的用例输出用 JSON 报告统计，再由汇总 job 核对文件集合与用例数。
+  test-db-shard-1:
+    name: test-db-shard-1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -225,9 +298,14 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+    outputs:
+      files: ${{ steps.test.outputs.files }}
+      file_count: ${{ steps.test.outputs.file_count }}
+      test_count: ${{ steps.test.outputs.test_count }}
+      passed_count: ${{ steps.test.outputs.passed_count }}
     steps:
       - name: 记录开始时间
-        run: echo "TEST_DB_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+        run: echo "TEST_DB_SHARD_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
 
       - name: 检出代码
         uses: actions/checkout@v7.0.1
@@ -287,46 +365,764 @@ jobs:
       - name: 构建 @mengine/shared（db:seed 解析 dist，与部署路径一致）
         run: pnpm --filter @mengine/shared build
 
-      - name: 运行 db:check（含空库迁移重放）
+      # 迁移重放检查只在分片 1 跑一次；等价于 matrix.shard == 1。
+      - name: 运行 db:check（含空库迁移重放，仅分片 1）
+        if: github.job == 'test-db-shard-1'
         run: |
           OUTPUT_FILE=$(mktemp)
           pnpm db:check 2>&1 | tee "$OUTPUT_FILE"
           if grep -F '跳过在线重放检查' "$OUTPUT_FILE"; then
-            echo 'db:check 未执行在线重放，test-db job 失败' >&2
+            echo 'db:check 未执行在线重放，test-db-shard-1 job 失败' >&2
             exit 1
           fi
           grep -Fq '迁移可重放，且重复执行幂等' "$OUTPUT_FILE"
 
-      - name: 运行 api 数据库集成测试
+      - name: 运行 api 数据库集成测试（分片 1/4）
+        id: test
         run: |
           OUTPUT_FILE=$(mktemp)
-          pnpm --filter @mengine/api test 2>&1 | tee "$OUTPUT_FILE"
+          JSON_FILE="$RUNNER_TEMP/vitest-test-db-shard-1.json"
+          pnpm --filter @mengine/api exec vitest run --dir src --shard=1/4 --reporter=default --reporter=json --outputFile.json="$JSON_FILE" 2>&1 | tee "$OUTPUT_FILE"
           if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
-            echo '数据库集成用例被跳过，test-db job 失败' >&2
+            echo '数据库集成用例被跳过，test-db-shard-1 job 失败' >&2
             exit 1
           fi
           if grep -F '缺少 APP_DATABASE_URL，应用角色权限用例未执行' "$OUTPUT_FILE"; then
-            echo '应用角色权限用例未执行，test-db job 失败' >&2
+            echo '应用角色权限用例未执行，test-db-shard-1 job 失败' >&2
             exit 1
           fi
           if grep -F '（未启用：没有可用测试库）' "$OUTPUT_FILE"; then
-            echo '数据库集成套件处于未启用占位状态，test-db job 失败' >&2
+            echo '数据库集成套件处于未启用占位状态，test-db-shard-1 job 失败' >&2
             exit 1
           fi
+          REPORT_FILE="$JSON_FILE" SHARD=1 node - <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
 
-      - name: 记录 test-db 耗时
+          const report = JSON.parse(fs.readFileSync(process.env.REPORT_FILE, "utf8"));
+          const root = path.resolve("apps/api");
+          const files = [
+            ...new Set(
+              (report.testResults ?? []).map((result) => {
+                const absolute = path.isAbsolute(result.name)
+                  ? result.name
+                  : path.resolve(root, result.name);
+                return path.relative(root, absolute).split(path.sep).join("/");
+              }),
+            ),
+          ].sort();
+          const fileCount = files.length;
+          const testCount = report.numTotalTests ?? 0;
+          const passedCount = report.numPassedTests ?? 0;
+          const failedCount = report.numFailedTests ?? 0;
+          const pendingCount = report.numPendingTests ?? 0;
+          const todoCount = report.numTodoTests ?? 0;
+          const filesJoined = files.join(",");
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `files=${filesJoined}\nfile_count=${fileCount}\ntest_count=${testCount}\npassed_count=${passedCount}\n`,
+          );
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            [
+              "### test-db-shard-1",
+              `- 测试文件数：${fileCount}`,
+              `- 用例总数：${testCount}`,
+              `- 通过数：${passedCount}`,
+              `- 文件列表：${filesJoined || "（空）"}`,
+              "",
+            ].join("\n"),
+          );
+          if (
+            failedCount !== 0 ||
+            pendingCount !== 0 ||
+            todoCount !== 0 ||
+            passedCount !== testCount
+          ) {
+            process.stderr.write(
+              `test-db-shard-1 存在未通过用例：总数=${testCount} 通过=${passedCount} 失败=${failedCount} 跳过=${pendingCount} 待办=${todoCount}\n`,
+            );
+            process.exit(1);
+          }
+          NODE
+
+      - name: 记录 test-db-shard-1 耗时
         run: |
           END_MS=$(date +%s%3N)
-          DURATION_MS=$((END_MS - TEST_DB_START_MS))
-          echo "test-db 总耗时：${DURATION_MS} ms"
+          DURATION_MS=$((END_MS - TEST_DB_SHARD_START_MS))
+          echo "test-db-shard-1 总耗时：${DURATION_MS} ms"
           {
-            echo "### test-db 耗时"
+            echo "### test-db-shard-1 耗时"
             echo "- 总耗时（毫秒）：${DURATION_MS}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # F-24a：Playwright 端到端冒烟（登录通路）。非 main 必需检查，失败时上传 trace/截图。
-  e2e:
-    name: e2e
+  test-db-shard-2:
+    name: test-db-shard-2
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      CI_DB_MIGRATOR_PASSWORD: ci-fake-migrator-demo-only
+      CI_DB_APP_PASSWORD: ci-fake-app-demo-only
+      TEST_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      MIGRATION_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      APP_DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+      DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mengine_migrator
+          POSTGRES_PASSWORD: ci-fake-migrator-demo-only
+          POSTGRES_DB: mengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mengine_migrator -d mengine"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    outputs:
+      files: ${{ steps.test.outputs.files }}
+      file_count: ${{ steps.test.outputs.file_count }}
+      test_count: ${{ steps.test.outputs.test_count }}
+      passed_count: ${{ steps.test.outputs.passed_count }}
+    steps:
+      - name: 记录开始时间
+        run: echo "TEST_DB_SHARD_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 初始化角色与测试库
+        env:
+          PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
+        run: |
+          postgres_cid=$(docker ps -q -f "label=com.github.actions.service_name=postgres" | head -1)
+          if [ -z "$postgres_cid" ]; then
+            postgres_cid=$(docker ps -q -f ancestor=postgres:16 | head -1)
+          fi
+          if [ -z "$postgres_cid" ]; then
+            echo '未找到 postgres:16 服务容器' >&2
+            exit 1
+          fi
+          psql_in_svc() {
+            docker exec -i -e PGPASSWORD="$PGPASSWORD" "$postgres_cid" \
+              psql -v ON_ERROR_STOP=1 -U mengine_migrator "$@"
+          }
+          psql_in_svc -d mengine <<EOSQL
+          CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
+          GRANT CONNECT ON DATABASE mengine TO mengine_app;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
+          EOSQL
+          psql_in_svc -d postgres <<EOSQL
+          CREATE DATABASE mengine_test OWNER mengine_migrator;
+          GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
+          EOSQL
+          psql_in_svc -d mengine_test <<EOSQL
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          EOSQL
+
+      - name: 构建 @mengine/shared（db:seed 解析 dist，与部署路径一致）
+        run: pnpm --filter @mengine/shared build
+
+      - name: 运行 api 数据库集成测试（分片 2/4）
+        id: test
+        run: |
+          OUTPUT_FILE=$(mktemp)
+          JSON_FILE="$RUNNER_TEMP/vitest-test-db-shard-2.json"
+          pnpm --filter @mengine/api exec vitest run --dir src --shard=2/4 --reporter=default --reporter=json --outputFile.json="$JSON_FILE" 2>&1 | tee "$OUTPUT_FILE"
+          if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
+            echo '数据库集成用例被跳过，test-db-shard-2 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '缺少 APP_DATABASE_URL，应用角色权限用例未执行' "$OUTPUT_FILE"; then
+            echo '应用角色权限用例未执行，test-db-shard-2 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '（未启用：没有可用测试库）' "$OUTPUT_FILE"; then
+            echo '数据库集成套件处于未启用占位状态，test-db-shard-2 job 失败' >&2
+            exit 1
+          fi
+          REPORT_FILE="$JSON_FILE" SHARD=2 node - <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const report = JSON.parse(fs.readFileSync(process.env.REPORT_FILE, "utf8"));
+          const root = path.resolve("apps/api");
+          const files = [
+            ...new Set(
+              (report.testResults ?? []).map((result) => {
+                const absolute = path.isAbsolute(result.name)
+                  ? result.name
+                  : path.resolve(root, result.name);
+                return path.relative(root, absolute).split(path.sep).join("/");
+              }),
+            ),
+          ].sort();
+          const fileCount = files.length;
+          const testCount = report.numTotalTests ?? 0;
+          const passedCount = report.numPassedTests ?? 0;
+          const failedCount = report.numFailedTests ?? 0;
+          const pendingCount = report.numPendingTests ?? 0;
+          const todoCount = report.numTodoTests ?? 0;
+          const filesJoined = files.join(",");
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `files=${filesJoined}\nfile_count=${fileCount}\ntest_count=${testCount}\npassed_count=${passedCount}\n`,
+          );
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            [
+              "### test-db-shard-2",
+              `- 测试文件数：${fileCount}`,
+              `- 用例总数：${testCount}`,
+              `- 通过数：${passedCount}`,
+              `- 文件列表：${filesJoined || "（空）"}`,
+              "",
+            ].join("\n"),
+          );
+          if (
+            failedCount !== 0 ||
+            pendingCount !== 0 ||
+            todoCount !== 0 ||
+            passedCount !== testCount
+          ) {
+            process.stderr.write(
+              `test-db-shard-2 存在未通过用例：总数=${testCount} 通过=${passedCount} 失败=${failedCount} 跳过=${pendingCount} 待办=${todoCount}\n`,
+            );
+            process.exit(1);
+          }
+          NODE
+
+      - name: 记录 test-db-shard-2 耗时
+        run: |
+          END_MS=$(date +%s%3N)
+          DURATION_MS=$((END_MS - TEST_DB_SHARD_START_MS))
+          echo "test-db-shard-2 总耗时：${DURATION_MS} ms"
+          {
+            echo "### test-db-shard-2 耗时"
+            echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test-db-shard-3:
+    name: test-db-shard-3
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      CI_DB_MIGRATOR_PASSWORD: ci-fake-migrator-demo-only
+      CI_DB_APP_PASSWORD: ci-fake-app-demo-only
+      TEST_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      MIGRATION_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      APP_DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+      DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mengine_migrator
+          POSTGRES_PASSWORD: ci-fake-migrator-demo-only
+          POSTGRES_DB: mengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mengine_migrator -d mengine"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    outputs:
+      files: ${{ steps.test.outputs.files }}
+      file_count: ${{ steps.test.outputs.file_count }}
+      test_count: ${{ steps.test.outputs.test_count }}
+      passed_count: ${{ steps.test.outputs.passed_count }}
+    steps:
+      - name: 记录开始时间
+        run: echo "TEST_DB_SHARD_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 初始化角色与测试库
+        env:
+          PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
+        run: |
+          postgres_cid=$(docker ps -q -f "label=com.github.actions.service_name=postgres" | head -1)
+          if [ -z "$postgres_cid" ]; then
+            postgres_cid=$(docker ps -q -f ancestor=postgres:16 | head -1)
+          fi
+          if [ -z "$postgres_cid" ]; then
+            echo '未找到 postgres:16 服务容器' >&2
+            exit 1
+          fi
+          psql_in_svc() {
+            docker exec -i -e PGPASSWORD="$PGPASSWORD" "$postgres_cid" \
+              psql -v ON_ERROR_STOP=1 -U mengine_migrator "$@"
+          }
+          psql_in_svc -d mengine <<EOSQL
+          CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
+          GRANT CONNECT ON DATABASE mengine TO mengine_app;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
+          EOSQL
+          psql_in_svc -d postgres <<EOSQL
+          CREATE DATABASE mengine_test OWNER mengine_migrator;
+          GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
+          EOSQL
+          psql_in_svc -d mengine_test <<EOSQL
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          EOSQL
+
+      - name: 构建 @mengine/shared（db:seed 解析 dist，与部署路径一致）
+        run: pnpm --filter @mengine/shared build
+
+      - name: 运行 api 数据库集成测试（分片 3/4）
+        id: test
+        run: |
+          OUTPUT_FILE=$(mktemp)
+          JSON_FILE="$RUNNER_TEMP/vitest-test-db-shard-3.json"
+          pnpm --filter @mengine/api exec vitest run --dir src --shard=3/4 --reporter=default --reporter=json --outputFile.json="$JSON_FILE" 2>&1 | tee "$OUTPUT_FILE"
+          if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
+            echo '数据库集成用例被跳过，test-db-shard-3 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '缺少 APP_DATABASE_URL，应用角色权限用例未执行' "$OUTPUT_FILE"; then
+            echo '应用角色权限用例未执行，test-db-shard-3 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '（未启用：没有可用测试库）' "$OUTPUT_FILE"; then
+            echo '数据库集成套件处于未启用占位状态，test-db-shard-3 job 失败' >&2
+            exit 1
+          fi
+          REPORT_FILE="$JSON_FILE" SHARD=3 node - <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const report = JSON.parse(fs.readFileSync(process.env.REPORT_FILE, "utf8"));
+          const root = path.resolve("apps/api");
+          const files = [
+            ...new Set(
+              (report.testResults ?? []).map((result) => {
+                const absolute = path.isAbsolute(result.name)
+                  ? result.name
+                  : path.resolve(root, result.name);
+                return path.relative(root, absolute).split(path.sep).join("/");
+              }),
+            ),
+          ].sort();
+          const fileCount = files.length;
+          const testCount = report.numTotalTests ?? 0;
+          const passedCount = report.numPassedTests ?? 0;
+          const failedCount = report.numFailedTests ?? 0;
+          const pendingCount = report.numPendingTests ?? 0;
+          const todoCount = report.numTodoTests ?? 0;
+          const filesJoined = files.join(",");
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `files=${filesJoined}\nfile_count=${fileCount}\ntest_count=${testCount}\npassed_count=${passedCount}\n`,
+          );
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            [
+              "### test-db-shard-3",
+              `- 测试文件数：${fileCount}`,
+              `- 用例总数：${testCount}`,
+              `- 通过数：${passedCount}`,
+              `- 文件列表：${filesJoined || "（空）"}`,
+              "",
+            ].join("\n"),
+          );
+          if (
+            failedCount !== 0 ||
+            pendingCount !== 0 ||
+            todoCount !== 0 ||
+            passedCount !== testCount
+          ) {
+            process.stderr.write(
+              `test-db-shard-3 存在未通过用例：总数=${testCount} 通过=${passedCount} 失败=${failedCount} 跳过=${pendingCount} 待办=${todoCount}\n`,
+            );
+            process.exit(1);
+          }
+          NODE
+
+      - name: 记录 test-db-shard-3 耗时
+        run: |
+          END_MS=$(date +%s%3N)
+          DURATION_MS=$((END_MS - TEST_DB_SHARD_START_MS))
+          echo "test-db-shard-3 总耗时：${DURATION_MS} ms"
+          {
+            echo "### test-db-shard-3 耗时"
+            echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test-db-shard-4:
+    name: test-db-shard-4
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      CI_DB_MIGRATOR_PASSWORD: ci-fake-migrator-demo-only
+      CI_DB_APP_PASSWORD: ci-fake-app-demo-only
+      TEST_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      MIGRATION_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      APP_DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+      DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mengine_migrator
+          POSTGRES_PASSWORD: ci-fake-migrator-demo-only
+          POSTGRES_DB: mengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mengine_migrator -d mengine"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    outputs:
+      files: ${{ steps.test.outputs.files }}
+      file_count: ${{ steps.test.outputs.file_count }}
+      test_count: ${{ steps.test.outputs.test_count }}
+      passed_count: ${{ steps.test.outputs.passed_count }}
+    steps:
+      - name: 记录开始时间
+        run: echo "TEST_DB_SHARD_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 初始化角色与测试库
+        env:
+          PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
+        run: |
+          postgres_cid=$(docker ps -q -f "label=com.github.actions.service_name=postgres" | head -1)
+          if [ -z "$postgres_cid" ]; then
+            postgres_cid=$(docker ps -q -f ancestor=postgres:16 | head -1)
+          fi
+          if [ -z "$postgres_cid" ]; then
+            echo '未找到 postgres:16 服务容器' >&2
+            exit 1
+          fi
+          psql_in_svc() {
+            docker exec -i -e PGPASSWORD="$PGPASSWORD" "$postgres_cid" \
+              psql -v ON_ERROR_STOP=1 -U mengine_migrator "$@"
+          }
+          psql_in_svc -d mengine <<EOSQL
+          CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
+          GRANT CONNECT ON DATABASE mengine TO mengine_app;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
+          EOSQL
+          psql_in_svc -d postgres <<EOSQL
+          CREATE DATABASE mengine_test OWNER mengine_migrator;
+          GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
+          EOSQL
+          psql_in_svc -d mengine_test <<EOSQL
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          EOSQL
+
+      - name: 构建 @mengine/shared（db:seed 解析 dist，与部署路径一致）
+        run: pnpm --filter @mengine/shared build
+
+      - name: 运行 api 数据库集成测试（分片 4/4）
+        id: test
+        run: |
+          OUTPUT_FILE=$(mktemp)
+          JSON_FILE="$RUNNER_TEMP/vitest-test-db-shard-4.json"
+          pnpm --filter @mengine/api exec vitest run --dir src --shard=4/4 --reporter=default --reporter=json --outputFile.json="$JSON_FILE" 2>&1 | tee "$OUTPUT_FILE"
+          if grep -F '[db] 跳过' "$OUTPUT_FILE"; then
+            echo '数据库集成用例被跳过，test-db-shard-4 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '缺少 APP_DATABASE_URL，应用角色权限用例未执行' "$OUTPUT_FILE"; then
+            echo '应用角色权限用例未执行，test-db-shard-4 job 失败' >&2
+            exit 1
+          fi
+          if grep -F '（未启用：没有可用测试库）' "$OUTPUT_FILE"; then
+            echo '数据库集成套件处于未启用占位状态，test-db-shard-4 job 失败' >&2
+            exit 1
+          fi
+          REPORT_FILE="$JSON_FILE" SHARD=4 node - <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const report = JSON.parse(fs.readFileSync(process.env.REPORT_FILE, "utf8"));
+          const root = path.resolve("apps/api");
+          const files = [
+            ...new Set(
+              (report.testResults ?? []).map((result) => {
+                const absolute = path.isAbsolute(result.name)
+                  ? result.name
+                  : path.resolve(root, result.name);
+                return path.relative(root, absolute).split(path.sep).join("/");
+              }),
+            ),
+          ].sort();
+          const fileCount = files.length;
+          const testCount = report.numTotalTests ?? 0;
+          const passedCount = report.numPassedTests ?? 0;
+          const failedCount = report.numFailedTests ?? 0;
+          const pendingCount = report.numPendingTests ?? 0;
+          const todoCount = report.numTodoTests ?? 0;
+          const filesJoined = files.join(",");
+          fs.appendFileSync(
+            process.env.GITHUB_OUTPUT,
+            `files=${filesJoined}\nfile_count=${fileCount}\ntest_count=${testCount}\npassed_count=${passedCount}\n`,
+          );
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            [
+              "### test-db-shard-4",
+              `- 测试文件数：${fileCount}`,
+              `- 用例总数：${testCount}`,
+              `- 通过数：${passedCount}`,
+              `- 文件列表：${filesJoined || "（空）"}`,
+              "",
+            ].join("\n"),
+          );
+          if (
+            failedCount !== 0 ||
+            pendingCount !== 0 ||
+            todoCount !== 0 ||
+            passedCount !== testCount
+          ) {
+            process.stderr.write(
+              `test-db-shard-4 存在未通过用例：总数=${testCount} 通过=${passedCount} 失败=${failedCount} 跳过=${pendingCount} 待办=${todoCount}\n`,
+            );
+            process.exit(1);
+          }
+          NODE
+
+      - name: 记录 test-db-shard-4 耗时
+        run: |
+          END_MS=$(date +%s%3N)
+          DURATION_MS=$((END_MS - TEST_DB_SHARD_START_MS))
+          echo "test-db-shard-4 总耗时：${DURATION_MS} ms"
+          {
+            echo "### test-db-shard-4 耗时"
+            echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 汇总 job：id 与 name 都是 test-db，是 7 个必需检查之一。
+  # 判定规则（needs 的 result 全部通过 env 传入，不把 ${{ }} 拼进 run 命令）：
+  # 1) shard-plan 与 4 个分片的 result 必须全部是 success；failure / cancelled / skipped 都失败。
+  # 2) 4 个分片上报的文件列表合并后不能有重复，且必须与 shard-plan 的全量文件列表完全相等。
+  # 3) 各分片 test_count 之和与 passed_count 之和必须相等；test_count 之和同时写进 summary 供 PR 引用。
+  # 纯 bash 判定，不 checkout、不装 Node，ubuntu-latest 自带 jq（本脚本只用 bash）。
+  test-db:
+    name: test-db
+    if: always()
+    needs:
+      - shard-plan
+      - test-db-shard-1
+      - test-db-shard-2
+      - test-db-shard-3
+      - test-db-shard-4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      test_count: ${{ steps.verify.outputs.test_count }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      SHARD_PLAN_RESULT: ${{ needs.shard-plan.result }}
+      SHARD_PLAN_FILES: ${{ needs.shard-plan.outputs.api_files }}
+      SHARD_PLAN_FILE_COUNT: ${{ needs.shard-plan.outputs.api_file_count }}
+      SHARD_1_RESULT: ${{ needs.test-db-shard-1.result }}
+      SHARD_1_FILES: ${{ needs.test-db-shard-1.outputs.files }}
+      SHARD_1_FILE_COUNT: ${{ needs.test-db-shard-1.outputs.file_count }}
+      SHARD_1_TEST_COUNT: ${{ needs.test-db-shard-1.outputs.test_count }}
+      SHARD_1_PASSED_COUNT: ${{ needs.test-db-shard-1.outputs.passed_count }}
+      SHARD_2_RESULT: ${{ needs.test-db-shard-2.result }}
+      SHARD_2_FILES: ${{ needs.test-db-shard-2.outputs.files }}
+      SHARD_2_FILE_COUNT: ${{ needs.test-db-shard-2.outputs.file_count }}
+      SHARD_2_TEST_COUNT: ${{ needs.test-db-shard-2.outputs.test_count }}
+      SHARD_2_PASSED_COUNT: ${{ needs.test-db-shard-2.outputs.passed_count }}
+      SHARD_3_RESULT: ${{ needs.test-db-shard-3.result }}
+      SHARD_3_FILES: ${{ needs.test-db-shard-3.outputs.files }}
+      SHARD_3_FILE_COUNT: ${{ needs.test-db-shard-3.outputs.file_count }}
+      SHARD_3_TEST_COUNT: ${{ needs.test-db-shard-3.outputs.test_count }}
+      SHARD_3_PASSED_COUNT: ${{ needs.test-db-shard-3.outputs.passed_count }}
+      SHARD_4_RESULT: ${{ needs.test-db-shard-4.result }}
+      SHARD_4_FILES: ${{ needs.test-db-shard-4.outputs.files }}
+      SHARD_4_FILE_COUNT: ${{ needs.test-db-shard-4.outputs.file_count }}
+      SHARD_4_TEST_COUNT: ${{ needs.test-db-shard-4.outputs.test_count }}
+      SHARD_4_PASSED_COUNT: ${{ needs.test-db-shard-4.outputs.passed_count }}
+    steps:
+      - name: 校验分片结果与用例覆盖
+        id: verify
+        run: |
+          validate_int() {
+            case "$1" in
+              ''|*[!0-9]*)
+                echo "需要非负整数，实际为：$1" >&2
+                exit 1
+                ;;
+            esac
+          }
+
+          if [ "$SHARD_PLAN_RESULT" != "success" ]; then
+            echo "shard-plan 未成功：$SHARD_PLAN_RESULT" >&2
+            exit 1
+          fi
+          validate_int "$SHARD_PLAN_FILE_COUNT"
+
+          WORK_DIR=$(mktemp -d)
+          : > "$WORK_DIR/shard-files.txt"
+          TEST_SUM=0
+          PASSED_SUM=0
+          for shard in 1 2 3 4; do
+            result_var="SHARD_${shard}_RESULT"
+            files_var="SHARD_${shard}_FILES"
+            file_count_var="SHARD_${shard}_FILE_COUNT"
+            test_count_var="SHARD_${shard}_TEST_COUNT"
+            passed_count_var="SHARD_${shard}_PASSED_COUNT"
+            result="${!result_var}"
+            if [ "$result" != "success" ]; then
+              echo "test-db-shard-${shard} 未成功：${result}" >&2
+              exit 1
+            fi
+            files="${!files_var}"
+            file_count="${!file_count_var}"
+            test_count="${!test_count_var}"
+            passed_count="${!passed_count_var}"
+            validate_int "$file_count"
+            validate_int "$test_count"
+            validate_int "$passed_count"
+            printf '%s\n' "$files" | tr ',' '\n' | sed '/^$/d' >> "$WORK_DIR/shard-files.txt"
+            ACTUAL_FILE_COUNT=$(printf '%s\n' "$files" | tr ',' '\n' | sed '/^$/d' | wc -l | tr -d ' ')
+            if [ "$ACTUAL_FILE_COUNT" -ne "$file_count" ]; then
+              echo "test-db-shard-${shard} 文件数与上报不一致：${ACTUAL_FILE_COUNT} != ${file_count}" >&2
+              exit 1
+            fi
+            TEST_SUM=$((TEST_SUM + test_count))
+            PASSED_SUM=$((PASSED_SUM + passed_count))
+          done
+
+          TOTAL_LINES=$(wc -l < "$WORK_DIR/shard-files.txt" | tr -d ' ')
+          UNIQUE_LINES=$(sort -u "$WORK_DIR/shard-files.txt" | wc -l | tr -d ' ')
+          if [ "$TOTAL_LINES" -ne "$UNIQUE_LINES" ]; then
+            echo "分片文件列表存在重复：合并 ${TOTAL_LINES} 条，去重 ${UNIQUE_LINES} 条" >&2
+            exit 1
+          fi
+
+          printf '%s\n' "$SHARD_PLAN_FILES" | tr ',' '\n' | sed '/^$/d' | sort > "$WORK_DIR/plan-files.txt"
+          sort -u "$WORK_DIR/shard-files.txt" > "$WORK_DIR/merged-files.txt"
+          PLAN_FILE_COUNT=$(wc -l < "$WORK_DIR/plan-files.txt" | tr -d ' ')
+          if [ "$PLAN_FILE_COUNT" -ne "$SHARD_PLAN_FILE_COUNT" ]; then
+            echo "shard-plan 文件数与列表不一致：${PLAN_FILE_COUNT} != ${SHARD_PLAN_FILE_COUNT}" >&2
+            exit 1
+          fi
+          if ! diff -u "$WORK_DIR/plan-files.txt" "$WORK_DIR/merged-files.txt"; then
+            echo '分片文件集合与 shard-plan 全量列表不完全相等' >&2
+            exit 1
+          fi
+
+          if [ "$PASSED_SUM" -ne "$TEST_SUM" ]; then
+            echo "通过数之和 ${PASSED_SUM} 与用例总数之和 ${TEST_SUM} 不一致" >&2
+            exit 1
+          fi
+
+          echo "test_count=${TEST_SUM}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### test-db 汇总"
+            echo "- 分片数：4"
+            echo "- 测试文件数：${PLAN_FILE_COUNT}"
+            echo "- 用例总数：${TEST_SUM}"
+            echo "- 通过数：${PASSED_SUM}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # F-24a / 第16批 CI 加速：e2e 拆成 2 个并行分片。
+  # 每个分片各自一个 postgres:16 服务容器、独立测试库与种子凭据路径，
+  # 通过 E2E_SHARD=<i>/2 让 run-e2e.mjs 追加 Playwright --shard 与 --pass-with-no-tests。
+  # 必需检查名仍是汇总 job `e2e`；e2e-shard-1..2 不是必需检查，分支保护不用改。
+  # Playwright 浏览器缓存减少「安装 Chromium」的波动耗时。
+  # 注意：redaction-sanitize / redaction-verify 与上传步骤的 if 条件是
+  # e2e/scripts/ci-artifact-upload-guard.test.mjs 的检查对象，写法不能改。
+  e2e-shard-1:
+    name: e2e-shard-1
   # e2e 依赖 Chromium 系统库，固定 24.04 避免 runner 漂移。
     runs-on: ubuntu-24.04
     needs: build
@@ -344,6 +1140,7 @@ jobs:
       DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
       TOKEN_SECRET: ci-e2e-only-fake-token-secret-32chars-minimum
       E2E_SKIP_DB: "1"
+      E2E_SHARD: "1/2"
     services:
       postgres:
         image: postgres:16
@@ -358,6 +1155,9 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
+    outputs:
+      listed: ${{ steps.e2e-stats.outputs.listed }}
+      passed: ${{ steps.e2e-stats.outputs.passed }}
     steps:
       - name: 记录开始时间
         run: echo "E2E_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
@@ -376,6 +1176,15 @@ jobs:
 
       - name: 安装依赖
         run: pnpm install --frozen-lockfile
+
+      # Playwright 版本由 lockfile 决定；命中缓存时 install 只补系统库，不重复下载浏览器。
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
 
       - name: 安装 Playwright Chromium
         run: pnpm exec playwright install chromium --with-deps
@@ -435,8 +1244,41 @@ jobs:
           cred_dir=$(mktemp -d)
           echo "SEED_CREDENTIALS_FILE=${cred_dir}/seed-credentials.json" >> "$GITHUB_ENV"
 
-      - name: 运行 e2e 编排与 Playwright
-        run: pnpm e2e
+      - name: 运行 e2e 编排与 Playwright（分片 1/2）
+        run: pnpm e2e 2>&1 | tee "$RUNNER_TEMP/e2e-out.txt"
+
+      # 成功跑完才统计：列出本分片应跑用例数，并从输出汇总行取实际 passed 数，二者必须相等。
+      - name: 统计 e2e 分片用例
+        id: e2e-stats
+        run: |
+          LIST_OUTPUT=$(pnpm exec playwright test -c e2e/playwright.config.ts --list --shard=1/2 --pass-with-no-tests 2>&1)
+          printf '%s\n' "$LIST_OUTPUT"
+          LISTED=$(printf '%s\n' "$LIST_OUTPUT" \
+            | sed -E 's/\x1b\[[0-9;]*m//g' \
+            | grep -E '^Total: [0-9]+ tests?' \
+            | tail -1 \
+            | sed -E 's/^Total: ([0-9]+) tests?.*/\1/') || true
+          if [ -z "$LISTED" ]; then
+            echo '未能从 playwright --list 输出解析本分片用例数' >&2
+            exit 1
+          fi
+          PASSED=$(sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/e2e-out.txt" \
+            | grep -E '^[[:space:]]*[0-9]+ passed' \
+            | tail -1 \
+            | grep -Eo '^[[:space:]]*[0-9]+' \
+            | tr -d ' ' || true)
+          PASSED=${PASSED:-0}
+          echo "listed=${LISTED}" >> "$GITHUB_OUTPUT"
+          echo "passed=${PASSED}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### e2e-shard-1"
+            echo "- 本分片用例数（--list）：${LISTED}"
+            echo "- 实际通过数：${PASSED}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PASSED" -ne "$LISTED" ]; then
+            echo "e2e-shard-1 通过数 ${PASSED} 与本分片用例数 ${LISTED} 不一致" >&2
+            exit 1
+          fi
 
       - name: trace 产物脱敏
         id: redaction-sanitize
@@ -453,7 +1295,7 @@ jobs:
         if: failure() && steps.redaction-sanitize.outcome == 'success' && steps.redaction-verify.outcome == 'success'
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: e2e-playwright-${{ github.run_id }}
+          name: e2e-playwright-${{ github.run_id }}-shard-1
           path: |
             e2e/test-results/
           if-no-files-found: ignore
@@ -463,8 +1305,279 @@ jobs:
         run: |
           END_MS=$(date +%s%3N)
           DURATION_MS=$((END_MS - E2E_START_MS))
-          echo "e2e 总耗时：${DURATION_MS} ms"
+          echo "e2e-shard-1 总耗时：${DURATION_MS} ms"
           {
-            echo "### e2e 耗时"
+            echo "### e2e-shard-1 耗时"
             echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  e2e-shard-2:
+    name: e2e-shard-2
+  # e2e 依赖 Chromium 系统库，固定 24.04 避免 runner 漂移。
+    runs-on: ubuntu-24.04
+    needs: build
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      CI_DB_MIGRATOR_PASSWORD: ci-fake-migrator-demo-only
+      CI_DB_APP_PASSWORD: ci-fake-app-demo-only
+      TEST_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      MIGRATION_DATABASE_URL: postgresql://mengine_migrator:ci-fake-migrator-demo-only@localhost:5432/mengine_test
+      DATABASE_URL: postgresql://mengine_app:ci-fake-app-demo-only@localhost:5432/mengine_test
+      TOKEN_SECRET: ci-e2e-only-fake-token-secret-32chars-minimum
+      E2E_SKIP_DB: "1"
+      E2E_SHARD: "2/2"
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mengine_migrator
+          POSTGRES_PASSWORD: ci-fake-migrator-demo-only
+          POSTGRES_DB: mengine
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mengine_migrator -d mengine"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    outputs:
+      listed: ${{ steps.e2e-stats.outputs.listed }}
+      passed: ${{ steps.e2e-stats.outputs.passed }}
+    steps:
+      - name: 记录开始时间
+        run: echo "E2E_START_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+
+      - name: 检出代码
+        uses: actions/checkout@v7.0.1
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v6.1.1
+
+      - name: 安装 Node.js 并缓存依赖
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      # Playwright 版本由 lockfile 决定；命中缓存时 install 只补系统库，不重复下载浏览器。
+      - name: 缓存 Playwright 浏览器
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: 安装 Playwright Chromium
+        run: pnpm exec playwright install chromium --with-deps
+
+      - name: e2e TypeScript 与 oxlint
+        run: |
+          pnpm typecheck:e2e
+          pnpm lint:e2e
+
+      - name: trace 脱敏脚本单测
+        run: |
+          pnpm exec vitest run e2e/scripts/trace-redaction.test.mjs
+          pnpm exec vitest run e2e/scripts/ci-artifact-upload-guard.test.mjs
+
+      - name: 初始化角色与测试库
+        env:
+          PGPASSWORD: ${{ env.CI_DB_MIGRATOR_PASSWORD }}
+        run: |
+          postgres_cid=$(docker ps -q -f "label=com.github.actions.service_name=postgres" | head -1)
+          if [ -z "$postgres_cid" ]; then
+            postgres_cid=$(docker ps -q -f ancestor=postgres:16 | head -1)
+          fi
+          if [ -z "$postgres_cid" ]; then
+            echo '未找到 postgres:16 服务容器' >&2
+            exit 1
+          fi
+          psql_in_svc() {
+            docker exec -i -e PGPASSWORD="$PGPASSWORD" "$postgres_cid" \
+              psql -v ON_ERROR_STOP=1 -U mengine_migrator "$@"
+          }
+          psql_in_svc -d mengine <<EOSQL
+          CREATE ROLE mengine_app LOGIN PASSWORD '${CI_DB_APP_PASSWORD}';
+          GRANT CONNECT ON DATABASE mengine TO mengine_app;
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          ALTER ROLE mengine_app NOCREATEDB NOCREATEROLE NOSUPERUSER;
+          EOSQL
+          psql_in_svc -d postgres <<EOSQL
+          CREATE DATABASE mengine_test OWNER mengine_migrator;
+          GRANT CONNECT ON DATABASE mengine_test TO mengine_app;
+          EOSQL
+          psql_in_svc -d mengine_test <<EOSQL
+          REVOKE ALL ON SCHEMA public FROM PUBLIC;
+          GRANT USAGE ON SCHEMA public TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO mengine_app;
+          ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
+            GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
+          EOSQL
+
+      - name: 准备种子凭据路径
+        run: |
+          cred_dir=$(mktemp -d)
+          echo "SEED_CREDENTIALS_FILE=${cred_dir}/seed-credentials.json" >> "$GITHUB_ENV"
+
+      - name: 运行 e2e 编排与 Playwright（分片 2/2）
+        run: pnpm e2e 2>&1 | tee "$RUNNER_TEMP/e2e-out.txt"
+
+      # 成功跑完才统计：列出本分片应跑用例数，并从输出汇总行取实际 passed 数，二者必须相等。
+      - name: 统计 e2e 分片用例
+        id: e2e-stats
+        run: |
+          LIST_OUTPUT=$(pnpm exec playwright test -c e2e/playwright.config.ts --list --shard=2/2 --pass-with-no-tests 2>&1)
+          printf '%s\n' "$LIST_OUTPUT"
+          LISTED=$(printf '%s\n' "$LIST_OUTPUT" \
+            | sed -E 's/\x1b\[[0-9;]*m//g' \
+            | grep -E '^Total: [0-9]+ tests?' \
+            | tail -1 \
+            | sed -E 's/^Total: ([0-9]+) tests?.*/\1/') || true
+          if [ -z "$LISTED" ]; then
+            echo '未能从 playwright --list 输出解析本分片用例数' >&2
+            exit 1
+          fi
+          PASSED=$(sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/e2e-out.txt" \
+            | grep -E '^[[:space:]]*[0-9]+ passed' \
+            | tail -1 \
+            | grep -Eo '^[[:space:]]*[0-9]+' \
+            | tr -d ' ' || true)
+          PASSED=${PASSED:-0}
+          echo "listed=${LISTED}" >> "$GITHUB_OUTPUT"
+          echo "passed=${PASSED}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### e2e-shard-2"
+            echo "- 本分片用例数（--list）：${LISTED}"
+            echo "- 实际通过数：${PASSED}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PASSED" -ne "$LISTED" ]; then
+            echo "e2e-shard-2 通过数 ${PASSED} 与本分片用例数 ${LISTED} 不一致" >&2
+            exit 1
+          fi
+
+      - name: trace 产物脱敏
+        id: redaction-sanitize
+        if: always()
+        run: node e2e/scripts/sanitize-trace-artifacts.mjs
+
+      - name: trace 脱敏自检（失败产物）
+        id: redaction-verify
+        if: always()
+        run: node e2e/scripts/verify-trace-redaction.mjs
+
+      # 仅当脱敏与自检均成功时才上传；verify 检出明文时必须不上传未脱敏 trace。
+      - name: 上传 Playwright 产物
+        if: failure() && steps.redaction-sanitize.outcome == 'success' && steps.redaction-verify.outcome == 'success'
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: e2e-playwright-${{ github.run_id }}-shard-2
+          path: |
+            e2e/test-results/
+          if-no-files-found: ignore
+
+      - name: 记录 e2e 耗时
+        if: always()
+        run: |
+          END_MS=$(date +%s%3N)
+          DURATION_MS=$((END_MS - E2E_START_MS))
+          echo "e2e-shard-2 总耗时：${DURATION_MS} ms"
+          {
+            echo "### e2e-shard-2 耗时"
+            echo "- 总耗时（毫秒）：${DURATION_MS}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 汇总 job：id 与 name 都是 e2e，是 7 个必需检查之一。
+  # 判定规则（needs 的 result 全部通过 env 传入，不把 ${{ }} 拼进 run 命令）：
+  # 1) shard-plan 与两个分片的 result 必须全部是 success；failure / cancelled / skipped 都失败。
+  # 2) 两个分片 listed 之和必须等于 shard-plan 的 e2e_total；
+  # 3) 两个分片 passed 之和必须等于 e2e_total（即无失败、无跳过）。
+  # 纯 bash 判定，不 checkout、不装 Node。
+  e2e:
+    name: e2e
+    if: always()
+    needs:
+      - shard-plan
+      - e2e-shard-1
+      - e2e-shard-2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash --noprofile --norc -euo pipefail {0}
+    env:
+      SHARD_PLAN_RESULT: ${{ needs.shard-plan.result }}
+      SHARD_PLAN_E2E_TOTAL: ${{ needs.shard-plan.outputs.e2e_total }}
+      SHARD_1_RESULT: ${{ needs.e2e-shard-1.result }}
+      SHARD_1_LISTED: ${{ needs.e2e-shard-1.outputs.listed }}
+      SHARD_1_PASSED: ${{ needs.e2e-shard-1.outputs.passed }}
+      SHARD_2_RESULT: ${{ needs.e2e-shard-2.result }}
+      SHARD_2_LISTED: ${{ needs.e2e-shard-2.outputs.listed }}
+      SHARD_2_PASSED: ${{ needs.e2e-shard-2.outputs.passed }}
+    steps:
+      - name: 校验 e2e 分片结果与用例覆盖
+        run: |
+          validate_int() {
+            case "$1" in
+              ''|*[!0-9]*)
+                echo "需要非负整数，实际为：$1" >&2
+                exit 1
+                ;;
+            esac
+          }
+
+          if [ "$SHARD_PLAN_RESULT" != "success" ]; then
+            echo "shard-plan 未成功：$SHARD_PLAN_RESULT" >&2
+            exit 1
+          fi
+          validate_int "$SHARD_PLAN_E2E_TOTAL"
+
+          LISTED_SUM=0
+          PASSED_SUM=0
+          for shard in 1 2; do
+            result_var="SHARD_${shard}_RESULT"
+            listed_var="SHARD_${shard}_LISTED"
+            passed_var="SHARD_${shard}_PASSED"
+            result="${!result_var}"
+            if [ "$result" != "success" ]; then
+              echo "e2e-shard-${shard} 未成功：${result}" >&2
+              exit 1
+            fi
+            listed="${!listed_var}"
+            passed="${!passed_var}"
+            validate_int "$listed"
+            validate_int "$passed"
+            LISTED_SUM=$((LISTED_SUM + listed))
+            PASSED_SUM=$((PASSED_SUM + passed))
+          done
+
+          if [ "$LISTED_SUM" -ne "$SHARD_PLAN_E2E_TOTAL" ]; then
+            echo "分片 listed 之和 ${LISTED_SUM} 与 shard-plan 总数 ${SHARD_PLAN_E2E_TOTAL} 不一致" >&2
+            exit 1
+          fi
+          if [ "$PASSED_SUM" -ne "$SHARD_PLAN_E2E_TOTAL" ]; then
+            echo "分片 passed 之和 ${PASSED_SUM} 与 shard-plan 总数 ${SHARD_PLAN_E2E_TOTAL} 不一致" >&2
+            exit 1
+          fi
+
+          {
+            echo "### e2e 汇总"
+            echo "- 分片数：2"
+            echo "- 用例总数：${SHARD_PLAN_E2E_TOTAL}"
+            echo "- listed 之和：${LISTED_SUM}"
+            echo "- passed 之和：${PASSED_SUM}"
           } >> "$GITHUB_STEP_SUMMARY"
