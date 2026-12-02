@@ -561,13 +561,36 @@ describe('F-88 平台监理公司管理接口', () => {
             payload: {
               phone: memberPhone,
               name: '测试-启停成员（测试）',
-              password: ACCESS_TEST_PASSWORD,
               roleCode: 'company_user',
               isActive: true,
             },
           });
           expect(memberCreated.statusCode).toBe(201);
-          const memberToken = await loginToken(h.app, memberPhone, ACCESS_TEST_PASSWORD);
+          // F-94b：新建成员由系统生成一次性临时口令，仅在 201 响应里返回一次。
+          const memberCreatedBody = memberCreated.json<{ temporaryPassword?: string }>();
+          const memberTemporaryPassword = memberCreatedBody.temporaryPassword ?? '';
+          expect(typeof memberCreatedBody.temporaryPassword).toBe('string');
+          expect(memberTemporaryPassword).not.toBe('');
+          const memberTempToken = await loginToken(h.app, memberPhone, memberTemporaryPassword);
+          // 首次登录处于强制改密状态，先完成改密，再用新密码与重签发的令牌继续原断言。
+          const memberPasswordChanged = await h.app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${memberTempToken}` },
+            payload: {
+              oldPassword: memberTemporaryPassword,
+              newPassword: ACCESS_TEST_PASSWORD,
+              confirmPassword: ACCESS_TEST_PASSWORD,
+            },
+          });
+          expect(memberPasswordChanged.statusCode).toBe(200);
+          const memberChangedBody = memberPasswordChanged.json<{
+            token?: string;
+            mustChangePassword: boolean;
+          }>();
+          expect(memberChangedBody.mustChangePassword).toBe(false);
+          const memberToken = memberChangedBody.token ?? '';
+          expect(memberToken).not.toBe('');
 
           const before = await h.app.inject({
             method: 'GET',
