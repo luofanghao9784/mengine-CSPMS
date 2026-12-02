@@ -382,17 +382,23 @@ describe("公司管理员（演示）", () => {
 describe("平台管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_PLATFORM_ADMIN)
 
-  it("平台首页渲染平台导航，并复用公司级品牌壳与 248 侧栏", () => {
-    window.history.pushState({}, "", "/platform/home")
-    render(<AppRouter accessSource={source} initialPathname="/platform/home" />)
+  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", () => {
+    window.history.pushState({}, "", "/platform/home/users")
+    render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
 
-    expect(screen.getByRole("heading", { level: 2, name: "平台首页" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
     const links = within(rail()).getAllByRole("link")
-    expect(links).toHaveLength(1)
-    expect(within(rail()).getByRole("link", { name: "平台首页" })).toHaveAttribute(
+    expect(links).toHaveLength(14)
+    expect(within(rail()).getByRole("link", { name: "用户信息统计" })).toHaveAttribute(
       "href",
-      "/platform/home",
+      "/platform/home/users",
     )
+    expect(within(rail()).getByRole("link", { name: "省级账号管理" })).toHaveAttribute(
+      "href",
+      "/platform/authority/province",
+    )
+    expect(within(rail()).getByRole("link", { name: "市级账号管理" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "区级账号管理" })).toBeInTheDocument()
     expect(within(rail()).getByText("梦擎监理管理系统")).toBeInTheDocument()
     expect(within(rail()).getByText("Mengine CSPMS")).toBeInTheDocument()
     expect(rail().style.width).toBe("248px")
@@ -400,31 +406,31 @@ describe("平台管理员（演示）", () => {
     expect(document.querySelector('[data-slot="shell-brand-en"]')).not.toBeNull()
   })
 
-  it("/platform 重定向到 /platform/home", async () => {
+  it("/platform 与 /platform/home 重定向到 /platform/home/users", async () => {
     window.history.pushState({}, "", "/platform")
     render(<AppRouter accessSource={source} initialPathname="/platform" />)
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/platform/home")
+      expect(window.location.pathname).toBe("/platform/home/users")
     })
   })
 })
 
 describe("非平台用户访问平台分区", () => {
-  it("公司管理员深链 /platform/home 为 403，侧栏无平台菜单", () => {
+  it("公司管理员深链 /platform/home/users 为 403，侧栏无平台菜单", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
-    window.history.pushState({}, "", "/platform/home")
-    render(<AppRouter accessSource={source} initialPathname="/platform/home" />)
+    window.history.pushState({}, "", "/platform/home/users")
+    render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
 
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
     expect(screen.queryByRole("complementary", { name: "侧边导航" })).not.toBeInTheDocument()
   })
 
-  it("普通用户与外部联系人深链 /platform/home 均为 403", () => {
+  it("普通用户与外部联系人深链 /platform/home/users 均为 403", () => {
     for (const fixture of [DEMO_COMPANY_USER, DEMO_EXT_CONTRACTOR]) {
       const source = createDemoAccessSource(fixture)
-      window.history.pushState({}, "", "/platform/home")
-      const view = render(<AppRouter accessSource={source} initialPathname="/platform/home" />)
+      window.history.pushState({}, "", "/platform/home/users")
+      const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
       expect(screen.getByText("403")).toBeInTheDocument()
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
       view.unmount()

@@ -149,7 +149,7 @@ describe("createSessionAccessSource", () => {
     }
   })
 
-  it("平台管理员：isPlatformAdmin 与 /platform/home 落点来自 /auth/me", () => {
+  it("平台管理员：isPlatformAdmin 与 /platform/home/users 落点来自 /auth/me", () => {
     const session: SessionContextValue = {
       ...authenticatedSession,
       state: {
@@ -163,13 +163,13 @@ describe("createSessionAccessSource", () => {
           },
           tenants: [],
           projects: [],
-          landing: { path: "/platform/home" },
+          landing: { path: "/platform/home/users" },
         },
       },
       currentTenant: null,
     }
     const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
     expect(source.isPlatformAdmin).toBe(true)
-    expect(source.landingPath).toBe("/platform/home")
+    expect(source.landingPath).toBe("/platform/home/users")
   })
 })

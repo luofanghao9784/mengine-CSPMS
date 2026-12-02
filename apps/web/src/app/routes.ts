@@ -1,5 +1,7 @@
 import { normalizePath } from "@/components/shell/shell-state"
 
+import { PLATFORM_PAGES } from "./page-config"
+
 /** 项目 ID 允许小写字母、数字与连字符，长度 3–48。 */
 export const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/u
 
@@ -24,8 +26,8 @@ const PROJECT_SECTIONS = new Set([
   "standards",
 ])
 
-/** F-86：本 PR 平台分区只有首页；其余子路径一律 404，避免假业务页。 */
-const PLATFORM_SECTIONS = new Set(["home"])
+/** F-86：平台子路径与导航/占位页清单一致（业务页后续任务再填）。 */
+const PLATFORM_PATHS = new Set(Object.keys(PLATFORM_PAGES))
 
 export function isValidProjectId(pid: string): boolean {
   return PROJECT_ID_PATTERN.test(pid)
@@ -79,10 +81,11 @@ export function matchRoute(pathname: string): RouteMatch {
   }
 
   if (head === "platform") {
-    if (rest.length === 0) return { kind: "redirect", to: "/platform/home" }
-    const platformSection = rest[0]
-    if (rest.length === 1 && platformSection !== undefined && PLATFORM_SECTIONS.has(platformSection)) {
-      return { kind: "platform", section: platformSection }
+    if (rest.length === 0) return { kind: "redirect", to: "/platform/home/users" }
+    const sub = rest.join("/")
+    if (sub === "home") return { kind: "redirect", to: "/platform/home/users" }
+    if (PLATFORM_PATHS.has(sub)) {
+      return { kind: "platform", section: sub }
     }
     return { kind: "not-found" }
   }

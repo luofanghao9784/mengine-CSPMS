@@ -53,7 +53,7 @@ const platformAdminMe: MeSuccessBody = {
   },
   tenants: [],
   projects: [],
-  landing: { path: "/platform/home" },
+  landing: { path: "/platform/home/users" },
 }
 
 let intersection: ReturnType<typeof stubIntersectionObserver>
@@ -199,7 +199,7 @@ describe("F-23 登录与守卫", () => {
     })
   })
 
-  it("平台管理员登录落到 /platform/home 并渲染平台首页", async () => {
+  it("平台管理员登录落到 /platform/home/users 并渲染占位页", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -218,22 +218,22 @@ describe("F-23 登录与守卫", () => {
     await user.click(screen.getByRole("button", { name: /^登录$/u }))
 
     await waitFor(() => {
-      expect(window.location.pathname).toBe("/platform/home")
+      expect(window.location.pathname).toBe("/platform/home/users")
     })
-    expect(await screen.findByRole("heading", { level: 2, name: "平台首页" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
   })
 
-  it("非平台账号深链 /platform/home 显示 403", async () => {
+  it("非平台账号深链 /platform/home/users 显示 403", async () => {
     setToken(DEMO_TOKEN, false)
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(companyAdminMe)))
 
-    window.history.pushState({}, "", "/platform/home")
+    window.history.pushState({}, "", "/platform/home/users")
     render(<App />)
     act(() => intersection.intersectAll())
 
     expect(await screen.findByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
     expect(screen.getByText("403")).toBeInTheDocument()
-    expect(window.location.pathname).toBe("/platform/home")
+    expect(window.location.pathname).toBe("/platform/home/users")
   })
 
   it("记住我开启时刷新保持登录态", async () => {

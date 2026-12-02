@@ -70,20 +70,130 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
 
 /**
  * F-86 平台工作区导航：视觉与公司级同一套 AppShell / token，仅换 IA。
- * 本 PR 只开「平台首页」；F-87～F-92 的业务页做好后再逐个加入，
- * 不在这里放指向公司业务页的假链接。
+ *
+ * 分组与入口文案对齐立达平台级顶栏/侧栏（规格 §6.0）：功能入口一项不少，
+ * 未实现的业务统一进受门闸保护的占位页（F-87～F-92 再逐个替换正文）。
+ * 路径是本仓库的稳定路由，与立达原始路径的对照见 PR 说明。
  */
 export const PLATFORM_NAV_CONFIG: NavConfig = {
   groups: [
     {
-      id: "platform-workbench",
-      label: "平台工作台",
+      id: "platform-home",
+      label: "首页",
       items: [
         {
-          id: "platform-home",
-          label: "平台首页",
-          icon: "layout-dashboard",
-          path: "/platform/home",
+          id: "platform-home-users",
+          label: "用户信息统计",
+          icon: "bar-chart-3",
+          path: "/platform/home/users",
+        },
+        {
+          id: "platform-home-prices",
+          label: "价格统计",
+          icon: "badge-dollar-sign",
+          path: "/platform/home/prices",
+        },
+      ],
+    },
+    {
+      id: "platform-company",
+      label: "监理公司",
+      items: [
+        {
+          id: "platform-company-accounts",
+          label: "监理公司账户设置",
+          icon: "building-2",
+          path: "/platform/company/accounts",
+        },
+      ],
+    },
+    {
+      id: "platform-approvals",
+      label: "待审核项目",
+      items: [
+        {
+          id: "platform-approvals-new",
+          label: "新增项目申请",
+          icon: "file-check",
+          path: "/platform/approvals/new-project",
+        },
+        {
+          id: "platform-approvals-price",
+          label: "价格商议申请",
+          icon: "badge-dollar-sign",
+          path: "/platform/approvals/price-negotiation",
+        },
+        {
+          id: "platform-approvals-close",
+          label: "项目结束申请",
+          icon: "clipboard-list",
+          path: "/platform/approvals/project-close",
+        },
+      ],
+    },
+    {
+      id: "platform-authority",
+      label: "主管部门",
+      items: [
+        {
+          id: "platform-authority-province",
+          label: "省级账号管理",
+          icon: "landmark",
+          path: "/platform/authority/province",
+        },
+        {
+          id: "platform-authority-city",
+          label: "市级账号管理",
+          icon: "landmark",
+          path: "/platform/authority/city",
+        },
+        {
+          id: "platform-authority-district",
+          label: "区级账号管理",
+          icon: "landmark",
+          path: "/platform/authority/district",
+        },
+      ],
+    },
+    {
+      id: "platform-external",
+      label: "外部账号",
+      items: [
+        {
+          id: "platform-construction-accounts",
+          label: "建设单位账号设置",
+          icon: "building-2",
+          path: "/platform/construction/accounts",
+        },
+        {
+          id: "platform-build-accounts",
+          label: "施工单位账号设置",
+          icon: "hard-hat",
+          path: "/platform/build/accounts",
+        },
+      ],
+    },
+    {
+      id: "platform-system",
+      label: "全系统",
+      items: [
+        {
+          id: "platform-system-projects",
+          label: "全系统项目管理",
+          icon: "folder-kanban",
+          path: "/platform/projects",
+        },
+        {
+          id: "platform-system-users",
+          label: "全系统用户管理",
+          icon: "users",
+          path: "/platform/users",
+        },
+        {
+          id: "platform-system-knowledge",
+          label: "平台知识管理库",
+          icon: "book-open",
+          path: "/platform/knowledge",
         },
       ],
     },

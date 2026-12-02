@@ -291,7 +291,7 @@ export const DEMO_EXT_CONTRACTOR: DemoAccessFixture = {
 
 /** 纯平台管理员（演示）：无公司角色、无项目，只能进 `/platform/*`。 */
 export const DEMO_PLATFORM_ADMIN: DemoAccessFixture = {
-  landingPath: "/platform/home",
+  landingPath: "/platform/home/users",
   isPlatformAdmin: true,
   companyPermissions: [],
   tenants: [],

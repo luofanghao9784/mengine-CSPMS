@@ -163,7 +163,7 @@ export const DEMO_ACCOUNTS: readonly DemoAccountDef[] = [
     key: 'platform_admin',
     phone: '10000001999',
     displayName: '测试-平台管理员（演示）',
-    expectedLandingPath: '/platform/home',
+    expectedLandingPath: '/platform/home/users',
   },
 ] as const;
 

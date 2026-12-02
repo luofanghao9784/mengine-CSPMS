@@ -20,7 +20,7 @@ export function computeLanding(me: LandingMeInput): { readonly path: string } {
     (tenant) => tenant.role !== null && tenant.role.length > 0,
   );
   if (me.isPlatformAdmin && !hasCompanyRole) {
-    return { path: '/platform/home' };
+    return { path: '/platform/home/users' };
   }
   if (hasCompanyRole) {
     return { path: '/company/overview' };
