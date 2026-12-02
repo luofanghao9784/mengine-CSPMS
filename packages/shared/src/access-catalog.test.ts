@@ -6,6 +6,7 @@ import {
   PROJECT_ROLE_PERMISSIONS,
   isProjectPositionRoleAllowed,
   TENANT_BASIC_PERMISSION_CODES,
+  TENANT_ADMIN_PERMISSION_CODES,
   TENANT_PERMISSION_CODES,
   TENANT_PERMISSION_DESCRIPTIONS,
   TENANT_ROLE_CODES,
@@ -32,9 +33,11 @@ describe('访问目录：公司级权限与角色', () => {
     }
   });
 
-  it('公司角色恰好 4 个，company_admin 拥有全部公司级权限', () => {
+  it('公司角色恰好 4 个，company_admin 拥有除立项审批外的全部公司级权限', () => {
     expect(TENANT_ROLE_CODES).toHaveLength(4);
-    expect(TENANT_ROLE_PERMISSIONS.company_admin).toEqual(TENANT_PERMISSION_CODES);
+    expect(TENANT_ROLE_PERMISSIONS.company_admin).toEqual(TENANT_ADMIN_PERMISSION_CODES);
+    // F-89：立项审批由平台执行，公司管理员不再持有 project.approve。
+    expect(TENANT_ROLE_PERMISSIONS.company_admin).not.toContain('project.approve');
     for (const role of ['company_special', 'company_user', 'company_readonly'] as const) {
       expect(TENANT_ROLE_PERMISSIONS[role]).toEqual(TENANT_BASIC_PERMISSION_CODES);
       expect(TENANT_ROLE_DISPLAY_NAMES[role].length).toBeGreaterThan(0);
@@ -52,7 +55,7 @@ describe('访问目录：公司级权限与角色', () => {
 
     const edges = listTenantRolePermissionEdges();
     const adminEdges = edges.filter((edge) => edge.roleCode === 'company_admin');
-    expect(adminEdges).toHaveLength(15);
+    expect(adminEdges).toHaveLength(14);
     const keys = new Set(edges.map((edge) => `${edge.roleCode}\0${edge.permissionCode}`));
     expect(keys.size).toBe(edges.length);
   });

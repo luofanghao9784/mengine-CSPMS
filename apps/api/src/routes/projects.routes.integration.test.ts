@@ -737,7 +737,7 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收5：合法流转写事件；非法转换 409；重新启动按转换表执行', async () => {
+    it('验收5：立项审批公司侧 403；合法流转写事件；非法转换 409；重新启动按转换表执行', async () => {
       const ctx = await setup(config, 'transition');
       try {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
@@ -757,14 +757,28 @@ describe('F-33 公司项目管理接口', () => {
           headers,
           payload: { to: 'negotiating', reason: '测试-通过立项（演示）' },
         });
-        expect(legal.statusCode).toBe(200);
-        expect(legal.json()).toMatchObject({
-          project: { status: 'negotiating' },
-          event: {
-            fromStatus: 'pending_approval',
-            toStatus: 'negotiating',
-            reason: '测试-通过立项（演示）',
-          },
+        // F-89（PC-6）：立项审批收口到平台，公司管理员不再能执行这两步审批。
+        expect(legal.statusCode).toBe(403);
+        expect(legal.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(
+          (await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId))
+            ?.status,
+        ).toBe('pending_approval');
+
+        // 同一转换仍走转换表与状态流转服务（平台接口见 F-89 平台集成用例）。
+        const transitioned = await transitionProjectStatus(ctx.db, tScope(ctx.fixture.tenantAId), {
+          projectId: ctx.fixture.projectPendingId,
+          toStatus: 'negotiating',
+          actorMemberId: ctx.fixture.adminAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+          expectedFromStatus: 'pending_approval',
+          reason: '测试-平台审批通过立项（演示）',
+        });
+        expect(transitioned.project.status).toBe('negotiating');
+        expect(transitioned.event).toMatchObject({
+          fromStatus: 'pending_approval',
+          toStatus: 'negotiating',
+          reason: '测试-平台审批通过立项（演示）',
         });
 
         const events = await listProjectStatusEvents(ctx.db, pScope(ctx.fixture.tenantAId, ctx.fixture.projectPendingId));
