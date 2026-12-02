@@ -511,6 +511,23 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     })
   })
 
+  it.each(["199xxxx0003", "199＊＊＊＊0003"])(
+    "反向：资料编辑拒绝粘贴的掩码手机号 %s，对话框保留且不发 PATCH",
+    async (maskedPhone) => {
+      const user = userEvent.setup()
+      const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+      await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+      const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+      await user.type(within(dialog).getByLabelText(/^手机号/), maskedPhone)
+      await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写新手机号，不要提交掩码")
+      expect(screen.getByRole("dialog", { name: "编辑成员资料" })).toBeInTheDocument()
+      expect(harness.updateProfile).not.toHaveBeenCalled()
+    },
+  )
+
   it("纯函数：资料编辑校验", () => {
     expect(validateMemberProfile({ name: "" })).toBe("请填写姓名")
     expect(validateMemberProfile({ name: "测试", idCardLast6: "12345A" })).toBe(
@@ -521,6 +538,12 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     )
     expect(validateMemberProfile({ name: "测试", idCardLast6: "" })).toBeNull()
     expect(validateMemberProfile({ name: "测试", phone: "199****0003" })).toBe(
+      "请填写新手机号，不要提交掩码",
+    )
+    expect(validateMemberProfile({ name: "测试", phone: "199xxxx0003" })).toBe(
+      "请填写新手机号，不要提交掩码",
+    )
+    expect(validateMemberProfile({ name: "测试", phone: "199＊＊＊＊0003" })).toBe(
       "请填写新手机号，不要提交掩码",
     )
     expect(validateMemberProfile({ name: "测试", phone: "19900000003" })).toBeNull()

@@ -95,6 +95,13 @@ export function validateMemberCreate(values: FormDialogValues): string | null {
   return null
 }
 
+/** 新手机号只允许数字与常见分隔符；`x`/`X`、全角 `＊`、半角 `*` 等都视为粘贴的掩码。 */
+const PHONE_NUMBER_PATTERN = /^[0-9+\-() ]+$/u
+
+function isMaskedPhoneInput(phone: string): boolean {
+  return !PHONE_NUMBER_PATTERN.test(phone) || !/[0-9]/u.test(phone)
+}
+
 /** 资料编辑校验：仅姓名、新手机号与身份证后 6 位，拒绝完整证件号与掩码手机号。 */
 export function validateMemberProfile(values: FormDialogValues): string | null {
   const name = values.name?.trim() ?? ""
@@ -103,7 +110,7 @@ export function validateMemberProfile(values: FormDialogValues): string | null {
 
   const phone = values.phone?.trim() ?? ""
   if (phone.length > 0) {
-    if (phone.includes("*")) return "请填写新手机号，不要提交掩码"
+    if (isMaskedPhoneInput(phone)) return "请填写新手机号，不要提交掩码"
     if (phone.length < 3 || phone.length > 20) return "手机号长度需在 3–20 位"
   }
 
