@@ -232,11 +232,15 @@ async function main() {
       E2E_BASE_URL: process.env.E2E_BASE_URL ?? baseURL,
     };
 
-    const testCode = await run(
-      "pnpm",
-      ["exec", "playwright", "test", "-c", "e2e/playwright.config.ts"],
-      playwrightEnv,
-    );
+    // 第16批 CI 加速：设置 E2E_SHARD=<i>/2 时按 Playwright 分片运行。
+    // 分片可能为空（例如当前 main 只有 1 个 spec 文件），用 --pass-with-no-tests 放行空分片；
+    // 未设置 E2E_SHARD 时保持原行为。
+    const playwrightArgs = ["exec", "playwright", "test", "-c", "e2e/playwright.config.ts"];
+    if (process.env.E2E_SHARD) {
+      playwrightArgs.push(`--shard=${process.env.E2E_SHARD}`, "--pass-with-no-tests");
+    }
+
+    const testCode = await run("pnpm", playwrightArgs, playwrightEnv);
 
     const sanitizeCode = await run(
       "node",
