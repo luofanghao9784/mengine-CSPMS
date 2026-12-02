@@ -396,7 +396,7 @@ export function PlatformTenantAccountsPage({
         description={
           dialogMode === "edit"
             ? "联系人电话只更新公司联系方式，不修改首任主管理员的登录手机号。"
-            : "联系人电话将作为首任主管理员的登录手机号；开通后初始口令只显示一次。"
+            : "联系人电话将作为首任主管理员的登录手机号；开通后初始口令只显示一次，首次登录须修改密码。"
         }
         groups={[{ id: "company", title: "公司信息" }]}
         fields={DIALOG_FIELDS}
@@ -505,7 +505,7 @@ export function PlatformTenantAccountsPage({
           <DialogHeader>
             <DialogTitle>公司已开通</DialogTitle>
             <DialogDescription>
-              初始口令仅显示一次，请立即交给该公司首任主管理员；关闭后无法再次查看。当前版本首次登录暂不强制改密，F-94 合并后改为首次登录强制改密。
+              初始口令仅显示一次，请立即交给该公司首任主管理员；关闭后无法再次查看。首位主管理员首次登录须先修改密码。
             </DialogDescription>
           </DialogHeader>
           {created !== null ? (

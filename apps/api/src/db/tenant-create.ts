@@ -176,6 +176,8 @@ export async function runTenantCreate(
           phone: parsed.ownerPhone,
           displayName: parsed.ownerName,
           passwordHash,
+          // F-94e：命令行为新租户创建的首任主管理员首次登录必须强制改密。
+          mustChangePassword: true,
         });
       } else {
         wroteNewPassword = false;

@@ -555,6 +555,14 @@ describe('需要真实数据库：F-15b 数据层', () => {
         expect(file).toContain('password=');
         const fileStat = await stat(credentialsFile);
         expect(fileStat.mode & 0o777).toBe(0o600);
+
+        const db = createDb(url);
+        const owner = await db.query<{ must_change_password: boolean }>(
+          `SELECT must_change_password FROM users WHERE phone = $1`,
+          [phone],
+        );
+        expect(owner.rows[0]?.must_change_password).toBe(true);
+        await db.close();
       } finally {
         await rm(dir, { recursive: true, force: true });
         await dropSchema(config.migrationUrl, schema);
@@ -612,6 +620,61 @@ describe('需要真实数据库：F-15b 数据层', () => {
           [tenantName],
         );
         expect(owners.rows[0]?.count).toBe('1');
+        await db.close();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('复用已有活跃用户：不重置原口令、不置强制改密、凭据文件注明沿用', async () => {
+      const schema = `${config.schema}_tenant_reuse_user`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-reuse-'));
+      const credentialsFile = path.join(dir, 'owner-reuse.txt');
+      const phone = '10000007007';
+      const originalPassword = '测试-已有账号原口令-仅用例';
+      const originalHash = await hashPassword(originalPassword);
+      try {
+        const seeded = createDb(url);
+        await createUser(seeded, {
+          phone,
+          displayName: '测试-已有账号（演示）',
+          passwordHash: originalHash,
+        });
+        await seeded.close();
+
+        const { code, output } = await runCli(
+          [
+            'tenant:create',
+            '--name',
+            '测试-复用已有用户租户（演示）',
+            '--owner-phone',
+            phone,
+            '--owner-name',
+            '测试-复用主管理（演示）',
+            '--credentials-file',
+            credentialsFile,
+          ],
+          { DATABASE_URL: url, APP_ENV: 'test' },
+        );
+        expect(code).toBe(0);
+        const file = await readFile(credentialsFile, 'utf8');
+        expect(file).toContain(`phone=${phone}`);
+        expect(file).toContain('password=(沿用已有口令，未重置)');
+        expect(output).not.toContain(originalPassword);
+
+        const db = createDb(url);
+        const owner = await db.query<{
+          display_name: string;
+          must_change_password: boolean;
+          password_hash: string;
+        }>(`SELECT display_name, must_change_password, password_hash FROM users WHERE phone = $1`, [
+          phone,
+        ]);
+        expect(owner.rows[0]?.must_change_password).toBe(false);
+        expect(owner.rows[0]?.password_hash).toBe(originalHash);
+        expect(owner.rows[0]?.display_name).toBe('测试-复用主管理（演示）');
         await db.close();
       } finally {
         await rm(dir, { recursive: true, force: true });
