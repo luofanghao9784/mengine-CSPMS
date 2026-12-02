@@ -29,6 +29,7 @@ import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerPlatformHomeStatsRoutes } from './routes/platform-home-stats.ts';
+import { registerPlatformKnowledgeRoutes } from './routes/platform-knowledge.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
 import { registerPlatformProjectApprovalRoutes } from './routes/platform-project-approvals.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
@@ -269,6 +270,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
 
   registerCompanyOverviewRoutes(app, { db: appDb, logger });
   registerPlatformRoutes(app, { db: appDb, logger });
+  registerPlatformKnowledgeRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerPlatformHomeStatsRoutes(app, { db: appDb, logger });
   registerPlatformProjectApprovalRoutes(app, { db: appDb, logger });
   registerProjectRoutes(app, { db: appDb, logger });
