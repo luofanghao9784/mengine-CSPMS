@@ -136,7 +136,7 @@ export function ForcedPasswordChangePage({
       <div className="w-full max-w-[420px] rounded-xl bg-card p-8 shadow-2xl ring-1 ring-black/10">
         <h1 className="text-lg font-semibold text-card-foreground">修改密码</h1>
         <p className="mt-1 text-[13px] text-muted-foreground">
-          首次登录或密码被管理员重置后，需要先修改密码。修改成功后请用新密码重新登录。
+          首次登录或密码被管理员重置后，需要先修改密码。修改成功后直接进入系统。
         </p>
 
         <form className="mt-5 space-y-4" onSubmit={submit} noValidate>
