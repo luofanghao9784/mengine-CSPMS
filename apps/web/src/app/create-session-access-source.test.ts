@@ -46,22 +46,43 @@ const authenticatedSession: SessionContextValue = {
 }
 
 describe("createSessionAccessSource", () => {
-  it("正向：项目 access 缓存 UNAUTHENTICATED 映射为 forbidden", async () => {
+  it("UNAUTHENTICATED 拉取失败不入缓存，读取方按未加载重新拉取", async () => {
     clearProjectCache()
     const err = new ApiError("未授权", {
       code: "UNAUTHENTICATED",
       status: 401,
       requestId: "req-pa-401",
     })
-    bindProjectAccessFetcher(vi.fn().mockRejectedValue(err))
+    const body: ProjectAccessBody = {
+      projectId: PID,
+      tenantId: "t-01",
+      via: "member",
+      role: "chief",
+      position: "总监（演示）",
+      permissions: ["project.home.view"],
+    }
+    let attempt = 0
+    const fetcher = vi.fn().mockImplementation(async () => {
+      attempt += 1
+      if (attempt === 1) throw err
+      return body
+    })
+    bindProjectAccessFetcher(fetcher)
 
     await ensureProjectAccessLoaded(PID)
-    expect(getProjectAccessCache(PID)).toEqual({ status: "error", code: "UNAUTHENTICATED" })
+    expect(getProjectAccessCache(PID)).toBeUndefined()
 
     const source = createSessionAccessSource(authenticatedSession, () => {}, {
       onLoginSuccess: () => {},
     })
-    expect(source.projectPermissions(PID)).toBe("forbidden")
+    expect(source.projectPermissions(PID)).toBe("loading")
+
+    await vi.waitFor(() => {
+      expect(getProjectAccessCache(PID)).toEqual({ status: "ready", data: body })
+    })
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    const permissions = source.projectPermissions(PID)
+    expect(permissions instanceof Set ? permissions.has("project.home.view") : false).toBe(true)
   })
 
   it("正向：ProjectAccessBody role/position 为 null 时仍按 permissions 授权", async () => {
@@ -132,7 +153,7 @@ describe("createSessionAccessSource", () => {
     expect(source.workspace?.projects).toHaveLength(1)
   })
 
-  it("反向：FORBIDDEN 与 UNAUTHENTICATED 均不得暴露权限集合", async () => {
+  it("反向：FORBIDDEN 呈现无权；UNAUTHENTICATED 不得作为已加载的拒绝结果且不暴露权限", async () => {
     clearProjectCache()
     for (const code of ["FORBIDDEN", "UNAUTHENTICATED"] as const) {
       clearProjectCache()
@@ -145,7 +166,14 @@ describe("createSessionAccessSource", () => {
       const source = createSessionAccessSource(authenticatedSession, () => {}, {
         onLoginSuccess: () => {},
       })
-      expect(source.projectPermissions(PID)).toBe("forbidden")
+      const state = source.projectPermissions(PID)
+      if (code === "FORBIDDEN") {
+        expect(state).toBe("forbidden")
+        expect(getProjectAccessCache(PID)).toEqual({ status: "error", code: "FORBIDDEN" })
+      } else {
+        expect(state).toBe("loading")
+        expect(state instanceof Set).toBe(false)
+      }
     }
   })
 

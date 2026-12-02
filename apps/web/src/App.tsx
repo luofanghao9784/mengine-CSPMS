@@ -3,14 +3,21 @@ import { useCallback, useMemo } from "react"
 import { AppRouter } from "./app/app-router"
 import { persistLoginNotice } from "./app/login-notice"
 import { useSessionAccessSource } from "./app/create-session-access-source"
-import { buildLoginPathWithReturnTo, readReturnToFromSearch } from "./app/return-to"
+import { buildLoginPathWithReturnTo } from "./app/return-to"
 import { UserMenu } from "./components/shell/user-menu"
 import { navigateTo, readPathname } from "./components/shell/shell-state"
 import "@/lib/session/project-access-fetch"
+import type { UnauthorizedNotification } from "./lib/api/client"
 import { SessionProvider, useSession } from "./lib/session/session-provider"
 
-function requireLoginRedirect(): void {
+/** 会话过期（401 前持有令牌）的一次性登录页提示；本来未登录时不会写入。 */
+const LOGIN_EXPIRED_NOTICE = "登录已过期，请重新登录"
+
+function requireLoginRedirect(notification: UnauthorizedNotification): void {
   if (typeof window === "undefined") return
+  if (notification.hadToken) {
+    persistLoginNotice(LOGIN_EXPIRED_NOTICE)
+  }
   const path = readPathname()
   if (path === "/login") return
   navigateTo(buildLoginPathWithReturnTo(path), { replace: true })
@@ -19,10 +26,8 @@ function requireLoginRedirect(): void {
 function AuthenticatedAppRouter() {
   const session = useSession()
 
-  const onLoginSuccess = useCallback((landingPath: string) => {
-    const returnTo = readReturnToFromSearch(window.location.search)
-    const target = returnTo ?? landingPath
-    navigateTo(target, { replace: true })
+  const onLoginSuccess = useCallback((targetPath: string) => {
+    navigateTo(targetPath, { replace: true })
   }, [])
 
   const callbacks = useMemo(() => ({ onLoginSuccess }), [onLoginSuccess])
