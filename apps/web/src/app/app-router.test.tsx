@@ -413,6 +413,37 @@ describe("平台管理员（演示）", () => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
   })
+
+  it("平台管理员深链 /platform/knowledge 渲染平台知识管理库", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/platform/knowledge/folders")) {
+        return new Response(
+          JSON.stringify({
+            folders: [
+              { code: "kb270", name: "平台知识库（国标）", count: 0, readOnly: false },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )
+      }
+      return new Response(JSON.stringify({ items: [], total: 0, page: 1, pageSize: 10 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      window.history.pushState({}, "", "/platform/knowledge")
+      render(<AppRouter accessSource={source} initialPathname="/platform/knowledge" />)
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "平台知识管理库" }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "上传" })).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe("非平台用户访问平台分区", () => {
@@ -433,6 +464,17 @@ describe("非平台用户访问平台分区", () => {
       const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
       expect(screen.getByText("403")).toBeInTheDocument()
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员与普通用户深链 /platform/knowledge 均为 403，不渲染平台知识库", () => {
+    for (const fixture of [DEMO_COMPANY_ADMIN, DEMO_COMPANY_USER]) {
+      const source = createDemoAccessSource(fixture)
+      window.history.pushState({}, "", "/platform/knowledge")
+      const view = render(<AppRouter accessSource={source} initialPathname="/platform/knowledge" />)
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      expect(screen.queryByRole("heading", { level: 2, name: "平台知识管理库" })).not.toBeInTheDocument()
       view.unmount()
     }
   })
