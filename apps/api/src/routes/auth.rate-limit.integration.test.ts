@@ -704,10 +704,14 @@ describe('F-19 登录限流', () => {
             }
 
             // 第三个账号自己的账号维度没有失败记录，但来源 IP 已触发 2 次上限。
+            const thirdToken = tokens[2];
+            if (thirdToken === undefined) {
+              throw new Error('测试-缺少第三个账号令牌');
+            }
             const ipLocked = await app.inject({
               method: 'POST',
               url: '/auth/change_password',
-              headers: { authorization: `Bearer ${tokens[2]}` },
+              headers: { authorization: `Bearer ${thirdToken}` },
               payload: {
                 oldPassword: TEST_PASSWORD,
                 newPassword: TEST_PASSWORD_NEW,
