@@ -158,6 +158,8 @@ export async function createPlatformTenant(
       phone: input.contactPhone,
       displayName: input.contactName,
       passwordHash: input.ownerPasswordHash,
+      // F-94e：平台开通的首任主管理员首次登录必须强制改密。
+      mustChangePassword: true,
     });
 
     const created = await tx.query<PlatformTenantRow>(

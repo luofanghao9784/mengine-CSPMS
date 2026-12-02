@@ -73,6 +73,7 @@ interface LoginBody {
   token?: string;
   code?: string;
   message?: string;
+  mustChangePassword?: boolean;
 }
 
 async function login(
@@ -96,6 +97,28 @@ async function loginToken(app: Harness['app'], phone: string, password: string):
   return result.body.token;
 }
 
+/** F-94e：新开通公司的主管理员首登必须先强制改密，换取可用的新会话令牌。 */
+async function forceChangeInitialPassword(
+  app: Harness['app'],
+  token: string,
+  oldPassword: string,
+  newPassword: string,
+): Promise<string> {
+  const changed = await app.inject({
+    method: 'POST',
+    url: '/auth/change_password',
+    headers: { authorization: `Bearer ${token}` },
+    payload: { oldPassword, newPassword, confirmPassword: newPassword },
+  });
+  expect(changed.statusCode).toBe(200);
+  const body = changed.json<{ token?: string; mustChangePassword?: boolean }>();
+  expect(body.mustChangePassword).toBe(false);
+  if (body.token === undefined) {
+    throw new Error('强制改密后没有返回新会话令牌');
+  }
+  return body.token;
+}
+
 async function platformToken(app: Harness['app'], fixture: AccessFixture): Promise<string> {
   const raw = await app.inject({
     method: 'POST',
@@ -110,6 +133,8 @@ async function platformToken(app: Harness['app'], fixture: AccessFixture): Promi
 }
 
 const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
+/** F-94e：平台开通的首任主管理员强制改密时使用的新口令。 */
+const FORCED_PASSWORD_NEW = '测试-首登新口令-仅用例';
 
 async function findOwnerMemberId(db: Db, tenantId: string): Promise<string> {
   const result = await db.query<{ id: string }>(
@@ -537,6 +562,97 @@ describe('F-88 平台监理公司管理接口', () => {
     );
 
     it(
+      '首任主管理员首登强制改密：改密前业务接口 403，改密后可用；平台开通的已有电话仍 409',
+      async () => {
+        await withHarness('tenant_owner_force_change', async (h) => {
+          const token = await platformToken(h.app, h.fixture);
+          const phone = nextUniqueTestPhone();
+          const name = `测试-首登强制改密（测试）-${Date.now()}`;
+          const created = await createTenant(h, token, {
+            name,
+            contactName: '测试-首登改密管理员（测试）',
+            contactPhone: phone,
+          });
+
+          const loggedIn = await login(h.app, phone, created.initialPassword);
+          expect(loggedIn.statusCode).toBe(200);
+          expect(loggedIn.body.mustChangePassword).toBe(true);
+          const initialToken = loggedIn.body.token ?? '';
+
+          const me = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${initialToken}` },
+          });
+          expect(me.statusCode).toBe(200);
+          expect(
+            me.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword,
+          ).toBe(true);
+
+          const blocked = await h.app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: {
+              authorization: `Bearer ${initialToken}`,
+              'x-tenant-id': created.tenant.id,
+            },
+          });
+          expect(blocked.statusCode).toBe(403);
+          expect(blocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+          const companyToken = await forceChangeInitialPassword(
+            h.app,
+            initialToken,
+            created.initialPassword,
+            FORCED_PASSWORD_NEW,
+          );
+
+          const oldToken = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${initialToken}` },
+          });
+          expect(oldToken.statusCode).toBe(401);
+
+          const meAfterChange = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${companyToken}` },
+          });
+          expect(meAfterChange.statusCode).toBe(200);
+          expect(
+            meAfterChange.json<{ user: { mustChangePassword: boolean } }>().user
+              .mustChangePassword,
+          ).toBe(false);
+
+          const members = await h.app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: {
+              authorization: `Bearer ${companyToken}`,
+              'x-tenant-id': created.tenant.id,
+            },
+          });
+          expect(members.statusCode).toBe(200);
+
+          const duplicatePhone = await h.app.inject({
+            method: 'POST',
+            url: '/platform/tenants',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              name: `测试-首登强制改密撞号（测试）-${Date.now()}`,
+              contactName: '测试-撞号（测试）',
+              contactPhone: phone,
+            },
+          });
+          expect(duplicatePhone.statusCode).toBe(409);
+          expect(duplicatePhone.json<{ code: string }>().code).toBe('TENANT_PHONE_EXISTS');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       '编辑与启停：停用立即吊销全部成员会话并禁止登录；启用后可重新登录；改名撞名 409',
       async () => {
         await withHarness('tenant_active', async (h) => {
@@ -548,7 +664,15 @@ describe('F-88 平台监理公司管理接口', () => {
             contactName: '测试-启停管理员（测试）',
             contactPhone: phone,
           });
-          const companyToken = await loginToken(h.app, phone, created.initialPassword);
+          const initialLogin = await login(h.app, phone, created.initialPassword);
+          expect(initialLogin.statusCode).toBe(200);
+          expect(initialLogin.body.mustChangePassword).toBe(true);
+          const companyToken = await forceChangeInitialPassword(
+            h.app,
+            initialLogin.body.token ?? '',
+            created.initialPassword,
+            FORCED_PASSWORD_NEW,
+          );
 
           const memberPhone = nextUniqueTestPhone();
           const memberCreated = await h.app.inject({
@@ -638,7 +762,7 @@ describe('F-88 平台监理公司管理接口', () => {
           expect(memberLoginWhileDisabled.statusCode).toBe(403);
           expect(memberLoginWhileDisabled.body.code).toBe('TENANT_DISABLED');
 
-          const loginWhileDisabled = await login(h.app, phone, created.initialPassword);
+          const loginWhileDisabled = await login(h.app, phone, FORCED_PASSWORD_NEW);
           expect(loginWhileDisabled.statusCode).toBe(403);
           expect(loginWhileDisabled.body.code).toBe('TENANT_DISABLED');
 
@@ -650,7 +774,7 @@ describe('F-88 平台监理公司管理接口', () => {
           expect(activated.statusCode).toBe(200);
           expect(activated.json<{ isActive: boolean }>().isActive).toBe(true);
 
-          const loginAfterActivate = await login(h.app, phone, created.initialPassword);
+          const loginAfterActivate = await login(h.app, phone, FORCED_PASSWORD_NEW);
           expect(loginAfterActivate.statusCode).toBe(200);
           expect(loginAfterActivate.body.token).toBeDefined();
 

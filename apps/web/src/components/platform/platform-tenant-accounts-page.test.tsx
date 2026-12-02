@@ -137,6 +137,7 @@ describe("PlatformTenantAccountsPage 添加", () => {
     await user.click(screen.getByRole("button", { name: "确认" }))
 
     await screen.findByRole("heading", { name: "公司已开通" })
+    expect(screen.getByText(/首位主管理员首次登录须先修改密码/u)).toBeInTheDocument()
     expect(screen.getByTestId("initial-password")).toHaveTextContent(INITIAL_PASSWORD)
     expect(harness.create).toHaveBeenCalledTimes(1)
     expect(harness.create).toHaveBeenCalledWith({
