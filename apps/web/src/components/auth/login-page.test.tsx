@@ -385,6 +385,41 @@ describe("忘记密码与重置密码提示", () => {
   })
 })
 
+describe("F-85：登录页中英文品牌与 logo", () => {
+  it("正向：中文动画标题仍在，正下方是英文短名单行，标题上方有浅色底板 logo", () => {
+    const { container } = renderPage()
+
+    const heading = screen.getByRole("heading", { level: 1, name: "梦擎监理管理系统" })
+    const english = screen.getByText("Mengine CSPMS")
+
+    expect(english).toHaveClass(
+      "text-sm",
+      "leading-[1.5]",
+      "whitespace-nowrap",
+      "text-ink-300",
+    )
+    // 英文短名在中文标题之后（正下方），不能用英文替换中文。
+    expect(
+      heading.compareDocumentPosition(english) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(container).not.toHaveTextContent(
+      "Construction Supervision Project Management System",
+    )
+
+    const logo = container.querySelector('[data-slot="brand-logo"]')
+    expect(logo).not.toBeNull()
+    expect(logo).toHaveClass("bg-white", "rounded-lg")
+    // logo 在标题上方。
+    expect(
+      logo!.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    const image = logo?.querySelector("img")
+    expect(image).toHaveAttribute("src", "/logo.png")
+    expect(image).toHaveAttribute("alt", "")
+    expect(image).toHaveClass("object-contain")
+  })
+})
+
 describe("减少动态效果", () => {
   it("正向：开启后标题、扫光、页面过渡都不进入动画状态", () => {
     stubMatchMedia(true)

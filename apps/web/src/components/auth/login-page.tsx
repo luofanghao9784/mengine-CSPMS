@@ -3,10 +3,12 @@ import { cn } from "cn"
 import { ArrowRight, Eye, EyeOff, LoaderCircle, Lock, Phone } from "lucide-react"
 
 import { BlurText, DotGrid, Magnet, PageTransition, ShinyText, cssTransition } from "@/components/motion"
+import { BrandLogo } from "@/components/brand/brand-logo"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { BRAND_EN, BRAND_ZH } from "@/lib/brand"
 import {
   LOGIN_FIELDS,
   PASSWORD_MIN_LENGTH,
@@ -263,13 +265,20 @@ export function LoginPage({
             <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-500" />
             <ShinyText text="工程监理 · 数字化作业平台" color="#9aa3b2" shineColor="#ffffff" />
           </span>
+          <BrandLogo size="md" alt="" className="mt-6" />
           <BlurText
             as="h1"
-            text="梦擎监理管理系统"
+            text={BRAND_ZH}
             split="letters"
             revealOnView={false}
-            className="mt-6 block text-4xl font-semibold tracking-tight text-white sm:text-5xl"
+            className="mt-4 block text-4xl font-semibold tracking-tight text-white sm:text-5xl"
           />
+          <p
+            data-slot="login-brand-en"
+            className="mt-2 whitespace-nowrap text-sm leading-[1.5] text-ink-300"
+          >
+            {BRAND_EN}
+          </p>
           <p className="mt-4 text-base leading-7 text-ink-300">
             现场巡视、旁站与审批全程留痕，公司统管多项目、项目级支撑现场作业。
           </p>

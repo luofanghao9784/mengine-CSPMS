@@ -325,7 +325,6 @@ export function AppRouter({
         key="shell-projects-list"
         nav={{ groups: [] }}
         canAccess={() => false}
-        title="选择项目（演示）"
         pageTitle="选择项目"
         roleName={roleName}
         headerActions={headerActions}

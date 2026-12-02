@@ -63,7 +63,7 @@ describe("入口守卫", () => {
 
 describe("产物检查脚本", () => {
   it("正向：产物里没有示例页标记时退出 0", () => {
-    const dist = makeDist({ "index-abc.js": "const a=1;console.log('梦擎监理管理系统')" })
+    const dist = makeDist({ "index-abc.js": "const a=1;console.log('梦擎监理管理系统 · Mengine CSPMS')" })
 
     const result = runCheck(dist)
     expect(result.code).toBe(0)
