@@ -60,10 +60,9 @@ const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
 const CREATE_FIELDS: FormDialogField[] = [
   { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "1990000xxxx" },
   { id: "name", groupId: "account", label: "姓名", required: true, placeholder: "测试-成员" },
-  { id: "password", groupId: "account", label: "初始密码", required: true, type: "password" },
 ]
 
-const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "", password: "" }
+const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "" }
 
 export interface CompanyMembersPageProps {
   canManage: boolean
@@ -75,10 +74,6 @@ export function validateMemberCreate(values: FormDialogValues): string | null {
   const phone = values.phone?.trim() ?? ""
   if (phone.length < 3 || phone.length > 20) {
     return "电话长度需在 3–20 位"
-  }
-  const password = values.password ?? ""
-  if (password.length < 6) {
-    return "初始密码不得少于 6 位"
   }
   return null
 }
