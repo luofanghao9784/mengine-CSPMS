@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Plus, Search } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
@@ -27,6 +27,9 @@ import {
 
 import { createCompanyMembersApi } from "./company-members-api"
 import type {
+  CompanyMemberApiError,
+  CompanyMemberDetail,
+  CompanyMemberProfileUpdateInput,
   CompanyMemberRoleCode,
   CompanyMemberRow,
   CompanyMembersApi,
@@ -64,6 +67,20 @@ const CREATE_FIELDS: FormDialogField[] = [
 
 const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "" }
 
+/** 资料编辑字段：手机号留空表示不改；身份证后 6 位留空表示清除。 */
+const PROFILE_FIELDS: FormDialogField[] = [
+  { id: "name", groupId: "profile", label: "姓名", required: true, placeholder: "成员姓名" },
+  { id: "phone", groupId: "profile", label: "手机号", placeholder: "不修改请留空；填写则替换为新号码" },
+  {
+    id: "idCardLast6",
+    groupId: "profile",
+    label: "身份证后 6 位",
+    placeholder: "6 位数字，留空表示清除",
+  },
+]
+
+const EMPTY_PROFILE_VALUES: FormDialogValues = { name: "", phone: "", idCardLast6: "" }
+
 export interface CompanyMembersPageProps {
   canManage: boolean
   api?: CompanyMembersApi
@@ -76,6 +93,45 @@ export function validateMemberCreate(values: FormDialogValues): string | null {
     return "电话长度需在 3–20 位"
   }
   return null
+}
+
+/** 新手机号只允许数字与常见分隔符；`x`/`X`、全角 `＊`、半角 `*` 等都视为粘贴的掩码。 */
+const PHONE_NUMBER_PATTERN = /^[0-9+\-() ]+$/u
+
+function isMaskedPhoneInput(phone: string): boolean {
+  return !PHONE_NUMBER_PATTERN.test(phone) || !/[0-9]/u.test(phone)
+}
+
+/** 资料编辑校验：仅姓名、新手机号与身份证后 6 位，拒绝完整证件号与掩码手机号。 */
+export function validateMemberProfile(values: FormDialogValues): string | null {
+  const name = values.name?.trim() ?? ""
+  if (name.length === 0) return "请填写姓名"
+  if (name.length > 50) return "姓名长度需在 1–50 位"
+
+  const phone = values.phone?.trim() ?? ""
+  if (phone.length > 0) {
+    if (isMaskedPhoneInput(phone)) return "请填写新手机号，不要提交掩码"
+    if (phone.length < 3 || phone.length > 20) return "手机号长度需在 3–20 位"
+  }
+
+  const idCardLast6 = values.idCardLast6?.trim() ?? ""
+  if (idCardLast6.length > 0 && !/^[0-9]{6}$/u.test(idCardLast6)) {
+    return "身份证后 6 位须为 6 位数字"
+  }
+  return null
+}
+
+/** 锁定规则与改角色/重置入口保持一致：自己、主管理员、非主管理员视角下的公司管理员。 */
+function isMemberRowLocked(row: CompanyMemberRow, viewerIsOwner: boolean): boolean {
+  return row.isSelf || row.isOwner || (!viewerIsOwner && row.roleCode === "company_admin")
+}
+
+/** 错误文案优先用接口返回；已知业务码给出固定提示，避免把撞号信息扩散成他租户资料。 */
+function profileErrorMessage(error: CompanyMemberApiError): string {
+  if (error.code === "MEMBER_PHONE_EXISTS") return "手机号已存在"
+  if (error.code === "MEMBER_UPDATE_CONFLICT") return "成员资料已被修改，请刷新后重试"
+  if (error.code === "CANNOT_MODIFY_OWNER") return error.message || "不能编辑主管理员的资料"
+  return error.message || "保存失败，请稍后重试"
 }
 
 function formatAddedAt(value: string): string {
@@ -127,9 +183,108 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   >(null)
   const [actionNotice, setActionNotice] = useState<string | undefined>(undefined)
 
+  /** 详情/编辑对话框：打开时先 GET，关闭即丢弃表单输入；请求用序号防止过期响应回填。 */
+  const [profileTarget, setProfileTarget] = useState<CompanyMemberRow | null>(null)
+  const [profileState, setProfileState] = useState<"idle" | "loading" | "ready" | "error">("idle")
+  const [profileDetail, setProfileDetail] = useState<CompanyMemberDetail | null>(null)
+  const [profileValues, setProfileValues] = useState<FormDialogValues>(EMPTY_PROFILE_VALUES)
+  const [profileDirty, setProfileDirty] = useState(false)
+  const [profileSaving, setProfileSaving] = useState(false)
+  const [profileError, setProfileError] = useState<string | undefined>(undefined)
+  /** 并发冲突后不再用旧 `updatedAt` 提交，必须关闭重开重新读详情。 */
+  const [profileStale, setProfileStale] = useState(false)
+  const profileRequestRef = useRef(0)
+
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
   }, [])
+
+  const closeProfile = useCallback(() => {
+    profileRequestRef.current += 1
+    setProfileTarget(null)
+    setProfileState("idle")
+    setProfileDetail(null)
+    setProfileValues(EMPTY_PROFILE_VALUES)
+    setProfileDirty(false)
+    setProfileSaving(false)
+    setProfileError(undefined)
+    setProfileStale(false)
+  }, [])
+
+  const openProfile = useCallback(
+    (row: CompanyMemberRow) => {
+      if (!canManage || !viewer.canManage) return
+      const requestId = profileRequestRef.current + 1
+      profileRequestRef.current = requestId
+      setProfileTarget(row)
+      setProfileState("loading")
+      setProfileDetail(null)
+      setProfileValues(EMPTY_PROFILE_VALUES)
+      setProfileDirty(false)
+      setProfileSaving(false)
+      setProfileError(undefined)
+      setProfileStale(false)
+      void (async () => {
+        try {
+          const result = await api.get(row.id)
+          if (profileRequestRef.current !== requestId) return
+          if (!result.ok) {
+            setProfileState("error")
+            setProfileError(profileErrorMessage(result.error))
+            return
+          }
+          setProfileDetail(result.data)
+          setProfileValues({
+            name: result.data.name,
+            phone: "",
+            idCardLast6: result.data.idCardLast6 ?? "",
+          })
+          setProfileState("ready")
+        } catch (error) {
+          if (profileRequestRef.current !== requestId) return
+          setProfileState("error")
+          setProfileError(error instanceof Error ? error.message : "成员详情加载失败")
+        }
+      })()
+    },
+    [api, canManage, viewer.canManage],
+  )
+
+  const submitProfile = async (values: FormDialogValues): Promise<boolean> => {
+    if (profileTarget === null || profileDetail === null || profileStale) return false
+    if (profileDetail.updatedAt.length === 0) {
+      setProfileError("成员详情缺少更新时间，请关闭后重新打开")
+      return false
+    }
+    const validation = validateMemberProfile(values)
+    if (validation !== null) {
+      setProfileError(validation)
+      return false
+    }
+    const phone = values.phone?.trim() ?? ""
+    const idCardLast6 = values.idCardLast6?.trim() ?? ""
+    const input: CompanyMemberProfileUpdateInput = {
+      name: values.name?.trim() ?? "",
+      // 清空后提交 null，表示清除；未改时提交详情里的原值，不触碰手机号。
+      idCardLast6: idCardLast6.length === 0 ? null : idCardLast6,
+      updatedAt: profileDetail.updatedAt,
+      // 详情只有掩码手机号：只有用户真的输入了新号码才提交 phone。
+      ...(phone.length > 0 ? { phone } : {}),
+    }
+    setProfileSaving(true)
+    setProfileError(undefined)
+    const result = await api.updateProfile(profileTarget.id, input)
+    setProfileSaving(false)
+    if (!result.ok) {
+      setProfileError(profileErrorMessage(result.error))
+      if (result.error.code === "MEMBER_UPDATE_CONFLICT") setProfileStale(true)
+      return false
+    }
+    closeProfile()
+    setActionNotice("成员资料已保存。")
+    reload()
+    return true
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -284,14 +439,31 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       {
         id: "actions",
         header: "操作",
-        className: "w-72",
+        className: "w-96",
         render: (row) => {
-          const locked = row.isSelf || row.isOwner || (!viewer.isOwner && row.roleCode === "company_admin")
+          const locked = isMemberRowLocked(row, viewer.isOwner)
           if (locked) {
-            return <span className="text-xs text-muted-foreground">—</span>
+            return (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`查看 ${row.name} 的资料`}
+                onClick={() => openProfile(row)}
+              >
+                详情
+              </Button>
+            )
           }
           return (
             <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`编辑 ${row.name} 的资料`}
+                onClick={() => openProfile(row)}
+              >
+                编辑
+              </Button>
               <Select
                 value={row.roleCode}
                 onValueChange={(value) => {
@@ -333,7 +505,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         },
       },
     ]
-  }, [assignableRoles, canManage, viewer.canManage, viewer.isOwner])
+  }, [assignableRoles, canManage, openProfile, viewer.canManage, viewer.isOwner])
 
   const filters = (
     <div className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
@@ -418,6 +590,17 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     </div>
   )
 
+  const profileReadOnly = profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner)
+  const profileDescription =
+    profileDetail === null
+      ? ""
+      : `员工编号 ${profileDetail.employeeCode} · ${profileDetail.roleName} · ` +
+        `${statusLabel(profileDetail.status)} · 添加时间 ${formatAddedAt(profileDetail.createdAt)} · ` +
+        `手机号 ${profileDetail.phoneMasked}。` +
+        (profileReadOnly
+          ? "该成员按现有锁定规则只能查看，不能编辑。"
+          : "手机号留空表示不修改；身份证后 6 位须为 6 位数字，留空表示清除。")
+
   return (
     <div className="mx-auto max-w-[1080px] space-y-4">
       <div>
@@ -436,6 +619,76 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         emptyTitle="暂无公司成员"
         emptyDescription="当前筛选条件下没有成员，可以调整筛选条件后重试。"
       />
+
+      <Dialog
+        open={profileTarget !== null && profileState === "loading"}
+        onOpenChange={(open) => {
+          if (!open) closeProfile()
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>成员资料</DialogTitle>
+            <DialogDescription>
+              {`正在加载「${profileTarget?.name ?? ""}」的资料…`}
+            </DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={profileTarget !== null && profileState === "error"}
+        onOpenChange={(open) => {
+          if (!open) closeProfile()
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>成员资料</DialogTitle>
+            <DialogDescription>无法加载成员详情，资料保持原样。</DialogDescription>
+          </DialogHeader>
+          <p role="alert" className="text-xs text-destructive">
+            {profileError}
+          </p>
+          <DialogFooter>
+            <Button variant="ghost" onClick={closeProfile}>
+              关闭
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {profileState === "ready" && profileDetail !== null ? (
+        <FormDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeProfile()
+          }}
+          title={profileReadOnly ? "成员详情" : "编辑成员资料"}
+          description={profileDescription}
+          groups={[{ id: "profile", title: "资料信息" }]}
+          fields={PROFILE_FIELDS}
+          values={profileValues}
+          dirty={profileDirty}
+          onFieldChange={(fieldId, value) => {
+            setProfileValues((previous) => ({ ...previous, [fieldId]: value }))
+            setProfileDirty(true)
+          }}
+          onCancel={closeProfile}
+          onDraft={() => undefined}
+          onSave={submitProfile}
+          readOnly={profileReadOnly}
+          hideDraftAction
+          disableSubmit={profileSaving || profileStale}
+          saveLabel={profileSaving ? "保存中…" : "保存"}
+        >
+          {profileError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {profileError}
+            </p>
+          ) : null}
+        </FormDialog>
+      ) : null}
 
       <FormDialog
         open={createOpen}

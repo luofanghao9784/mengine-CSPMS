@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
-import { CompanyMembersPage, roleOptionsFor, validateMemberCreate } from "./company-members-page"
+import { CompanyMembersPage, roleOptionsFor, validateMemberCreate, validateMemberProfile } from "./company-members-page"
 import type {
   CompanyMemberRow,
   CompanyMembersApi,
@@ -70,6 +70,9 @@ function listBody(
 
 function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewer"]): {
   api: CompanyMembersApi
+  list: ReturnType<typeof vi.fn>
+  get: ReturnType<typeof vi.fn>
+  updateProfile: ReturnType<typeof vi.fn>
   create: ReturnType<typeof vi.fn>
   setRole: ReturnType<typeof vi.fn>
   setActive: ReturnType<typeof vi.fn>
@@ -85,14 +88,28 @@ function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewe
     ok: true,
     data: { temporaryPassword: "测试-重置口令-EFGH5678" },
   })
+  const list = vi.fn().mockResolvedValue({ ok: true, data: listBody(items, viewer) })
+  const get = vi.fn().mockImplementation(async (memberId: string) => {
+    const row = items.find((item) => item.id === memberId) ?? MEMBER_ROW
+    return {
+      ok: true,
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-03T08:00:00.000Z" },
+    }
+  })
+  const updateProfile = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { ...MEMBER_ROW, idCardLast6: "123456", updatedAt: "2026-01-05T08:00:00.000Z" },
+  })
   const api: CompanyMembersApi = {
-    list: vi.fn().mockResolvedValue({ ok: true, data: listBody(items, viewer) }),
+    list,
+    get,
+    updateProfile,
     create,
     setRole,
     setActive,
     resetPassword,
   }
-  return { api, create, setRole, setActive, resetPassword }
+  return { api, list, get, updateProfile, create, setRole, setActive, resetPassword }
 }
 
 const USER_INACTIVE: CompanyMemberRow = { ...MEMBER_ROW, status: "inactive" }
@@ -256,5 +273,279 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(validateMemberCreate({ phone: "12" })).toBe("电话长度需在 3–20 位")
     expect(validateMemberCreate({ phone: "1".repeat(21) })).toBe("电话长度需在 3–20 位")
     expect(validateMemberCreate({ phone: "19900000001" })).toBeNull()
+  })
+})
+
+describe("CompanyMembersPage 详情与资料编辑", () => {
+  it("正向：打开编辑先 GET 详情，未改手机号不提交 phone，成功后回读列表并关闭", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    let resolveDetail: ((value: unknown) => void) | undefined
+    harness.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDetail = resolve
+        }),
+    )
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    expect(harness.get).toHaveBeenCalledWith("m-user")
+    expect(screen.getByRole("dialog", { name: "成员资料" })).toHaveTextContent("正在加载")
+    expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
+
+    resolveDetail?.({
+      ok: true,
+      data: { ...MEMBER_ROW, idCardLast6: "123456", updatedAt: "2026-01-03T08:00:00.000Z" },
+    })
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    // 详情没有完整手机号：编辑框不能预填掩码。
+    expect(within(dialog).getByLabelText(/^手机号/)).toHaveValue("")
+    expect(within(dialog).getByLabelText(/^身份证后 6 位/)).toHaveValue("123456")
+    expect(within(dialog).getByText(/手机号 199\*\*\*\*0003/)).toBeInTheDocument()
+
+    const edited = { ...MEMBER_ROW, name: "演示-编辑姓名（测试）" }
+    harness.list.mockResolvedValue({ ok: true, data: listBody([edited]) })
+    harness.updateProfile.mockResolvedValue({
+      ok: true,
+      data: { ...edited, idCardLast6: "123456", updatedAt: "2026-01-05T08:00:00.000Z" },
+    })
+    const name = within(dialog).getByLabelText(/^姓名/)
+    await user.clear(name)
+    await user.type(name, "演示-编辑姓名（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
+        name: "演示-编辑姓名（测试）",
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+      })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
+    })
+    expect(harness.list).toHaveBeenCalledTimes(2)
+    expect(await screen.findByText("演示-编辑姓名（测试）")).toBeInTheDocument()
+    expect(screen.getByText("成员资料已保存。")).toBeInTheDocument()
+  })
+
+  it("正向：输入新手机号才提交 phone，列表回读脱敏号码；重开对话框不保留输入", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await user.type(within(dialog).getByLabelText(/^手机号/), "19900009001")
+
+    const maskedRow = { ...MEMBER_ROW, phoneMasked: "199****9001" }
+    harness.list.mockResolvedValue({ ok: true, data: listBody([maskedRow]) })
+    harness.updateProfile.mockResolvedValue({
+      ok: true,
+      data: { ...maskedRow, idCardLast6: "123456", updatedAt: "2026-01-05T08:00:00.000Z" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
+        name: "测试-普通成员（演示）",
+        phone: "19900009001",
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+      })
+    })
+    expect(await screen.findByText("199****9001")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const reopened = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    expect(within(reopened).getByLabelText(/^手机号/)).toHaveValue("")
+  })
+
+  it("反向：手机号撞号只提示「手机号已存在」，对话框不关、列表不改", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.updateProfile.mockResolvedValue({
+      ok: false,
+      error: { message: "手机号已存在", code: "MEMBER_PHONE_EXISTS" },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await user.type(within(dialog).getByLabelText(/^手机号/), "19900009002")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    })
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("手机号已存在")
+    expect(screen.getByRole("dialog", { name: "编辑成员资料" })).toBeInTheDocument()
+    expect(harness.list).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText("19900009002")).not.toBeInTheDocument()
+  })
+
+  it("反向：并发冲突提示重新打开再保存，旧表单不能再次提交覆盖", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.updateProfile.mockResolvedValue({
+      ok: false,
+      error: { message: "成员资料已被修改，请刷新后重试", code: "MEMBER_UPDATE_CONFLICT" },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    const name = within(dialog).getByLabelText(/^姓名/)
+    await user.clear(name)
+    await user.type(name, "演示-冲突姓名（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    })
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请刷新后重试")
+    expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled()
+    expect(harness.list).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText("演示-冲突姓名（测试）")).not.toBeInTheDocument()
+  })
+
+  it("反向：后端 403 文案原样展示且资料不变，不当作保存成功", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.updateProfile.mockResolvedValue({
+      ok: false,
+      error: { message: "该账号不能由公司管理员修改，请联系平台管理员", code: "FORBIDDEN" },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    })
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "该账号不能由公司管理员修改，请联系平台管理员",
+    )
+    expect(screen.getByRole("dialog", { name: "编辑成员资料" })).toBeInTheDocument()
+    expect(screen.queryByText("成员资料已保存。")).not.toBeInTheDocument()
+    expect(harness.list).toHaveBeenCalledTimes(1)
+  })
+
+  it("反向：锁定行只有只读详情入口，没有编辑入口也不发 PATCH", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({
+      items: [OWNER_ROW, SELF_ROW, ADMIN_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+    })
+
+    for (const row of [OWNER_ROW, SELF_ROW, ADMIN_ROW]) {
+      const cells = screen.getByText(row.name).closest("tr")
+      expect(within(cells as HTMLElement).queryByRole("button", { name: /^编辑 .* 的资料$/ })).not.toBeInTheDocument()
+      expect(
+        within(cells as HTMLElement).getByRole("button", { name: `查看 ${row.name} 的资料` }),
+      ).toBeInTheDocument()
+    }
+
+    const ownerCells = screen.getByText(OWNER_ROW.name).closest("tr")
+    await user.click(
+      within(ownerCells as HTMLElement).getByRole("button", { name: `查看 ${OWNER_ROW.name} 的资料` }),
+    )
+    expect(harness.get).toHaveBeenCalledWith("m-owner")
+    const dialog = await screen.findByRole("dialog", { name: "成员详情" })
+    expect(within(dialog).getByLabelText(/^手机号/)).toBeDisabled()
+    expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+  })
+
+  it("反向：无管理权限不显示详情/编辑入口，也不发 GET/PATCH", async () => {
+    const harness = await renderPage({
+      items: [MEMBER_ROW],
+      canManage: false,
+      viewer: { isOwner: false, canManage: false },
+    })
+
+    expect(screen.queryByRole("button", { name: /^查看 .* 的资料$/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^编辑 .* 的资料$/ })).not.toBeInTheDocument()
+    expect(harness.get).not.toHaveBeenCalled()
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+  })
+
+  it("反向：页面可管理但列表 viewer 不可管理时仍不显示入口", async () => {
+    const harness = await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: false },
+    })
+
+    expect(screen.queryByRole("button", { name: /^查看 .* 的资料$/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^编辑 .* 的资料$/ })).not.toBeInTheDocument()
+    expect(harness.get).not.toHaveBeenCalled()
+  })
+
+  it("反向：身份证后 6 位拒绝完整 18 位证件与掩码手机号；清空提交 null", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
+    await user.clear(idCard)
+    await user.type(idCard, "110101199001011234")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+
+    await user.clear(idCard)
+    await user.type(within(dialog).getByLabelText(/^手机号/), "199****0003")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写新手机号，不要提交掩码")
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+
+    await user.clear(within(dialog).getByLabelText(/^手机号/))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
+        name: "测试-普通成员（演示）",
+        idCardLast6: null,
+        updatedAt: "2026-01-03T08:00:00.000Z",
+      })
+    })
+  })
+
+  it.each(["199xxxx0003", "199＊＊＊＊0003"])(
+    "反向：资料编辑拒绝粘贴的掩码手机号 %s，对话框保留且不发 PATCH",
+    async (maskedPhone) => {
+      const user = userEvent.setup()
+      const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+      await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+      const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+      await user.type(within(dialog).getByLabelText(/^手机号/), maskedPhone)
+      await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写新手机号，不要提交掩码")
+      expect(screen.getByRole("dialog", { name: "编辑成员资料" })).toBeInTheDocument()
+      expect(harness.updateProfile).not.toHaveBeenCalled()
+    },
+  )
+
+  it("纯函数：资料编辑校验", () => {
+    expect(validateMemberProfile({ name: "" })).toBe("请填写姓名")
+    expect(validateMemberProfile({ name: "测试", idCardLast6: "12345A" })).toBe(
+      "身份证后 6 位须为 6 位数字",
+    )
+    expect(validateMemberProfile({ name: "测试", idCardLast6: "1".repeat(18) })).toBe(
+      "身份证后 6 位须为 6 位数字",
+    )
+    expect(validateMemberProfile({ name: "测试", idCardLast6: "" })).toBeNull()
+    expect(validateMemberProfile({ name: "测试", phone: "199****0003" })).toBe(
+      "请填写新手机号，不要提交掩码",
+    )
+    expect(validateMemberProfile({ name: "测试", phone: "199xxxx0003" })).toBe(
+      "请填写新手机号，不要提交掩码",
+    )
+    expect(validateMemberProfile({ name: "测试", phone: "199＊＊＊＊0003" })).toBe(
+      "请填写新手机号，不要提交掩码",
+    )
+    expect(validateMemberProfile({ name: "测试", phone: "19900000003" })).toBeNull()
   })
 })

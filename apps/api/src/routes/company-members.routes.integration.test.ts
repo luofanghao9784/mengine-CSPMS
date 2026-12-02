@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { redactIdCard } from '@mengine/shared';
+import { redactIdCard, redactPhone } from '@mengine/shared';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { findCompanyMemberProfile, type CompanyMemberDetail } from '../data/company-members.ts';
@@ -1552,6 +1552,7 @@ describe('F-35 公司成员管理接口', () => {
             });
             expect(JSON.stringify({ detail, listBody })).not.toMatch(/password|passwordHash|hash/iu);
 
+            // 非管理员视角（canManage=false）：手机号与证件号都只能拿到公共函数脱敏后的值。
             const viewOnly = await findCompanyMemberProfile(
               appDb,
               tScope(fixture.tenantA.tenantId),
@@ -1559,6 +1560,9 @@ describe('F-35 公司成员管理接口', () => {
               fixture.tenantA.ownerUserId,
               false,
             );
+            const plainPhone = fixture.users.plainUser.phone;
+            expect(viewOnly?.phoneMasked).toBe(redactPhone(plainPhone));
+            expect(viewOnly?.phoneMasked).not.toBe(plainPhone);
             expect(viewOnly?.idCardLast6).toBe(redactIdCard('123456'));
             expect(viewOnly?.idCardLast6).not.toBe('123456');
             const managerView = await findCompanyMemberProfile(

@@ -52,9 +52,42 @@ export interface CompanyMemberCreateResult extends CompanyMemberRow {
   temporaryPassword?: string
 }
 
+/**
+ * 成员详情：在列表字段上补充身份证后 6 位与资料更新时间。
+ * 响应只有掩码手机号（`phoneMasked`），没有完整号码；`updatedAt` 用于保存时的并发校验。
+ */
+export interface CompanyMemberDetail extends CompanyMemberRow {
+  /** 有管理权限时为 6 位明文；仅查看权限时为后端用公共函数脱敏后的值。 */
+  idCardLast6: string | null
+  updatedAt: string
+}
+
+/** 资料编辑只提交姓名、新手机号、身份证后 6 位与详情里读到的 `updatedAt`。 */
+export interface CompanyMemberProfileUpdateInput {
+  name?: string
+  phone?: string
+  idCardLast6?: string | null
+  updatedAt?: string
+}
+
+/** 接口错误附带业务码，便于页面按 `MEMBER_PHONE_EXISTS` / `MEMBER_UPDATE_CONFLICT` 给出提示。 */
+export interface CompanyMemberApiError {
+  message: string
+  code?: string
+}
+
 export interface CompanyMembersApi {
   list(params: CompanyMembersListParams): Promise<
     { ok: true; data: CompanyMembersList } | { ok: false; error: { message: string } }
+  >
+  get(memberId: string): Promise<
+    { ok: true; data: CompanyMemberDetail } | { ok: false; error: CompanyMemberApiError }
+  >
+  updateProfile(
+    memberId: string,
+    input: CompanyMemberProfileUpdateInput,
+  ): Promise<
+    { ok: true; data: CompanyMemberDetail } | { ok: false; error: CompanyMemberApiError }
   >
   create(input: CompanyMemberCreateInput): Promise<
     { ok: true; data: CompanyMemberCreateResult } | { ok: false; error: { message: string } }

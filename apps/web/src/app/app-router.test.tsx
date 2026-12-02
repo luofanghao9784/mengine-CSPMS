@@ -193,6 +193,14 @@ function demoMembersApi(): CompanyMembersApi {
       ok: true,
       data: { items: [row], total: 1, page: 1, pageSize: 10, viewer: { isOwner: false, canManage: false } },
     }),
+    get: async () => ({
+      ok: true,
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z" },
+    }),
+    updateProfile: async () => ({
+      ok: true,
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z" },
+    }),
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
