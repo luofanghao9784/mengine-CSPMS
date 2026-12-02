@@ -120,6 +120,46 @@ test.describe("M1 公司页深链 + 硬刷新：租户头不丢（每页共 20 �
   }
 })
 
+test.describe("M6 会话过期后书签深链项目页", () => {
+  test("项目权限请求 401：过期回登录，重新登录后仍能看到项目业务内容", async ({ page }) => {
+    const owner = accountByKey("a_owner", credentials)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
+    await expect(page).toHaveURL(/\/company\/overview$/)
+
+    await page.goto("/projects")
+    await page.getByRole("button", { name: /测试-项目进行中（演示）/ }).click()
+    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeVisible()
+    const projectPath = new URL(page.url()).pathname
+    expect(projectPath).toMatch(/^\/projects\/[^/]+\/home$/)
+
+    // 不手改令牌：只让项目级接口（含 /projects/:id/access）返回 401，模拟令牌到期。
+    await page.route("**/api/projects/**", (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "UNAUTHENTICATED",
+          message: "登录已失效（演示）",
+          requestId: "req-e2e-project-expired",
+        }),
+      }),
+    )
+    await page.reload()
+
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/login" && url.searchParams.get("returnTo") === projectPath,
+    )
+    await expect(page.getByText("登录已过期，请重新登录", { exact: true })).toBeVisible()
+
+    await page.unroute("**/api/projects/**")
+    await submitLoginOnCurrentPage(page, owner.phone, owner.password, { remember: true })
+
+    await expect(page).toHaveURL((url) => url.pathname === projectPath)
+    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 2, name: "没有访问权限" })).toHaveCount(0)
+  })
+})
+
 test.describe("M6 会话过期闭环", () => {
   test("受保护页接口 401：提示过期、带 returnTo 回登录、重新登录后回原路径", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)

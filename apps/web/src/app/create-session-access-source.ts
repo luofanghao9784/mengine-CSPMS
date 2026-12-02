@@ -69,8 +69,10 @@ function projectPermissionsFromCache(
     return "loading"
   }
   if (entry.status === "error") {
-    if (entry.code === "FORBIDDEN" || entry.code === "UNAUTHENTICATED") {
-      return "forbidden"
+    if (entry.code === "UNAUTHENTICATED") {
+      // 未认证不是已加载的权限结论：按未加载重新拉取，重新登录后才能恢复正常访问。
+      void ensureProjectAccessLoaded(pid).then(bump)
+      return "loading"
     }
     return "forbidden"
   }
