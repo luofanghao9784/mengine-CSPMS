@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { TENANT_PERMISSION_CODES } from '@mengine/shared';
+import type { QueryResultRow } from 'pg';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
@@ -359,6 +360,49 @@ function projectInsertConflicts(base: Db, failures: number): Db {
     close: () => target.close(),
   });
   return wrap(base);
+}
+
+/**
+ * 仅包装交给应用的数据库：事务外预读项目（findProjectById）返回旧状态后，
+ * 真实库里把该项目按转换表走「closing → closed → pending_approval」，
+ * 模拟预读与事务内行锁之间项目被确认结束又重新开启。
+ * 测试夹具仍使用真实连接，避免影响准备数据。
+ */
+function projectStatusChangesAfterPreRead(base: Db, racedStatus: ProjectStatus): Db {
+  let raced = false;
+  const wrap = (target: Db, inTransaction: boolean): Db => ({
+    query: async <Row extends QueryResultRow = QueryResultRow>(
+      sql: string,
+      params?: readonly unknown[],
+    ) => {
+      const result = await target.query<Row>(sql, params);
+      if (
+        !inTransaction &&
+        !raced &&
+        sql.includes('FROM projects WHERE tenant_id = $1 AND id = $2')
+      ) {
+        const tenantId = params?.[0];
+        const projectId = params?.[1];
+        const previousStatus = (result.rows[0] as { status?: ProjectStatus } | undefined)?.status;
+        if (typeof tenantId === 'string' && typeof projectId === 'string' && previousStatus === 'closing') {
+          raced = true;
+          // 按转换表逐步改动，触发器只允许转换表内的变更。
+          await target.query(
+            `UPDATE projects SET status = 'closed' WHERE tenant_id = $1 AND id = $2 AND status = 'closing'`,
+            [tenantId, projectId],
+          );
+          await target.query(
+            `UPDATE projects SET status = $3 WHERE tenant_id = $1 AND id = $2 AND status = 'closed'`,
+            [tenantId, projectId, racedStatus],
+          );
+        }
+      }
+      return result;
+    },
+    transaction: (fn) => target.transaction((tx) => fn(wrap(tx, true))),
+    close: () => target.close(),
+  });
+  return wrap(base, false);
 }
 
 async function listBody(
@@ -737,7 +781,7 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收5：合法流转写事件；非法转换 409；重新启动按转换表执行', async () => {
+    it('验收5：立项审批公司侧 403；合法流转写事件；非法转换 409；重新启动按转换表执行', async () => {
       const ctx = await setup(config, 'transition');
       try {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
@@ -757,14 +801,28 @@ describe('F-33 公司项目管理接口', () => {
           headers,
           payload: { to: 'negotiating', reason: '测试-通过立项（演示）' },
         });
-        expect(legal.statusCode).toBe(200);
-        expect(legal.json()).toMatchObject({
-          project: { status: 'negotiating' },
-          event: {
-            fromStatus: 'pending_approval',
-            toStatus: 'negotiating',
-            reason: '测试-通过立项（演示）',
-          },
+        // F-89（PC-6）：立项审批收口到平台，公司管理员不再能执行这两步审批。
+        expect(legal.statusCode).toBe(403);
+        expect(legal.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(
+          (await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId))
+            ?.status,
+        ).toBe('pending_approval');
+
+        // 同一转换仍走转换表与状态流转服务（平台接口见 F-89 平台集成用例）。
+        const transitioned = await transitionProjectStatus(ctx.db, tScope(ctx.fixture.tenantAId), {
+          projectId: ctx.fixture.projectPendingId,
+          toStatus: 'negotiating',
+          actorMemberId: ctx.fixture.adminAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+          expectedFromStatus: 'pending_approval',
+          reason: '测试-平台审批通过立项（演示）',
+        });
+        expect(transitioned.project.status).toBe('negotiating');
+        expect(transitioned.event).toMatchObject({
+          fromStatus: 'pending_approval',
+          toStatus: 'negotiating',
+          reason: '测试-平台审批通过立项（演示）',
         });
 
         const events = await listProjectStatusEvents(ctx.db, pScope(ctx.fixture.tenantAId, ctx.fixture.projectPendingId));
@@ -781,6 +839,59 @@ describe('F-33 公司项目管理接口', () => {
         expect(restart.json()).toMatchObject({ project: { status: 'pending_approval' } });
         const reset = await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectClosedId);
         expect(reset?.status).toBe('pending_approval');
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收5b：预读后状态被改为待审批时，公司侧驳回结束返回 409 且不写事件', async () => {
+      const ctx = await setup(config, 'stale_transition', {
+        wrapAppDb: (db) => projectStatusChangesAfterPreRead(db, 'pending_approval'),
+      });
+      try {
+        const tenantScope = tScope(ctx.fixture.tenantAId);
+        // 先把进行中的项目推进到「结束申请中」，此时可合法驳回回进行中。
+        await transitionProjectStatus(ctx.db, tenantScope, {
+          projectId: ctx.fixture.projectInProgressId,
+          toStatus: 'closing',
+          actorMemberId: ctx.fixture.adminAMemberId,
+          actorPermissions: ALL_TENANT_PERMISSIONS,
+          expectedFromStatus: 'in_progress',
+          reason: '测试-申请结束（演示）',
+        });
+        const eventsBefore = await listProjectStatusEvents(
+          ctx.db,
+          pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId),
+        );
+        expect(eventsBefore).toHaveLength(3);
+
+        // 路由预读时仍是 closing；随后（事务外）项目被确认结束再重新开启成 pending_approval。
+        // 修复前的行为会按 pending_approval → in_progress 写成立项同意，绕过平台审批。
+        const response = await ctx.app.inject({
+          method: 'POST',
+          url: `${projectPath(ctx.fixture.projectInProgressId)}/transitions`,
+          headers: auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId),
+          payload: { to: 'in_progress', reason: '测试-驳回结束（演示）' },
+        });
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toMatchObject({ code: 'TRANSITION_NOT_ALLOWED' });
+
+        const after = await findProjectById(
+          ctx.db,
+          tenantScope,
+          ctx.fixture.projectInProgressId,
+        );
+        expect(after?.status).toBe('pending_approval');
+        const eventsAfter = await listProjectStatusEvents(
+          ctx.db,
+          pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId),
+        );
+        expect(eventsAfter).toHaveLength(eventsBefore.length);
+        expect(
+          eventsAfter.some(
+            (event) => event.toStatus === 'in_progress' && event.reason === '测试-驳回结束（演示）',
+          ),
+        ).toBe(false);
       } finally {
         await ctx.close();
       }
