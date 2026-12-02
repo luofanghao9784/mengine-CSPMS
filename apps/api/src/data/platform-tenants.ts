@@ -1,5 +1,6 @@
 import { revokeAllAuthSessionsForUser } from './auth-sessions.ts';
 import type { Db } from './db.ts';
+import type { PlatformAdminScope } from './platform-scope.ts';
 import { findRoleIdByCode, provisionTenantOwnerMember } from './tenant-members.ts';
 import { createUser, findUserByPhone } from './users.ts';
 
@@ -65,8 +66,11 @@ export interface PlatformTenantListResult {
 /** 平台公司列表：按开通时间倒序，项目数取真实关联行。 */
 export async function listPlatformTenants(
   db: Db,
+  scope: PlatformAdminScope,
   query: PlatformTenantListQuery,
 ): Promise<PlatformTenantListResult> {
+  // 跨租户只读列表不按租户过滤；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   const rows = await db.query<PlatformTenantRow>(
     `SELECT ${TENANT_COLUMNS}
      FROM tenants t
@@ -85,8 +89,11 @@ export async function listPlatformTenants(
 
 export async function findPlatformTenantById(
   db: Db,
+  scope: PlatformAdminScope,
   tenantId: string,
 ): Promise<PlatformTenantRecord | null> {
+  // 跨租户只读详情不按租户过滤；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   const result = await db.query<PlatformTenantRow>(
     `SELECT ${TENANT_COLUMNS} FROM tenants t WHERE t.id = $1`,
     [tenantId],
@@ -127,8 +134,11 @@ export type CreatePlatformTenantOutcome =
  */
 export async function createPlatformTenant(
   db: Db,
+  scope: PlatformAdminScope,
   input: CreatePlatformTenantInput,
 ): Promise<CreatePlatformTenantOutcome> {
+  // 平台开通动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   return db.transaction(async (tx) => {
     await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [input.name]);
 
@@ -199,6 +209,7 @@ async function revokeTenantMemberSessions(db: Db, tenantId: string): Promise<voi
 
 async function updateTenantRow(
   db: Db,
+  scope: PlatformAdminScope,
   tenantId: string,
   input: UpdatePlatformTenantInput,
 ): Promise<PlatformTenantRecord | null> {
@@ -212,14 +223,17 @@ async function updateTenantRow(
   if (updated.rows[0] === undefined) {
     return null;
   }
-  return findPlatformTenantById(db, tenantId);
+  return findPlatformTenantById(db, scope, tenantId);
 }
 
 export async function updatePlatformTenant(
   db: Db,
+  scope: PlatformAdminScope,
   tenantId: string,
   input: UpdatePlatformTenantInput,
 ): Promise<UpdatePlatformTenantOutcome> {
+  // 平台编辑动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   return db.transaction(async (tx) => {
     const current = await lockPlatformTenant(tx, tenantId);
     if (current === null) {
@@ -241,7 +255,7 @@ export async function updatePlatformTenant(
       await revokeTenantMemberSessions(tx, tenantId);
     }
 
-    const tenant = await updateTenantRow(tx, tenantId, input);
+    const tenant = await updateTenantRow(tx, scope, tenantId, input);
     if (tenant === null) {
       return { kind: 'notFound' } as const;
     }
@@ -256,9 +270,12 @@ export type SetPlatformTenantActiveOutcome =
 /** 列表行快捷启停：停用立即吊销成员会话；重复停用幂等，不重复吊销。 */
 export async function setPlatformTenantActive(
   db: Db,
+  scope: PlatformAdminScope,
   tenantId: string,
   isActive: boolean,
 ): Promise<SetPlatformTenantActiveOutcome> {
+  // 平台启停动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   return db.transaction(async (tx) => {
     const current = await lockPlatformTenant(tx, tenantId);
     if (current === null) {
@@ -280,7 +297,7 @@ export async function setPlatformTenantActive(
     if (updated.rows[0] === undefined) {
       return { kind: 'notFound' } as const;
     }
-    const tenant = await findPlatformTenantById(tx, tenantId);
+    const tenant = await findPlatformTenantById(tx, scope, tenantId);
     if (tenant === null) {
       return { kind: 'notFound' } as const;
     }
@@ -302,8 +319,11 @@ export type DeletePlatformTenantOutcome =
  */
 export async function deletePlatformTenant(
   db: Db,
+  scope: PlatformAdminScope,
   tenantId: string,
 ): Promise<DeletePlatformTenantOutcome> {
+  // 平台删除动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   return db.transaction(async (tx) => {
     const current = await lockPlatformTenant(tx, tenantId);
     if (current === null) {

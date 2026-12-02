@@ -18,6 +18,7 @@ import {
   updatePlatformTenant,
   type PlatformTenantRecord,
 } from '../data/platform-tenants.ts';
+import { platformAdminScopeOf, type PlatformAdminScope } from '../data/platform-scope.ts';
 import { findUserById } from '../data/users.ts';
 import { generateInitialPassword } from '../db/tenant-create.ts';
 import type { ApiEnv } from '../env.ts';
@@ -137,7 +138,7 @@ async function requirePlatformAdmin(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: PlatformTenantsRoutesDeps,
-): Promise<{ readonly id: string } | null> {
+): Promise<PlatformAdminScope | null> {
   if (deps.db === null) {
     databaseUnavailable(reply, request.id);
     return null;
@@ -163,11 +164,16 @@ async function requirePlatformAdmin(
     throw error;
   }
 
-  if (user === null || !user.isActive || !user.isPlatformAdmin) {
+  if (user === null) {
     forbidden(reply, request.id);
     return null;
   }
-  return { id: user.id };
+  const scope = platformAdminScopeOf(user);
+  if (scope === null) {
+    forbidden(reply, request.id);
+    return null;
+  }
+  return scope;
 }
 
 function tenantResponse(tenant: PlatformTenantRecord, includeContactPhone: boolean) {
@@ -190,8 +196,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
     '/platform/tenants',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      const admin = await requirePlatformAdmin(request, reply, deps);
-      if (admin === null || deps.db === null) {
+      const scope = await requirePlatformAdmin(request, reply, deps);
+      if (scope === null || deps.db === null) {
         return;
       }
       const parsed = listQuerySchema.safeParse(request.query);
@@ -200,7 +206,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
         return;
       }
       try {
-        const result = await listPlatformTenants(deps.db, parsed.data);
+        const result = await listPlatformTenants(deps.db, scope, parsed.data);
         reply.type('application/json; charset=utf-8').send({
           items: result.items.map((tenant) => tenantResponse(tenant, false)),
           total: result.total,
@@ -220,8 +226,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
     '/platform/tenants/:tenantId',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      const admin = await requirePlatformAdmin(request, reply, deps);
-      if (admin === null || deps.db === null) {
+      const scope = await requirePlatformAdmin(request, reply, deps);
+      if (scope === null || deps.db === null) {
         return;
       }
       const params = tenantIdSchema.safeParse(request.params);
@@ -230,7 +236,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
         return;
       }
       try {
-        const tenant = await findPlatformTenantById(deps.db, params.data.tenantId);
+        const tenant = await findPlatformTenantById(deps.db, scope, params.data.tenantId);
         if (tenant === null) {
           tenantNotFound(reply, request.id);
           return;
@@ -250,8 +256,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
     '/platform/tenants',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      const admin = await requirePlatformAdmin(request, reply, deps);
-      if (admin === null || deps.db === null) {
+      const scope = await requirePlatformAdmin(request, reply, deps);
+      if (scope === null || deps.db === null) {
         return;
       }
       const parsed = tenantBodySchema.safeParse(request.body);
@@ -277,7 +283,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
       }
 
       try {
-        const outcome = await createPlatformTenant(deps.db, {
+        const outcome = await createPlatformTenant(deps.db, scope, {
           name: input.name,
           contactName: input.contactName,
           contactPhone: input.contactPhone,
@@ -310,8 +316,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
     '/platform/tenants/:tenantId',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      const admin = await requirePlatformAdmin(request, reply, deps);
-      if (admin === null || deps.db === null) {
+      const scope = await requirePlatformAdmin(request, reply, deps);
+      if (scope === null || deps.db === null) {
         return;
       }
       const params = tenantIdSchema.safeParse(request.params);
@@ -322,7 +328,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
       }
       const input = body.data;
       try {
-        const outcome = await updatePlatformTenant(deps.db, params.data.tenantId, {
+        const outcome = await updatePlatformTenant(deps.db, scope, params.data.tenantId, {
           name: input.name,
           contactName: input.contactName,
           contactPhone: input.contactPhone,
@@ -348,8 +354,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
   );
 
   const setActive = (active: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
-    const admin = await requirePlatformAdmin(request, reply, deps);
-    if (admin === null || deps.db === null) {
+    const scope = await requirePlatformAdmin(request, reply, deps);
+    if (scope === null || deps.db === null) {
       return;
     }
     const params = tenantIdSchema.safeParse(request.params);
@@ -358,7 +364,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
       return;
     }
     try {
-      const outcome = await setPlatformTenantActive(deps.db, params.data.tenantId, active);
+      const outcome = await setPlatformTenantActive(deps.db, scope, params.data.tenantId, active);
       if (outcome.kind === 'notFound') {
         tenantNotFound(reply, request.id);
         return;
@@ -388,8 +394,8 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
     '/platform/tenants/:tenantId',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      const admin = await requirePlatformAdmin(request, reply, deps);
-      if (admin === null || deps.db === null) {
+      const scope = await requirePlatformAdmin(request, reply, deps);
+      if (scope === null || deps.db === null) {
         return;
       }
       const params = tenantIdSchema.safeParse(request.params);
@@ -398,7 +404,7 @@ export function registerPlatformTenantRoutes(app: FastifyInstance, deps: Platfor
         return;
       }
       try {
-        const outcome = await deletePlatformTenant(deps.db, params.data.tenantId);
+        const outcome = await deletePlatformTenant(deps.db, scope, params.data.tenantId);
         if (outcome.kind === 'notFound') {
           tenantNotFound(reply, request.id);
           return;
