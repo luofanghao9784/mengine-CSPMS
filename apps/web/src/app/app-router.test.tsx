@@ -1,9 +1,14 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useMemo } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { unknownAccessSource } from "./access-source"
 import { AppRouter } from "./app-router"
+import { useSessionAccessSource } from "./create-session-access-source"
+import { SessionProvider } from "@/lib/session/session-provider"
+import { clearToken, getToken, hasLocalStoredToken, setToken } from "@/lib/api/token-store"
+import type { MeSuccessBody } from "@/lib/api/types"
 import {
   createDemoAccessSource,
   DEMO_COMPANY_ADMIN,
@@ -300,12 +305,50 @@ function demoApprovalsApi(): ApprovalsApi {
   }
 }
 
+const FORCED_OLD_TOKEN = "test-forced-old-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
+const FORCED_NEW_TOKEN = "test-forced-new-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
+
+const FORCED_ME_BEFORE: MeSuccessBody = {
+  user: {
+    id: "测试-用户-01",
+    displayName: "演示用户（演示）",
+    phoneMasked: "000****0001",
+    isPlatformAdmin: false,
+    mustChangePassword: true,
+  },
+  tenants: [],
+  projects: [],
+  landing: { path: "/projects" },
+}
+
+const FORCED_ME_AFTER: MeSuccessBody = {
+  ...FORCED_ME_BEFORE,
+  user: { ...FORCED_ME_BEFORE.user, mustChangePassword: false },
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  })
+}
+
+const noopLoginSuccess = () => {}
+
+function SessionRoutedApp({ initialPathname }: { readonly initialPathname: string }) {
+  const callbacks = useMemo(() => ({ onLoginSuccess: noopLoginSuccess }), [])
+  const accessSource = useSessionAccessSource(callbacks)
+  return <AppRouter accessSource={accessSource} initialPathname={initialPathname} />
+}
+
 const rail = () => screen.getByRole("complementary", { name: "侧边导航" })
 
 let intersection: ReturnType<typeof stubIntersectionObserver>
 
 beforeEach(() => {
+  clearToken()
   window.localStorage.clear()
+  window.sessionStorage.clear()
   stubMatchMedia(false)
   intersection = stubIntersectionObserver()
   stubCanvas2d()
@@ -314,7 +357,9 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  clearToken()
   window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 describe("匿名访问来源", () => {
@@ -346,16 +391,81 @@ describe("匿名访问来源", () => {
     expect(params.get("returnTo")).toBe("/platform/home/prices")
   })
 
-  it("登录页「修改密码」入口可点并打开弹窗", async () => {
+  it("登录页不再提供未登录改密入口，只显示忘记密码文案", () => {
     window.history.pushState({}, "", "/login")
-    const user = userEvent.setup()
     render(<AppRouter initialPathname="/login" />)
     act(() => intersection.intersectAll())
 
-    const trigger = screen.getByRole("button", { name: "修改密码" })
-    expect(trigger).not.toHaveAttribute("aria-disabled")
-    await user.click(trigger)
-    expect(await screen.findByRole("dialog", { name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "修改密码" })).not.toBeInTheDocument()
+    expect(
+      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
+    ).toBeInTheDocument()
+  })
+
+  it("强制改密标志为 true 时只渲染改密页，不渲染公司业务壳", () => {
+    window.history.pushState({}, "", "/company/overview")
+    const source = { ...createDemoAccessSource(DEMO_COMPANY_ADMIN), mustChangePassword: true }
+    render(
+      <SessionProvider>
+        <AppRouter accessSource={source} initialPathname="/company/overview" />
+      </SessionProvider>,
+    )
+
+    expect(screen.getByRole("heading", { level: 1, name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByText("测试-监理公司（演示）")).not.toBeInTheDocument()
+    expect(screen.queryByRole("complementary", { name: "侧边导航" })).not.toBeInTheDocument()
+  })
+
+  it("强制改密成功返回新令牌：替换令牌、重新取 me 并进入落点，不回登录页", async () => {
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/projects")
+    setToken(FORCED_OLD_TOKEN, true)
+    let changed = false
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/auth/change_password")) {
+        changed = true
+        return Promise.resolve(
+          jsonResponse({
+            token: FORCED_NEW_TOKEN,
+            expiresAt: "2026-12-31T00:00:00.000Z",
+            mustChangePassword: false,
+            user: { id: "测试-用户-01", displayName: "演示用户（演示）" },
+          }),
+        )
+      }
+      if (url.includes("/auth/me")) {
+        return Promise.resolve(jsonResponse(changed ? FORCED_ME_AFTER : FORCED_ME_BEFORE))
+      }
+      return Promise.resolve(
+        jsonResponse({ code: "NOT_FOUND", message: "测试-未知请求", requestId: "测试-请求" }, 404),
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    render(
+      <SessionProvider>
+        <SessionRoutedApp initialPathname="/projects" />
+      </SessionProvider>,
+    )
+
+    expect(await screen.findByRole("heading", { level: 1, name: "修改密码" })).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText("原密码"), "测试-临时口令-旧")
+    await user.type(screen.getByLabelText("新密码"), "测试-新口令-甲乙")
+    await user.type(screen.getByLabelText("确认新密码"), "测试-新口令-甲乙")
+    await user.click(screen.getByRole("button", { name: "修改密码" }))
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "选择项目" })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole("heading", { level: 1, name: "修改密码" })).not.toBeInTheDocument()
+    expect(window.location.pathname).toBe("/projects")
+    expect(getToken()).toBe(FORCED_NEW_TOKEN)
+    expect(hasLocalStoredToken()).toBe(true)
+
+    const meCalls = fetchMock.mock.calls.filter(([input]) => String(input).includes("/auth/me"))
+    expect(meCalls.length).toBeGreaterThanOrEqual(2)
   })
 
   it("短 pid 项目路径同样落到登录", async () => {

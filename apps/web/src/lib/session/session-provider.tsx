@@ -22,6 +22,7 @@ import {
   clearToken,
   getRememberPersistHint,
   getToken,
+  hasLocalStoredToken,
   setToken,
 } from "../api/token-store"
 import type { LoginSuccessBody, MeSuccessBody, TenantSummary } from "../api/types"
@@ -135,17 +136,13 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     [applyCurrentTenant, state],
   )
 
-  const login = useCallback(
-    async (phone: string, password: string, remember: boolean): Promise<ApiError | NetworkError | null> => {
-      const result = await apiRequest<LoginSuccessBody>("/auth/login", {
-        method: "POST",
-        body: { phone, password, remember },
-        skipAuth: true,
-      })
-      if (!result.ok) {
-        return result.error
-      }
-      setToken(result.data.token, remember)
+  /**
+   * 把已签发的令牌落到当前存储位置，并用它重新取 `/auth/me`。
+   * 登录与强制改密后重新签发共用这段步骤，避免两处各自维护一份。
+   */
+  const establishSession = useCallback(
+    async (token: string, remember: boolean): Promise<ApiError | NetworkError | null> => {
+      setToken(token, remember)
       setRememberPersistHint(getRememberPersistHint())
       const meResult = await apiRequest<MeSuccessBody>("/auth/me")
       if (!meResult.ok) {
@@ -159,6 +156,34 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       return null
     },
     [applyMe, clearSession],
+  )
+
+  const login = useCallback(
+    async (phone: string, password: string, remember: boolean): Promise<ApiError | NetworkError | null> => {
+      const result = await apiRequest<LoginSuccessBody>("/auth/login", {
+        method: "POST",
+        body: { phone, password, remember },
+        skipAuth: true,
+      })
+      if (!result.ok) {
+        return result.error
+      }
+      return establishSession(result.data.token, remember)
+    },
+    [establishSession],
+  )
+
+  /**
+   * F-94：强制改密成功后服务端已吊销旧会话并签发新令牌。
+   * 沿用当前令牌的存储位置（记住登录=localStorage，否则 sessionStorage），
+   * 清掉旧会话派生的项目访问缓存后重新取 `/auth/me`，让路由直接进入系统。
+   */
+  const applyIssuedToken = useCallback(
+    async (token: string): Promise<ApiError | NetworkError | null> => {
+      clearProjectCache()
+      return establishSession(token, hasLocalStoredToken())
+    },
+    [establishSession],
   )
 
   const logout = useCallback(async () => {
@@ -190,10 +215,21 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       currentTenant,
       setCurrentTenantId,
       login,
+      applyIssuedToken,
       logout,
       refreshMe,
     }),
-    [currentTenant, dismissRememberHint, login, logout, rememberPersistHint, refreshMe, setCurrentTenantId, state],
+    [
+      applyIssuedToken,
+      currentTenant,
+      dismissRememberHint,
+      login,
+      logout,
+      rememberPersistHint,
+      refreshMe,
+      setCurrentTenantId,
+      state,
+    ],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

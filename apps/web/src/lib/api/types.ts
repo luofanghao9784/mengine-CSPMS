@@ -11,6 +11,19 @@ export interface ApiFailureBody {
 export interface LoginSuccessBody {
   readonly token: string
   readonly expiresAt: string
+  /** F-94：为 true 时前端进入强制改密页。 */
+  readonly mustChangePassword?: boolean
+  readonly user: {
+    readonly id: string
+    readonly displayName: string
+  }
+}
+
+/** F-94：强制改密成功后重新签发会话的响应体；旧后端返回 204、没有响应体。 */
+export interface ChangePasswordSuccessBody {
+  readonly token: string
+  readonly expiresAt: string
+  readonly mustChangePassword: false
   readonly user: {
     readonly id: string
     readonly displayName: string
@@ -23,6 +36,8 @@ export interface MeSuccessBody {
     readonly displayName: string
     readonly phoneMasked: string
     readonly isPlatformAdmin: boolean
+    /** F-94：为 true 时前端进入强制改密页。 */
+    readonly mustChangePassword?: boolean
   }
   readonly tenants: readonly TenantSummary[]
   readonly projects: readonly ProjectSummary[]
