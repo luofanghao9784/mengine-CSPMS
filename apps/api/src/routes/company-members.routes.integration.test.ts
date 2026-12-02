@@ -304,6 +304,17 @@ describe('F-35 公司成员管理接口', () => {
           expect(relogin.statusCode).toBe(200);
           expect(relogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
 
+          const afterCreateList = await app.inject({
+            method: 'GET',
+            url: '/company/members?name=%E6%96%B0%E5%A2%9E%E6%88%90%E5%91%98',
+            headers,
+          });
+          expect(afterCreateList.statusCode).toBe(200);
+          expect(JSON.stringify(afterCreateList.json())).not.toContain(initialPassword);
+          expect(afterCreateList.json<{ items: Record<string, unknown>[] }>().items[0]).not.toHaveProperty(
+            'temporaryPassword',
+          );
+
           const duplicate = await app.inject({
             method: 'POST',
             url: '/company/members',
@@ -508,6 +519,12 @@ describe('F-35 公司成员管理接口', () => {
           expect(JSON.stringify(audit.rows)).not.toContain(newPassword);
           expect(logs.join('')).not.toContain(resetBody.temporaryPassword);
           expect(logs.join('')).not.toContain(newPassword);
+
+          // 列表接口不回传一次性口令。
+          const list = await app.inject({ method: 'GET', url: '/company/members', headers });
+          expect(list.statusCode).toBe(200);
+          expect(JSON.stringify(list.json())).not.toContain(resetBody.temporaryPassword);
+          expect(JSON.stringify(list.json())).not.toContain('temporaryPassword');
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -544,6 +561,21 @@ describe('F-35 公司成员管理接口', () => {
           expect(self.statusCode).toBe(409);
           expect(self.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
 
+          const normalMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.inspectorStaff.id,
+          );
+          // 只读用户在提升为管理员之前先测一次：无 manage 权限 → 403。
+          const readonlyTokenBefore = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const readonlyDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: headersFor(fixture.tenantA.tenantId, readonlyTokenBefore),
+          });
+          expect(readonlyDenied.statusCode).toBe(403);
+          expect(readonlyDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
+
           // 主管理员可把普通成员提升为管理员，并重置该管理员。
           const promotePlain = await app.inject({
             method: 'PATCH',
@@ -579,11 +611,6 @@ describe('F-35 公司成员管理接口', () => {
           expect(ownerDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
 
           // 非主管理员可以重置非管理员。
-          const normalMemberId = await findMemberId(
-            appDb,
-            fixture.tenantA.tenantId,
-            fixture.users.inspectorStaff.id,
-          );
           const nonOwnerAllowed = await app.inject({
             method: 'POST',
             url: `/company/members/${normalMemberId}/reset-password`,
@@ -602,11 +629,17 @@ describe('F-35 公司成员管理接口', () => {
 
           // 普通、只读、外部、未登录、他公司管理员均被拒。
           const normalRoleToken = await loginToken(app, fixture.users.safetySupervisor.phone);
+          const specialToken = await loginToken(app, fixture.users.specialUser.phone);
           const externalToken = await loginToken(app, fixture.users.extOwner.phone);
           const otherTenantToken = await loginToken(app, fixture.users.otherTenantAdmin.phone);
           const deniedCases = [
             {
               token: normalRoleToken,
+              tenantId: fixture.tenantA.tenantId,
+              expected: 403,
+            },
+            {
+              token: specialToken,
               tenantId: fixture.tenantA.tenantId,
               expected: 403,
             },
@@ -637,6 +670,17 @@ describe('F-35 公司成员管理接口', () => {
           });
           expect(anonymous.statusCode).toBe(401);
           expect(anonymous.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          // 停用用户：旧令牌立即 401。
+          const disabledToken = await loginToken(app, fixture.users.multi.phone);
+          await appDb.query(`UPDATE users SET is_active = FALSE WHERE id = $1`, [fixture.users.multi.id]);
+          const disabled = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: headersFor(fixture.tenantA.tenantId, disabledToken),
+          });
+          expect(disabled.statusCode).toBe(401);
+          expect(disabled.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
 
           // 他公司管理员用本公司租户头重置别家成员：404，不泄露存在性。
           const crossTenant = await app.inject({
