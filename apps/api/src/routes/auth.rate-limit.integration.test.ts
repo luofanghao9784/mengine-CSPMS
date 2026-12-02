@@ -24,6 +24,7 @@ import {
 } from '../session/rate-limit.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
+const TEST_PASSWORD_NEW = '测试-新口令-仅用例';
 
 const STRICT_RATE_ENV: ApiEnv = {
   APP_ENV: 'test',
