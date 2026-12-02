@@ -13,6 +13,7 @@ describe('用户仓储返回对象', () => {
         'idCardLast6',
         'isActive',
         'isPlatformAdmin',
+        'mustChangePassword',
         'phone',
         'tokenVersion',
         'updatedAt',
