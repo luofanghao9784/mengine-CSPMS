@@ -92,7 +92,7 @@ describe('F-19 登录限流', () => {
     async function withHarness(
       schemaSuffix: string,
       env: ApiEnv,
-      setup: (dbUrl: string, phone: string, phone2?: string) => Promise<void>,
+      setup: (dbUrl: string, phone: string, phone2: string) => Promise<void>,
       run: (ctx: {
         app: ReturnType<typeof buildApp>['app'];
         db: ReturnType<typeof createDb>;
