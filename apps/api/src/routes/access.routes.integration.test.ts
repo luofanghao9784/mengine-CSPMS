@@ -206,8 +206,9 @@ describe('F-18b 访问接口', () => {
           expect(tenantA?.permissions).toEqual([...TENANT_ROLE_PERMISSIONS.company_user]);
           expect(tenantC?.permissions).toEqual([...TENANT_ROLE_PERMISSIONS.company_user]);
           expect(Object.keys(meBody.user).sort()).toEqual(
-            ['displayName', 'id', 'isPlatformAdmin', 'phoneMasked'].sort(),
+            ['displayName', 'id', 'isPlatformAdmin', 'mustChangePassword', 'phoneMasked'].sort(),
           );
+          expect(meBody.user.mustChangePassword).toBe(false);
           expect(meBody.user.isPlatformAdmin).toBe(false);
           expect(typeof meBody.user.isPlatformAdmin).toBe('boolean');
           expect(typeof meBody.landing.path).toBe('string');
