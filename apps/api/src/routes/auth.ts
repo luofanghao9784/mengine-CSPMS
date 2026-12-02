@@ -88,6 +88,36 @@ function assertNewPasswordPolicy(password: string): string | null {
   return null;
 }
 
+interface IssuedAuthSession {
+  readonly token: string;
+  readonly expiresAt: string;
+}
+
+/** 签发令牌并写入服务端会话；登录与强制改密后重新签发共用同一套写法。 */
+async function issueAuthSession(
+  db: Db,
+  deps: AuthRoutesDeps,
+  userId: string,
+  tokenVersion: number,
+  ttlSeconds: number,
+): Promise<IssuedAuthSession> {
+  const sessionId = randomUUID();
+  const signed = await deps.tokenService.sign(userId, {
+    tokenVersion,
+    sessionId,
+    ttlSeconds,
+  });
+  await createAuthSession(db, {
+    id: sessionId,
+    userId,
+    expiresAt: new Date(signed.payload.exp * 1000),
+  });
+  return {
+    token: signed.token,
+    expiresAt: new Date(signed.payload.exp * 1000).toISOString(),
+  };
+}
+
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
   const passwordPolicy = passwordHashPolicyFrom(deps.env);
   const loginRateLimitPolicy = loginRateLimitPolicyFrom(deps.env);
@@ -245,29 +275,25 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
 
     await clearLoginFailuresForPhone(db, phone);
 
-    const sessionId = randomUUID();
-    const signed = await deps.tokenService.sign(user.id, {
-      tokenVersion: user.tokenVersion,
-      sessionId,
-      ttlSeconds: remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
-    });
+    let issued: IssuedAuthSession;
     try {
-      await createAuthSession(db, {
-        id: sessionId,
-        userId: user.id,
-        expiresAt: new Date(signed.payload.exp * 1000),
-      });
+      issued = await issueAuthSession(
+        db,
+        deps,
+        user.id,
+        user.tokenVersion,
+        remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
+      );
     } catch (error) {
       if (handleDbError(request, reply, error)) {
         return;
       }
       throw error;
     }
-    const expiresAt = new Date(signed.payload.exp * 1000).toISOString();
 
     reply.type('application/json; charset=utf-8').send({
-      token: signed.token,
-      expiresAt,
+      token: issued.token,
+      expiresAt: issued.expiresAt,
       mustChangePassword: user.mustChangePassword,
       user: { id: user.id, displayName: user.displayName },
     });
@@ -404,6 +430,8 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     }
 
     const sessionUserId = request.session.userId;
+    // 强制改密：本次请求进来时标志为 true 才重新签发会话，用户改完直接进入系统。
+    const mustIssueNewSession = request.session.mustChangePassword === true;
 
     let changed;
     try {
@@ -426,7 +454,17 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           targetUserId: sessionUserId,
           ipAddress: request.ip,
         });
-        return updated;
+        // 强制改密后紧接着签发新会话；签发失败同样触发回滚，旧会话不会被误吊销。
+        const issued = mustIssueNewSession
+          ? await issueAuthSession(
+              tx,
+              deps,
+              updated.id,
+              updated.tokenVersion,
+              deps.env.TOKEN_TTL_SECONDS,
+            )
+          : null;
+        return { updated, issued };
       });
     } catch (error) {
       if (handleDbError(request, reply, error)) {
@@ -439,6 +477,15 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .code(409)
         .type('application/json; charset=utf-8')
         .send(buildErrorBody(ERROR_CODES.passwordChangeConflict, '密码已变更，请重新登录后再试', request.id));
+      return;
+    }
+    if (changed.issued !== null) {
+      reply.type('application/json; charset=utf-8').send({
+        token: changed.issued.token,
+        expiresAt: changed.issued.expiresAt,
+        mustChangePassword: false,
+        user: { id: changed.updated.id, displayName: changed.updated.displayName },
+      });
       return;
     }
     reply.code(204).send();
