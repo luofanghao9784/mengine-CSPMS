@@ -191,7 +191,7 @@ describe('F-35 公司成员管理接口', () => {
               method: 'POST',
               url: '/company/members',
               headers: plainHeaders,
-              payload: { phone: nextUniqueTestPhone(), name: '测试-无权限新增（演示）', password: '测试口令-123', roleCode: 'company_user' },
+              payload: { phone: nextUniqueTestPhone(), name: '测试-无权限新增（演示）', roleCode: 'company_user' },
             }),
             app.inject({
               method: 'PATCH',
@@ -221,7 +221,6 @@ describe('F-35 公司成员管理接口', () => {
           const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
           const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
           const phone = nextUniqueTestPhone();
-          const initialPassword = '测试-初始口令-甲乙';
           const created = await app.inject({
             method: 'POST',
             url: '/company/members',
@@ -229,19 +228,29 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone,
               name: '测试-新增成员（演示）',
-              password: initialPassword,
               roleCode: 'company_user',
               isActive: true,
             },
           });
           expect(created.statusCode).toBe(201);
-          const createdBody = created.json<{ id: string; name: string; roleCode: string; phoneMasked: string }>();
+          const createdBody = created.json<{
+            id: string;
+            name: string;
+            roleCode: string;
+            phoneMasked: string;
+            temporaryPassword?: string;
+          }>();
           expect(createdBody.name).toBe('测试-新增成员（演示）');
           expect(createdBody.roleCode).toBe('company_user');
           expect(createdBody.phoneMasked).toBe(
             `${phone.slice(0, 3)}${'*'.repeat(phone.length - 7)}${phone.slice(-4)}`,
           );
-          expect(JSON.stringify(createdBody)).not.toMatch(/password|hash/iu);
+          expect(createdBody.temporaryPassword).toBeDefined();
+          const initialPassword = createdBody.temporaryPassword ?? '';
+          expect(initialPassword.length).toBeGreaterThanOrEqual(12);
+          expect(createdBody).not.toHaveProperty('password');
+          expect(createdBody).not.toHaveProperty('passwordHash');
+          expect(createdBody).not.toHaveProperty('password_hash');
 
           const login = await app.inject({
             method: 'POST',
@@ -249,15 +258,62 @@ describe('F-35 公司成员管理接口', () => {
             payload: { phone, password: initialPassword },
           });
           expect(login.statusCode).toBe(200);
-          const token = login.json<{ token: string }>().token;
+          const loginBody = login.json<{ token: string; mustChangePassword: boolean }>();
+          expect(loginBody.mustChangePassword).toBe(true);
+          const token = loginBody.token;
           const me = await app.inject({
             method: 'GET',
             url: '/auth/me',
             headers: { authorization: `Bearer ${token}` },
           });
           expect(me.statusCode).toBe(200);
-          const meBody = me.json<{ tenants: { tenantId: string }[] }>();
+          const meBody = me.json<{
+            tenants: { tenantId: string }[];
+            user: { mustChangePassword: boolean };
+          }>();
           expect(meBody.tenants.map((tenant) => tenant.tenantId)).toEqual([fixture.tenantA.tenantId]);
+          expect(meBody.user.mustChangePassword).toBe(true);
+
+          // 未改密前业务接口被守卫拒绝，改密后标志清除、新密码可登录。
+          const blocked = await app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: headersFor(fixture.tenantA.tenantId, token),
+          });
+          expect(blocked.statusCode).toBe(403);
+          expect(blocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_REQUIRED');
+          const newPassword = '测试-改密后口令-甲乙';
+          const changed = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${token}` },
+            payload: { oldPassword: initialPassword, newPassword, confirmPassword: newPassword },
+          });
+          expect(changed.statusCode).toBe(204);
+          const oldTempLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: initialPassword },
+          });
+          expect(oldTempLogin.statusCode).toBe(401);
+          const relogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: newPassword },
+          });
+          expect(relogin.statusCode).toBe(200);
+          expect(relogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
+
+          const afterCreateList = await app.inject({
+            method: 'GET',
+            url: '/company/members?name=%E6%96%B0%E5%A2%9E%E6%88%90%E5%91%98',
+            headers,
+          });
+          expect(afterCreateList.statusCode).toBe(200);
+          expect(JSON.stringify(afterCreateList.json())).not.toContain(initialPassword);
+          expect(afterCreateList.json<{ items: Record<string, unknown>[] }>().items[0]).not.toHaveProperty(
+            'temporaryPassword',
+          );
 
           const duplicate = await app.inject({
             method: 'POST',
@@ -266,7 +322,6 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone,
               name: '测试-重复成员（演示）',
-              password: '测试-另一口令-123',
               roleCode: 'company_user',
               isActive: true,
             },
@@ -282,12 +337,12 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone: existingPhone,
               name: '测试-关联既有用户（演示）',
-              password: '测试-不应生效口令',
               roleCode: 'company_readonly',
               isActive: true,
             },
           });
           expect(linked.statusCode).toBe(201);
+          expect(linked.json<{ temporaryPassword?: string }>().temporaryPassword).toBeUndefined();
           const oldPasswordLogin = await app.inject({
             method: 'POST',
             url: '/auth/login',
@@ -309,16 +364,16 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone: directAdminPhone,
               name: '测试-主管理员直接新增管理员（演示）',
-              password: '测试-管理员口令-甲乙',
               roleCode: 'company_admin',
               isActive: true,
             },
           });
           expect(directAdmin.statusCode).toBe(201);
-          const directAdminBody = directAdmin.json<{ roleCode: string; isOwner: boolean; status: string }>();
+          const directAdminBody = directAdmin.json<{ roleCode: string; isOwner: boolean; status: string; temporaryPassword?: string }>();
           expect(directAdminBody.roleCode).toBe('company_admin');
           expect(directAdminBody.isOwner).toBe(false);
           expect(directAdminBody.status).toBe('active');
+          expect(directAdminBody.temporaryPassword).toBeDefined();
 
           const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, fixture.users.plainUser.id);
           const promote = await app.inject({
@@ -339,13 +394,302 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone: nextUniqueTestPhone(),
               name: '测试-副管理员新增管理员（演示）',
-              password: '测试-初始口令-丙丁',
               roleCode: 'company_admin',
               isActive: true,
             },
           });
           expect(denied.statusCode).toBe(403);
           expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 验收 1/2/4：管理员重置 → 旧令牌 401、旧密码不能登录、临时口令只能改密；改密后标志清除；审计不含口令',
+      async () => {
+        await withHarness('reset_password', async ({ app, appDb, fixture, logs }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const targetMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+          const oldToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const before = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${oldToken}` },
+          });
+          expect(before.statusCode).toBe(200);
+
+          const reset = await app.inject({
+            method: 'POST',
+            url: `/company/members/${targetMemberId}/reset-password`,
+            headers,
+          });
+          expect(reset.statusCode).toBe(200);
+          const resetBody = reset.json<{ temporaryPassword: string }>();
+          expect(resetBody.temporaryPassword).toHaveLength(20);
+          expect(resetBody.temporaryPassword).toMatch(/^[A-Za-z2-9]+$/u);
+
+          const oldTokenAfter = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${oldToken}` },
+          });
+          expect(oldTokenAfter.statusCode).toBe(401);
+
+          const oldPasswordLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: fixture.users.readonlyInspector.phone, password: ACCESS_TEST_PASSWORD },
+          });
+          expect(oldPasswordLogin.statusCode).toBe(401);
+
+          const tempLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: {
+              phone: fixture.users.readonlyInspector.phone,
+              password: resetBody.temporaryPassword,
+            },
+          });
+          expect(tempLogin.statusCode).toBe(200);
+          const tempBody = tempLogin.json<{ token: string; mustChangePassword: boolean }>();
+          expect(tempBody.mustChangePassword).toBe(true);
+
+          const blocked = await app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: headersFor(fixture.tenantA.tenantId, tempBody.token),
+          });
+          expect(blocked.statusCode).toBe(403);
+          expect(blocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tempBody.token}` },
+          });
+          expect(me.statusCode).toBe(200);
+          expect(me.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword).toBe(true);
+
+          const newPassword = '测试-重置后新口令-甲乙';
+          const changed = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${tempBody.token}` },
+            payload: {
+              oldPassword: resetBody.temporaryPassword,
+              newPassword,
+              confirmPassword: newPassword,
+            },
+          });
+          expect(changed.statusCode).toBe(204);
+
+          const relogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: fixture.users.readonlyInspector.phone, password: newPassword },
+          });
+          expect(relogin.statusCode).toBe(200);
+          expect(relogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
+
+          const audit = await appDb.query<{
+            event_type: string;
+            actor_user_id: string | null;
+            target_user_id: string;
+            ip_address: string | null;
+          }>(
+            `SELECT event_type, actor_user_id, target_user_id, ip_address
+             FROM auth_events WHERE target_user_id = $1
+             ORDER BY created_at`,
+            [fixture.users.readonlyInspector.id],
+          );
+          expect(audit.rows.map((row) => row.event_type)).toEqual([
+            'password_reset',
+            'password_change',
+          ]);
+          expect(audit.rows[0]?.actor_user_id).toBe(fixture.tenantA.ownerUserId);
+          expect(audit.rows[0]?.target_user_id).toBe(fixture.users.readonlyInspector.id);
+          expect(audit.rows[0]?.ip_address).toBeTruthy();
+          expect(JSON.stringify(audit.rows)).not.toContain(resetBody.temporaryPassword);
+          expect(JSON.stringify(audit.rows)).not.toContain(newPassword);
+          expect(logs.join('')).not.toContain(resetBody.temporaryPassword);
+          expect(logs.join('')).not.toContain(newPassword);
+
+          // 列表接口不回传一次性口令。
+          const list = await app.inject({ method: 'GET', url: '/company/members', headers });
+          expect(list.statusCode).toBe(200);
+          expect(JSON.stringify(list.json())).not.toContain(resetBody.temporaryPassword);
+          expect(JSON.stringify(list.json())).not.toContain('temporaryPassword');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 双向权限：主管理员可重置管理员；非主管理员重置管理员 403；不能重置自己；普通/只读/外部/未登录/他公司 401/403',
+      async () => {
+        await withHarness('reset_permissions', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const ownerHeaders = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const readonlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+
+          // 不能重置自己（主管理员走改密）。
+          const self = await app.inject({
+            method: 'POST',
+            url: `/company/members/${ownerMemberId}/reset-password`,
+            headers: ownerHeaders,
+          });
+          expect(self.statusCode).toBe(409);
+          expect(self.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
+
+          const normalMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.inspectorStaff.id,
+          );
+          // 只读用户在提升为管理员之前先测一次：无 manage 权限 → 403。
+          const readonlyTokenBefore = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const readonlyDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: headersFor(fixture.tenantA.tenantId, readonlyTokenBefore),
+          });
+          expect(readonlyDenied.statusCode).toBe(403);
+          expect(readonlyDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          // 主管理员可把普通成员提升为管理员，并重置该管理员。
+          const promotePlain = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${plainMemberId}/role`,
+            headers: ownerHeaders,
+            payload: { roleCode: 'company_admin' },
+          });
+          expect(promotePlain.statusCode).toBe(200);
+          const promoteReadonly = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${readonlyMemberId}/role`,
+            headers: ownerHeaders,
+            payload: { roleCode: 'company_admin' },
+          });
+          expect(promoteReadonly.statusCode).toBe(200);
+
+          const plainAdminToken = await loginToken(app, fixture.users.plainUser.phone);
+          const plainAdminHeaders = headersFor(fixture.tenantA.tenantId, plainAdminToken);
+          const adminDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${readonlyMemberId}/reset-password`,
+            headers: plainAdminHeaders,
+          });
+          expect(adminDenied.statusCode).toBe(403);
+          expect(adminDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const ownerDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${ownerMemberId}/reset-password`,
+            headers: plainAdminHeaders,
+          });
+          expect(ownerDenied.statusCode).toBe(403);
+          expect(ownerDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          // 非主管理员可以重置非管理员。
+          const nonOwnerAllowed = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: plainAdminHeaders,
+          });
+          expect(nonOwnerAllowed.statusCode).toBe(200);
+          expect(nonOwnerAllowed.json<{ temporaryPassword: string }>().temporaryPassword).toHaveLength(20);
+
+          // 主管理员可以重置管理员（非主管理员）。
+          const ownerAllowed = await app.inject({
+            method: 'POST',
+            url: `/company/members/${readonlyMemberId}/reset-password`,
+            headers: ownerHeaders,
+          });
+          expect(ownerAllowed.statusCode).toBe(200);
+
+          // 普通、只读、外部、未登录、他公司管理员均被拒。
+          const normalRoleToken = await loginToken(app, fixture.users.safetySupervisor.phone);
+          const specialToken = await loginToken(app, fixture.users.specialUser.phone);
+          const externalToken = await loginToken(app, fixture.users.extOwner.phone);
+          const otherTenantToken = await loginToken(app, fixture.users.otherTenantAdmin.phone);
+          const deniedCases = [
+            {
+              token: normalRoleToken,
+              tenantId: fixture.tenantA.tenantId,
+              expected: 403,
+            },
+            {
+              token: specialToken,
+              tenantId: fixture.tenantA.tenantId,
+              expected: 403,
+            },
+            {
+              token: externalToken,
+              tenantId: fixture.tenantA.tenantId,
+              expected: 403,
+            },
+            {
+              token: otherTenantToken,
+              tenantId: fixture.tenantA.tenantId,
+              expected: 403,
+            },
+          ];
+          for (const entry of deniedCases) {
+            const response = await app.inject({
+              method: 'POST',
+              url: `/company/members/${normalMemberId}/reset-password`,
+              headers: headersFor(entry.tenantId, entry.token),
+            });
+            expect(response.statusCode).toBe(entry.expected);
+            expect(response.json<{ code: string }>().code).toBe('FORBIDDEN');
+          }
+          const anonymous = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+          });
+          expect(anonymous.statusCode).toBe(401);
+          expect(anonymous.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          // 停用用户：旧令牌立即 401。
+          const disabledToken = await loginToken(app, fixture.users.multi.phone);
+          await appDb.query(`UPDATE users SET is_active = FALSE WHERE id = $1`, [fixture.users.multi.id]);
+          const disabled = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: headersFor(fixture.tenantA.tenantId, disabledToken),
+          });
+          expect(disabled.statusCode).toBe(401);
+          expect(disabled.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          // 他公司管理员用本公司租户头重置别家成员：404，不泄露存在性。
+          const crossTenant = await app.inject({
+            method: 'POST',
+            url: `/company/members/${normalMemberId}/reset-password`,
+            headers: headersFor(fixture.tenantB.tenantId, otherTenantToken),
+          });
+          expect(crossTenant.statusCode).toBe(404);
+          expect(crossTenant.json<{ code: string }>().code).toBe('NOT_FOUND');
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -361,7 +705,6 @@ describe('F-35 公司成员管理接口', () => {
           const payload = {
             phone,
             name: '测试-事务回滚成员（演示）',
-            password: '测试-事务口令-123',
             roleCode: 'company_admin',
             isActive: false,
           };
@@ -425,7 +768,6 @@ describe('F-35 公司成员管理接口', () => {
           const payload = {
             phone,
             name: '测试-唯一冲突成员（演示）',
-            password: '测试-冲突口令-123',
             roleCode: 'company_user',
             isActive: true,
           };
@@ -643,7 +985,6 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone: fixture.users.otherTenantAdmin.phone,
               name: '测试-跨公司管理员（演示）',
-              password: '测试-不会生效口令-123',
               roleCode: 'company_admin',
               isActive: true,
             },
@@ -721,7 +1062,6 @@ describe('F-35 公司成员管理接口', () => {
             payload: {
               phone: bPhone,
               name: '测试-乙公司成员（演示）',
-              password: '测试-乙口令-123456',
               roleCode: 'company_user',
               isActive: true,
             },
