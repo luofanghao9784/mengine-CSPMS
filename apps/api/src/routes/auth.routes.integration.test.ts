@@ -893,6 +893,107 @@ describe('F-18a 鉴权路由', () => {
       DATABASE_INTEGRATION_TIMEOUT_MS,
     );
 
+    /** F-94a：强制改密重签时长的公共准备；各用例只传入本分支期望的时长。 */
+    async function assertMustChangeReissueTtl(
+      schemaSuffix: string,
+      remember: boolean,
+      expectedTtlSeconds: number,
+    ): Promise<void> {
+      await withUserHarness(schemaSuffix, async (dbUrl, phone) => {
+        const db = createDb(dbUrl);
+        try {
+          const hash = await hashPassword(TEST_PASSWORD);
+          const user = await createUser(db, {
+            phone,
+            displayName: '测试-强制改密-重签时长',
+            passwordHash: hash,
+          });
+          await db.query(`UPDATE users SET must_change_password = TRUE WHERE id = $1`, [user.id]);
+        } finally {
+          await db.close();
+        }
+      }, async ({ app, phone, tokenService }) => {
+        const login = await app.inject({
+          method: 'POST',
+          url: '/auth/login',
+          payload: { phone, password: TEST_PASSWORD, remember },
+        });
+        expect(login.statusCode).toBe(200);
+        const loginBody = login.json<{ token: string; mustChangePassword: boolean }>();
+        expect(loginBody.mustChangePassword).toBe(true);
+        const oldPayload = await tokenService.verify(loginBody.token);
+        expect(oldPayload.exp - oldPayload.iat).toBe(
+          remember ? BASE_ENV.TOKEN_REMEMBER_TTL_SECONDS : BASE_ENV.TOKEN_TTL_SECONDS,
+        );
+
+        const change = await app.inject({
+          method: 'POST',
+          url: '/auth/change_password',
+          headers: { authorization: `Bearer ${loginBody.token}` },
+          payload: {
+            oldPassword: TEST_PASSWORD,
+            newPassword: TEST_PASSWORD_NEW,
+            confirmPassword: TEST_PASSWORD_NEW,
+          },
+        });
+        expect(change.statusCode).toBe(200);
+        const changeBody = change.json<{
+          token: string;
+          expiresAt: string;
+          mustChangePassword: boolean;
+        }>();
+        expect(changeBody.mustChangePassword).toBe(false);
+        expect(changeBody.token).not.toBe(loginBody.token);
+
+        const newPayload = await tokenService.verify(changeBody.token);
+        expect(newPayload.exp - newPayload.iat).toBe(expectedTtlSeconds);
+        const expectedExpSeconds = Math.floor(Date.parse(changeBody.expiresAt) / 1000);
+        expect(Math.abs(newPayload.exp - expectedExpSeconds)).toBeLessThanOrEqual(1);
+
+        const oldMe = await app.inject({
+          method: 'GET',
+          url: '/auth/me',
+          headers: { authorization: `Bearer ${loginBody.token}` },
+        });
+        expect(oldMe.statusCode).toBe(401);
+        expect(oldMe.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+        const newMe = await app.inject({
+          method: 'GET',
+          url: '/auth/me',
+          headers: { authorization: `Bearer ${changeBody.token}` },
+        });
+        expect(newMe.statusCode).toBe(200);
+        expect(newMe.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword).toBe(
+          false,
+        );
+      });
+    }
+
+    it(
+      'F-94a 强制改密重签（remember=true）：沿用记住登录有效期，旧令牌 401，新令牌可用',
+      async () => {
+        await assertMustChangeReissueTtl(
+          'must_change_reissue_remember',
+          true,
+          BASE_ENV.TOKEN_REMEMBER_TTL_SECONDS,
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94a 强制改密重签（remember=false）：沿用普通有效期，旧令牌 401，新令牌可用',
+      async () => {
+        await assertMustChangeReissueTtl(
+          'must_change_reissue_default',
+          false,
+          BASE_ENV.TOKEN_TTL_SECONDS,
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
     it(
       'F-94 强制改密：旧密码错误仍被拒、会话不受影响；连续错误后限流与主动改密一致',
       async () => {

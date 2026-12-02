@@ -168,6 +168,8 @@ export async function authenticateRequest(
     tokenVersion: user.tokenVersion,
     sessionId: authSession.id,
     mustChangePassword: user.mustChangePassword,
+    // 原令牌有效期只从已验签的载荷推导（exp、iat 均为整数秒），不从请求参数取。
+    tokenTtlSeconds: payload.exp - payload.iat,
   };
   return true;
 }
