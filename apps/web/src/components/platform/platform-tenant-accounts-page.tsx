@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Plus } from "lucide-react"
+import { Plus, RotateCcw } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { FormDialog } from "@/components/form-dialog"
@@ -360,7 +360,12 @@ export function PlatformTenantAccountsPage({
   return (
     <div className="mx-auto max-w-[1080px] space-y-4">
       <div>
-        <h2 className="font-heading text-lg font-semibold">监理公司账户设置</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="font-heading text-lg font-semibold">监理公司账号</h2>
+          <Button size="icon-sm" variant="ghost" aria-label="刷新列表" onClick={reload}>
+            <RotateCcw aria-hidden="true" />
+          </Button>
+        </div>
         <p className="text-xs text-muted-foreground">
           开通与管理监理公司账号；联系人电话即首任主管理员的登录手机号，全平台唯一。
         </p>

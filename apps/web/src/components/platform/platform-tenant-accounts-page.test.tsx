@@ -83,7 +83,8 @@ async function renderPage(options: { createError?: string } = {}) {
 
 describe("PlatformTenantAccountsPage 列表", () => {
   it("列顺序与立达 §6.3 一致；列表脱敏、项目数真实、总计收费无数据源显示待接入", async () => {
-    await renderPage()
+    const user = userEvent.setup()
+    const harness = await renderPage()
 
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent?.trim() ?? "")
     expect(headers).toEqual(["", "公司名称", "联系人", "联系方式", "项目数", "总计收费", "操作"])
@@ -107,6 +108,11 @@ describe("PlatformTenantAccountsPage 列表", () => {
     expect(within(inactiveRow as HTMLElement).getByText("停用")).toBeInTheDocument()
     expect(within(inactiveRow as HTMLElement).getByRole("button", { name: "启用" })).toBeInTheDocument()
     expect(screen.getByText(/第 1–2 条，共 2 条/u)).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "刷新列表" }))
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
   })
 })
 
