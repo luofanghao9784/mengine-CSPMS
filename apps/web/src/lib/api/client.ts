@@ -74,6 +74,22 @@ function handleUnauthorizedForGeneration(tokenGenerationAtRequest: number): void
   unauthorizedHandler?.({ hadToken })
 }
 
+/** 直连 fetch 发请求前记录当前令牌代次；配合 `notifyUnauthorizedForRequest` 使用。 */
+export function captureTokenGeneration(): number {
+  return getTokenGeneration()
+}
+
+/**
+ * 直连 fetch（知识库上传/下载/预览等）收到 401 时调用：
+ * 旧代次的 401 直接丢弃，不清掉已换新的令牌；同代并发 401 由全局去重只通知一次。
+ */
+export function notifyUnauthorizedForRequest(tokenGenerationAtRequest: number): void {
+  if (getTokenGeneration() !== tokenGenerationAtRequest) {
+    return
+  }
+  handleUnauthorizedForGeneration(tokenGenerationAtRequest)
+}
+
 function rejectMissingToken(requestId: string, tokenGenerationAtRequest: number): ApiResult<never> {
   handleUnauthorizedForGeneration(tokenGenerationAtRequest)
   return {
@@ -233,10 +249,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
         if (
           response.status === 401 &&
           !isLoginRequest(path, init) &&
-          !init.skipUnauthorizedNotification &&
-          getTokenGeneration() === tokenGenerationAtRequest
+          !init.skipUnauthorizedNotification
         ) {
-          handleUnauthorizedForGeneration(tokenGenerationAtRequest)
+          notifyUnauthorizedForRequest(tokenGenerationAtRequest)
         }
 
         return { ok: false, error: apiError }
