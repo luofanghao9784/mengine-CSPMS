@@ -24,6 +24,12 @@ export const DATA_ERROR_CODES = {
   invalidDateRange: 'DATA_INVALID_DATE_RANGE',
   projectCodeConflict: 'DATA_PROJECT_CODE_CONFLICT',
   memberHasActiveProjectPosition: 'DATA_MEMBER_HAS_ACTIVE_PROJECT_POSITION',
+  /** 该成员已在本项目普通人员岗位在册。 */
+  staffAlreadyActive: 'DATA_STAFF_ALREADY_ACTIVE',
+  /** 目标行是总监/外部单位成员或已移出，不能经普通人员接口调整。 */
+  staffTargetNotAllowed: 'DATA_STAFF_TARGET_NOT_ALLOWED',
+  /** 目标项目成员不存在，或不属于当前项目/公司（不泄露跨公司存在性）。 */
+  staffMemberNotFound: 'DATA_STAFF_MEMBER_NOT_FOUND',
   permissionDenied: 'DATA_PERMISSION_DENIED',
   recordNotFound: 'DATA_RECORD_NOT_FOUND',
   recordLocked: 'DATA_RECORD_LOCKED',
