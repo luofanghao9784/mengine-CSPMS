@@ -483,10 +483,6 @@ export function CompanyProjectsPage({
         ]}
       />
 
-      <p className="text-xs text-muted-foreground">
-        施工人数待施工人员模块接入后显示实际人数。
-      </p>
-
       <ListPage
         loadState={loadState}
         columns={columns}

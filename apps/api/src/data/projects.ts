@@ -143,9 +143,24 @@ export interface ChiefSupervisorSummary {
 
 export interface ProjectListItem extends ProjectRecord {
   readonly memberCount: number;
-  /** 施工人数待施工人员模块接入，当前固定为 0。 */
+  /** 施工人数：该项目在 construction_workers 的行数（按租户+项目统计）。 */
   readonly workerCount: number;
   readonly chiefSupervisor: ChiefSupervisorSummary | null;
+}
+
+/** 项目详情中的在职成员；以 `project_members` 为准，成员、账号均在职才返回。 */
+export interface ProjectMemberSummary {
+  /** 项目成员记录 ID（`project_members.id`）。 */
+  readonly id: string;
+  /** 公司成员 ID（`tenant_members.id`），与列表的总监 `memberId` 同口径。 */
+  readonly memberId: string;
+  readonly displayName: string;
+  readonly position: ProjectPosition;
+}
+
+/** 公司项目详情：列表字段 + 在职成员只读列表；不含尚无数据库字段的费用、电子章等。 */
+export interface ProjectDetail extends ProjectListItem {
+  readonly members: readonly ProjectMemberSummary[];
 }
 
 export interface ProjectListPage {
@@ -155,9 +170,49 @@ export interface ProjectListPage {
 
 interface ProjectListRow extends ProjectRow {
   member_count: number;
+  worker_count: number;
   chief_member_id: string | null;
   chief_display_name: string | null;
 }
+
+/** 在职项目成员条件：项目成员、公司成员、账号三者均在职；列表与详情共用同一口径。 */
+const ACTIVE_PROJECT_MEMBER_WHERE = `
+        pm.tenant_id = p.tenant_id
+          AND pm.project_id = p.id
+          AND pm.is_active = TRUE
+          AND tm.is_active = TRUE
+          AND u.is_active = TRUE`;
+
+const PROJECT_MEMBER_COUNT_LATERAL = `
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS member_count
+       FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
+       WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
+     ) mc ON TRUE`;
+
+const PROJECT_CHIEF_LATERAL = `
+     LEFT JOIN LATERAL (
+       SELECT pm.tenant_member_id
+       FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
+       WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
+         AND pm.position = 'chief_supervisor'
+       ORDER BY pm.created_at, pm.id
+       LIMIT 1
+     ) chief ON TRUE`;
+
+/** 施工人数：该项目在 construction_workers 的行数，按租户+项目统计，不按在场日期过滤。 */
+const PROJECT_WORKER_COUNT_LATERAL = `
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*)::int AS worker_count
+       FROM construction_workers w
+       WHERE w.tenant_id = p.tenant_id AND w.project_id = p.id
+     ) wc ON TRUE`;
 
 const PROJECT_LIST_WHERE = `
   WHERE p.tenant_id = $1
@@ -192,7 +247,7 @@ function toProjectListItem(row: ProjectListRow): ProjectListItem {
   return {
     ...toProjectRecord(row),
     memberCount: row.member_count,
-    workerCount: 0,
+    workerCount: row.worker_count,
     chiefSupervisor:
       row.chief_member_id === null || row.chief_display_name === null
         ? null
@@ -223,35 +278,13 @@ export async function listProjectsPage(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
             p.created_at, p.updated_at,
             COALESCE(mc.member_count, 0)::int AS member_count,
+            COALESCE(wc.worker_count, 0)::int AS worker_count,
             chief.tenant_member_id AS chief_member_id,
             chief_user.display_name AS chief_display_name
      FROM projects p
-     LEFT JOIN LATERAL (
-       SELECT COUNT(*)::int AS member_count
-       FROM project_members pm
-       INNER JOIN tenant_members tm
-         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
-       INNER JOIN users u ON u.id = tm.user_id
-       WHERE pm.tenant_id = p.tenant_id
-         AND pm.project_id = p.id
-         AND pm.is_active = TRUE
-         AND tm.is_active = TRUE
-         AND u.is_active = TRUE
-     ) mc ON TRUE
-     LEFT JOIN LATERAL (
-       SELECT pm.tenant_member_id
-       FROM project_members pm
-       INNER JOIN tenant_members tm
-         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
-       INNER JOIN users u ON u.id = tm.user_id
-       WHERE pm.tenant_id = p.tenant_id
-         AND pm.project_id = p.id
-         AND pm.position = 'chief_supervisor'
-         AND pm.is_active = TRUE
-         AND tm.is_active = TRUE
-         AND u.is_active = TRUE
-       LIMIT 1
-     ) chief ON TRUE
+     ${PROJECT_MEMBER_COUNT_LATERAL}
+     ${PROJECT_CHIEF_LATERAL}
+     ${PROJECT_WORKER_COUNT_LATERAL}
      LEFT JOIN tenant_members chief_member
        ON chief_member.tenant_id = p.tenant_id AND chief_member.id = chief.tenant_member_id
      LEFT JOIN users chief_user ON chief_user.id = chief_member.user_id
@@ -270,6 +303,80 @@ export async function listProjectsPage(
     items: itemsResult.rows.map(toProjectListItem),
     total: totalResult.rows[0]?.total ?? 0,
   };
+}
+
+interface ProjectDetailRow extends ProjectListRow {
+  members: ProjectMemberSummary[] | null;
+}
+
+function toProjectDetail(row: ProjectDetailRow): ProjectDetail {
+  return {
+    ...toProjectListItem(row),
+    members: row.members ?? [],
+  };
+}
+
+/**
+ * 公司项目详情：字段与列表同口径，另带在职成员只读列表。
+ *
+ * 可见范围与列表一致：公司管理员可见本公司全部项目；其余角色只能是项目在册成员，
+ * 非在册项目与不存在、别家公司项目一律返回 null（路由按 404 处理，不泄露存在性）。
+ * 费用、电子章、监理费尚无数据库字段，不在此返回 0 或假值。
+ */
+export async function getProjectDetail(
+  db: Db,
+  scope: TenantScope,
+  projectId: string,
+  visibility: ProjectListVisibility,
+): Promise<ProjectDetail | null> {
+  const result = await db.query<ProjectDetailRow>(
+    `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
+            p.created_at, p.updated_at,
+            COALESCE(mc.member_count, 0)::int AS member_count,
+            COALESCE(wc.worker_count, 0)::int AS worker_count,
+            chief.tenant_member_id AS chief_member_id,
+            chief_user.display_name AS chief_display_name,
+            members.members
+     FROM projects p
+     ${PROJECT_MEMBER_COUNT_LATERAL}
+     ${PROJECT_CHIEF_LATERAL}
+     ${PROJECT_WORKER_COUNT_LATERAL}
+     LEFT JOIN tenant_members chief_member
+       ON chief_member.tenant_id = p.tenant_id AND chief_member.id = chief.tenant_member_id
+     LEFT JOIN users chief_user ON chief_user.id = chief_member.user_id
+     LEFT JOIN LATERAL (
+       SELECT json_agg(
+                json_build_object(
+                  'id', pm.id,
+                  'memberId', tm.id,
+                  'displayName', u.display_name,
+                  'position', pm.position
+                )
+                ORDER BY pm.created_at, pm.id
+              ) AS members
+       FROM project_members pm
+       INNER JOIN tenant_members tm
+         ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+       INNER JOIN users u ON u.id = tm.user_id
+       WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
+     ) members ON TRUE
+     WHERE p.tenant_id = $1
+       AND p.id = $2
+       AND (
+         $3::boolean OR EXISTS (
+           SELECT 1
+           FROM project_members pm
+           INNER JOIN tenant_members tm
+             ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+           INNER JOIN users u ON u.id = tm.user_id
+           WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
+             AND tm.user_id = $4
+         )
+       )`,
+    [scope.tenantId, projectId, isCompanyAdminVisibility(visibility), visibility.userId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toProjectDetail(row);
 }
 
 /**
