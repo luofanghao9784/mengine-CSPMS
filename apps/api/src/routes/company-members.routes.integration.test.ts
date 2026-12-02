@@ -289,7 +289,35 @@ describe('F-35 公司成员管理接口', () => {
             headers: { authorization: `Bearer ${token}` },
             payload: { oldPassword: initialPassword, newPassword, confirmPassword: newPassword },
           });
-          expect(changed.statusCode).toBe(204);
+          expect(changed.statusCode).toBe(200);
+          const changedBody = changed.json<{
+            token: string;
+            mustChangePassword: boolean;
+            user: { id: string; displayName: string };
+          }>();
+          expect(changedBody.token).toBeTruthy();
+          expect(changedBody.mustChangePassword).toBe(false);
+          expect(changedBody.user.displayName).toBe('测试-新增成员（演示）');
+          expect(JSON.stringify(changedBody)).not.toContain(initialPassword);
+          expect(JSON.stringify(changedBody)).not.toContain(newPassword);
+
+          // 强制改密成功后旧临时令牌立即失效，响应里的新令牌可直接使用。
+          const oldTokenAfterChange = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(oldTokenAfterChange.statusCode).toBe(401);
+          const newTokenMe = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${changedBody.token}` },
+          });
+          expect(newTokenMe.statusCode).toBe(200);
+          expect(
+            newTokenMe.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword,
+          ).toBe(false);
+
           const oldTempLogin = await app.inject({
             method: 'POST',
             url: '/auth/login',
@@ -487,7 +515,34 @@ describe('F-35 公司成员管理接口', () => {
               confirmPassword: newPassword,
             },
           });
-          expect(changed.statusCode).toBe(204);
+          expect(changed.statusCode).toBe(200);
+          const changedBody = changed.json<{
+            token: string;
+            mustChangePassword: boolean;
+            user: { id: string; displayName: string };
+          }>();
+          expect(changedBody.token).toBeTruthy();
+          expect(changedBody.mustChangePassword).toBe(false);
+          expect(changedBody.user.id).toBe(fixture.users.readonlyInspector.id);
+          expect(JSON.stringify(changedBody)).not.toContain(resetBody.temporaryPassword);
+          expect(JSON.stringify(changedBody)).not.toContain(newPassword);
+
+          // 强制改密成功后旧临时令牌立即失效，响应里的新令牌可直接使用。
+          const oldTempMeAfterChange = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${tempBody.token}` },
+          });
+          expect(oldTempMeAfterChange.statusCode).toBe(401);
+          const newTokenMe = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${changedBody.token}` },
+          });
+          expect(newTokenMe.statusCode).toBe(200);
+          expect(
+            newTokenMe.json<{ user: { mustChangePassword: boolean } }>().user.mustChangePassword,
+          ).toBe(false);
 
           const relogin = await app.inject({
             method: 'POST',
