@@ -19,6 +19,14 @@ import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
 import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
+import {
+  PlatformPriceStatsPage,
+  type PlatformPriceStatsApi,
+} from "@/components/platform/platform-price-stats-page"
+import {
+  PlatformUserStatsPage,
+  type PlatformUserStatsApi,
+} from "@/components/platform/platform-user-stats-page"
 import { ProjectHomePage } from "@/components/project-home/project-home-page"
 import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
@@ -86,6 +94,10 @@ export interface AppRouterProps {
   projectHomeApi?: ProjectHomeApi
   /** 事件提醒数据源；测试注入假实现，生产走默认接口适配器。 */
   eventsApi?: EventsApi
+  /** 平台首页用户信息统计数据源；测试注入假实现，生产走默认接口适配器。 */
+  platformHomeUsersApi?: PlatformUserStatsApi
+  /** 平台首页价格统计数据源；测试注入假实现，生产走默认接口适配器。 */
+  platformHomePricesApi?: PlatformPriceStatsApi
 }
 
 /**
@@ -210,6 +222,8 @@ export function AppRouter({
   ledgerApi,
   projectHomeApi,
   eventsApi,
+  platformHomeUsersApi,
+  platformHomePricesApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -374,10 +388,11 @@ export function AppRouter({
         headerActions={headerActions}
         sidebarFooter={sidebarFooter}
       >
-        {match.section === "company/accounts" ? (
-          <PlatformTenantAccountsPage />
-        ) : (
-          <PlatformPlaceholderPage title={pageTitle} />
+        {renderPlatformPage(
+          match.section,
+          pageTitle,
+          platformHomeUsersApi,
+          platformHomePricesApi,
         )}
       </AppShell>
     )
@@ -427,6 +442,28 @@ export function AppRouter({
   }
 
   return <NotFoundPage />
+}
+
+/**
+ * F-87：平台分支只按 section 替换已实现的统计页，其余 section 继续走占位页。
+ * 平台门闸在调用前已校验 `accessSource.isPlatformAdmin`。
+ */
+function renderPlatformPage(
+  section: string,
+  title: string,
+  usersApi?: PlatformUserStatsApi,
+  pricesApi?: PlatformPriceStatsApi,
+): ReactNode {
+  if (section === "home/users") {
+    return <PlatformUserStatsPage api={usersApi} />
+  }
+  if (section === "home/prices") {
+    return <PlatformPriceStatsPage api={pricesApi} />
+  }
+  if (section === "company/accounts") {
+    return <PlatformTenantAccountsPage />
+  }
+  return <PlatformPlaceholderPage title={title} />
 }
 
 function renderCompanyPage(
