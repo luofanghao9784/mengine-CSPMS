@@ -413,6 +413,24 @@ describe("平台管理员（演示）", () => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
   })
+
+  it("审批队列与全系统项目页按 section 渲染真实页面，不再走占位页", async () => {
+    window.history.pushState({}, "", "/platform/approvals/new-project")
+    const queueView = render(
+      <AppRouter accessSource={source} initialPathname="/platform/approvals/new-project" />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "新增项目申请" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    queueView.unmount()
+
+    window.history.pushState({}, "", "/platform/projects")
+    render(<AppRouter accessSource={source} initialPathname="/platform/projects" />)
+    expect(screen.getByRole("heading", { level: 2, name: "全系统项目管理" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/platform/projects")
+    })
+  })
 })
 
 describe("非平台用户访问平台分区", () => {
@@ -433,6 +451,17 @@ describe("非平台用户访问平台分区", () => {
       const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
       expect(screen.getByText("403")).toBeInTheDocument()
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员深链 /platform/projects 与审批队列均为 403", () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    for (const path of ["/platform/projects", "/platform/approvals/new-project"]) {
+      window.history.pushState({}, "", path)
+      const view = render(<AppRouter accessSource={source} initialPathname={path} />)
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
       view.unmount()
     }
   })

@@ -331,6 +331,10 @@ export function PlatformProjectQueuePage({
 
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-4">
+      <h2 className="text-xl leading-7 font-semibold text-foreground">
+        {PLATFORM_APPROVAL_QUEUE_TITLES[queue]}
+      </h2>
+
       {feedback ? (
         <p
           role={feedback.kind === "error" ? "alert" : "status"}
@@ -557,6 +561,8 @@ export function PlatformProjectsPage({ api: injectedApi, pageSize = 10 }: Platfo
 
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-4">
+      <h2 className="text-xl leading-7 font-semibold text-foreground">全系统项目管理</h2>
+
       <ListPage
         loadState={loadState}
         columns={columns}

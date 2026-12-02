@@ -14,6 +14,7 @@ import {
 } from '../data/project-status.ts';
 import {
   createProjectWithGeneratedCode,
+  findProjectById,
   listProjectsPage,
   updateProjectWithChief,
 } from '../data/projects.ts';
@@ -103,6 +104,21 @@ const batchCloseBodySchema = z
 const projectIdParamSchema = z.object({ projectId: z.string().uuid() });
 
 const BATCH_CLOSE_TARGET: ProjectStatus = 'closing';
+
+/**
+ * F-89（PC-6）：立项审批（待审批 → 商议中 / 进行中、商议中 → 进行中）改由平台执行。
+ * 公司接口对这几步统一 403；转换表与 `project.approve` 权限点保持不变，
+ * 平台接口走 `transitionProjectStatusAsPlatform`。
+ */
+const PLATFORM_ONLY_COMPANY_TRANSITIONS: ReadonlySet<string> = new Set([
+  'pending_approval->negotiating',
+  'pending_approval->in_progress',
+  'negotiating->in_progress',
+]);
+
+function isPlatformOnlyCompanyTransition(from: ProjectStatus, to: ProjectStatus): boolean {
+  return PLATFORM_ONLY_COMPANY_TRANSITIONS.has(`${from}->${to}`);
+}
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
   reply
@@ -472,6 +488,12 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
       if (access?.memberId === undefined) return;
 
       try {
+        const current = await findProjectById(db, scope, projectId);
+        if (current !== null && isPlatformOnlyCompanyTransition(current.status, parsed.data.to)) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '立项审批由平台管理员执行');
+          return;
+        }
+
         const { project, event } = await transitionProjectStatus(db, scope, {
           projectId,
           toStatus: parsed.data.to,
