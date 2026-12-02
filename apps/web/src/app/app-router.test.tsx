@@ -126,7 +126,6 @@ function demoMembersApi(): CompanyMembersApi {
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
-    resetPassword: async () => ({ ok: true, data: { temporaryPassword: "测试-临时口令-ABCD" } }),
   }
 }
 
