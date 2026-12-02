@@ -245,15 +245,27 @@ jobs:
           SEED_CREDENTIALS_FILE="${CRED_DIR}/seed-credentials.json"
           export SEED_CREDENTIALS_FILE
           printf '%s\n' '{"version":1,"accounts":[]}' > "$SEED_CREDENTIALS_FILE"
-          LIST_OUTPUT=$(pnpm exec playwright test -c e2e/playwright.config.ts --list --pass-with-no-tests 2>&1)
+          # 不带 --pass-with-no-tests：空用例集时 Playwright 会以 No tests found 失败，这里也直接失败。
+          if ! LIST_OUTPUT=$(pnpm exec playwright test -c e2e/playwright.config.ts --list 2>&1); then
+            printf '%s\n' "$LIST_OUTPUT"
+            echo 'playwright --list 执行失败（例如 No tests found），无法统计 e2e 用例总数' >&2
+            exit 1
+          fi
           printf '%s\n' "$LIST_OUTPUT"
           E2E_TOTAL=$(printf '%s\n' "$LIST_OUTPUT" \
             | sed -E 's/\x1b\[[0-9;]*m//g' \
             | grep -E '^Total: [0-9]+ tests?' \
             | tail -1 \
             | sed -E 's/^Total: ([0-9]+) tests?.*/\1/') || true
-          if [ -z "$E2E_TOTAL" ]; then
-            echo '未能从 playwright --list 输出解析 e2e 用例总数' >&2
+          # e2e_total 必须能解析成正整数；0、空值或解析失败都要让 shard-plan 失败。
+          case "$E2E_TOTAL" in
+            ''|*[!0-9]*)
+              echo "未能从 playwright --list 输出解析出正整数 e2e 用例总数，实际为：${E2E_TOTAL}" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$E2E_TOTAL" -le 0 ]; then
+            echo "playwright --list 统计到的 e2e 用例总数必须大于 0，实际为：${E2E_TOTAL}" >&2
             exit 1
           fi
           echo "e2e_total=${E2E_TOTAL}" >> "$GITHUB_OUTPUT"
@@ -1540,11 +1552,25 @@ jobs:
             esac
           }
 
+          # e2e_total 必须是大于 0 的整数，否则说明用例一个都没统计到，不能放行汇总。
+          validate_e2e_total() {
+            case "$1" in
+              ''|*[!0-9]*)
+                echo "shard-plan e2e_total 需要正整数，实际为：$1" >&2
+                exit 1
+                ;;
+            esac
+            if [ "$1" -le 0 ]; then
+              echo "shard-plan e2e_total 必须大于 0，否则 e2e 用例可能一个都没跑；实际为：$1" >&2
+              exit 1
+            fi
+          }
+
           if [ "$SHARD_PLAN_RESULT" != "success" ]; then
             echo "shard-plan 未成功：$SHARD_PLAN_RESULT" >&2
             exit 1
           fi
-          validate_int "$SHARD_PLAN_E2E_TOTAL"
+          validate_e2e_total "$SHARD_PLAN_E2E_TOTAL"
 
           LISTED_SUM=0
           PASSED_SUM=0
