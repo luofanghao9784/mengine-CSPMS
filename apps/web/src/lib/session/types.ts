@@ -21,6 +21,8 @@ export interface SessionContextValue {
   readonly currentTenant: TenantSummary | null
   readonly setCurrentTenantId: (tenantId: string) => void
   readonly login: (phone: string, password: string, remember: boolean) => Promise<ApiError | NetworkError | null>
+  /** F-94：应用强制改密后服务端重新签发的令牌，沿用当前令牌的存储位置并刷新 `/auth/me`。 */
+  readonly applyIssuedToken: (token: string) => Promise<ApiError | NetworkError | null>
   readonly logout: () => Promise<void>
   readonly refreshMe: () => Promise<void>
 }

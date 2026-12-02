@@ -19,6 +19,17 @@ export interface LoginSuccessBody {
   }
 }
 
+/** F-94：强制改密成功后重新签发会话的响应体；旧后端返回 204、没有响应体。 */
+export interface ChangePasswordSuccessBody {
+  readonly token: string
+  readonly expiresAt: string
+  readonly mustChangePassword: false
+  readonly user: {
+    readonly id: string
+    readonly displayName: string
+  }
+}
+
 export interface MeSuccessBody {
   readonly user: {
     readonly id: string
