@@ -432,6 +432,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     const sessionUserId = request.session.userId;
     // 强制改密：本次请求进来时标志为 true 才重新签发会话，用户改完直接进入系统。
     const mustIssueNewSession = request.session.mustChangePassword === true;
+    // 重签沿用原会话的「记住登录」选择：只有原令牌有效期正好等于记住登录时长才继续用长时长；
+    // 对不上（普通会话，或配置已变更）一律按普通时长签发，绝不把短会话延长成记住登录。
+    const reissueTtlSeconds =
+      request.session.tokenTtlSeconds === deps.env.TOKEN_REMEMBER_TTL_SECONDS
+        ? deps.env.TOKEN_REMEMBER_TTL_SECONDS
+        : deps.env.TOKEN_TTL_SECONDS;
 
     let changed;
     try {
@@ -461,7 +467,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
               deps,
               updated.id,
               updated.tokenVersion,
-              deps.env.TOKEN_TTL_SECONDS,
+              reissueTtlSeconds,
             )
           : null;
         return { updated, issued };
