@@ -134,14 +134,15 @@ describe('F-86 平台接口门闸', () => {
           });
           expect(platformMe.statusCode).toBe(200);
           const platformBody = platformMe.json<{
-            user: { id: string; isPlatformAdmin: boolean };
+            user: { id: string; isPlatformAdmin: boolean; mustChangePassword: boolean };
             tenants: unknown[];
             projects: unknown[];
             landing: { path: string };
           }>();
           expect(Object.keys(platformBody.user).sort()).toEqual(
-            ['displayName', 'id', 'isPlatformAdmin', 'phoneMasked'].sort(),
+            ['displayName', 'id', 'isPlatformAdmin', 'mustChangePassword', 'phoneMasked'].sort(),
           );
+          expect(platformBody.user.mustChangePassword).toBe(false);
           expect(platformBody.user.isPlatformAdmin).toBe(true);
           expect(platformBody.tenants).toEqual([]);
           expect(platformBody.projects).toEqual([]);

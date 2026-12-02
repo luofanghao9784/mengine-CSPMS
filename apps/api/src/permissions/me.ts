@@ -13,6 +13,8 @@ export interface MeUser {
   readonly displayName: string;
   readonly phoneMasked: string;
   readonly isPlatformAdmin: boolean;
+  /** F-94：为 true 时前端进入强制改密页，守卫只放行改密/登出/me。 */
+  readonly mustChangePassword: boolean;
 }
 
 export interface MeTenant {
@@ -112,6 +114,7 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
       displayName: user.displayName,
       phoneMasked: redactPhone(user.phone) ?? '***',
       isPlatformAdmin: user.isPlatformAdmin,
+      mustChangePassword: user.mustChangePassword,
     },
     tenants,
     projects,

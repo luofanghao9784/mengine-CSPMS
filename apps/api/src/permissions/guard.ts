@@ -85,6 +85,29 @@ function forbidden(reply: FastifyReply, requestId: string): void {
     .send(buildErrorBody(ERROR_CODES.forbidden, FORBIDDEN_MESSAGE, requestId));
 }
 
+/**
+ * F-94：未完成强制改密时仅放行这三条路由，其余一律 403 PASSWORD_CHANGE_REQUIRED。
+ * 判断用路由声明（不含查询串），避免 `?next=` 之类的参数绕过。
+ */
+const PASSWORD_CHANGE_ALLOWED_ROUTE_KEYS = new Set<string>([
+  'GET /auth/me',
+  'POST /auth/change_password',
+  'POST /auth/logout',
+]);
+
+function passwordChangeRequired(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(403)
+    .type('application/json; charset=utf-8')
+    .send(
+      buildErrorBody(
+        ERROR_CODES.passwordChangeRequired,
+        '首次登录或密码已被重置，请先修改密码',
+        requestId,
+      ),
+    );
+}
+
 function parseTenantIdHeader(header: string | string[] | undefined): string | null {
   if (header === undefined) {
     return null;
@@ -176,6 +199,14 @@ async function enforceAccess(
   }
 
   const userId = request.session.userId;
+
+  if (request.session.mustChangePassword) {
+    const routeUrl = request.routeOptions.url ?? '';
+    if (!PASSWORD_CHANGE_ALLOWED_ROUTE_KEYS.has(routeKey(request.method, routeUrl))) {
+      passwordChangeRequired(reply, request.id);
+      return false;
+    }
+  }
 
   if (isAuthenticatedAccess(access)) {
     request.access = { userId, permissions: [] };
