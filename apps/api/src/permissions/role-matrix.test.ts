@@ -79,7 +79,7 @@ const matrix = defineRoleMatrix({
   cases: [
     { name: '公司管理员可管成员', role: 'company_admin', resource: 'tenant:company.member.manage', effect: 'allow' },
     { name: '公司普通不能管成员', role: 'company_user', resource: 'tenant:company.member.manage', effect: 'deny' },
-    { name: '公司管理员不能立项审批（F-89 收口到平台）', role: 'company_admin', resource: 'tenant:project.approve', effect: 'deny' },
+    { name: '公司管理员可立项审批', role: 'company_admin', resource: 'tenant:project.approve', effect: 'allow' },
     { name: '公司普通不能立项审批', role: 'company_user', resource: 'tenant:project.approve', effect: 'deny' },
     { name: '总监可创建记录', role: 'chief', resource: 'project:record.create:member', effect: 'allow' },
     { name: '建设单位不能创建记录', role: 'ext_owner', resource: 'project:record.create:member', effect: 'deny' },

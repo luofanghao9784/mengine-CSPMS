@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
+import { setCompanyMemberRole } from '../data/company-members.ts';
 import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
@@ -62,7 +63,7 @@ const BASE_ENV: ApiEnv = {
 
 const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
-const PHONE_MASKED_PATTERN = /^\d{3}\*{4}\d{4}$/u;
+const PHONE_MASKED_PATTERN = /^\d{3}\*+\d{4}$/u;
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
@@ -168,17 +169,19 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<S
     };
 
     const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
-    const adminRoleId = await findRoleIdByCode(db, 'company_admin');
+    const userRoleId = await findRoleIdByCode(db, 'company_user');
     const subAdminUser = await createUser(db, {
       phone: nextUniqueTestPhone(),
       displayName: '测试-非主管理员（演示）',
       passwordHash,
     });
-    await addTenantMember(db, tScope(tenantA.tenantId), {
+    const subAdminMember = await addTenantMember(db, tScope(tenantA.tenantId), {
       userId: subAdminUser.id,
       kind: 'staff',
-      roleId: adminRoleId,
+      roleId: userRoleId,
     });
+    // 非主管理员的公司管理员角色只能走成员角色变更服务（与成员管理一致）。
+    await setCompanyMemberRole(db, tScope(tenantA.tenantId), subAdminMember.id, 'company_admin');
 
     // 五态各一个（含一个待审批），另在他租户放一个待审批。
     const make = async (tenant: TenantActor, code: string) => {

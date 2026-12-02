@@ -1,4 +1,5 @@
 import type { Db } from './db.ts';
+import type { PlatformAdminScope } from './platform-scope.ts';
 import type { ProjectStatusActorScope } from './project-status.ts';
 import type { ProjectStatus } from './types.ts';
 
@@ -151,9 +152,11 @@ function toListItem(row: PlatformProjectRow): PlatformProjectListItem {
 /**
  * 全系统项目列表：平台视角跨全部租户，按状态筛选 + 分页。
  * 排序按创建时间倒序（立达排序规则未采集，记待核）。
+ * `scope` 只用于声明调用方已复核平台管理员；跨租户查询本身不需要租户过滤。
  */
 export async function listPlatformProjects(
   db: Db,
+  _scope: PlatformAdminScope,
   query: PlatformProjectListQuery,
 ): Promise<PlatformProjectListPage> {
   const status = query.status ?? null;
@@ -180,6 +183,7 @@ export async function listPlatformProjects(
 /** 单一项目详情（只读）：项目字段 + 状态流转记录。 */
 export async function findPlatformProjectDetail(
   db: Db,
+  _scope: PlatformAdminScope,
   projectId: string,
 ): Promise<PlatformProjectDetail | null> {
   const projectResult = await db.query<PlatformProjectRow>(

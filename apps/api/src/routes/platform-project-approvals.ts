@@ -14,6 +14,7 @@ import {
   type PlatformApprovalQueue,
   type PlatformProjectListItem,
 } from '../data/platform-project-approvals.ts';
+import { platformAdminScopeOf, type PlatformAdminScope } from '../data/platform-scope.ts';
 import {
   ProjectStatusError,
   PROJECT_STATUS_ERROR_CODES,
@@ -116,19 +117,20 @@ function serializeListItem(item: PlatformProjectListItem) {
 
 /**
  * 所有平台接口共同的前置复核：`{ platformAdmin: true }` 已由权限守卫强制，
- * 这里再查一次用户是否在职且 `is_platform_admin`，避免只靠路由声明。
+ * 这里再查一次用户是否在职且 `is_platform_admin`，并用 `platformAdminScopeOf`
+ * 构造平台范围；范围构造不出来（含数据库不可用）时返回 null，调用方直接结束。
  */
-async function requirePlatformAdmin(
+async function resolvePlatformAdminScope(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: PlatformProjectApprovalRoutesDeps,
-): Promise<boolean> {
+): Promise<PlatformAdminScope | null> {
   if (request.session === undefined) {
-    return false;
+    return null;
   }
   if (deps.db === null) {
     databaseUnavailable(reply, request.id);
-    return false;
+    return null;
   }
 
   let user;
@@ -141,16 +143,17 @@ async function requirePlatformAdmin(
         'database query failed',
       );
       databaseUnavailable(reply, request.id);
-      return false;
+      return null;
     }
     throw error;
   }
 
-  if (user === null || !user.isActive || !user.isPlatformAdmin) {
+  const scope = user === null ? null : platformAdminScopeOf(user);
+  if (scope === null) {
     sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
-    return false;
+    return null;
   }
-  return true;
+  return scope;
 }
 
 function handleTransitionError(error: unknown, reply: FastifyReply, requestId: string): boolean {
@@ -196,7 +199,8 @@ export function registerPlatformProjectApprovalRoutes(
     '/platform/project-approvals',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      if (!(await requirePlatformAdmin(request, reply, deps))) return;
+      const scope = await resolvePlatformAdminScope(request, reply, deps);
+      if (scope === null) return;
       const db = deps.db;
       if (db === null) return;
 
@@ -208,7 +212,7 @@ export function registerPlatformProjectApprovalRoutes(
       const queue = parsed.data.queue;
 
       try {
-        const result = await listPlatformProjects(db, {
+        const result = await listPlatformProjects(db, scope, {
           page: parsed.data.page,
           pageSize: parsed.data.pageSize,
           status: PLATFORM_QUEUE_STATUS[queue],
@@ -238,7 +242,8 @@ export function registerPlatformProjectApprovalRoutes(
     '/platform/project-approvals/:projectId/decision',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      if (!(await requirePlatformAdmin(request, reply, deps))) return;
+      const scope = await resolvePlatformAdminScope(request, reply, deps);
+      if (scope === null) return;
       const db = deps.db;
       if (db === null) return;
 
@@ -272,17 +277,10 @@ export function registerPlatformProjectApprovalRoutes(
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '该队列不支持此操作');
         return;
       }
-      const actorUserId = request.session?.userId;
-      if (actorUserId === undefined) {
-        sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
-        return;
-      }
-
       try {
-        const { project, event } = await transitionProjectStatusAsPlatform(db, {
+        const { project, event } = await transitionProjectStatusAsPlatform(db, scope, {
           projectId: parsedParam.data.projectId,
           toStatus: target,
-          actorUserId,
           expectedFromStatus: PLATFORM_QUEUE_STATUS[queue],
           reason,
         });
@@ -320,7 +318,8 @@ export function registerPlatformProjectApprovalRoutes(
   );
 
   app.get('/platform/projects', { config: { access: { platformAdmin: true } } }, async (request, reply) => {
-    if (!(await requirePlatformAdmin(request, reply, deps))) return;
+    const scope = await resolvePlatformAdminScope(request, reply, deps);
+      if (scope === null) return;
     const db = deps.db;
     if (db === null) return;
 
@@ -331,7 +330,7 @@ export function registerPlatformProjectApprovalRoutes(
     }
 
     try {
-      const result = await listPlatformProjects(db, {
+      const result = await listPlatformProjects(db, scope, {
         page: parsed.data.page,
         pageSize: parsed.data.pageSize,
         status: parsed.data.status,
@@ -359,7 +358,8 @@ export function registerPlatformProjectApprovalRoutes(
     '/platform/projects/:projectId',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
-      if (!(await requirePlatformAdmin(request, reply, deps))) return;
+      const scope = await resolvePlatformAdminScope(request, reply, deps);
+      if (scope === null) return;
       const db = deps.db;
       if (db === null) return;
 
@@ -370,7 +370,7 @@ export function registerPlatformProjectApprovalRoutes(
       }
 
       try {
-        const detail = await findPlatformProjectDetail(db, parsed.data.projectId);
+        const detail = await findPlatformProjectDetail(db, scope, parsed.data.projectId);
         if (detail === null) {
           sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
           return;

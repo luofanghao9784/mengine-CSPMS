@@ -71,17 +71,12 @@ export const TENANT_BASIC_PERMISSION_CODES = [
 
 /**
  * 公司内置角色 → 权限点映射（第 10 条，仅公司级部分）。
- * `company_admin` 拥有除项目立项审批外的全部公司级权限点；其余三者权限等同。
+ * `company_admin` 拥有全部公司级权限点；其余三者权限等同。
  */
-export const TENANT_ADMIN_PERMISSION_CODES = TENANT_PERMISSION_CODES.filter(
-  // F-89：立项审批（待审批→商议中 / 进行中）改由平台管理员执行，公司管理员不再持有。
-  (code) => code !== 'project.approve',
-) as readonly TenantPermissionCode[];
-
 export const TENANT_ROLE_PERMISSIONS: Readonly<
   Record<TenantRoleCode, readonly TenantPermissionCode[]>
 > = {
-  company_admin: TENANT_ADMIN_PERMISSION_CODES,
+  company_admin: TENANT_PERMISSION_CODES,
   company_special: TENANT_BASIC_PERMISSION_CODES,
   company_user: TENANT_BASIC_PERMISSION_CODES,
   company_readonly: TENANT_BASIC_PERMISSION_CODES,

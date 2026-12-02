@@ -8,14 +8,10 @@
 -- 3) 平台「同意」把待审批项目直接批到进行中，按立达「待审批 → 商议中 / 进行中」
 --    在转换表补一行 pending_approval → in_progress；状态仍由状态流转服务按转换表改，
 --    不绕过转换表硬改 status。
--- 4) 立项审批改由平台执行：移除公司管理员角色的 project.approve 授权，
---    权限点本身保留（状态转换表仍以它记录所需权限）。
+-- 4) 立项审批改由平台执行；公司侧在公司项目流转接口里收口（返回 403），
+--    权限点 project.approve 与角色授权保持不变，不改共用权限目录。
 --
 -- 回滚（按反序执行）：
---   INSERT INTO role_permissions (role_id, permission_code, scope)
---     SELECT id, 'project.approve', 'tenant' FROM roles
---     WHERE code = 'company_admin' AND scope = 'tenant'
---     ON CONFLICT DO NOTHING;
 --   DELETE FROM project_status_transitions
 --     WHERE from_status = 'pending_approval' AND to_status = 'in_progress';
 --   DELETE FROM project_status_events WHERE actor_scope = 'platform';
@@ -108,16 +104,5 @@ CREATE INDEX IF NOT EXISTS project_status_events_actor_user_idx
 INSERT INTO project_status_transitions (from_status, to_status, permission_code, scope)
 VALUES ('pending_approval', 'in_progress', 'project.approve', 'tenant')
 ON CONFLICT (from_status, to_status) DO NOTHING;
-
--- ---------------------------------------------------------------------------
--- 公司管理员不再持有 project.approve（立项审批由平台执行）
--- ---------------------------------------------------------------------------
-DELETE FROM role_permissions rp
-USING roles r
-WHERE rp.role_id = r.id
-  AND r.code = 'company_admin'
-  AND r.scope = 'tenant'
-  AND rp.permission_code = 'project.approve'
-  AND rp.scope = 'tenant';
 
 COMMIT;

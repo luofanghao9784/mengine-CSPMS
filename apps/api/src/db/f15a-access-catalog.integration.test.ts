@@ -115,10 +115,10 @@ const rolePermissionMatrix = defineRoleMatrix({
       effect: 'deny',
     },
     {
-      name: '公司管理员不再持有立项审批（F-89 收口到平台）',
+      name: '公司管理员可审批立项',
       role: 'company_admin',
       resource: 'project.approve',
-      effect: 'deny',
+      effect: 'allow',
     },
     {
       name: '普通用户不能审批立项',

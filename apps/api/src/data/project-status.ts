@@ -2,6 +2,7 @@ import type { TenantPermissionCode } from '@mengine/shared';
 
 import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import type { PlatformAdminScope } from './platform-scope.ts';
 import { findProjectById, findProjectByIdGlobal } from './projects.ts';
 import { lockTenantMemberForUpdate } from './tenant-members.ts';
 import type { ProjectRecord, ProjectStatus } from './types.ts';
@@ -260,8 +261,6 @@ export async function listProjectStatusEvents(
 export interface TransitionProjectStatusAsPlatformInput {
   readonly projectId: string;
   readonly toStatus: ProjectStatus;
-  /** 平台管理员用户 id；必须是在职且 `is_platform_admin`。 */
-  readonly actorUserId: string;
   /** 平台审批必须带上期望的当前状态，状态已变时返回 STALE_STATUS。 */
   readonly expectedFromStatus: ProjectStatus;
   readonly reason?: string | null;
@@ -277,6 +276,7 @@ export interface TransitionProjectStatusAsPlatformInput {
  */
 export async function transitionProjectStatusAsPlatform(
   db: Db,
+  scope: PlatformAdminScope,
   input: TransitionProjectStatusAsPlatformInput,
 ): Promise<{ readonly project: ProjectRecord; readonly event: ProjectStatusEventRecord }> {
   return db.transaction(async (tx) => {
@@ -284,7 +284,7 @@ export async function transitionProjectStatusAsPlatform(
       `SELECT id FROM users
        WHERE id = $1 AND is_active = TRUE AND is_platform_admin = TRUE
        FOR SHARE`,
-      [input.actorUserId],
+      [scope.userId],
     );
     if (actor.rows[0] === undefined) {
       throw new ProjectStatusError(PROJECT_STATUS_ERROR_CODES.permissionDenied, '操作者不是有效的平台管理员');
@@ -334,7 +334,7 @@ export async function transitionProjectStatusAsPlatform(
         input.projectId,
         projectRow.status,
         input.toStatus,
-        input.actorUserId,
+        scope.userId,
         input.reason ?? null,
       ],
     );
