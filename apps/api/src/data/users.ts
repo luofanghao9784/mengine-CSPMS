@@ -1,3 +1,8 @@
+import { randomInt } from 'node:crypto';
+
+import type { PasswordHashPolicy } from '../auth/password.ts';
+import { hashPassword } from '../auth/password.ts';
+import { revokeAllAuthSessionsForUser } from './auth-sessions.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import type { UserCredential, UserRecord } from './types.ts';
@@ -10,12 +15,13 @@ interface UserRowPublic {
   is_platform_admin: boolean;
   token_version: number;
   id_card_last6: string | null;
+  must_change_password: boolean;
   created_at: Date;
   updated_at: Date;
 }
 
 const USER_PUBLIC_COLUMNS = `id, phone, display_name, is_active, is_platform_admin,
-            token_version, id_card_last6, created_at, updated_at`;
+            token_version, id_card_last6, must_change_password, created_at, updated_at`;
 
 function toUserRecord(row: UserRowPublic): UserRecord {
   return {
@@ -26,6 +32,7 @@ function toUserRecord(row: UserRowPublic): UserRecord {
     isPlatformAdmin: row.is_platform_admin,
     tokenVersion: row.token_version,
     idCardLast6: row.id_card_last6,
+    mustChangePassword: row.must_change_password,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -82,14 +89,16 @@ export interface CreateUserInput {
   readonly displayName: string;
   /** 必须是已哈希的口令，明文不得传入本层。 */
   readonly passwordHash: string;
+  /** F-94：初始口令由系统生成时为 true，首次登录后必须改密。 */
+  readonly mustChangePassword?: boolean;
 }
 
 export async function createUser(db: Db, input: CreateUserInput): Promise<UserRecord> {
   const result = await db.query<UserRowPublic>(
-    `INSERT INTO users (phone, display_name, password_hash)
-     VALUES ($1, $2, $3)
+    `INSERT INTO users (phone, display_name, password_hash, must_change_password)
+     VALUES ($1, $2, $3, COALESCE($4, FALSE))
      RETURNING ${USER_PUBLIC_COLUMNS}`,
-    [input.phone, input.displayName, input.passwordHash],
+    [input.phone, input.displayName, input.passwordHash, input.mustChangePassword ?? false],
   );
   const row = result.rows[0];
   if (row === undefined) {
@@ -158,7 +167,7 @@ export async function updatePasswordHash(
 }
 
 /**
- * 改密：更新哈希并递增 token_version（使旧令牌立即失效）。
+ * 改密：更新哈希、递增 token_version（使旧令牌立即失效），并清除强制改密标志。
  */
 export interface ChangeUserPasswordInput {
   readonly userId: string;
@@ -174,7 +183,7 @@ export async function changeUserPassword(
 ): Promise<UserRecord | null> {
   const result = await db.query<UserRowPublic>(
     `UPDATE users
-     SET password_hash = $4, token_version = token_version + 1
+     SET password_hash = $4, token_version = token_version + 1, must_change_password = FALSE
      WHERE id = $1 AND token_version = $2 AND password_hash = $3
      RETURNING ${USER_PUBLIC_COLUMNS}`,
     [input.userId, input.expectedTokenVersion, input.expectedPasswordHash, input.passwordHash],
@@ -244,4 +253,96 @@ export async function deactivateUser(db: Db, userId: string): Promise<UserRecord
     }
     return toUserRecord(row);
   });
+}
+
+/** 一次性临时口令字符集：去掉容易混淆的 0/O、1/I/l，便于管理员口述或手抄。 */
+const ONE_TIME_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+
+/** 系统生成的一次性初始/临时口令，默认 20 位；F-94 要求不少于 12 位。 */
+export function generateOneTimePassword(length: number = 20): string {
+  if (!Number.isInteger(length) || length < 12) {
+    throw new Error('一次性口令长度不得少于 12 位');
+  }
+  let out = '';
+  for (let index = 0; index < length; index += 1) {
+    out += ONE_TIME_PASSWORD_ALPHABET[randomInt(ONE_TIME_PASSWORD_ALPHABET.length)]!;
+  }
+  return out;
+}
+
+/** 认证审计事件类型；只记事件元数据，绝不记口令或摘要。 */
+export type AuthEventType = 'password_change' | 'password_reset' | 'password_reset_cli';
+
+export interface AuthEventInput {
+  readonly eventType: AuthEventType;
+  /** 操作者；命令行应急重置没有登录用户时为 null。 */
+  readonly actorUserId: string | null;
+  readonly targetUserId: string;
+  /** 来源 IP；命令行重置没有来源 IP 时为 null。 */
+  readonly ipAddress: string | null;
+}
+
+/**
+ * 写入认证审计（F-94）。调用方须与业务写入放在同一事务里，
+ * 参数里没有、也不允许有口令或口令摘要。
+ */
+export async function recordAuthEvent(db: Db, input: AuthEventInput): Promise<void> {
+  await db.query(
+    `INSERT INTO auth_events (event_type, actor_user_id, target_user_id, ip_address)
+     VALUES ($1, $2, $3, $4)`,
+    [input.eventType, input.actorUserId, input.targetUserId, input.ipAddress],
+  );
+}
+
+export interface ResetUserPasswordInput {
+  readonly targetUserId: string;
+  /** 管理员重置时是操作者；命令行应急重置传 null。 */
+  readonly actorUserId: string | null;
+  readonly passwordPolicy: PasswordHashPolicy;
+  readonly ipAddress: string | null;
+  /** 默认 `password_reset`（管理员重置）；命令行显式传 `password_reset_cli`。 */
+  readonly eventType?: 'password_reset' | 'password_reset_cli';
+}
+
+/**
+ * 重置密码的公共入口（F-94；F-91 复用，不要另写一套）。
+ *
+ * 同一事务内：生成 ≥12 位一次性临时口令并写入新哈希、置 `must_change_password`、
+ * 递增 `token_version` 吊销全部旧令牌、吊销服务端会话、清掉改密失败计数、写审计。
+ * 明文口令只作为返回值交给调用方展示一次，不写库、不写日志、不进审计。
+ */
+export async function resetUserPassword(
+  db: Db,
+  input: ResetUserPasswordInput,
+): Promise<{ readonly temporaryPassword: string }> {
+  const temporaryPassword = generateOneTimePassword();
+  const passwordHash = await hashPassword(temporaryPassword, input.passwordPolicy);
+
+  await db.transaction(async (tx) => {
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE users
+       SET password_hash = $2, must_change_password = TRUE, token_version = token_version + 1
+       WHERE id = $1
+       RETURNING id`,
+      [input.targetUserId, passwordHash],
+    );
+    if (updated.rows[0] === undefined) {
+      throw new DataError(DATA_ERROR_CODES.userNotFound, '用户不存在');
+    }
+
+    await revokeAllAuthSessionsForUser(tx, input.targetUserId);
+    // 重置后应能立刻用临时口令走改密，不能被重置前的改密失败计数继续锁住。
+    await tx.query(
+      `DELETE FROM login_attempts WHERE key_type = 'password_change_user' AND key_value = $1`,
+      [input.targetUserId],
+    );
+    await recordAuthEvent(tx, {
+      eventType: input.eventType ?? 'password_reset',
+      actorUserId: input.actorUserId,
+      targetUserId: input.targetUserId,
+      ipAddress: input.ipAddress,
+    });
+  });
+
+  return { temporaryPassword };
 }

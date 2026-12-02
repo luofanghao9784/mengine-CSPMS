@@ -9,6 +9,7 @@ export interface UserRowForTest {
   is_platform_admin: boolean;
   token_version: number;
   id_card_last6: string | null;
+  must_change_password: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -22,6 +23,7 @@ export const FAKE_USER_ROW: UserRowForTest = {
   is_platform_admin: false,
   token_version: 0,
   id_card_last6: null,
+  must_change_password: false,
   created_at: new Date('2026-01-01T00:00:00.000Z'),
   updated_at: new Date('2026-01-01T00:00:00.000Z'),
 };
@@ -36,6 +38,7 @@ export function toUserRecordForTest(row: UserRowForTest): UserRecord {
     isPlatformAdmin: row.is_platform_admin,
     tokenVersion: row.token_version,
     idCardLast6: row.id_card_last6,
+    mustChangePassword: row.must_change_password,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

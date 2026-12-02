@@ -15,6 +15,10 @@ export const ERROR_CODES = {
   passwordUnchanged: 'PASSWORD_UNCHANGED',
   passwordPolicy: 'PASSWORD_POLICY',
   passwordChangeConflict: 'PASSWORD_CHANGE_CONFLICT',
+  /** 未完成强制改密时，除改密/登出/me 外的接口一律拒绝（F-94）。 */
+  passwordChangeRequired: 'PASSWORD_CHANGE_REQUIRED',
+  /** 连续多次输错旧密码后的改密锁定（账号 + IP 双维，F-94）。 */
+  passwordChangeRateLimited: 'PASSWORD_CHANGE_RATE_LIMITED',
   forbidden: 'FORBIDDEN',
   projectNotFound: 'PROJECT_NOT_FOUND',
   projectNotEditable: 'PROJECT_NOT_EDITABLE',

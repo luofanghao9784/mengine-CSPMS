@@ -21,6 +21,7 @@ import {
   findCredentialById,
   findCredentialByPhone,
   findUserById,
+  recordAuthEvent,
   updatePasswordHash,
 } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
@@ -28,9 +29,12 @@ import type { AppLogger } from '../logging.ts';
 import type { ApiEnv } from '../env.ts';
 import {
   checkLoginRateLimit,
+  checkPasswordChangeRateLimit,
   clearLoginFailuresForPhone,
+  clearPasswordChangeFailuresForUser,
   loginRateLimitPolicyFrom,
   recordLoginFailure,
+  recordPasswordChangeFailure,
 } from '../session/rate-limit.ts';
 
 const MIN_NEW_PASSWORD_CHARS = 8;
@@ -50,6 +54,7 @@ const changePasswordBodySchema = z.object({
 
 const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
 const LOGIN_RATE_LIMITED_MESSAGE = '尝试次数过多，请稍后再试';
+const PASSWORD_CHANGE_RATE_LIMITED_MESSAGE = '修改密码尝试次数过多，请稍后再试';
 
 export interface AuthRoutesDeps {
   readonly env: ApiEnv;
@@ -263,6 +268,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     reply.type('application/json; charset=utf-8').send({
       token: signed.token,
       expiresAt,
+      mustChangePassword: user.mustChangePassword,
       user: { id: user.id, displayName: user.displayName },
     });
   });
@@ -318,6 +324,37 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    // 改密限流先于旧密码校验：锁定期内即使旧密码正确也拒绝（F-94 / M2）。
+    let changeGate;
+    try {
+      changeGate = await checkPasswordChangeRateLimit(
+        db,
+        loginRateLimitPolicy,
+        request.session.userId,
+        request.ip,
+        deps.env.APP_ENV,
+      );
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (changeGate.blocked) {
+      reply
+        .code(429)
+        .header('Retry-After', String(changeGate.retryAfterSeconds))
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(
+            ERROR_CODES.passwordChangeRateLimited,
+            PASSWORD_CHANGE_RATE_LIMITED_MESSAGE,
+            request.id,
+          ),
+        );
+      return;
+    }
+
     let oldCheck;
     try {
       oldCheck = await verifyPassword(credential.passwordHash, oldPassword, passwordPolicy);
@@ -331,6 +368,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     }
 
     if (!oldCheck.ok) {
+      try {
+        await recordPasswordChangeFailure(
+          db,
+          loginRateLimitPolicy,
+          request.session.userId,
+          request.ip,
+          deps.env.APP_ENV,
+        );
+      } catch (error) {
+        if (handleDbError(request, reply, error)) {
+          return;
+        }
+        throw error;
+      }
       reply
         .code(400)
         .type('application/json; charset=utf-8')
@@ -368,6 +419,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         }
         // 改密成功后该用户所有旧会话立即失效；与改密写入同事务，失败整体回滚。
         await revokeAllAuthSessionsForUser(tx, sessionUserId);
+        await clearPasswordChangeFailuresForUser(tx, sessionUserId);
+        await recordAuthEvent(tx, {
+          eventType: 'password_change',
+          actorUserId: sessionUserId,
+          targetUserId: sessionUserId,
+          ipAddress: request.ip,
+        });
         return updated;
       });
     } catch (error) {
