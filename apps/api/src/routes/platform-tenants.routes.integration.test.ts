@@ -786,6 +786,14 @@ describe('F-88 平台监理公司管理接口', () => {
           expect(stillHasActiveCompany.statusCode).toBe(200);
           expect(stillHasActiveCompany.body.token).toBeDefined();
 
+          const sessionToken = stillHasActiveCompany.body.token;
+          const meBeforeDeactivate = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${sessionToken}` },
+          });
+          expect(meBeforeDeactivate.statusCode).toBe(200);
+
           const tenantBAdminToken = await loginToken(
             h.app,
             h.fixture.users.otherTenantAdmin.phone,
@@ -801,6 +809,27 @@ describe('F-88 平台监理公司管理接口', () => {
           });
           expect(memberDeactivated.statusCode).toBe(200);
 
+          const meAfterDeactivate = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${sessionToken}` },
+          });
+          expect(meAfterDeactivate.statusCode).toBe(401);
+          expect(meAfterDeactivate.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const changePasswordAfterDeactivate = await h.app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${sessionToken}` },
+            payload: {
+              oldPassword: ACCESS_TEST_PASSWORD,
+              newPassword: '测试-新口令-乙公司',
+              confirmPassword: '测试-新口令-乙公司',
+            },
+          });
+          expect(changePasswordAfterDeactivate.statusCode).toBe(401);
+          expect(changePasswordAfterDeactivate.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
           const blocked = await login(
             h.app,
             h.fixture.users.plainUser.phone,
@@ -808,6 +837,49 @@ describe('F-88 平台监理公司管理接口', () => {
           );
           expect(blocked.statusCode).toBe(403);
           expect(blocked.body.code).toBe('TENANT_DISABLED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '多公司成员：甲公司停用、乙成员仍启用时，乙签发会话不被误伤（/auth/me 仍 200）',
+      async () => {
+        await withHarness('tenant_login_gate_keep', async (h) => {
+          const companyUserRoleId = await findRoleIdByCode(h.appDb, 'company_user');
+          await addTenantMember(h.appDb, tScope(h.fixture.tenantB.tenantId), {
+            userId: h.fixture.users.plainUser.id,
+            kind: 'staff',
+            roleId: companyUserRoleId,
+          });
+
+          const platform = await platformToken(h.app, h.fixture);
+          const deactivated = await h.app.inject({
+            method: 'POST',
+            url: `/platform/tenants/${h.fixture.tenantA.tenantId}/deactivate`,
+            headers: { authorization: `Bearer ${platform}` },
+          });
+          expect(deactivated.statusCode).toBe(200);
+
+          const relogin = await login(
+            h.app,
+            h.fixture.users.plainUser.phone,
+            ACCESS_TEST_PASSWORD,
+          );
+          expect(relogin.statusCode).toBe(200);
+          const reloginToken = relogin.body.token;
+          expect(reloginToken).toBeDefined();
+
+          const me = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${reloginToken}` },
+          });
+          expect(me.statusCode).toBe(200);
+          const meBody = me.json<{ tenants: { tenantId: string }[] }>();
+          expect(meBody.tenants.map((tenant) => tenant.tenantId)).toEqual([
+            h.fixture.tenantB.tenantId,
+          ]);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
