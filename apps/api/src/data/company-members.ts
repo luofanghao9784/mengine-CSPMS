@@ -195,9 +195,10 @@ export async function setCompanyMemberRole(
 
 /**
  * 停用/启用本公司内部成员，并在同一事务内决定是否吊销用户令牌：
- * 只有该用户在所有公司都不再有活跃成员关系时才递增 token_version。
+ * 只有该用户在所有公司都不再有「成员启用且所属公司启用」的可用归属时才递增 token_version，
+ * 与登录闸门 `isLoginBlockedByDisabledTenants` 同口径；已停用公司的成员行不计入剩余归属。
  * 仅停用本租户关系时，用户访问本租户由 `findActiveTenantMemberForUser` 拒绝（403），
- * 在其他公司的令牌保持有效。
+ * 在其他可用公司的令牌保持有效。
  */
 export async function setCompanyMemberActive(
   db: Db,
@@ -232,7 +233,10 @@ export async function setCompanyMemberActive(
       );
       const remaining = await tx.query<{ has_active: boolean }>(
         `SELECT EXISTS (
-           SELECT 1 FROM tenant_members WHERE user_id = $1 AND is_active = TRUE
+           SELECT 1
+           FROM tenant_members tm
+           INNER JOIN tenants t ON t.id = tm.tenant_id
+           WHERE tm.user_id = $1 AND tm.is_active = TRUE AND t.is_active = TRUE
          ) AS has_active`,
         [current.userId],
       );
