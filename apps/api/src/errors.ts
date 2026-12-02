@@ -24,6 +24,16 @@ export const ERROR_CODES = {
   projectDateRangeInvalid: 'PROJECT_DATE_RANGE_INVALID',
   projectTransitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
   projectDeleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',
+  /** 平台侧监理公司（租户）不存在。 */
+  tenantNotFound: 'TENANT_NOT_FOUND',
+  /** 公司名称已存在。 */
+  tenantNameExists: 'TENANT_NAME_EXISTS',
+  /** 联系人电话已被其他账号使用；错误文案不得泄露对方公司信息。 */
+  tenantPhoneExists: 'TENANT_PHONE_EXISTS',
+  /** 公司下仍有未结束项目，不能删除。 */
+  tenantHasUnfinishedProjects: 'TENANT_HAS_UNFINISHED_PROJECTS',
+  /** 所属公司已停用，登录被拒绝（有意不同于立达的宽松行为）。 */
+  tenantDisabled: 'TENANT_DISABLED',
   memberAlreadyExists: 'MEMBER_ALREADY_EXISTS',
   cannotModifySelf: 'CANNOT_MODIFY_SELF',
   cannotModifyOwner: 'CANNOT_MODIFY_OWNER',

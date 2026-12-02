@@ -60,7 +60,7 @@ function markActiveMembership(row: TenantMemberWithName): ActiveTenantMembership
   return row as ActiveTenantMembership;
 }
 
-/** 用户在某租户下的活跃成员行；用户或成员停用则返回 null。 */
+/** 用户在某租户下的活跃成员行；用户、成员或所属公司停用则返回 null。 */
 export async function findActiveTenantMemberForUser(
   db: Db,
   userId: string,
@@ -69,6 +69,7 @@ export async function findActiveTenantMemberForUser(
   const result = await db.query<MemberRow>(
     `${MEMBER_SELECT}
      INNER JOIN users u ON u.id = m.user_id
+     INNER JOIN tenants t ON t.id = m.tenant_id AND t.is_active = TRUE
      WHERE m.user_id = $1 AND m.tenant_id = $2
        AND m.is_active = TRUE AND u.is_active = TRUE`,
     [userId, tenantId],
@@ -77,7 +78,7 @@ export async function findActiveTenantMemberForUser(
   return row === undefined ? null : toMemberRecord(row);
 }
 
-/** 列出用户的全部活跃公司成员关系（含租户名），按租户名排序。 */
+/** 列出用户的全部活跃公司成员关系（含租户名），按租户名排序；停用公司不计入。 */
 export async function listActiveTenantMembershipsForUser(
   db: Db,
   userId: string,
@@ -86,6 +87,7 @@ export async function listActiveTenantMembershipsForUser(
     `${MEMBER_WITH_TENANT_NAME_SELECT}
      INNER JOIN users u ON u.id = m.user_id
      WHERE m.user_id = $1 AND m.is_active = TRUE AND u.is_active = TRUE
+       AND t.is_active = TRUE
      ORDER BY t.name, m.created_at`,
     [userId],
   );
@@ -95,4 +97,34 @@ export async function listActiveTenantMembershipsForUser(
       tenantName: row.tenant_name,
     }),
   );
+}
+
+/**
+ * 登录门闸：用户只属于已停用公司时拒绝登录。
+ *
+ * 平台管理员即使挂着某个停用公司的成员身份也仍可登录平台；
+ * 没有任何公司成员关系的账号（历史/测试数据）保持原有行为，不在本任务改口径。
+ */
+export async function isLoginBlockedByDisabledTenants(db: Db, userId: string): Promise<boolean> {
+  const result = await db.query<{
+    is_platform_admin: boolean;
+    has_any_membership: boolean;
+    has_active_tenant: boolean;
+  }>(
+    `SELECT u.is_platform_admin,
+            EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = u.id) AS has_any_membership,
+            EXISTS (
+              SELECT 1 FROM tenant_members tm
+              INNER JOIN tenants t ON t.id = tm.tenant_id
+              WHERE tm.user_id = u.id AND t.is_active = TRUE
+            ) AS has_active_tenant
+     FROM users u
+     WHERE u.id = $1`,
+    [userId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return false;
+  }
+  return !row.is_platform_admin && row.has_any_membership && !row.has_active_tenant;
 }

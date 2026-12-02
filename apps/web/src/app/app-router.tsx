@@ -18,6 +18,7 @@ import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
+import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
 import { ProjectHomePage } from "@/components/project-home/project-home-page"
 import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
@@ -373,7 +374,11 @@ export function AppRouter({
         headerActions={headerActions}
         sidebarFooter={sidebarFooter}
       >
-        <PlatformPlaceholderPage title={pageTitle} />
+        {match.section === "company/accounts" ? (
+          <PlatformTenantAccountsPage />
+        ) : (
+          <PlatformPlaceholderPage title={pageTitle} />
+        )}
       </AppShell>
     )
   }
