@@ -60,10 +60,9 @@ const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
 const CREATE_FIELDS: FormDialogField[] = [
   { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "1990000xxxx" },
   { id: "name", groupId: "account", label: "姓名", required: true, placeholder: "测试-成员" },
-  { id: "password", groupId: "account", label: "初始密码", required: true, type: "password" },
 ]
 
-const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "", password: "" }
+const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "" }
 
 export interface CompanyMembersPageProps {
   canManage: boolean
@@ -75,10 +74,6 @@ export function validateMemberCreate(values: FormDialogValues): string | null {
   const phone = values.phone?.trim() ?? ""
   if (phone.length < 3 || phone.length > 20) {
     return "电话长度需在 3–20 位"
-  }
-  const password = values.password ?? ""
-  if (password.length < 6) {
-    return "初始密码不得少于 6 位"
   }
   return null
 }
@@ -123,6 +118,14 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const [pendingActive, setPendingActive] = useState<{ row: CompanyMemberRow; active: boolean } | null>(null)
   const [pendingBusy, setPendingBusy] = useState(false)
+
+  const [pendingReset, setPendingReset] = useState<CompanyMemberRow | null>(null)
+  const [resetBusy, setResetBusy] = useState(false)
+  /** 一次性口令只保存在这个对话框状态里，关闭即丢弃，不写列表、不落任何存储。 */
+  const [oneTimeCredential, setOneTimeCredential] = useState<
+    { name: string; temporaryPassword: string } | null
+  >(null)
+  const [actionNotice, setActionNotice] = useState<string | undefined>(undefined)
 
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
@@ -213,6 +216,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const submitCreate = async (values: FormDialogValues) => {
     setCreateError(undefined)
+    setActionNotice(undefined)
     const validation = validateMemberCreate(values)
     if (validation !== null) {
       setCreateError(validation)
@@ -221,7 +225,6 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     const result = await api.create({
       phone: values.phone?.trim() ?? "",
       name: values.name?.trim() ?? "",
-      password: values.password ?? "",
       roleCode: createRole,
       isActive: createActive,
     })
@@ -233,8 +236,35 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setCreateValues(EMPTY_CREATE_VALUES)
     setCreateError(undefined)
     setCreateDirty(false)
+    if (result.data.temporaryPassword !== undefined) {
+      setOneTimeCredential({
+        name: result.data.name,
+        temporaryPassword: result.data.temporaryPassword,
+      })
+    } else {
+      setActionNotice("已加入本公司，沿用该账号原密码。")
+    }
     reload()
     return true
+  }
+
+  const confirmReset = async () => {
+    if (pendingReset === null) return
+    setResetBusy(true)
+    setActionError(undefined)
+    setActionNotice(undefined)
+    const result = await api.resetPassword(pendingReset.id)
+    setResetBusy(false)
+    if (!result.ok) {
+      setActionError(result.error.message)
+      return
+    }
+    setOneTimeCredential({
+      name: pendingReset.name,
+      temporaryPassword: result.data.temporaryPassword,
+    })
+    setPendingReset(null)
+    reload()
   }
 
   const columns = useMemo<ListColumn<CompanyMemberRow>[]>(() => {
@@ -254,7 +284,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       {
         id: "actions",
         header: "操作",
-        className: "w-56",
+        className: "w-72",
         render: (row) => {
           const locked = row.isSelf || row.isOwner || (!viewer.isOwner && row.roleCode === "company_admin")
           if (locked) {
@@ -285,6 +315,18 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 onClick={() => setPendingActive({ row, active: row.status !== "active" })}
               >
                 {row.status === "active" ? "停用" : "启用"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label={`重置 ${row.name} 的密码`}
+                onClick={() => {
+                  setActionError(undefined)
+                  setActionNotice(undefined)
+                  setPendingReset(row)
+                }}
+              >
+                重置密码
               </Button>
             </div>
           )
@@ -368,6 +410,11 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           {actionError}
         </p>
       ) : null}
+      {actionNotice ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {actionNotice}
+        </p>
+      ) : null}
     </div>
   )
 
@@ -394,7 +441,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         open={createOpen}
         onOpenChange={setCreateOpen}
         title="添加账号"
-        description="新增公司内部成员；电话已存在时只追加成员关系，不修改原密码。"
+        description="新增公司内部成员；初始密码由系统生成并只显示一次，首次登录须修改。电话已存在时只追加成员关系，不修改原密码。"
         groups={[{ id: "account", title: "账号信息" }]}
         fields={CREATE_FIELDS}
         values={createValues}
@@ -484,6 +531,53 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             >
               {pendingActive?.active === false ? "确认停用" : "确认启用"}
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingReset !== null} onOpenChange={(open) => {
+        if (!open) setPendingReset(null)
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>重置密码</DialogTitle>
+            <DialogDescription>
+              {`确认重置「${pendingReset?.name ?? ""}」的密码？重置后该账号现有登录立即失效，` +
+                "系统会生成一次性临时口令，且只显示一次；对方首次登录后必须修改密码。"}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" disabled={resetBusy} onClick={() => setPendingReset(null)}>
+              取消
+            </Button>
+            <Button
+              disabled={resetBusy}
+              onClick={() => {
+                void confirmReset()
+              }}
+            >
+              {resetBusy ? "重置中…" : "确认重置"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={oneTimeCredential !== null} onOpenChange={(open) => {
+        if (!open) setOneTimeCredential(null)
+      }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>临时口令（仅显示一次）</DialogTitle>
+            <DialogDescription>
+              {`请把下面的口令交给「${oneTimeCredential?.name ?? ""}」，关闭后无法再次查看。` +
+                "对方首次登录时会被要求立即修改密码。"}
+            </DialogDescription>
+          </DialogHeader>
+          <p className="break-all rounded-md bg-muted px-3 py-2 font-mono text-sm" data-testid="one-time-password">
+            {oneTimeCredential?.temporaryPassword}
+          </p>
+          <DialogFooter>
+            <Button onClick={() => setOneTimeCredential(null)}>我已记录</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
