@@ -33,7 +33,16 @@ export type CompanyProject = {
   memberCount: number
   workerCount: number
   chiefSupervisor: ChiefSupervisor | null
+  /** 当前请求者是否可把该项目批量结束（有权限且状态为进行中）。 */
+  canClose: boolean
+  /** 当前请求者是否可删除该项目（有权限且状态为已结束）。 */
+  canDelete: boolean
 }
+
+export type CompanyProjectSummary = Omit<
+  CompanyProject,
+  "memberCount" | "workerCount" | "chiefSupervisor" | "canClose" | "canDelete"
+>
 
 export type CompanyProjectList = {
   items: CompanyProject[]
@@ -81,6 +90,13 @@ export type BatchCloseResult = {
   message?: string
 }
 
+export type BatchDeleteResult = {
+  id: string
+  ok: boolean
+  code?: string
+  message?: string
+}
+
 function queryString(query: CompanyProjectListQuery): string {
   const params = new URLSearchParams({
     page: String(query.page),
@@ -107,14 +123,14 @@ export function listChiefCandidates(): Promise<ApiResult<{ members: ChiefCandida
 
 export function createCompanyProject(
   input: CreateCompanyProjectInput,
-): Promise<ApiResult<Omit<CompanyProject, "memberCount" | "workerCount" | "chiefSupervisor">>> {
+): Promise<ApiResult<CompanyProjectSummary>> {
   return apiRequest("/company/projects", { method: "POST", body: input })
 }
 
 export function updateCompanyProject(
   projectId: string,
   input: UpdateCompanyProjectInput,
-): Promise<ApiResult<Omit<CompanyProject, "memberCount" | "workerCount" | "chiefSupervisor">>> {
+): Promise<ApiResult<CompanyProjectSummary>> {
   return apiRequest(`/company/projects/${encodeURIComponent(projectId)}`, {
     method: "PATCH",
     body: input,
@@ -135,6 +151,12 @@ export function batchCloseCompanyProjects(
   ids: readonly string[],
 ): Promise<ApiResult<{ results: BatchCloseResult[] }>> {
   return apiRequest("/company/projects/batch-close", { method: "POST", body: { ids } })
+}
+
+export function batchDeleteCompanyProjects(
+  ids: readonly string[],
+): Promise<ApiResult<{ results: BatchDeleteResult[] }>> {
+  return apiRequest("/company/projects/batch-delete", { method: "POST", body: { ids } })
 }
 
 export function deleteCompanyProject(projectId: string): Promise<ApiResult<undefined>> {

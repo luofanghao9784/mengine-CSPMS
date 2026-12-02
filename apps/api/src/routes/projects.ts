@@ -104,7 +104,43 @@ const batchCloseBodySchema = z
 
 const projectIdParamSchema = z.object({ projectId: z.string().uuid() });
 
+const batchDeleteBodySchema = batchCloseBodySchema;
+
 const BATCH_CLOSE_TARGET: ProjectStatus = 'closing';
+
+/**
+ * 批量结束的可操作来源状态：与 `project_status_transitions` 中
+ * `from_status -> closing` 的规则一致（当前仅「进行中」）。
+ */
+const BATCH_CLOSE_SOURCE_STATUSES: ReadonlySet<ProjectStatus> = new Set(['in_progress']);
+
+export interface ProjectCapabilities {
+  readonly canClose: boolean;
+  readonly canDelete: boolean;
+}
+
+/**
+ * 按当前请求者的公司级权限与该行状态计算可操作标记，不写库。
+ * - canClose：有 `company.project.manage` 且状态允许转到批量结束目标；
+ * - canDelete：有 `company.project.delete` 且项目已结束（与单条删除规则一致）。
+ */
+export function projectCapabilities(
+  permissions: readonly string[],
+  status: ProjectStatus,
+): ProjectCapabilities {
+  return {
+    canClose:
+      permissions.includes('company.project.manage') && BATCH_CLOSE_SOURCE_STATUSES.has(status),
+    canDelete: permissions.includes('company.project.delete') && status === 'closed',
+  };
+}
+
+function withProjectCapabilities<T extends { readonly status: ProjectStatus }>(
+  item: T,
+  permissions: readonly string[],
+): T & ProjectCapabilities {
+  return { ...item, ...projectCapabilities(permissions, item.status) };
+}
 
 /**
  * F-89（PC-6）：立项审批（待审批 → 商议中 / 进行中、商议中 → 进行中）改由平台执行。
@@ -230,6 +266,25 @@ function parseBody<T>(
   return parsed.success ? { ok: true, data: parsed.data } : { ok: false };
 }
 
+interface BatchItemFailure {
+  readonly code: string;
+  readonly message: string;
+}
+
+/** 批量删除单项失败的口径：与单条删除一致，不泄露他公司/不存在项目。 */
+function batchDeleteFailure(error: ProjectStatusError): BatchItemFailure | null {
+  switch (error.code) {
+    case PROJECT_STATUS_ERROR_CODES.projectNotFound:
+      return { code: error.code, message: '项目不存在' };
+    case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
+      return { code: error.code, message: '只有已结束的项目可以删除' };
+    case PROJECT_STATUS_ERROR_CODES.permissionDenied:
+      return { code: error.code, message: '无权访问' };
+    default:
+      return null;
+  }
+}
+
 function serializeProject(project: ProjectRecord) {
   return {
     id: project.id,
@@ -335,7 +390,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           },
         );
         reply.type('application/json; charset=utf-8').send({
-          items: result.items,
+          items: result.items.map((item) => withProjectCapabilities(item, access.permissions)),
           total: result.total,
           page: query.page,
           pageSize: query.pageSize,
@@ -379,7 +434,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
           return;
         }
-        reply.type('application/json; charset=utf-8').send(detail);
+        reply
+          .type('application/json; charset=utf-8')
+          .send(withProjectCapabilities(detail, access.permissions));
       } catch (error) {
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
         throw error;
@@ -501,6 +558,53 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
                   ? '项目不存在'
                   : `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
             });
+          }
+        }
+        reply.type('application/json; charset=utf-8').send({ results });
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    '/company/projects/batch-delete',
+    { config: { access: { permission: 'company.project.delete', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      if (db === null || scope === null) return;
+
+      const parsed = parseBody(batchDeleteBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        return;
+      }
+      const access = request.access;
+      if (access?.memberId === undefined) return;
+
+      const results: {
+        id: string;
+        ok: boolean;
+        code?: string;
+        message?: string;
+      }[] = [];
+
+      try {
+        for (const id of parsed.data.ids) {
+          try {
+            await deleteProject(db, scope, {
+              projectId: id,
+              actorMemberId: access.memberId,
+              actorPermissions: access.permissions,
+            });
+            results.push({ id, ok: true });
+          } catch (error) {
+            if (!(error instanceof ProjectStatusError)) throw error;
+            const failure = batchDeleteFailure(error);
+            if (failure === null) throw error;
+            results.push({ id, ok: false, ...failure });
           }
         }
         reply.type('application/json; charset=utf-8').send({ results });

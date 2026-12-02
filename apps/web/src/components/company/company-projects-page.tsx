@@ -23,6 +23,7 @@ import {
   COMPANY_PROJECT_STATUSES,
   COMPANY_PROJECT_STATUS_LABELS,
   batchCloseCompanyProjects,
+  batchDeleteCompanyProjects,
   createCompanyProject,
   deleteCompanyProject,
   listChiefCandidates,
@@ -58,6 +59,7 @@ export type CompanyProjectsApi = {
   updateCompanyProject: typeof updateCompanyProject
   transitionCompanyProject: typeof transitionCompanyProject
   batchCloseCompanyProjects: typeof batchCloseCompanyProjects
+  batchDeleteCompanyProjects: typeof batchDeleteCompanyProjects
   deleteCompanyProject: typeof deleteCompanyProject
 }
 
@@ -68,6 +70,7 @@ const defaultApi: CompanyProjectsApi = {
   updateCompanyProject,
   transitionCompanyProject,
   batchCloseCompanyProjects,
+  batchDeleteCompanyProjects,
   deleteCompanyProject,
 }
 
@@ -184,6 +187,33 @@ export function CompanyProjectsPage({
     setRefreshKey((value) => value + 1)
   }
 
+  const selectedProjects = useMemo(
+    () => items.filter((item) => selectedIds.has(item.id)),
+    [items, selectedIds],
+  )
+  const closeableSelectedIds = useMemo(
+    () => selectedProjects.filter((project) => project.canClose).map((project) => project.id),
+    [selectedProjects],
+  )
+  const deletableSelectedIds = useMemo(
+    () => selectedProjects.filter((project) => project.canDelete).map((project) => project.id),
+    [selectedProjects],
+  )
+  const closeSkippedCount = selectedProjects.length - closeableSelectedIds.length
+  const deleteSkippedCount = selectedProjects.length - deletableSelectedIds.length
+
+  /** 批量提交前再按行能力过滤一次，确保请求体只含当前可操作的 id。 */
+  const actionableIds = (
+    ids: ReadonlySet<string>,
+    predicate: (project: CompanyProject) => boolean,
+  ): string[] => {
+    const projectsById = new Map(items.map((item) => [item.id, item]))
+    return [...ids].filter((id) => {
+      const project = projectsById.get(id)
+      return project !== undefined && predicate(project)
+    })
+  }
+
   const openCreate = () => {
     setEditor({ project: null, values: emptyValues() })
     setFormDirty(false)
@@ -226,7 +256,15 @@ export function CompanyProjectsPage({
   }
 
   const runBatchClose = async (ids: ReadonlySet<string>) => {
-    const result = await api.batchCloseCompanyProjects([...ids])
+    const targetIds = actionableIds(ids, (project) => project.canClose)
+    if (targetIds.length === 0) {
+      setFeedback({
+        kind: "error",
+        message: "所选项目中没有可结束的项目（仅进行中项目可结束），未提交请求。",
+      })
+      return
+    }
+    const result = await api.batchCloseCompanyProjects(targetIds)
     if (!result.ok) {
       setFeedback({ kind: "error", message: mutationErrorMessage(result.error) })
       return
@@ -236,6 +274,29 @@ export function CompanyProjectsPage({
     setFeedback({
       kind: failed === 0 ? "success" : "error",
       message: `批量结束完成：成功 ${succeeded} 个，失败 ${failed} 个`,
+    })
+    refresh()
+  }
+
+  const runBatchDelete = async (ids: ReadonlySet<string>) => {
+    const targetIds = actionableIds(ids, (project) => project.canDelete)
+    if (targetIds.length === 0) {
+      setFeedback({
+        kind: "error",
+        message: "所选项目中没有可删除的项目（仅已结束项目可删除），未提交请求。",
+      })
+      return
+    }
+    const result = await api.batchDeleteCompanyProjects(targetIds)
+    if (!result.ok) {
+      setFeedback({ kind: "error", message: mutationErrorMessage(result.error) })
+      return
+    }
+    const succeeded = result.data.results.filter((item) => item.ok).length
+    const failed = result.data.results.length - succeeded
+    setFeedback({
+      kind: failed === 0 ? "success" : "error",
+      message: `批量删除完成：成功 ${succeeded} 个，失败 ${failed} 个`,
     })
     refresh()
   }
@@ -373,7 +434,7 @@ export function CompanyProjectsPage({
                   </Button>
                 ))
               : null}
-            {canDelete && row.status === "closed" ? (
+            {row.canDelete ? (
               <Button size="sm" variant="destructive" onClick={() => void runDelete(row)}>
                 删除
               </Button>
@@ -382,7 +443,7 @@ export function CompanyProjectsPage({
         ),
       },
     ]
-  }, [canDelete, canManage])
+  }, [canManage])
 
   const filters = (
     <div className="flex flex-wrap items-end justify-between gap-3">
@@ -477,8 +538,19 @@ export function CompanyProjectsPage({
             visible: canManage,
             requireConfirm: true,
             confirmTitle: "结束所选项目？",
-            confirmDescription: "将逐个提交结束申请，不符合状态的项目会单独返回失败。",
+            confirmDescription: `将结束 ${closeableSelectedIds.length} 个项目，跳过 ${closeSkippedCount} 个不可结束项目。不符合状态的项目会单独返回失败。`,
+            confirmLabel: "确认结束",
             onAction: (ids) => void runBatchClose(ids),
+          },
+          {
+            id: "batch-delete",
+            label: "删除项目",
+            variant: "destructive",
+            visible: canDelete,
+            requireConfirm: true,
+            confirmTitle: "删除所选项目？",
+            confirmDescription: `将删除 ${deletableSelectedIds.length} 个项目，跳过 ${deleteSkippedCount} 个不可删除项目。删除后不可恢复。`,
+            onAction: (ids) => void runBatchDelete(ids),
           },
         ]}
       />
@@ -494,7 +566,7 @@ export function CompanyProjectsPage({
           onPageChange: setPage,
         }}
         filters={filters}
-        selectable={canManage}
+        selectable={canManage || canDelete}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         errorTitle="项目列表加载失败"

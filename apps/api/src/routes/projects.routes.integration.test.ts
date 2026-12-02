@@ -445,6 +445,9 @@ interface ProjectDetailBody {
   memberCount: number;
   workerCount: number;
   chiefSupervisor: { memberId: string; displayName: string } | null;
+  /** 按当前请求者权限与该行状态计算的可操作标记。 */
+  canClose: boolean;
+  canDelete: boolean;
   members: {
     id: string;
     memberId: string;
@@ -1514,6 +1517,291 @@ describe('F-33 公司项目管理接口', () => {
         const stopped = await getDetail(secondAdminToken, tenantAId, projectPendingId);
         expect(stopped.statusCode).toBe(401);
         expect(stopped.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收13：列表与详情的 canClose/canDelete 随角色与项目状态变化', async () => {
+      const ctx = await setup(config, 'capabilities');
+      try {
+        const { tenantAId, adminAToken, readonlyToken, projectPendingId, projectInProgressId, projectClosedId } =
+          ctx.fixture;
+
+        const adminList = await listBody(ctx.app, adminAToken, tenantAId, '?page=1&pageSize=50');
+        const adminItems = new Map(adminList.items.map((item) => [item.id as string, item]));
+        expect(adminItems.get(projectPendingId)).toMatchObject({
+          status: 'pending_approval',
+          canClose: false,
+          canDelete: false,
+        });
+        expect(adminItems.get(projectInProgressId)).toMatchObject({
+          status: 'in_progress',
+          canClose: true,
+          canDelete: false,
+        });
+        expect(adminItems.get(projectClosedId)).toMatchObject({
+          status: 'closed',
+          canClose: false,
+          canDelete: true,
+        });
+
+        const inProgressDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectInProgressId),
+          headers: auth(adminAToken, tenantAId),
+        });
+        expect(inProgressDetail.statusCode).toBe(200);
+        expect(inProgressDetail.json<ProjectDetailBody>()).toMatchObject({
+          status: 'in_progress',
+          canClose: true,
+          canDelete: false,
+        });
+
+        const closedDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectClosedId),
+          headers: auth(adminAToken, tenantAId),
+        });
+        expect(closedDetail.statusCode).toBe(200);
+        expect(closedDetail.json<ProjectDetailBody>()).toMatchObject({
+          status: 'closed',
+          canClose: false,
+          canDelete: true,
+        });
+
+        // 只读角色只有 view：即使列表/详情可见，也不具备任何操作能力。
+        const readonlyList = await listBody(ctx.app, readonlyToken, tenantAId, '?page=1&pageSize=50');
+        expect(readonlyList.items.length).toBeGreaterThan(0);
+        expect(readonlyList.items.every((item) => item.canClose === false && item.canDelete === false)).toBe(
+          true,
+        );
+        const readonlyDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectPendingId),
+          headers: auth(readonlyToken, tenantAId),
+        });
+        expect(readonlyDetail.statusCode).toBe(200);
+        expect(readonlyDetail.json<ProjectDetailBody>()).toMatchObject({
+          canClose: false,
+          canDelete: false,
+        });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收14：批量结束只对可结束项成功；非进行中与他公司 id 对应项失败', async () => {
+      const ctx = await setup(config, 'batch_close_capabilities');
+      try {
+        const {
+          tenantAId,
+          tenantBId,
+          adminAToken,
+          projectPendingId,
+          projectInProgressId,
+          tenantBProjectId,
+        } = ctx.fixture;
+        const response = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects/batch-close',
+          headers: auth(adminAToken, tenantAId),
+          payload: { ids: [projectInProgressId, projectPendingId, tenantBProjectId] },
+        });
+        expect(response.statusCode).toBe(200);
+        const body = response.json<{
+          results: { id: string; ok: boolean; status?: string; code?: string; message?: string }[];
+        }>();
+        expect(body.results).toHaveLength(3);
+        expect(body.results.find((item) => item.id === projectInProgressId)).toMatchObject({
+          ok: true,
+          status: 'closing',
+        });
+        expect(body.results.find((item) => item.id === projectPendingId)).toMatchObject({
+          ok: false,
+          code: 'TRANSITION_NOT_ALLOWED',
+        });
+        expect(body.results.find((item) => item.id === tenantBProjectId)).toMatchObject({
+          ok: false,
+          code: 'PROJECT_NOT_FOUND',
+          message: '项目不存在',
+        });
+
+        expect(
+          (await findProjectById(ctx.db, tScope(tenantAId), projectInProgressId))?.status,
+        ).toBe('closing');
+        expect((await findProjectById(ctx.db, tScope(tenantAId), projectPendingId))?.status).toBe(
+          'pending_approval',
+        );
+        // 他公司项目不受本租户批量操作影响。
+        expect((await findProjectById(ctx.db, tScope(tenantBId), tenantBProjectId))?.status).toBe(
+          'pending_approval',
+        );
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收15：批量删除逐项独立；已结束成功，非已结束 409，他公司/不存在 404，且不回滚成功项', async () => {
+      const ctx = await setup(config, 'batch_delete');
+      try {
+        const {
+          tenantAId,
+          tenantBId,
+          adminAToken,
+          projectInProgressId,
+          projectClosedId,
+          tenantBProjectId,
+        } = ctx.fixture;
+        const missingId = randomUUID();
+        const response = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects/batch-delete',
+          headers: auth(adminAToken, tenantAId),
+          payload: {
+            ids: [projectClosedId, projectInProgressId, tenantBProjectId, missingId],
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        const body = response.json<{
+          results: { id: string; ok: boolean; code?: string; message?: string }[];
+        }>();
+        expect(body.results).toHaveLength(4);
+        expect(body.results.find((item) => item.id === projectClosedId)).toEqual({
+          id: projectClosedId,
+          ok: true,
+        });
+        expect(body.results.find((item) => item.id === projectInProgressId)).toMatchObject({
+          ok: false,
+          code: 'PROJECT_DELETE_NOT_ALLOWED',
+          message: '只有已结束的项目可以删除',
+        });
+        expect(body.results.find((item) => item.id === tenantBProjectId)).toMatchObject({
+          ok: false,
+          code: 'PROJECT_NOT_FOUND',
+          message: '项目不存在',
+        });
+        expect(body.results.find((item) => item.id === missingId)).toMatchObject({
+          ok: false,
+          code: 'PROJECT_NOT_FOUND',
+          message: '项目不存在',
+        });
+
+        // 成功项已删除，失败项保持原样：批量内不会整体回滚。
+        expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).toBeNull();
+        expect(await findProjectById(ctx.db, tScope(tenantAId), projectInProgressId)).not.toBeNull();
+        expect(await findProjectById(ctx.db, tScope(tenantBId), tenantBProjectId)).not.toBeNull();
+
+        const tooMany = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects/batch-delete',
+          headers: auth(adminAToken, tenantAId),
+          payload: { ids: Array.from({ length: 51 }, () => randomUUID()) },
+        });
+        expect(tooMany.statusCode).toBe(400);
+        expect(tooMany.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+
+        const badBody = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects/batch-delete',
+          headers: auth(adminAToken, tenantAId),
+          payload: { ids: [projectInProgressId], extra: true },
+        });
+        expect(badBody.statusCode).toBe(400);
+        expect(badBody.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收16：批量删除未登录 401、无 delete 权限 403；非主管理员有 delete 仍可删已结束项目', async () => {
+      const ctx = await setup(config, 'batch_delete_permissions');
+      try {
+        const {
+          tenantAId,
+          adminAMemberId,
+          plainToken,
+          readonlyToken,
+          projectClosedId,
+        } = ctx.fixture;
+        const batchDeletePath = '/company/projects/batch-delete';
+
+        const unauthenticated = await ctx.app.inject({
+          method: 'POST',
+          url: batchDeletePath,
+          headers: { 'x-tenant-id': tenantAId },
+          payload: { ids: [projectClosedId] },
+        });
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+
+        for (const token of [plainToken, readonlyToken]) {
+          const denied = await ctx.app.inject({
+            method: 'POST',
+            url: batchDeletePath,
+            headers: auth(token, tenantAId),
+            payload: { ids: [projectClosedId] },
+          });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.json()).toMatchObject({ code: 'FORBIDDEN' });
+        }
+
+        // 非主管理员（公司管理员角色、is_owner=false）拥有 company.project.delete，仍可删除已结束项目。
+        const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
+        const secondAdminUser = await createUser(ctx.db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-批删非主管理员（演示）',
+          passwordHash,
+        });
+        const secondAdminMember = await addTenantMember(ctx.db, tScope(tenantAId), {
+          userId: secondAdminUser.id,
+          kind: 'staff',
+          roleId: await findRoleIdByCode(ctx.db, 'company_user'),
+        });
+        await promoteMemberToCompanyAdmin(
+          ctx.db,
+          tScope(tenantAId),
+          adminAMemberId,
+          secondAdminMember.id,
+        );
+        const secondAdminToken = await loginToken(ctx.app, secondAdminUser.phone);
+
+        // 列表中按当前请求者权限返回 canDelete=true，证明没有误用 PC-1 的仅主管理员限制。
+        const secondAdminList = await listBody(
+          ctx.app,
+          secondAdminToken,
+          tenantAId,
+          '?page=1&pageSize=50',
+        );
+        expect(
+          secondAdminList.items.find((item) => item.id === projectClosedId),
+        ).toMatchObject({ status: 'closed', canDelete: true });
+
+        const singleDelete = await ctx.app.inject({
+          method: 'DELETE',
+          url: projectPath(projectClosedId),
+          headers: auth(secondAdminToken, tenantAId),
+        });
+        expect(singleDelete.statusCode).toBe(204);
+        expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).toBeNull();
+
+        const extraClosed = await createProject(ctx.db, tScope(tenantAId), {
+          code: '测试-A-批删-非主管理员',
+          name: '演示项目-批删非主管理员（测试）',
+          startDate: '2026-09-01',
+        });
+        await advanceTo(ctx.db, tenantAId, extraClosed.id, adminAMemberId, 'closed');
+        const batchDelete = await ctx.app.inject({
+          method: 'POST',
+          url: batchDeletePath,
+          headers: auth(secondAdminToken, tenantAId),
+          payload: { ids: [extraClosed.id] },
+        });
+        expect(batchDelete.statusCode).toBe(200);
+        expect(batchDelete.json<{ results: { id: string; ok: boolean }[] }>().results).toEqual([
+          { id: extraClosed.id, ok: true },
+        ]);
+        expect(await findProjectById(ctx.db, tScope(tenantAId), extraClosed.id)).toBeNull();
       } finally {
         await ctx.close();
       }
