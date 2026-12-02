@@ -170,14 +170,14 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("公司上传弹窗：归档路径不含平台目录（平台显示待接入），公开方式四个取值", async () => {
+  it("公司上传弹窗：归档路径不含平台目录（平台显示平台维护、只读），公开方式四个取值", async () => {
     const harness = renderCompany(createApi())
     await screen.findByRole("button", { name: /^平台知识库（国标）/ })
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
     fireEvent.click(within(dialog).getByLabelText("归档路径"))
-    expect(await screen.findByRole("option", { name: "平台知识库（国标）（待接入）" })).toHaveAttribute(
+    expect(await screen.findByRole("option", { name: "平台知识库（国标）（平台维护，只读）" })).toHaveAttribute(
       "aria-disabled",
       "true",
     )
