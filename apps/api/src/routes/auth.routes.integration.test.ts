@@ -3,7 +3,7 @@
  */
 
 import { SignJWT } from 'jose';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import {
@@ -22,6 +22,7 @@ import {
 } from '../db/test-support.ts';
 import { createDb } from '../data/db.ts';
 import { createUser, deactivateUser, findCredentialByPhone } from '../data/users.ts';
+import { setLoginRateLimitNowForTests } from '../session/rate-limit.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
@@ -67,6 +68,10 @@ function stripRequestId(body: Record<string, unknown>): Record<string, unknown> 
   const { requestId: _ignored, ...rest } = body;
   return rest;
 }
+
+afterEach(() => {
+  setLoginRateLimitNowForTests(null, 'test');
+});
 
 describe('F-18a 鉴权路由', () => {
   registerDatabaseSuite('登录与改密', (database: DatabaseSuite) => {
@@ -699,6 +704,162 @@ describe('F-18a 鉴权路由', () => {
             headers: { authorization: `Bearer ${newToken}` },
           });
           expect(newMe.statusCode).toBe(200);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 强制改密：登录/me 带 mustChangePassword；守卫只放行改密、登出、me；改密后标志清除并写审计',
+      async () => {
+        await withUserHarness('must_change', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            const user = await createUser(db, { phone, displayName: '测试-强制改密', passwordHash: hash });
+            await db.query(`UPDATE users SET must_change_password = TRUE WHERE id = $1`, [user.id]);
+            await db.query(`UPDATE users SET is_platform_admin = FALSE WHERE id = $1`, [user.id]);
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(login.statusCode).toBe(200);
+          const loginBody = login.json<{ token: string; mustChangePassword: boolean }>();
+          expect(loginBody.mustChangePassword).toBe(true);
+          const auth = { authorization: `Bearer ${loginBody.token}` };
+
+          const me = await app.inject({ method: 'GET', url: '/auth/me', headers: auth });
+          expect(me.statusCode).toBe(200);
+          const meBody = me.json<{ user: { mustChangePassword: boolean } }>();
+          expect(meBody.user.mustChangePassword).toBe(true);
+
+          // 除改密/登出/me 外的接口一律 403 PASSWORD_CHANGE_REQUIRED。
+          const blocked = await app.inject({
+            method: 'GET',
+            url: '/projects/00000000-0000-4000-8000-0000000000b2/access',
+            headers: auth,
+          });
+          expect(blocked.statusCode).toBe(403);
+          expect(blocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+          const change = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(change.statusCode).toBe(204);
+
+          const stored = await db.query<{ must_change_password: boolean }>(
+            `SELECT must_change_password FROM users WHERE phone = $1`,
+            [phone],
+          );
+          expect(stored.rows[0]?.must_change_password).toBe(false);
+
+          const audit = await db.query<{ event_type: string }>(
+            `SELECT e.event_type FROM auth_events e
+             INNER JOIN users u ON u.id = e.target_user_id
+             WHERE u.phone = $1`,
+            [phone],
+          );
+          expect(audit.rows.map((row) => row.event_type)).toEqual(['password_change']);
+
+          const relogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD_NEW },
+          });
+          expect(relogin.statusCode).toBe(200);
+          expect(relogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(false);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 改密限流：同一账号连续 5 次错旧密码锁 15 分钟，锁定期内正确旧密码也 429；到期后恢复',
+      async () => {
+        let startMs = Date.now();
+        setLoginRateLimitNowForTests(() => new Date(startMs), 'test');
+        await withUserHarness('change_rate_limit', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-改密限流', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone, db }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const auth = { authorization: `Bearer ${token}` };
+
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            const wrong = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: auth,
+              payload: {
+                oldPassword: '测试-错误旧口令',
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(wrong.statusCode).toBe(400);
+            expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+          }
+
+          const locked = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(locked.statusCode).toBe(429);
+          expect(locked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+          expect(Number(locked.headers['retry-after'])).toBeGreaterThanOrEqual(1);
+
+          const lockedRows = await db.query<{ key_type: string; fail_count: number }>(
+            `SELECT key_type, fail_count FROM login_attempts
+             WHERE key_type IN ('password_change_user', 'password_change_ip')
+             ORDER BY key_type`,
+          );
+          expect(lockedRows.rows.map((row) => row.key_type)).toEqual([
+            'password_change_ip',
+            'password_change_user',
+          ]);
+          expect(lockedRows.rows[0]?.fail_count).toBe(5);
+          expect(lockedRows.rows[1]?.fail_count).toBe(5);
+
+          startMs += 15 * 60 * 1000 + 1_000;
+          const unlocked = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: auth,
+            payload: {
+              oldPassword: TEST_PASSWORD,
+              newPassword: TEST_PASSWORD_NEW,
+              confirmPassword: TEST_PASSWORD_NEW,
+            },
+          });
+          expect(unlocked.statusCode).toBe(204);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

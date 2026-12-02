@@ -14,6 +14,7 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import { createDb } from '../data/db.ts';
+import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import * as usersData from '../data/users.ts';
 import { createUser } from '../data/users.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
@@ -23,6 +24,7 @@ import {
 } from '../session/rate-limit.ts';
 
 const TEST_PASSWORD = '测试-口令-仅用例';
+const TEST_PASSWORD_NEW = '测试-新口令-仅用例';
 
 const STRICT_RATE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -56,6 +58,17 @@ const FAST_RATE_ENV: ApiEnv = {
   LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 120,
 };
 
+/**
+ * 改密 IP 维度用例：账号上限保持 5，IP 上限压到 2。
+ * 这样两次不同账号的错旧密码就能证明「锁的是来源 IP，而不是某个账号」。
+ */
+const CHANGE_IP_RATE_ENV: ApiEnv = {
+  ...STRICT_RATE_ENV,
+  LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 5,
+  LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 2,
+  LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 120,
+};
+
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
   expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
@@ -79,7 +92,7 @@ describe('F-19 登录限流', () => {
     async function withHarness(
       schemaSuffix: string,
       env: ApiEnv,
-      setup: (dbUrl: string, phone: string, phone2?: string) => Promise<void>,
+      setup: (dbUrl: string, phone: string, phone2: string) => Promise<void>,
       run: (ctx: {
         app: ReturnType<typeof buildApp>['app'];
         db: ReturnType<typeof createDb>;
@@ -635,6 +648,85 @@ describe('F-19 登录限流', () => {
               [digest],
             );
             expect(row.rows[0]?.fail_count).toBe(30);
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+  it(
+      'F-94 改密限流 IP 维度：不同账号在同一 IP 连续错旧密码，会锁住该 IP（正确旧密码也拒）',
+      async () => {
+        await withHarness(
+          'change_ip_lock',
+          CHANGE_IP_RATE_ENV,
+          async (dbUrl, phone, phone2) => {
+            const db = createDb(dbUrl);
+            try {
+              const hash = await hashPassword(TEST_PASSWORD);
+              await createUser(db, { phone, displayName: '测试-改密IP甲（演示）', passwordHash: hash });
+              await createUser(db, { phone: phone2, displayName: '测试-改密IP乙（演示）', passwordHash: hash });
+            } finally {
+              await db.close();
+            }
+          },
+          async ({ app, db, phone, phone2 }) => {
+            const phone3 = nextUniqueTestPhone();
+            await createUser(db, {
+              phone: phone3,
+              displayName: '测试-改密IP丙（演示）',
+              passwordHash: await hashPassword(TEST_PASSWORD),
+            });
+
+            const tokens: string[] = [];
+            for (const eachPhone of [phone, phone2, phone3]) {
+              const login = await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                payload: { phone: eachPhone, password: TEST_PASSWORD },
+              });
+              expect(login.statusCode).toBe(200);
+              tokens.push(login.json<{ token: string }>().token);
+            }
+
+            for (const token of tokens.slice(0, 2)) {
+              const wrong = await app.inject({
+                method: 'POST',
+                url: '/auth/change_password',
+                headers: { authorization: `Bearer ${token}` },
+                payload: {
+                  oldPassword: '测试-错误旧口令',
+                  newPassword: TEST_PASSWORD_NEW,
+                  confirmPassword: TEST_PASSWORD_NEW,
+                },
+              });
+              expect(wrong.statusCode).toBe(400);
+              expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+            }
+
+            // 第三个账号自己的账号维度没有失败记录，但来源 IP 已触发 2 次上限。
+            const thirdToken = tokens[2];
+            if (thirdToken === undefined) {
+              throw new Error('测试-缺少第三个账号令牌');
+            }
+            const ipLocked = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: { authorization: `Bearer ${thirdToken}` },
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(ipLocked.statusCode).toBe(429);
+            expect(ipLocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+
+            const lockedIp = await db.query<{ fail_count: number; locked_until: Date | null }>(
+              `SELECT fail_count, locked_until FROM login_attempts
+               WHERE key_type = 'password_change_ip'`,
+            );
+            expect(lockedIp.rows[0]?.fail_count).toBe(2);
+            expect(lockedIp.rows[0]?.locked_until).not.toBeNull();
           },
         );
       },
