@@ -500,6 +500,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           actorMemberId: access.memberId,
           actorPermissions: access.permissions,
           reason: parsed.data.reason,
+          // 把预读状态带进事务做校验：预读与行锁之间状态可能被其他事务改掉，
+          // 否则公司侧可能按旧状态绕过「立项审批由平台执行」的限制。
+          ...(current === null ? {} : { expectedFromStatus: current.status }),
         });
         reply.type('application/json; charset=utf-8').send({
           project: serializeProject(project),
