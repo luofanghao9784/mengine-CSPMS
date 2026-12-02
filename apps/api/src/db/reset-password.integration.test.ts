@@ -26,6 +26,15 @@ describe('db:reset-password 生产环境限制', () => {
     expect(describeResetPasswordRefusal({ appEnv: 'development', confirmProduction: false, uid: 1000 })).toBeNull();
   });
 
+  it('未设置或无法识别的 APP_ENV 直接拒绝，避免生产环境漏过 root 检查', () => {
+    expect(
+      describeResetPasswordRefusal({ appEnv: undefined, confirmProduction: true, uid: 0 }),
+    ).toContain('APP_ENV');
+    expect(
+      describeResetPasswordRefusal({ appEnv: 'staging', confirmProduction: true, uid: 0 }),
+    ).toContain('APP_ENV');
+  });
+
   it('生产环境必须显式确认', () => {
     expect(
       describeResetPasswordRefusal({ appEnv: 'production', confirmProduction: false, uid: 0 }),

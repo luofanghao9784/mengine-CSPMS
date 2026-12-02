@@ -363,7 +363,6 @@ describe("F-94 登录页改密入口与忘记密码文案", () => {
     expect(onSubmit).toHaveBeenCalledWith(FIXED)
     expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
   })
-  })
 })
 
 describe("F-85：登录页中英文品牌与 logo", () => {

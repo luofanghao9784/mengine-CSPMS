@@ -61,8 +61,11 @@ export interface ResetPasswordRefusalInput {
 
 /** 生产环境限制为 root + 显式确认；返回非空字符串表示拒绝原因。 */
 export function describeResetPasswordRefusal(input: ResetPasswordRefusalInput): string | null {
-  if (input.appEnv !== 'production') {
+  if (input.appEnv === 'development' || input.appEnv === 'test') {
     return null;
+  }
+  if (input.appEnv !== 'production') {
+    return '必须设置 APP_ENV=development/test/production，无法确认运行环境时拒绝执行';
   }
   if (!input.confirmProduction) {
     return 'APP_ENV=production 时必须显式传入 --confirm-production';
