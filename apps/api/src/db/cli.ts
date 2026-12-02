@@ -9,6 +9,7 @@
  *   node src/db/cli.ts hazard:cleanup-uploads  # F-52 清理过期危大未保存附件
  *   node src/db/cli.ts event:cleanup-attachments  # F-63 清理事件附件孤儿文件
  *   node src/db/cli.ts record:cleanup-uploads  # F-64 清理过期单据图片暂存
+ *   node src/db/cli.ts reset-password --phone <电话>  # F-94 应急重置口令（生产限 root）
  *
  * 由 apps/api 的 `db:migrate` / `db:reset` / `db:seed` / `db:check` 脚本调用；
  * Prisma 的 `db seed` 也指向这里，保证只有一套种子实现。
@@ -23,6 +24,7 @@ import { runMigrationCheck } from './check-migrations.ts';
 import { runEventAttachmentCleanup } from './event-attachment-cleanup.ts';
 import { runHazardUploadCleanup } from './hazard-cleanup.ts';
 import { runRecordUploadCleanup } from './record-upload-cleanup.ts';
+import { runResetPassword } from './reset-password.ts';
 import { runTenantCreate } from './tenant-create.ts';
 
 async function main(argv: readonly string[]): Promise<number> {
@@ -35,6 +37,11 @@ async function main(argv: readonly string[]): Promise<number> {
 
   if (argv[0] === 'tenant:create') {
     const result = await runTenantCreate(argv.slice(1), process.env, PROCESS_IO);
+    return result.exitCode;
+  }
+
+  if (argv[0] === 'reset-password') {
+    const result = await runResetPassword(argv.slice(1), process.env, PROCESS_IO);
     return result.exitCode;
   }
 

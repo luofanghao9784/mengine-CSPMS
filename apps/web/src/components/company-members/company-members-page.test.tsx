@@ -73,17 +73,26 @@ function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewe
   create: ReturnType<typeof vi.fn>
   setRole: ReturnType<typeof vi.fn>
   setActive: ReturnType<typeof vi.fn>
+  resetPassword: ReturnType<typeof vi.fn>
 } {
-  const create = vi.fn().mockResolvedValue({ ok: true, data: MEMBER_ROW })
+  const create = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { ...MEMBER_ROW, temporaryPassword: "测试-临时口令-ABCD1234" },
+  })
   const setRole = vi.fn().mockResolvedValue({ ok: true, data: MEMBER_ROW })
   const setActive = vi.fn().mockResolvedValue({ ok: true, data: USER_INACTIVE })
+  const resetPassword = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { temporaryPassword: "测试-重置口令-EFGH5678" },
+  })
   const api: CompanyMembersApi = {
     list: vi.fn().mockResolvedValue({ ok: true, data: listBody(items, viewer) }),
     create,
     setRole,
     setActive,
+    resetPassword,
   }
-  return { api, create, setRole, setActive }
+  return { api, create, setRole, setActive, resetPassword }
 }
 
 const USER_INACTIVE: CompanyMemberRow = { ...MEMBER_ROW, status: "inactive" }
@@ -114,14 +123,19 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
     expect(
       within(memberRow as HTMLElement).getByRole("combobox", { name: "修改 测试-普通成员（演示） 的角色" }),
     ).toBeInTheDocument()
+    expect(
+      within(memberRow as HTMLElement).getByRole("button", { name: "重置 测试-普通成员（演示） 的密码" }),
+    ).toBeInTheDocument()
 
     const selfRow = screen.getByText("测试-本人（演示）").closest("tr")
     expect(within(selfRow as HTMLElement).queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
     expect(within(selfRow as HTMLElement).queryByRole("combobox")).not.toBeInTheDocument()
+    expect(within(selfRow as HTMLElement).queryByRole("button", { name: /重置 .* 的密码/ })).not.toBeInTheDocument()
 
     const ownerRow = screen.getByText("测试-主管理员（演示）").closest("tr")
     expect(within(ownerRow as HTMLElement).queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
     expect(within(ownerRow as HTMLElement).queryByRole("combobox")).not.toBeInTheDocument()
+    expect(within(ownerRow as HTMLElement).queryByRole("button", { name: /重置 .* 的密码/ })).not.toBeInTheDocument()
 
     expect(screen.getByRole("button", { name: "添加账号" })).toBeInTheDocument()
   })
@@ -136,6 +150,7 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
     expect(screen.queryByRole("button", { name: "添加账号" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
     expect(screen.queryByRole("combobox", { name: /修改 .* 的角色/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /重置 .* 的密码/ })).not.toBeInTheDocument()
   })
 
   it("反向：非主管理员不能改公司管理员，也不能把普通成员提为公司管理员", async () => {
@@ -160,15 +175,15 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
   })
 })
 
-describe("CompanyMembersPage 新增与停用确认", () => {
-  it("正向：新增表单校验电话 3–20 位与密码不少于 6 位", async () => {
+describe("CompanyMembersPage 新增、重置与停用确认", () => {
+  it("正向：新增只填电话与姓名；初始口令由系统生成并只展示一次", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
     await user.click(screen.getByRole("button", { name: "添加账号" }))
+    expect(screen.queryByLabelText(/^初始密码/)).not.toBeInTheDocument()
     await user.type(screen.getByLabelText(/^电话/), "12")
     await user.type(screen.getByLabelText(/^姓名/), "测试-新成员（演示）")
-    await user.type(screen.getByLabelText(/^初始密码/), "12345")
     await user.click(screen.getByRole("button", { name: "保存" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent("电话长度需在 3–20 位")
@@ -177,20 +192,49 @@ describe("CompanyMembersPage 新增与停用确认", () => {
     const phone = screen.getByLabelText(/^电话/)
     await user.clear(phone)
     await user.type(phone, "19900000001")
-    const password = screen.getByLabelText(/^初始密码/)
-    await user.clear(password)
-    await user.type(password, "测试口令6位")
     await user.click(screen.getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledWith({
         phone: "19900000001",
         name: "测试-新成员（演示）",
-        password: "测试口令6位",
         roleCode: "company_user",
         isActive: true,
       })
     })
+    const dialog = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    expect(within(dialog).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-临时口令-ABCD1234",
+    )
+    await user.click(within(dialog).getByRole("button", { name: "我已记录" }))
+    expect(screen.queryByRole("dialog", { name: "临时口令（仅显示一次）" })).not.toBeInTheDocument()
+  })
+
+  it("正向：重置密码需要确认，返回的一次性口令只展示一次", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    await user.click(
+      within(row as HTMLElement).getByRole("button", {
+        name: "重置 测试-普通成员（演示） 的密码",
+      }),
+    )
+    const confirm = screen.getByRole("dialog", { name: "重置密码" })
+    expect(confirm).toHaveTextContent("现有登录立即失效")
+    expect(harness.resetPassword).not.toHaveBeenCalled()
+
+    await user.click(within(confirm).getByRole("button", { name: "确认重置" }))
+    await waitFor(() => {
+      expect(harness.resetPassword).toHaveBeenCalledWith("m-user")
+    })
+    const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-重置口令-EFGH5678",
+    )
+    await user.click(within(credential).getByRole("button", { name: "我已记录" }))
+    expect(screen.queryByTestId("one-time-password")).not.toBeInTheDocument()
+    expect(screen.queryByText("测试-重置口令-EFGH5678")).not.toBeInTheDocument()
   })
 
   it("正向：停用需要确认，确认后才调用接口", async () => {
@@ -208,10 +252,9 @@ describe("CompanyMembersPage 新增与停用确认", () => {
     })
   })
 
-  it("纯函数：电话与密码边界", () => {
-    expect(validateMemberCreate({ phone: "12", password: "123456" })).toBe("电话长度需在 3–20 位")
-    expect(validateMemberCreate({ phone: "1".repeat(21), password: "123456" })).toBe("电话长度需在 3–20 位")
-    expect(validateMemberCreate({ phone: "19900000001", password: "12345" })).toBe("初始密码不得少于 6 位")
-    expect(validateMemberCreate({ phone: "19900000001", password: "123456" })).toBeNull()
+  it("纯函数：电话边界", () => {
+    expect(validateMemberCreate({ phone: "12" })).toBe("电话长度需在 3–20 位")
+    expect(validateMemberCreate({ phone: "1".repeat(21) })).toBe("电话长度需在 3–20 位")
+    expect(validateMemberCreate({ phone: "19900000001" })).toBeNull()
   })
 })
