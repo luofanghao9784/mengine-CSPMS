@@ -6,12 +6,11 @@ import { TENANT_ROLE_CODES, type TenantRoleCode } from '@mengine/shared';
 import '../session/session-types.ts';
 
 import { passwordHashPolicyFrom } from '../auth/config.ts';
-import { MAX_PASSWORD_BYTES } from '../auth/constants.ts';
-import { PasswordError } from '../auth/errors.ts';
 import { hashPassword } from '../auth/password.ts';
 import {
   findCompanyMemberByUser,
   findCompanyMemberDetail,
+  findCompanyMemberPasswordResetTarget,
   findCompanyMemberProfile,
   listCompanyMembers,
   setCompanyMemberActive,
@@ -30,6 +29,8 @@ import {
 import {
   createUser,
   findUserByPhone,
+  generateOneTimePassword,
+  resetUserPassword,
 } from '../data/users.ts';
 import type { ApiEnv } from '../env.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
@@ -54,7 +55,6 @@ const listQuerySchema = z.object({
 const createBodySchema = z.object({
   phone: phoneSchema,
   name: z.string().trim().min(1).max(50),
-  password: z.string().min(6).max(128),
   roleCode: z.enum(MEMBER_ROLE_CODES),
   isActive: z.boolean().default(true),
 });
@@ -377,23 +377,19 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
 
         const outcome = await deps.db.transaction(async (tx) => {
           let user = await findUserByPhone(tx, input.phone);
+          let temporaryPassword: string | null = null;
           if (user === null) {
-            if (Buffer.byteLength(input.password, 'utf8') > MAX_PASSWORD_BYTES) {
-              return { kind: 'passwordTooLong' } as const;
-            }
-            let passwordHash: string;
-            try {
-              passwordHash = await hashPassword(input.password, passwordHashPolicyFrom(deps.env));
-            } catch (error) {
-              if (error instanceof PasswordError) {
-                return { kind: 'invalidPassword' } as const;
-              }
-              throw error;
-            }
+            // F-94：初始口令由系统生成，只在本次响应里展示一次；首次登录强制改密。
+            temporaryPassword = generateOneTimePassword();
+            const passwordHash = await hashPassword(
+              temporaryPassword,
+              passwordHashPolicyFrom(deps.env),
+            );
             user = await createUser(tx, {
               phone: input.phone,
               displayName: input.name,
               passwordHash,
+              mustChangePassword: true,
             });
           } else {
             const existing = await findCompanyMemberByUser(tx, scope, user.id);
@@ -418,21 +414,19 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           if (member === null) {
             throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
           }
-          return { kind: 'created', member } as const;
+          return { kind: 'created', member, temporaryPassword } as const;
         });
 
-        if (outcome.kind === 'passwordTooLong') {
-          sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码过长');
-          return;
-        }
-        if (outcome.kind === 'invalidPassword') {
-          sendError(reply, request.id, 400, ERROR_CODES.passwordPolicy, '初始密码不合法');
-          return;
-        }
         reply
           .code(201)
           .type('application/json; charset=utf-8')
-          .send(memberResponse(outcome.member));
+          .send({
+            ...memberResponse(outcome.member),
+            // 仅在「新建用户」时返回一次；已存在电话只追加成员关系，不重置原密码。
+            ...(outcome.temporaryPassword === null
+              ? {}
+              : { temporaryPassword: outcome.temporaryPassword }),
+          });
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -549,6 +543,20 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           return;
         }
 
+        // 与 #149 重置锁定一致：改的是全局用户资料，平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
+        // 统一文案，不披露具体原因；本检查位于既有拒绝路径之后、任何写入之前。
+        const lockTarget = await findCompanyMemberPasswordResetTarget(deps.db, scope, params.data.memberId);
+        if (lockTarget !== null && (lockTarget.isPlatformAdmin || lockTarget.hasOtherTenantMembership)) {
+          sendError(
+            reply,
+            request.id,
+            403,
+            ERROR_CODES.forbidden,
+            '该账号不能由公司管理员修改，请联系平台管理员',
+          );
+          return;
+        }
+
         const input = body.data;
         const updated = await updateCompanyMemberProfile(
           deps.db,
@@ -565,6 +573,95 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         reply.type('application/json; charset=utf-8').send(updated);
       } catch (error) {
         if (await handleDbError(request, reply, deps, error, { phoneConstraint: true })) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.post(
+    '/company/members/:memberId/reset-password',
+    { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const parsed = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      if (!parsed.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const target = await findCompanyMemberPasswordResetTarget(
+          deps.db,
+          scope,
+          parsed.data.memberId,
+        );
+        if (target === null) {
+          memberNotFound(reply, request.id);
+          return;
+        }
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        if (target.userId === actor.userId) {
+          sendError(reply, request.id, 409, ERROR_CODES.cannotModifySelf, '不能重置自己的密码，请使用修改密码');
+          return;
+        }
+        if (target.isOwner) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '主管理员只能由平台管理员或命令行重置');
+          return;
+        }
+        if (target.roleCode === 'company_admin' && !actor.isOwner) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能重置公司管理员');
+          return;
+        }
+        // F-94b：停用成员（成员行或用户账号任一停用）不允许被重置为可登录状态。
+        // 放在权限/角色校验之后，保持原有拒绝路径不变；此时尚未写入任何数据。
+        if (!target.isActive) {
+          sendError(
+            reply,
+            request.id,
+            409,
+            ERROR_CODES.accountDisabled,
+            '该成员已停用，请先启用后再重置密码',
+          );
+          return;
+        }
+        // F-94b 审核修复：重置写的是全局用户口令并吊销其所有公司会话，
+        // 因此平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
+        // 统一文案，不披露具体原因；本检查位于所有既有拒绝路径之后、任何写入之前。
+        if (target.isPlatformAdmin || target.hasOtherTenantMembership) {
+          sendError(
+            reply,
+            request.id,
+            403,
+            ERROR_CODES.forbidden,
+            '该账号不能由公司管理员重置，请联系平台管理员',
+          );
+          return;
+        }
+
+        const { temporaryPassword } = await resetUserPassword(deps.db, {
+          targetUserId: target.userId,
+          actorUserId: request.access!.userId,
+          passwordPolicy: passwordHashPolicyFrom(deps.env),
+          ipAddress: request.ip,
+        });
+        // 临时口令只在本次响应里展示一次：不进列表接口、不进日志、不进审计。
+        reply
+          .code(200)
+          .type('application/json; charset=utf-8')
+          .send({ temporaryPassword });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
           return;
         }
         throw error;

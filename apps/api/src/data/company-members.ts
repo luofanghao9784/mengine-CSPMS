@@ -385,3 +385,64 @@ export async function setCompanyMemberActive(
     }
   });
 }
+
+export interface CompanyMemberPasswordResetTarget {
+  readonly memberId: string;
+  readonly userId: string;
+  readonly roleCode: string | null;
+  readonly isOwner: boolean;
+  readonly isActive: boolean;
+  readonly isPlatformAdmin: boolean;
+  /**
+   * 保守口径：该用户在「其他公司」是否存在任意成员行。
+   * 不论成员行或公司是否停用，只要有跨公司归属就不允许公司管理员重置全局口令。
+   */
+  readonly hasOtherTenantMembership: boolean;
+}
+
+/**
+ * 重置密码前的目标成员快照（F-94）。只认本公司内部员工（staff 且未挂参建单位）；
+ * 停用成员也允许重置，是否放行由路由按角色规则决定。
+ */
+export async function findCompanyMemberPasswordResetTarget(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+): Promise<CompanyMemberPasswordResetTarget | null> {
+  const result = await db.query<{
+    id: string;
+    user_id: string;
+    role_code: string | null;
+    is_owner: boolean;
+    is_active: boolean;
+    user_is_active: boolean;
+    is_platform_admin: boolean;
+    has_other_tenant_membership: boolean;
+  }>(
+    `SELECT m.id, m.user_id, r.code AS role_code, m.is_owner,
+            m.is_active, u.is_active AS user_is_active,
+            u.is_platform_admin,
+            EXISTS (
+              SELECT 1 FROM tenant_members other_m
+              WHERE other_m.user_id = m.user_id AND other_m.tenant_id <> $1
+            ) AS has_other_tenant_membership
+     FROM tenant_members m
+     INNER JOIN users u ON u.id = m.user_id
+     LEFT JOIN roles r ON r.id = m.role_id
+     WHERE m.tenant_id = $1 AND m.id = $2 AND m.kind = 'staff' AND m.party_id IS NULL`,
+    [scope.tenantId, memberId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    memberId: row.id,
+    userId: row.user_id,
+    roleCode: row.role_code,
+    isOwner: row.is_owner,
+    isActive: row.is_active && row.user_is_active,
+    isPlatformAdmin: row.is_platform_admin,
+    hasOtherTenantMembership: row.has_other_tenant_membership,
+  };
+}
