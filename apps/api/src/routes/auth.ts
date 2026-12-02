@@ -12,6 +12,7 @@ const DUMMY_LOGIN_PASSWORD_HASH =
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
 import { createAuthSession, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
+import { isLoginBlockedByDisabledTenants } from '../data/tenant-access.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
 import { createTokenService, type TokenService } from '../auth/token.ts';
@@ -270,6 +271,25 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .code(401)
         .type('application/json; charset=utf-8')
         .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
+      return;
+    }
+
+    // F-88：公司停用后，其成员既有的服务端会话已在停用接口里吊销，这里再挡住重新登录。
+    // 立达停用公司后成员仍可登录（有意不同：安全加固）。
+    let loginBlocked;
+    try {
+      loginBlocked = await isLoginBlockedByDisabledTenants(db, user.id);
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (loginBlocked) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.tenantDisabled, '所属公司已停用，请联系平台管理员', request.id));
       return;
     }
 
