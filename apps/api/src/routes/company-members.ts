@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
-import { TENANT_ROLE_CODES, type TenantRoleCode } from '@mengine/shared';
+import {
+  TENANT_ROLE_CODES,
+  listTenantRoleRecords,
+  type TenantRoleCode,
+} from '@mengine/shared';
 
 import '../session/session-types.ts';
 
@@ -299,6 +303,42 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
             canManage: request.access!.permissions.includes('company.member.manage'),
           },
         });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  // F-95c：必须注册在 `/company/members/:memberId` 之前，否则会被详情路由吞掉。
+  // code/name 来自共享角色目录；assignable 只反映当前调用者能否提交，不扩大提权面。
+  app.get(
+    '/company/members/roles',
+    { config: { access: { permission: 'company.member.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      try {
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        const canManage = request.access!.permissions.includes('company.member.manage');
+        const roles = listTenantRoleRecords().map((role) => ({
+          code: role.code,
+          name: role.name,
+          assignable:
+            canManage && (role.code !== 'company_admin' || actor.isOwner),
+        }));
+        reply.type('application/json; charset=utf-8').send({ roles });
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;

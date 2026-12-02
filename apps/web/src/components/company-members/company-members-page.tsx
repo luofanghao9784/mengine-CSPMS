@@ -31,6 +31,7 @@ import type {
   CompanyMemberDetail,
   CompanyMemberProfileUpdateInput,
   CompanyMemberRoleCode,
+  CompanyMemberRoleOption,
   CompanyMemberRow,
   CompanyMembersApi,
   CompanyMembersViewer,
@@ -161,6 +162,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [rows, setRows] = useState<CompanyMemberRow[]>([])
   const [total, setTotal] = useState(0)
   const [viewer, setViewer] = useState<CompanyMembersViewer>({ isOwner: false, canManage: false })
+  /** 角色列表接口：成功时以下拉数据为准；失败时筛选项回退本地常量，下拉仍按 isOwner 收敛。 */
+  const [roleRecords, setRoleRecords] = useState<readonly CompanyMemberRoleOption[] | null>(null)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
   const [reloadKey, setReloadKey] = useState(0)
@@ -288,6 +291,22 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   useEffect(() => {
     let cancelled = false
+    void (async () => {
+      try {
+        const result = await api.listRoles()
+        if (cancelled) return
+        setRoleRecords(result.ok ? [...result.data.roles] : null)
+      } catch {
+        if (!cancelled) setRoleRecords(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [api])
+
+  useEffect(() => {
+    let cancelled = false
     setLoadState("loading")
     setLoadError(undefined)
     const run = async () => {
@@ -334,7 +353,26 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setPage(1)
   }
 
-  const assignableRoles = useMemo(() => roleOptionsFor(viewer.isOwner), [viewer.isOwner])
+  const filterRoleOptions = useMemo<readonly { value: string; label: string }[]>(() => {
+    if (roleRecords === null) return ROLE_FILTER_OPTIONS
+    return [
+      { value: "all", label: "全部角色" },
+      ...roleRecords.map((role) => ({ value: role.code, label: role.name })),
+    ]
+  }, [roleRecords])
+
+  /**
+   * 可提交下拉只取接口 `assignable=true` 的项；接口失败时回退到本地常量，
+   * 但仍然按 `viewer.isOwner` 收敛，绝不把「公司管理员」开放给非主管理员。
+   */
+  const assignableRoles = useMemo(() => {
+    if (roleRecords !== null) {
+      return roleRecords
+        .filter((role) => role.assignable)
+        .map((role) => ({ value: role.code, label: role.name }))
+    }
+    return roleOptionsFor(viewer.isOwner)
+  }, [roleRecords, viewer.isOwner])
 
   const changeRole = async (row: CompanyMemberRow, roleCode: CompanyMemberRoleCode) => {
     setActionError(undefined)
@@ -362,7 +400,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const openCreate = () => {
     setCreateValues(EMPTY_CREATE_VALUES)
-    setCreateRole("company_user")
+    const preferred = assignableRoles.find((option) => option.value === "company_user")
+    setCreateRole(preferred?.value ?? assignableRoles[0]?.value ?? "company_user")
     setCreateActive(true)
     setCreateError(undefined)
     setCreateDirty(false)
@@ -532,10 +571,10 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             }}
           >
             <SelectTrigger id="member-role-filter" className="w-36">
-              <SelectValue>{optionLabel(ROLE_FILTER_OPTIONS, roleFilter)}</SelectValue>
+              <SelectValue>{optionLabel(filterRoleOptions, roleFilter)}</SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {ROLE_FILTER_OPTIONS.map((option) => (
+              {filterRoleOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
                 </SelectItem>
@@ -722,10 +761,10 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
               }}
             >
               <SelectTrigger id="member-create-role" className="w-full">
-                <SelectValue>{optionLabel(roleOptionsFor(viewer.isOwner), createRole)}</SelectValue>
+                <SelectValue>{optionLabel(assignableRoles, createRole)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {roleOptionsFor(viewer.isOwner).map((option) => (
+                {assignableRoles.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
