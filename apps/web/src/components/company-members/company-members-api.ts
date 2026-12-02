@@ -3,6 +3,8 @@ import { apiRequest, type ApiResult } from "@/lib/api/client"
 import type {
   CompanyMemberCreateInput,
   CompanyMemberCreateResult,
+  CompanyMemberDetail,
+  CompanyMemberProfileUpdateInput,
   CompanyMemberRoleCode,
   CompanyMemberRow,
   CompanyMembersApi,
@@ -25,12 +27,19 @@ function memberPath(memberId: string, suffix: string): string {
   return `/company/members/${encodeURIComponent(memberId)}/${suffix}`
 }
 
+function memberProfilePath(memberId: string): string {
+  return `/company/members/${encodeURIComponent(memberId)}`
+}
+
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
 export function createCompanyMembersApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
 ): CompanyMembersApi {
   return {
     list: (params) => request<CompanyMembersList>(buildListPath(params)),
+    get: (memberId: string) => request<CompanyMemberDetail>(memberProfilePath(memberId)),
+    updateProfile: (memberId: string, input: CompanyMemberProfileUpdateInput) =>
+      request<CompanyMemberDetail>(memberProfilePath(memberId), { method: "PATCH", body: input }),
     create: (input: CompanyMemberCreateInput) =>
       request<CompanyMemberCreateResult>("/company/members", { method: "POST", body: input }),
     setRole: (memberId: string, roleCode: CompanyMemberRoleCode) =>
