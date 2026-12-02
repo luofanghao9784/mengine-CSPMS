@@ -37,10 +37,18 @@ export const API_BASE_URL = DEFAULT_BASE
 
 const DEFAULT_TIMEOUT_MS = 15_000
 
-let unauthorizedHandler: (() => void) | null = null
+/** 401 回调附带的现场信息：区分「已登录会话过期」与「本来就没登录」。 */
+export interface UnauthorizedNotification {
+  /** 401 发生前是否持有令牌。true 表示已登录会话被服务端拒绝（过期/吊销）。 */
+  readonly hadToken: boolean
+}
+
+let unauthorizedHandler: ((notification: UnauthorizedNotification) => void) | null = null
 let unauthorizedNotifiedGeneration: number | null = null
 
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
+export function setUnauthorizedHandler(
+  handler: ((notification: UnauthorizedNotification) => void) | null,
+): void {
   unauthorizedHandler = handler
 }
 
@@ -54,10 +62,11 @@ function handleUnauthorizedForGeneration(tokenGenerationAtRequest: number): void
     return
   }
   unauthorizedNotifiedGeneration = tokenGenerationAtRequest
-  if (getToken() !== null) {
+  const hadToken = getToken() !== null
+  if (hadToken) {
     clearToken()
   }
-  unauthorizedHandler?.()
+  unauthorizedHandler?.({ hadToken })
 }
 
 function rejectMissingToken(requestId: string, tokenGenerationAtRequest: number): ApiResult<never> {
