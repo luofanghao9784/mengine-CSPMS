@@ -2,7 +2,6 @@ import { apiRequest, type ApiResult } from "@/lib/api/client"
 
 import type {
   CompanyMemberCreateInput,
-  CompanyMemberCreateResult,
   CompanyMemberRoleCode,
   CompanyMemberRow,
   CompanyMembersApi,
@@ -32,7 +31,7 @@ export function createCompanyMembersApi(
   return {
     list: (params) => request<CompanyMembersList>(buildListPath(params)),
     create: (input: CompanyMemberCreateInput) =>
-      request<CompanyMemberCreateResult>("/company/members", { method: "POST", body: input }),
+      request<CompanyMemberRow>("/company/members", { method: "POST", body: input }),
     setRole: (memberId: string, roleCode: CompanyMemberRoleCode) =>
       request<CompanyMemberRow>(memberPath(memberId, "role"), {
         method: "PATCH",
@@ -40,10 +39,6 @@ export function createCompanyMembersApi(
       }),
     setActive: (memberId: string, active: boolean) =>
       request<CompanyMemberRow>(memberPath(memberId, active ? "activate" : "deactivate"), {
-        method: "POST",
-      }),
-    resetPassword: (memberId: string) =>
-      request<{ temporaryPassword: string }>(memberPath(memberId, "reset-password"), {
         method: "POST",
       }),
   }

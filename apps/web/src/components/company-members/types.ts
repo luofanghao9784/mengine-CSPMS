@@ -43,13 +43,9 @@ export interface CompanyMembersListParams {
 export interface CompanyMemberCreateInput {
   phone: string
   name: string
+  password: string
   roleCode: CompanyMemberRoleCode
   isActive: boolean
-}
-
-/** 新建用户时服务端只在此响应里返回一次初始口令；已存在电话只追加成员关系，没有该字段。 */
-export interface CompanyMemberCreateResult extends CompanyMemberRow {
-  temporaryPassword?: string
 }
 
 export interface CompanyMembersApi {
@@ -57,7 +53,7 @@ export interface CompanyMembersApi {
     { ok: true; data: CompanyMembersList } | { ok: false; error: { message: string } }
   >
   create(input: CompanyMemberCreateInput): Promise<
-    { ok: true; data: CompanyMemberCreateResult } | { ok: false; error: { message: string } }
+    { ok: true; data: CompanyMemberRow } | { ok: false; error: { message: string } }
   >
   setRole(
     memberId: string,
@@ -67,7 +63,4 @@ export interface CompanyMembersApi {
     memberId: string,
     active: boolean,
   ): Promise<{ ok: true; data: CompanyMemberRow } | { ok: false; error: { message: string } }>
-  resetPassword(memberId: string): Promise<
-    { ok: true; data: { temporaryPassword: string } } | { ok: false; error: { message: string } }
-  >
 }
