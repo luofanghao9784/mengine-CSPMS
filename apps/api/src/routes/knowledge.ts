@@ -42,6 +42,13 @@ import {
   type KnowledgeFileRecord,
   type KnowledgePublication,
 } from '../data/knowledge-files.ts';
+import {
+  countPlatformKnowledgeFilesInFolder,
+  findPlatformKnowledgeFileById,
+  incrementPlatformKnowledgeDownloadCount,
+  listPlatformKnowledgeFiles,
+  type PlatformKnowledgeFileRecord,
+} from '../data/platform-knowledge-files.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
@@ -212,13 +219,17 @@ async function tenantCanManageKnowledge(db: Db, request: FastifyRequest): Promis
   );
 }
 
+type PresentableKnowledgeFile = KnowledgeFileRecord | PlatformKnowledgeFileRecord;
+
 function presentKnowledgeFile(
-  file: KnowledgeFileRecord,
+  file: PresentableKnowledgeFile,
   request: FastifyRequest,
   canManage: boolean,
+  deletable = true,
 ) {
   const access = request.access;
   const canDelete =
+    deletable &&
     access !== undefined &&
     (canManage ||
       (file.uploadedByUserId === access.userId &&
@@ -247,7 +258,7 @@ function charLength(value: string): number {
   return [...value].length;
 }
 
-function asciiFallbackName(file: KnowledgeFileRecord): string {
+function asciiFallbackName(file: PresentableKnowledgeFile): string {
   const sanitized = [...file.originalName]
     .map((character) => {
       const code = character.codePointAt(0) ?? 0;
@@ -261,7 +272,7 @@ function asciiFallbackName(file: KnowledgeFileRecord): string {
   return sanitized.length > 0 ? sanitized : `knowledge-${file.id.slice(0, 8)}.${file.extension}`;
 }
 
-function contentDisposition(disposition: 'attachment' | 'inline', file: KnowledgeFileRecord): string {
+function contentDisposition(disposition: 'attachment' | 'inline', file: PresentableKnowledgeFile): string {
   const encoded = encodeURIComponent(file.originalName).replace(
     /['()*]/gu,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -271,7 +282,7 @@ function contentDisposition(disposition: 'attachment' | 'inline', file: Knowledg
 
 function fileResponseHeaders(
   reply: FastifyReply,
-  file: KnowledgeFileRecord,
+  file: PresentableKnowledgeFile,
   disposition: 'attachment' | 'inline',
   sizeBytes: number,
 ): void {

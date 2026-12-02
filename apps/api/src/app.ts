@@ -28,6 +28,7 @@ import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
+import { registerPlatformKnowledgeRoutes } from './routes/platform-knowledge.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
@@ -267,6 +268,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
 
   registerCompanyOverviewRoutes(app, { db: appDb, logger });
   registerPlatformRoutes(app, { db: appDb, logger });
+  registerPlatformKnowledgeRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerProjectRoutes(app, { db: appDb, logger });
   registerProjectHomeRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
