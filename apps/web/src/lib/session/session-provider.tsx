@@ -12,6 +12,7 @@ import {
 import {
   apiRequest,
   setUnauthorizedHandler,
+  type UnauthorizedNotification,
 } from "../api/client"
 import { setApiActiveTenantId } from "../api/session-tenant"
 import { ApiError, NetworkError } from "../api/errors"
@@ -39,59 +40,77 @@ function shouldBecomeAnonymous(error: ApiError | NetworkError): boolean {
 
 export interface SessionProviderProps {
   readonly children: ReactNode
-  /** F-23 注入：401 后跳转登录页。 */
-  readonly onRequireLogin?: () => void
+  /** F-23 注入：401 后跳转登录页；`hadToken` 区分会话过期与本来未登录。 */
+  readonly onRequireLogin?: (notification: UnauthorizedNotification) => void
 }
 
 export function SessionProvider({ children, onRequireLogin }: SessionProviderProps) {
   const [state, setState] = useState<SessionState>({ status: "unknown" })
   const [rememberPersistHint, setRememberPersistHint] = useState(getRememberPersistHint())
   const [currentTenant, setCurrentTenant] = useState<TenantSummary | null>(null)
+  /**
+   * 当前公司与 React state 双写：模块级 `setApiActiveTenantId` 必须在 setState 之前同步完成，
+   * 否则子页面的首个 effect 请求会先于 Provider 的 effect 发出，丢掉 `X-Tenant-Id`（M1）。
+   */
+  const currentTenantRef = useRef<TenantSummary | null>(null)
   const onRequireLoginRef = useRef(onRequireLogin)
 
   useEffect(() => {
     onRequireLoginRef.current = onRequireLogin
   }, [onRequireLogin])
 
-  const applyMe = useCallback((me: MeSuccessBody) => {
-    setState({ status: "authenticated", me })
-    setCurrentTenant((previous) => {
-      if (previous && me.tenants.some((tenant) => tenant.tenantId === previous.tenantId)) {
-        return previous
-      }
-      return pickDefaultTenant(me.tenants)
-    })
+  /** 同步更新模块级租户，再提交 React state；所有租户变更入口都必须走这里。 */
+  const applyCurrentTenant = useCallback((tenant: TenantSummary | null) => {
+    currentTenantRef.current = tenant
+    setApiActiveTenantId(tenant?.tenantId ?? null)
+    setCurrentTenant(tenant)
   }, [])
 
+  /** 清空会话现场：先同步清租户，再置匿名，确保导航到登录页前已无业务上下文。 */
+  const clearSession = useCallback(() => {
+    applyCurrentTenant(null)
+    setState({ status: "anonymous" })
+  }, [applyCurrentTenant])
+
+  const applyMe = useCallback(
+    (me: MeSuccessBody) => {
+      const previous = currentTenantRef.current
+      const next =
+        previous !== null && me.tenants.some((tenant) => tenant.tenantId === previous.tenantId)
+          ? previous
+          : pickDefaultTenant(me.tenants)
+      applyCurrentTenant(next)
+      setState({ status: "authenticated", me })
+    },
+    [applyCurrentTenant],
+  )
+
+  /** 兜底：外部若只改了 state（历史路径），仍在提交后校准模块级租户。 */
   useEffect(() => {
-    setApiActiveTenantId(currentTenant?.tenantId ?? null)
+    setApiActiveTenantId(currentTenantRef.current?.tenantId ?? null)
   }, [currentTenant])
 
   const refreshMe = useCallback(async () => {
     const result = await apiRequest<MeSuccessBody>("/auth/me")
     if (!result.ok) {
       if (shouldBecomeAnonymous(result.error)) {
-        setState({ status: "anonymous" })
-        setCurrentTenant(null)
-        setApiActiveTenantId(null)
+        clearSession()
       }
       return
     }
     applyMe(result.data)
-  }, [applyMe])
+  }, [applyMe, clearSession])
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setState({ status: "anonymous" })
-      setCurrentTenant(null)
-      setApiActiveTenantId(null)
+    setUnauthorizedHandler((notification) => {
+      clearSession()
       clearProjectCache()
-      onRequireLoginRef.current?.()
+      onRequireLoginRef.current?.(notification)
     })
     return () => {
       setUnauthorizedHandler(null)
     }
-  }, [])
+  }, [clearSession])
 
   useEffect(() => {
     if (getToken() === null) {
@@ -106,11 +125,10 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       if (state.status !== "authenticated") return
       const match = state.me.tenants.find((tenant) => tenant.tenantId === tenantId)
       if (match?.role !== null && match?.role !== undefined) {
-        setCurrentTenant(match)
-        setApiActiveTenantId(match.tenantId)
+        applyCurrentTenant(match)
       }
     },
-    [state],
+    [applyCurrentTenant, state],
   )
 
   const login = useCallback(
@@ -129,27 +147,23 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       if (!meResult.ok) {
         clearToken()
         if (shouldBecomeAnonymous(meResult.error)) {
-          setState({ status: "anonymous" })
-          setCurrentTenant(null)
-          setApiActiveTenantId(null)
+          clearSession()
         }
         return meResult.error
       }
       applyMe(meResult.data)
       return null
     },
-    [applyMe],
+    [applyMe, clearSession],
   )
 
   const logout = useCallback(async () => {
-    const result =     await apiRequest<undefined>("/auth/logout", { method: "POST" })
+    const result = await apiRequest<undefined>("/auth/logout", { method: "POST" })
     void result
     void clearToken()
     clearProjectCache()
-    setState({ status: "anonymous" })
-    setCurrentTenant(null)
-    setApiActiveTenantId(null)
-  }, [])
+    clearSession()
+  }, [clearSession])
 
   const dismissRememberHint = useCallback(() => {
     clearRememberPersistHint()
