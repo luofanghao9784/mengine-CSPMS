@@ -401,7 +401,16 @@ describe('F-92 平台知识库', () => {
         const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
         const plainToken = await loginToken(app, fixture.users.plainUser.phone);
         const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+        const specialToken = await loginToken(app, fixture.users.specialUser.phone);
         const externalToken = await loginToken(app, fixture.users.extContractor.phone);
+        // 非主公司管理员：同一租户下把演示成员改为 company_admin，验证「主/非主」都不能写平台库。
+        await db.query(
+          `UPDATE tenant_members
+           SET role_id = (SELECT id FROM roles WHERE code = 'company_admin')
+           WHERE tenant_id = $1 AND user_id = $2`,
+          [tenantId, fixture.users.multi.id],
+        );
+        const nonOwnerAdminToken = await loginToken(app, fixture.users.multi.phone);
 
         const created = await upload(app, {
           token: platformToken,
@@ -419,7 +428,9 @@ describe('F-92 平台知识库', () => {
         expect(anonymous.statusCode).toBe(401);
 
         for (const [label, token] of Object.entries({
-          companyAdmin: ownerToken,
+          ownerAdmin: ownerToken,
+          nonOwnerAdmin: nonOwnerAdminToken,
+          special: specialToken,
           plain: plainToken,
           readonly: readonlyToken,
           external: externalToken,
@@ -456,7 +467,7 @@ describe('F-92 平台知识库', () => {
         expect(platformFolder?.count).toBe(1);
         expect(platformFolder?.readOnly).toBe(true);
 
-        for (const token of [ownerToken, plainToken, readonlyToken]) {
+        for (const token of [ownerToken, nonOwnerAdminToken, specialToken, plainToken, readonlyToken]) {
           const listed = await app.inject({
             method: 'GET',
             url: '/company/knowledge/files?folder=kb270&page=1&pageSize=10',
