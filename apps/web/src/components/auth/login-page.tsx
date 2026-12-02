@@ -35,8 +35,6 @@ export interface LoginPageProps {
   submitError?: string
   /** 由调用方注入的普通提示（如改密成功），与错误提示共用同一格位。 */
   notice?: string
-  /** 「修改密码」入口；由路由层打开改密弹窗。 */
-  onChangePassword?: () => void
   className?: string
 }
 
@@ -61,8 +59,9 @@ const FIELD_LABELS: Record<LoginField, string> = {
   password: "密码",
 }
 
-/** 「重置密码」的提示文案；立达原文用半角标点，这里是我们的全角口径。 */
-const RESET_PASSWORD_NOTICE = "重置密码功能待实现，请联系管理员"
+/** 「忘记密码」文案：不暴露手机号是否存在，也不调接口；与 PC-5 的口径一致。 */
+const FORGOT_PASSWORD_NOTICE =
+  "忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"
 
 /**
  * DotGrid 只接受 `#rrggbb` 这类字面量（`parseHexColor` 不解析 CSS 变量），
@@ -169,7 +168,6 @@ export function LoginPage({
   submitting = false,
   submitError,
   notice,
-  onChangePassword,
   className,
 }: LoginPageProps) {
   const [values, setValues] = useState<LoginValues>({ phone: "", password: "" })
@@ -179,14 +177,12 @@ export function LoginPage({
   const [passwordShown, setPasswordShown] = useState(false)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState<string | undefined>(undefined)
-  /** 「重置密码」只在登录页内提示，不调用接口；与外部 notice 共用同一格位。 */
-  const [resetNotice, setResetNotice] = useState(false)
   const phoneRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
 
   const busy = pending || submitting
-  const message = resetNotice ? undefined : (submitError ?? failed)
-  const activeNotice = resetNotice ? RESET_PASSWORD_NOTICE : notice
+  const message = submitError ?? failed
+  const activeNotice = notice
   const showNotice = message === undefined && activeNotice !== undefined && activeNotice.length > 0
 
   const updateField = (field: LoginField, value: string) => {
@@ -208,7 +204,6 @@ export function LoginPage({
 
     setAttempted(true)
     setFailed(undefined)
-    setResetNotice(false)
     const nextErrors = validateLogin(values)
     setErrors(nextErrors)
     const firstInvalid = LOGIN_FIELDS.find((field) => nextErrors[field])
@@ -361,48 +356,28 @@ export function LoginPage({
                 }
               />
 
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={IDS.remember}
-                    checked={remember}
-                    disabled={busy}
-                    onCheckedChange={setRemember}
-                  />
-                  <Label
-                    htmlFor={IDS.remember}
-                    className="text-[13px] font-normal text-muted-foreground"
-                  >
-                    记住登录（7 天）
-                  </Label>
-                </div>
-                <button
-                  type="button"
-                  className="rounded-sm text-xs text-brand-700 underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
-                  aria-disabled={onChangePassword ? undefined : true}
-                  onClick={() => {
-                    setResetNotice(false)
-                    onChangePassword?.()
-                  }}
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id={IDS.remember}
+                  checked={remember}
+                  disabled={busy}
+                  onCheckedChange={setRemember}
+                />
+                <Label
+                  htmlFor={IDS.remember}
+                  className="text-[13px] font-normal text-muted-foreground"
                 >
-                  修改密码
-                </button>
+                  记住登录（7 天）
+                </Label>
               </div>
 
-              {/* 立达登录页提供「忘记密码？ 重置密码」入口；与「修改密码」相邻，只做提示，不发请求。 */}
-              <div className="flex items-center justify-end gap-1 text-xs">
-                <span className="text-muted-foreground">忘记密码？</span>
-                <button
-                  type="button"
-                  className="rounded-sm text-brand-700 underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
-                  onClick={() => {
-                    setFailed(undefined)
-                    setResetNotice(true)
-                  }}
-                >
-                  重置密码
-                </button>
-              </div>
+              {/*
+                F-94：忘记密码走「管理员重置 + 首登强制改密」，登录页只给文案，
+                不发请求、不判断手机号是否存在；「修改密码」入口移至登录后右上角菜单。
+              */}
+              <p role="note" className="rounded-md bg-muted/60 px-3 py-2 text-xs leading-5 text-muted-foreground">
+                {FORGOT_PASSWORD_NOTICE}
+              </p>
 
               <Magnet
                 className="w-full"

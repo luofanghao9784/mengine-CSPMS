@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
-import { ChangePasswordDialog } from "@/components/auth/change-password-dialog"
+import { ForcedPasswordChangePage } from "@/components/auth/forced-password-change-page"
 import { ApprovalsPage } from "@/components/approvals/approvals-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import { ArchivePage } from "@/components/archive/archive-page"
@@ -232,7 +232,6 @@ export function AppRouter({
   const [loginError, setLoginError] = useState<string | undefined>()
   const [loginNotice, setLoginNotice] = useState<string | undefined>()
   const [loginSubmitting, setLoginSubmitting] = useState(false)
-  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
   const loginInFlight = useRef(false)
 
   useEffect(() => {
@@ -275,28 +274,17 @@ export function AppRouter({
 
   if (match.kind === "login") {
     return (
-      <>
-        <LoginPage
-          onSubmit={handleLogin}
-          submitting={loginSubmitting}
-          submitError={loginError}
-          notice={loginNotice}
-          onChangePassword={() => {
-            setLoginError(undefined)
-            setLoginNotice(undefined)
-            setChangePasswordOpen(true)
-          }}
-        />
-        <ChangePasswordDialog
-          open={changePasswordOpen}
-          onOpenChange={setChangePasswordOpen}
-          onSuccess={(message) => {
-            setLoginError(undefined)
-            setLoginNotice(message)
-          }}
-        />
-      </>
+      <LoginPage
+        onSubmit={handleLogin}
+        submitting={loginSubmitting}
+        submitError={loginError}
+        notice={loginNotice}
+      />
     )
+  }
+
+  if (accessSource.status === "authenticated" && accessSource.mustChangePassword === true) {
+    return <ForcedPasswordChangePage />
   }
 
   if (match.kind === "forbidden") {

@@ -121,6 +121,7 @@ function demoMembersApi(): CompanyMembersApi {
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
+    resetPassword: async () => ({ ok: true, data: { temporaryPassword: "测试-临时口令-ABCD" } }),
   }
 }
 
@@ -266,16 +267,25 @@ describe("匿名访问来源", () => {
     })
   })
 
-  it("登录页「修改密码」入口可点并打开弹窗", async () => {
+  it("登录页不再提供未登录改密入口，只显示忘记密码文案", () => {
     window.history.pushState({}, "", "/login")
-    const user = userEvent.setup()
     render(<AppRouter initialPathname="/login" />)
     act(() => intersection.intersectAll())
 
-    const trigger = screen.getByRole("button", { name: "修改密码" })
-    expect(trigger).not.toHaveAttribute("aria-disabled")
-    await user.click(trigger)
-    expect(await screen.findByRole("dialog", { name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "修改密码" })).not.toBeInTheDocument()
+    expect(
+      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
+    ).toBeInTheDocument()
+  })
+
+  it("强制改密标志为 true 时只渲染改密页，不渲染公司业务壳", () => {
+    window.history.pushState({}, "", "/company/overview")
+    const source = { ...createDemoAccessSource(DEMO_COMPANY_ADMIN), mustChangePassword: true }
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+
+    expect(screen.getByRole("heading", { level: 1, name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByText("测试-监理公司（演示）")).not.toBeInTheDocument()
+    expect(screen.queryByRole("complementary", { name: "侧边导航" })).not.toBeInTheDocument()
   })
 
   it("短 pid 项目路径同样落到登录", async () => {
