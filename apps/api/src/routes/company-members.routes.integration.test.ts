@@ -857,6 +857,145 @@ describe('F-35 公司成员管理接口', () => {
     );
 
     it(
+      'F-94b 审核修复：仅本公司成员可重置；跨公司/平台管理员 403 且零写入；跨公司且停用仍 409 且零写入',
+      async () => {
+        await withHarness('reset_global_scope_guard', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const blockedMessage = '该账号不能由公司管理员重置，请联系平台管理员';
+
+          const snapshotUser = async (userId: string) => {
+            const user = await appDb.query<{
+              password_hash: string;
+              token_version: number;
+              must_change_password: boolean;
+            }>(
+              `SELECT password_hash, token_version, must_change_password FROM users WHERE id = $1`,
+              [userId],
+            );
+            const sessions = await appDb.query<{ id: string; revoked_at: Date | null }>(
+              `SELECT id, revoked_at FROM auth_sessions WHERE user_id = $1 ORDER BY id`,
+              [userId],
+            );
+            const audit = await appDb.query<{ count: string }>(
+              `SELECT COUNT(*)::text AS count FROM auth_events WHERE target_user_id = $1`,
+              [userId],
+            );
+            return {
+              user: user.rows[0],
+              sessions: sessions.rows,
+              auditCount: audit.rows[0]?.count,
+            };
+          };
+
+          // 双向对照：仅属于本公司的普通成员，公司管理员仍可重置并拿到一次性口令。
+          const localMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.inspectorStaff.id,
+          );
+          const localAllowed = await app.inject({
+            method: 'POST',
+            url: `/company/members/${localMemberId}/reset-password`,
+            headers,
+          });
+          expect(localAllowed.statusCode).toBe(200);
+          expect(localAllowed.json<{ temporaryPassword: string }>().temporaryPassword).toHaveLength(20);
+
+          // 反向 1：目标同时是丙公司成员（tenantA + tenantC），重置全局口令会影响其另一公司会话。
+          const multi = fixture.users.multi;
+          const multiMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, multi.id);
+          const otherMembership = await appDb.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM tenant_members
+               WHERE user_id = $1 AND tenant_id <> $2
+             ) AS exists`,
+            [multi.id, fixture.tenantA.tenantId],
+          );
+          expect(otherMembership.rows[0]?.exists).toBe(true);
+          await loginToken(app, multi.phone);
+          const multiBaseline = await snapshotUser(multi.id);
+          expect(multiBaseline.sessions.length).toBeGreaterThan(0);
+          expect(multiBaseline.sessions.every((session) => session.revoked_at === null)).toBe(true);
+
+          const crossCompanyDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${multiMemberId}/reset-password`,
+            headers,
+          });
+          expect(crossCompanyDenied.statusCode).toBe(403);
+          expect(crossCompanyDenied.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: blockedMessage,
+          });
+          expect(crossCompanyDenied.json()).not.toHaveProperty('temporaryPassword');
+          expect(await snapshotUser(multi.id)).toEqual(multiBaseline);
+
+          // 反向 2：目标本身是平台管理员，同时被加为甲公司成员；公司管理员不得重置。
+          const platformAdmin = fixture.users.platformAdmin;
+          const linkedPlatformAdmin = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone: platformAdmin.phone,
+              name: '测试-平台管理员兼公司成员（演示）',
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(linkedPlatformAdmin.statusCode).toBe(201);
+          const platformAdminMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            platformAdmin.id,
+          );
+          await loginToken(app, platformAdmin.phone);
+          const platformAdminBaseline = await snapshotUser(platformAdmin.id);
+          expect(platformAdminBaseline.sessions.length).toBeGreaterThan(0);
+          expect(platformAdminBaseline.sessions.every((session) => session.revoked_at === null)).toBe(true);
+
+          const platformAdminDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${platformAdminMemberId}/reset-password`,
+            headers,
+          });
+          expect(platformAdminDenied.statusCode).toBe(403);
+          expect(platformAdminDenied.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: blockedMessage,
+          });
+          // 平台账号与跨公司账号返回同一文案，不披露具体归属。
+          expect(platformAdminDenied.json<{ message: string }>().message).toBe(
+            crossCompanyDenied.json<{ message: string }>().message,
+          );
+          expect(platformAdminDenied.json()).not.toHaveProperty('temporaryPassword');
+          expect(await snapshotUser(platformAdmin.id)).toEqual(platformAdminBaseline);
+
+          // 反向 3：目标属于其他公司且在本公司被停用。停用 409 保持原优先级，
+          // 因此这里断言 409 ACCOUNT_DISABLED（而非跨公司 403），并确认同样零写入。
+          const deactivated = await app.inject({
+            method: 'POST',
+            url: `/company/members/${multiMemberId}/deactivate`,
+            headers,
+          });
+          expect(deactivated.statusCode).toBe(200);
+          const disabledBaseline = await snapshotUser(multi.id);
+          const disabledDenied = await app.inject({
+            method: 'POST',
+            url: `/company/members/${multiMemberId}/reset-password`,
+            headers,
+          });
+          expect(disabledDenied.statusCode).toBe(409);
+          expect(disabledDenied.json<{ code: string }>().code).toBe('ACCOUNT_DISABLED');
+          expect(disabledDenied.json()).not.toHaveProperty('temporaryPassword');
+          expect(await snapshotUser(multi.id)).toEqual(disabledBaseline);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       'P2-2：新增公司管理员整体事务回滚，失败重试不再 409',
       async () => {
         await withHarness('create_transaction', async ({ app, appDb, fixture }) => {

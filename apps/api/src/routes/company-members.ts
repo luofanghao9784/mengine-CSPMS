@@ -456,6 +456,19 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           );
           return;
         }
+        // F-94b 审核修复：重置写的是全局用户口令并吊销其所有公司会话，
+        // 因此平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
+        // 统一文案，不披露具体原因；本检查位于所有既有拒绝路径之后、任何写入之前。
+        if (target.isPlatformAdmin || target.hasOtherTenantMembership) {
+          sendError(
+            reply,
+            request.id,
+            403,
+            ERROR_CODES.forbidden,
+            '该账号不能由公司管理员重置，请联系平台管理员',
+          );
+          return;
+        }
 
         const { temporaryPassword } = await resetUserPassword(deps.db, {
           targetUserId: target.userId,

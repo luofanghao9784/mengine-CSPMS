@@ -253,6 +253,12 @@ export interface CompanyMemberPasswordResetTarget {
   readonly roleCode: string | null;
   readonly isOwner: boolean;
   readonly isActive: boolean;
+  readonly isPlatformAdmin: boolean;
+  /**
+   * 保守口径：该用户在「其他公司」是否存在任意成员行。
+   * 不论成员行或公司是否停用，只要有跨公司归属就不允许公司管理员重置全局口令。
+   */
+  readonly hasOtherTenantMembership: boolean;
 }
 
 /**
@@ -271,9 +277,16 @@ export async function findCompanyMemberPasswordResetTarget(
     is_owner: boolean;
     is_active: boolean;
     user_is_active: boolean;
+    is_platform_admin: boolean;
+    has_other_tenant_membership: boolean;
   }>(
     `SELECT m.id, m.user_id, r.code AS role_code, m.is_owner,
-            m.is_active, u.is_active AS user_is_active
+            m.is_active, u.is_active AS user_is_active,
+            u.is_platform_admin,
+            EXISTS (
+              SELECT 1 FROM tenant_members other_m
+              WHERE other_m.user_id = m.user_id AND other_m.tenant_id <> $1
+            ) AS has_other_tenant_membership
      FROM tenant_members m
      INNER JOIN users u ON u.id = m.user_id
      LEFT JOIN roles r ON r.id = m.role_id
@@ -290,5 +303,7 @@ export async function findCompanyMemberPasswordResetTarget(
     roleCode: row.role_code,
     isOwner: row.is_owner,
     isActive: row.is_active && row.user_is_active,
+    isPlatformAdmin: row.is_platform_admin,
+    hasOtherTenantMembership: row.has_other_tenant_membership,
   };
 }
