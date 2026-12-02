@@ -304,6 +304,9 @@ describe("F-94 登录页改密入口与忘记密码文案", () => {
     )
     expect(hint).toBeInTheDocument()
     expect(hint).toHaveAttribute("role", "note")
+    expect(hint).not.toHaveTextContent("未注册")
+    expect(hint).not.toHaveTextContent("不存在")
+    expect(hint).not.toHaveTextContent("手机号")
     expect(screen.queryByText(/该手机号未注册/u)).not.toBeInTheDocument()
     expect(screen.queryByText(/手机号/u)).not.toBeInTheDocument()
   })
@@ -320,6 +323,8 @@ describe("F-94 登录页改密入口与忘记密码文案", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(onSubmit).not.toHaveBeenCalled()
+    expect(phoneBox()).toHaveValue(FAKE_PHONE)
+    expect(passwordBox()).toHaveValue(FAKE_PASSWORD)
     expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
   })
 
@@ -339,6 +344,25 @@ describe("F-94 登录页改密入口与忘记密码文案", () => {
     expect(
       screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
     ).toBeInTheDocument()
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("正向：显示忘记密码文案后仍能正常登录并提交一次", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    expect(
+      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
+    ).toBeInTheDocument()
+    await user.type(phoneBox(), FAKE_PHONE)
+    await user.type(passwordBox(), FAKE_PASSWORD)
+    await user.click(submitButton())
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith(FIXED)
+    expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
+  })
   })
 })
 
