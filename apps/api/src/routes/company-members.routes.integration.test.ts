@@ -696,6 +696,112 @@ describe('F-35 公司成员管理接口', () => {
     );
 
     it(
+      'F-94b：停用成员（成员行或用户账号停用）重置密码 409，且不写哈希/令牌版本/强制改密/会话/审计；重新启用后可重置',
+      async () => {
+        await withHarness('reset_disabled', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+
+          const snapshotUser = async (userId: string) => {
+            const user = await appDb.query<{
+              password_hash: string;
+              token_version: number;
+              must_change_password: boolean;
+            }>(
+              `SELECT password_hash, token_version, must_change_password FROM users WHERE id = $1`,
+              [userId],
+            );
+            const sessions = await appDb.query<{ id: string; revoked_at: Date | null }>(
+              `SELECT id, revoked_at FROM auth_sessions WHERE user_id = $1 ORDER BY id`,
+              [userId],
+            );
+            const audit = await appDb.query<{ count: string }>(
+              `SELECT COUNT(*)::text AS count FROM auth_events WHERE target_user_id = $1`,
+              [userId],
+            );
+            return {
+              user: user.rows[0],
+              sessions: sessions.rows,
+              auditCount: audit.rows[0]?.count,
+            };
+          };
+
+          // 一、成员行停用：先建立会话行，确保「会话行不变」有实际内容可对比。
+          const inspector = fixture.users.inspectorStaff;
+          const inspectorMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            inspector.id,
+          );
+          await loginToken(app, inspector.phone);
+
+          const deactivated = await app.inject({
+            method: 'POST',
+            url: `/company/members/${inspectorMemberId}/deactivate`,
+            headers,
+          });
+          expect(deactivated.statusCode).toBe(200);
+          const memberDisabledBaseline = await snapshotUser(inspector.id);
+
+          const blockedByMember = await app.inject({
+            method: 'POST',
+            url: `/company/members/${inspectorMemberId}/reset-password`,
+            headers,
+          });
+          expect(blockedByMember.statusCode).toBe(409);
+          expect(blockedByMember.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'ACCOUNT_DISABLED',
+            message: '该成员已停用，请先启用后再重置密码',
+          });
+          expect(blockedByMember.json()).not.toHaveProperty('temporaryPassword');
+          expect(await snapshotUser(inspector.id)).toEqual(memberDisabledBaseline);
+
+          const activated = await app.inject({
+            method: 'POST',
+            url: `/company/members/${inspectorMemberId}/activate`,
+            headers,
+          });
+          expect(activated.statusCode).toBe(200);
+          const afterActivate = await app.inject({
+            method: 'POST',
+            url: `/company/members/${inspectorMemberId}/reset-password`,
+            headers,
+          });
+          expect(afterActivate.statusCode).toBe(200);
+          expect(afterActivate.json<{ temporaryPassword: string }>().temporaryPassword).toHaveLength(20);
+          expect((await snapshotUser(inspector.id)).user?.must_change_password).toBe(true);
+
+          // 二、用户账号停用（成员行仍启用）。
+          const plain = fixture.users.plainUser;
+          const plainMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, plain.id);
+          await loginToken(app, plain.phone);
+          await appDb.query(`UPDATE users SET is_active = FALSE WHERE id = $1`, [plain.id]);
+          const userDisabledBaseline = await snapshotUser(plain.id);
+
+          const blockedByUser = await app.inject({
+            method: 'POST',
+            url: `/company/members/${plainMemberId}/reset-password`,
+            headers,
+          });
+          expect(blockedByUser.statusCode).toBe(409);
+          expect(blockedByUser.json<{ code: string }>().code).toBe('ACCOUNT_DISABLED');
+          expect(blockedByUser.json()).not.toHaveProperty('temporaryPassword');
+          expect(await snapshotUser(plain.id)).toEqual(userDisabledBaseline);
+
+          await appDb.query(`UPDATE users SET is_active = TRUE WHERE id = $1`, [plain.id]);
+          const afterUserEnable = await app.inject({
+            method: 'POST',
+            url: `/company/members/${plainMemberId}/reset-password`,
+            headers,
+          });
+          expect(afterUserEnable.statusCode).toBe(200);
+          expect(afterUserEnable.json<{ temporaryPassword: string }>().temporaryPassword).toHaveLength(20);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       'P2-2：新增公司管理员整体事务回滚，失败重试不再 409',
       async () => {
         await withHarness('create_transaction', async ({ app, appDb, fixture }) => {

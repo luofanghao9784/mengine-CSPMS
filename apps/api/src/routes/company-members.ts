@@ -444,6 +444,18 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能重置公司管理员');
           return;
         }
+        // F-94b：停用成员（成员行或用户账号任一停用）不允许被重置为可登录状态。
+        // 放在权限/角色校验之后，保持原有拒绝路径不变；此时尚未写入任何数据。
+        if (!target.isActive) {
+          sendError(
+            reply,
+            request.id,
+            409,
+            ERROR_CODES.accountDisabled,
+            '该成员已停用，请先启用后再重置密码',
+          );
+          return;
+        }
 
         const { temporaryPassword } = await resetUserPassword(deps.db, {
           targetUserId: target.userId,
