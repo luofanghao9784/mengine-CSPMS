@@ -1,0 +1,626 @@
+/**
+ * F-92 平台知识库集成用例。
+ *
+ * 覆盖：平台管理员七目录与上传/列表/详情/预览/下载/删除、文件类型白名单与文件头校验、
+ * 非平台账号 401/403、公司端只读 kb270 并读到平台下发文件、公司管理员不能删平台文件、
+ * 平台文件与公司文件分表存放、跨租户公司私有文件隔离不变。
+ */
+
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { buildApp, type AppHandle } from '../app.ts';
+import { createDb, type Db } from '../data/db.ts';
+import { dropSchema, withSchema } from '../db/test-database.ts';
+import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
+import {
+  DEFAULT_FILE_BATCH_MAX_BYTES,
+  DEFAULT_FILE_MAX_BYTES,
+  DEFAULT_FILE_STORAGE_DIR,
+  type ApiEnv,
+} from '../env.ts';
+import { type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
+
+const BASE_ENV: ApiEnv = {
+  APP_ENV: 'test',
+  PORT: 3100,
+  HOST: '127.0.0.1',
+  LOG_LEVEL: 'trace',
+  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_TTL_SECONDS: 3600,
+  TOKEN_REMEMBER_TTL_SECONDS: 604_800,
+  TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
+  PASSWORD_HASH_MEMORY_COST_KIB: 19_456,
+  PASSWORD_HASH_TIME_COST: 2,
+  PASSWORD_HASH_PARALLELISM: 1,
+  LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 50,
+  LOGIN_RATE_LIMIT_PHONE_WINDOW_SECONDS: 900,
+  LOGIN_RATE_LIMIT_PHONE_LOCK_SECONDS: 900,
+  LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 100,
+  LOGIN_RATE_LIMIT_IP_WINDOW_SECONDS: 900,
+  LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 900,
+  TRUST_PROXY: '127.0.0.1',
+  FILE_STORAGE_DIR: DEFAULT_FILE_STORAGE_DIR,
+  FILE_MAX_BYTES: DEFAULT_FILE_MAX_BYTES,
+  FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
+};
+
+const PDF_CONTENT = Buffer.from('%PDF-1.4\n演示-平台知识库文件内容（测试）\n%%EOF\n', 'utf8');
+
+const PLATFORM_FOLDERS = [
+  { code: 'kb270', name: '平台知识库（国标）' },
+  { code: 'kb272', name: '主管部门下发文件' },
+  { code: 'kb273', name: '建设单位下发文件' },
+  { code: 'kb274', name: '公司下发文件' },
+  { code: 'kb275', name: '项目上报文件' },
+  { code: 'kb276', name: '规范标准' },
+  { code: 'kb277', name: '公司标准' },
+] as const;
+
+interface Harness {
+  readonly app: AppHandle['app'];
+  readonly db: Db;
+  readonly fixture: AccessFixture;
+  readonly storageDir: string;
+}
+
+function auth(token: string, tenantId?: string): Record<string, string> {
+  return tenantId === undefined
+    ? { authorization: `Bearer ${token}` }
+    : { authorization: `Bearer ${token}`, 'x-tenant-id': tenantId };
+}
+
+function json<T>(response: { json: () => unknown }): T {
+  return response.json() as T;
+}
+
+interface MultipartFileInput {
+  readonly name: string;
+  readonly content: Buffer;
+  readonly contentType?: string;
+}
+
+function buildMultipart(
+  fields: readonly (readonly [string, string])[],
+  file: MultipartFileInput,
+): { readonly payload: Buffer; readonly headers: Record<string, string> } {
+  const boundary = `----mengine-f92-${randomUUID()}`;
+  const chunks: Buffer[] = [];
+  for (const [name, value] of fields) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+        'utf8',
+      ),
+    );
+  }
+  chunks.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n` +
+        `Content-Type: ${file.contentType ?? 'application/octet-stream'}\r\n\r\n`,
+      'utf8',
+    ),
+  );
+  chunks.push(file.content);
+  chunks.push(Buffer.from('\r\n'));
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+  return {
+    payload: Buffer.concat(chunks),
+    headers: {
+      'content-type': `multipart/form-data; boundary=${boundary}`,
+      'content-length': String(chunks.reduce((sum, chunk) => sum + chunk.length, 0)),
+    },
+  };
+}
+
+interface UploadInput {
+  readonly token: string;
+  readonly url: string;
+  readonly tenantId?: string;
+  readonly fileName?: string;
+  readonly folderCode?: string;
+  readonly publication?: string;
+  readonly file?: MultipartFileInput;
+}
+
+async function upload(
+  app: AppHandle['app'],
+  input: UploadInput,
+): Promise<{ readonly statusCode: number; readonly body: Record<string, unknown> }> {
+  const fields: (readonly [string, string])[] = [];
+  if (input.folderCode !== undefined) fields.push(['folderCode', input.folderCode]);
+  if (input.publication !== undefined) fields.push(['publication', input.publication]);
+  fields.push(['fileName', input.fileName ?? '演示-平台知识库文件（测试）']);
+  const multipart = buildMultipart(
+    fields,
+    input.file ?? { name: '演示-平台知识库文件（测试）.pdf', content: PDF_CONTENT },
+  );
+  const response = await app.inject({
+    method: 'POST',
+    url: input.url,
+    headers: { ...auth(input.token, input.tenantId), ...multipart.headers },
+    payload: multipart.payload,
+  });
+  const body = response.statusCode === 204 ? {} : json<Record<string, unknown>>(response);
+  return { statusCode: response.statusCode, body };
+}
+
+interface InsertPlatformFileInput {
+  readonly uploaderUserId: string;
+  readonly folderCode: string;
+  readonly fileName?: string;
+  readonly createdAt?: string;
+}
+
+/** 直接插入平台文件行，用于列表筛选与跨租户读取；storage 内容不参与这些断言。 */
+async function insertPlatformFile(db: Db, input: InsertPlatformFileInput): Promise<string> {
+  const id = randomUUID();
+  await db.query(
+    `INSERT INTO platform_knowledge_files
+       (id, folder_code, file_name, original_name, extension, mime_type, size_bytes, sha256,
+        storage_key, publication, keywords, uploaded_by_user_id, created_at)
+     VALUES ($1, $2, $3, $4, 'pdf', 'application/pdf', 9, $5, $6, 'kb_normal', '{}', $7, $8)`,
+    [
+      id,
+      input.folderCode,
+      input.fileName ?? `演示-平台文件-${id.slice(0, 6)}（测试）`,
+      `演示-平台原文件-${id.slice(0, 6)}（测试）.pdf`,
+      'a'.repeat(64),
+      `platform/kb/${id}`,
+      input.uploaderUserId,
+      input.createdAt ?? '2026-03-01T02:00:00Z',
+    ],
+  );
+  return id;
+}
+
+async function countPlatformFiles(db: Db): Promise<number> {
+  const result = await db.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM platform_knowledge_files`,
+  );
+  return result.rows[0]?.count ?? 0;
+}
+
+async function countDocumentFiles(db: Db): Promise<number> {
+  const result = await db.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM document_files`,
+  );
+  return result.rows[0]?.count ?? 0;
+}
+
+describe('F-92 平台知识库', () => {
+  registerDatabaseSuite('平台知识库', (database: DatabaseSuite) => {
+    const { config } = database;
+
+    async function withHarness(tag: string, run: (harness: Harness) => Promise<void>): Promise<void> {
+      const schema = `${config.schema}_${tag}`;
+      const url = withSchema(config.migrationUrl, schema);
+      expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+      const db = createDb(url);
+      const storageDir = path.join(
+        await mkdtemp(path.join(tmpdir(), `mengine-f92-${tag}-`)),
+        'files',
+      );
+      await mkdir(storageDir, { recursive: true });
+      const handle = buildApp({
+        env: { ...BASE_ENV, FILE_STORAGE_DIR: storageDir },
+        db,
+        sink: { write: () => undefined },
+      });
+      await handle.app.ready();
+      try {
+        const fixture = await seedAccessFixture(db);
+        await run({ app: handle.app, db, fixture, storageDir });
+      } finally {
+        await handle.app.close();
+        await handle.database.close();
+        await db.close();
+        await rm(path.dirname(storageDir), { recursive: true, force: true });
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }
+
+    it('验收 1：平台管理员七目录、上传/列表/详情/预览/下载内容一致、删除与分表存放', async () => {
+      await withHarness('platform_crud', async ({ app, db, fixture }) => {
+        const token = await loginToken(app, fixture.users.platformAdmin.phone);
+
+        const folders = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/folders',
+          headers: auth(token),
+        });
+        expect(folders.statusCode).toBe(200);
+        const folderBody = json<{
+          folders: { code: string; name: string; count: number; readOnly: boolean }[];
+        }>(folders);
+        expect(folderBody.folders.map((item) => ({ code: item.code, name: item.name }))).toEqual([
+          ...PLATFORM_FOLDERS,
+        ]);
+        expect(folderBody.folders.every((item) => item.readOnly === false)).toBe(true);
+        expect(folderBody.folders.every((item) => item.count === 0)).toBe(true);
+
+        const created = await upload(app, {
+          token,
+          url: '/platform/knowledge/files',
+          folderCode: 'kb270',
+          fileName: '演示-国标规范汇编（测试）',
+        });
+        expect(created.statusCode).toBe(201);
+        expect(created.body.folderCode).toBe('kb270');
+        expect(created.body.folderName).toBe('平台知识库（国标）');
+        expect(created.body.fileName).toBe('演示-国标规范汇编（测试）');
+        expect(created.body.publication).toBe('kb_normal');
+        expect(created.body.canDelete).toBe(true);
+        const fileId = String(created.body.id);
+
+        const row = await db.query<{ folder_code: string; storage_key: string }>(
+          `SELECT folder_code, storage_key FROM platform_knowledge_files WHERE id = $1`,
+          [fileId],
+        );
+        expect(row.rows[0]?.folder_code).toBe('kb270');
+        expect(row.rows[0]?.storage_key.startsWith('platform/kb/')).toBe(true);
+        expect(await countPlatformFiles(db)).toBe(1);
+        expect(await countDocumentFiles(db)).toBe(0);
+
+        const listed = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&page=1&pageSize=10',
+          headers: auth(token),
+        });
+        expect(listed.statusCode).toBe(200);
+        expect(json<{ total: number; items: { id: string }[] }>(listed).total).toBe(1);
+        expect(json<{ items: { id: string }[] }>(listed).items[0]?.id).toBe(fileId);
+
+        const detail = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${fileId}`,
+          headers: auth(token),
+        });
+        expect(detail.statusCode).toBe(200);
+        expect(json<{ id: string; downloadCount: number; uploadedByName: string }>(detail)).toMatchObject({
+          id: fileId,
+          downloadCount: 0,
+        });
+        expect(json<{ uploadedByName: string }>(detail).uploadedByName).toContain('平台管理员');
+
+        const downloaded = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${fileId}/download`,
+          headers: auth(token),
+        });
+        expect(downloaded.statusCode).toBe(200);
+        expect(downloaded.headers['content-disposition']).toContain('attachment');
+        expect(downloaded.headers['content-disposition']).toContain("filename*=UTF-8''");
+        expect(downloaded.headers['x-content-type-options']).toBe('nosniff');
+        expect(downloaded.rawPayload.equals(PDF_CONTENT)).toBe(true);
+
+        const previewed = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${fileId}/preview`,
+          headers: auth(token),
+        });
+        expect(previewed.statusCode).toBe(200);
+        expect(previewed.headers['content-disposition']).toContain('inline');
+        expect(previewed.headers['content-security-policy']).toBe('sandbox');
+        expect(previewed.rawPayload.equals(PDF_CONTENT)).toBe(true);
+
+        const after = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${fileId}`,
+          headers: auth(token),
+        });
+        expect(json<{ downloadCount: number }>(after).downloadCount).toBe(1);
+
+        const second = await upload(app, {
+          token,
+          url: '/platform/knowledge/files',
+          folderCode: 'kb276',
+          fileName: '演示-平台规范库（测试）',
+        });
+        expect(second.statusCode).toBe(201);
+        const secondId = String(second.body.id);
+        const deleted = await app.inject({
+          method: 'DELETE',
+          url: `/platform/knowledge/files/${secondId}`,
+          headers: auth(token),
+        });
+        expect(deleted.statusCode).toBe(204);
+        const deletedDetail = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${secondId}`,
+          headers: auth(token),
+        });
+        expect(deletedDetail.statusCode).toBe(404);
+        expect(await countPlatformFiles(db)).toBe(1);
+      });
+    });
+
+    it('验收 2：筛选按 UTC+8 日期、文件名 % 与 _ 按字面匹配、分页', async () => {
+      await withHarness('filters', async ({ app, db, fixture }) => {
+        const token = await loginToken(app, fixture.users.platformAdmin.phone);
+        const percentId = await insertPlatformFile(db, {
+          uploaderUserId: fixture.users.platformAdmin.id,
+          folderCode: 'kb270',
+          fileName: '演示-进度100%完成（测试）',
+        });
+        const underscoreId = await insertPlatformFile(db, {
+          uploaderUserId: fixture.users.platformAdmin.id,
+          folderCode: 'kb270',
+          fileName: '演示-下划线_文件（测试）',
+        });
+        await insertPlatformFile(db, {
+          uploaderUserId: fixture.users.platformAdmin.id,
+          folderCode: 'kb270',
+          fileName: '演示-旧日期文件（测试）',
+          createdAt: '2026-01-01T02:00:00Z',
+        });
+
+        const percent = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&keyword=%25&page=1&pageSize=50',
+          headers: auth(token),
+        });
+        expect(percent.statusCode).toBe(200);
+        expect(json<{ total: number; items: { id: string }[] }>(percent).total).toBe(1);
+        expect(json<{ items: { id: string }[] }>(percent).items[0]?.id).toBe(percentId);
+
+        const underscore = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&keyword=_&page=1&pageSize=50',
+          headers: auth(token),
+        });
+        expect(json<{ total: number; items: { id: string }[] }>(underscore).total).toBe(1);
+        expect(json<{ items: { id: string }[] }>(underscore).items[0]?.id).toBe(underscoreId);
+
+        const ranged = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&from=2026-03-01&to=2026-03-02&page=1&pageSize=50',
+          headers: auth(token),
+        });
+        expect(json<{ total: number }>(ranged).total).toBe(2);
+
+        const paged = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&page=2&pageSize=2',
+          headers: auth(token),
+        });
+        expect(paged.statusCode).toBe(200);
+        expect(json<{ total: number; items: unknown[] }>(paged).total).toBe(3);
+        expect(json<{ items: unknown[] }>(paged).items).toHaveLength(1);
+      });
+    });
+
+    it('验收 3：双向权限——非平台 401/403，公司只读平台下发文件、不能删除平台文件', async () => {
+      await withHarness('permissions', async ({ app, db, fixture }) => {
+        const tenantId = fixture.tenantA.tenantId;
+        const platformToken = await loginToken(app, fixture.users.platformAdmin.phone);
+        const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+        const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+        const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+        const externalToken = await loginToken(app, fixture.users.extContractor.phone);
+
+        const created = await upload(app, {
+          token: platformToken,
+          url: '/platform/knowledge/files',
+          folderCode: 'kb270',
+          fileName: '演示-平台下发国标（测试）',
+        });
+        expect(created.statusCode).toBe(201);
+        const platformFileId = String(created.body.id);
+
+        const anonymous = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/folders',
+        });
+        expect(anonymous.statusCode).toBe(401);
+
+        for (const [label, token] of Object.entries({
+          companyAdmin: ownerToken,
+          plain: plainToken,
+          readonly: readonlyToken,
+          external: externalToken,
+        })) {
+          const list = await app.inject({
+            method: 'GET',
+            url: '/platform/knowledge/files?folder=kb270&page=1&pageSize=10',
+            headers: auth(token),
+          });
+          expect(list.statusCode, label).toBe(403);
+          const write = await upload(app, {
+            token,
+            url: '/platform/knowledge/files',
+            folderCode: 'kb270',
+          });
+          expect(write.statusCode, label).toBe(403);
+          const remove = await app.inject({
+            method: 'DELETE',
+            url: `/platform/knowledge/files/${platformFileId}`,
+            headers: auth(token),
+          });
+          expect(remove.statusCode, label).toBe(403);
+        }
+
+        const companyFolders = await app.inject({
+          method: 'GET',
+          url: '/company/knowledge/folders',
+          headers: auth(ownerToken, tenantId),
+        });
+        expect(companyFolders.statusCode).toBe(200);
+        const platformFolder = json<{ folders: { code: string; count: number; readOnly: boolean }[] }>(
+          companyFolders,
+        ).folders.find((item) => item.code === 'kb270');
+        expect(platformFolder?.count).toBe(1);
+        expect(platformFolder?.readOnly).toBe(true);
+
+        for (const token of [ownerToken, plainToken, readonlyToken]) {
+          const listed = await app.inject({
+            method: 'GET',
+            url: '/company/knowledge/files?folder=kb270&page=1&pageSize=10',
+            headers: auth(token, tenantId),
+          });
+          expect(listed.statusCode).toBe(200);
+          const item = json<{ total: number; items: { id: string; canDelete: boolean }[] }>(
+            listed,
+          ).items.find((row) => row.id === platformFileId);
+          expect(item?.canDelete).toBe(false);
+
+          const detail = await app.inject({
+            method: 'GET',
+            url: `/company/knowledge/files/${platformFileId}`,
+            headers: auth(token, tenantId),
+          });
+          expect(detail.statusCode).toBe(200);
+          expect(json<{ canDelete: boolean; folderCode: string }>(detail)).toMatchObject({
+            canDelete: false,
+            folderCode: 'kb270',
+          });
+
+          const downloaded = await app.inject({
+            method: 'GET',
+            url: `/company/knowledge/files/${platformFileId}/download`,
+            headers: auth(token, tenantId),
+          });
+          expect(downloaded.statusCode).toBe(200);
+          expect(downloaded.rawPayload.equals(PDF_CONTENT)).toBe(true);
+
+          const previewed = await app.inject({
+            method: 'GET',
+            url: `/company/knowledge/files/${platformFileId}/preview`,
+            headers: auth(token, tenantId),
+          });
+          expect(previewed.statusCode).toBe(200);
+          expect(previewed.rawPayload.equals(PDF_CONTENT)).toBe(true);
+        }
+
+        const companyDelete = await app.inject({
+          method: 'DELETE',
+          url: `/company/knowledge/files/${platformFileId}`,
+          headers: auth(ownerToken, tenantId),
+        });
+        expect(companyDelete.statusCode).toBe(403);
+
+        const platformStillThere = await app.inject({
+          method: 'GET',
+          url: `/platform/knowledge/files/${platformFileId}`,
+          headers: auth(platformToken),
+        });
+        expect(platformStillThere.statusCode).toBe(200);
+        expect(await countPlatformFiles(db)).toBe(1);
+
+        const companyUploadPlatformFolder = await upload(app, {
+          token: ownerToken,
+          tenantId,
+          url: '/company/knowledge/files',
+          folderCode: 'kb270',
+        });
+        expect(companyUploadPlatformFolder.statusCode).toBe(400);
+        expect(companyUploadPlatformFolder.body.code).toBe('INVALID_REQUEST');
+
+        const platformWritesCompany = await upload(app, {
+          token: platformToken,
+          tenantId,
+          url: '/company/knowledge/files',
+          folderCode: 'kb274',
+        });
+        expect(platformWritesCompany.statusCode).toBe(403);
+      });
+    });
+
+    it('验收 4：平台上传沿用文件类型白名单与文件头校验，不放宽', async () => {
+      await withHarness('file_types', async ({ app, fixture }) => {
+        const token = await loginToken(app, fixture.users.platformAdmin.phone);
+        const base = { token, url: '/platform/knowledge/files', folderCode: 'kb270' };
+
+        const text = await upload(app, {
+          ...base,
+          file: { name: '演示-脚本（测试）.txt', content: Buffer.from('演示文本（测试）', 'utf8') },
+        });
+        expect(text.statusCode).toBe(400);
+        expect(text.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+
+        const executable = await upload(app, {
+          ...base,
+          file: { name: '演示-程序（测试）.exe', content: Buffer.from('MZ', 'ascii') },
+        });
+        expect(executable.statusCode).toBe(400);
+        expect(executable.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+
+        const fakePdf = await upload(app, {
+          ...base,
+          file: { name: '演示-伪造PDF（测试）.pdf', content: Buffer.from('not a pdf', 'utf8') },
+        });
+        expect(fakePdf.statusCode).toBe(400);
+        expect(fakePdf.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+        expect(fakePdf.body.message).toBe('文件内容与扩展名不符');
+
+        const empty = await upload(app, {
+          ...base,
+          file: { name: '演示-空文件（测试）.pdf', content: Buffer.alloc(0) },
+        });
+        expect(empty.statusCode).toBe(400);
+        expect(empty.body.code).toBe('INVALID_REQUEST');
+      });
+    });
+
+    it('验收 5：跨租户公司私有文件隔离不变；平台下发文件对所有公司只读可见', async () => {
+      await withHarness('cross_tenant', async ({ app, db, fixture }) => {
+        const tenantA = fixture.tenantA.tenantId;
+        const tenantB = fixture.tenantB.tenantId;
+        const tokenA = await loginToken(app, fixture.tenantA.ownerPhone);
+        const tokenB = await loginToken(app, fixture.users.otherTenantAdmin.phone);
+        const platformToken = await loginToken(app, fixture.users.platformAdmin.phone);
+
+        const companyFileA = randomUUID();
+        await db.query(
+          `INSERT INTO document_files
+             (id, tenant_id, scope_kind, project_id, folder_code, file_name, original_name,
+              extension, mime_type, size_bytes, sha256, storage_key, publication, keywords,
+              uploaded_by_user_id)
+           VALUES ($1, $2, 'tenant', NULL, 'kb272', '演示-甲公司知识（测试）',
+                   '演示-甲公司知识（测试）.pdf', 'pdf', 'application/pdf', 9, $3, $4,
+                   'kb_normal', '{}', $5)`,
+          [companyFileA, tenantA, 'b'.repeat(64), `${tenantA}/kb/${companyFileA}`, fixture.tenantA.ownerUserId],
+        );
+
+        const foreignDetail = await app.inject({
+          method: 'GET',
+          url: `/company/knowledge/files/${companyFileA}`,
+          headers: auth(tokenB, tenantB),
+        });
+        expect(foreignDetail.statusCode).toBe(404);
+        const foreignDownload = await app.inject({
+          method: 'GET',
+          url: `/company/knowledge/files/${companyFileA}/download`,
+          headers: auth(tokenB, tenantB),
+        });
+        expect(foreignDownload.statusCode).toBe(404);
+
+        const created = await upload(app, {
+          token: platformToken,
+          url: '/platform/knowledge/files',
+          folderCode: 'kb270',
+          fileName: '演示-全公司下发（测试）',
+        });
+        expect(created.statusCode).toBe(201);
+        const platformFileId = String(created.body.id);
+
+        for (const [token, tenantId] of [
+          [tokenA, tenantA],
+          [tokenB, tenantB],
+        ] as const) {
+          const detail = await app.inject({
+            method: 'GET',
+            url: `/company/knowledge/files/${platformFileId}`,
+            headers: auth(token, tenantId),
+          });
+          expect(detail.statusCode).toBe(200);
+          expect(json<{ folderCode: string }>(detail).folderCode).toBe('kb270');
+        }
+      });
+    });
+  });
+});
