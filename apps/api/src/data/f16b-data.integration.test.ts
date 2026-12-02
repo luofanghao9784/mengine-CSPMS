@@ -277,7 +277,9 @@ describe('需要真实数据库：F-16b 项目状态', () => {
 
         const illegal: ReadonlyArray<{ readonly to: ProjectStatus }> = [
           { to: 'closed' },
-          { to: 'in_progress' },
+          // F-89 起 pending_approval → in_progress 是平台「同意」的合法转换，
+          // 这里改用仍不在转换表里的 pending_approval → closing。
+          { to: 'closing' },
         ];
         for (const { to } of illegal) {
           const eventsBefore = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));

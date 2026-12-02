@@ -20,6 +20,8 @@ import {
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
+import type { PlatformUserStatsApi } from "@/components/platform/platform-user-stats-page"
+import type { PlatformPriceStatsApi } from "@/components/platform/platform-price-stats-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { HazardsApi } from "@/components/hazards/types"
@@ -83,6 +85,74 @@ function demoOverviewApi(): CompanyOverviewPageApi {
             safetyLog: null,
             contractAmount: null,
             feeProgress: null,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    }),
+  }
+}
+
+function demoPlatformUsersApi(): PlatformUserStatsApi {
+  return {
+    getPlatformUserStats: async () => ({
+      ok: true,
+      data: {
+        accountCounts: {
+          total: 6,
+          supervisionCompany: 3,
+          ownerUnit: 1,
+          contractorUnit: 1,
+          authorityUnit: 1,
+        },
+        usage: {
+          totalUserCount: 14,
+          activeUserCount: 12,
+          byTenant: [
+            {
+              tenantId: "demo-tenant-01",
+              name: "测试-监理公司（演示）",
+              userCount: 5,
+              activeUserCount: 5,
+            },
+          ],
+        },
+        customerTop: [
+          {
+            tenantId: "demo-tenant-01",
+            name: "测试-监理公司（演示）",
+            userCount: 5,
+            activeUserCount: 5,
+          },
+        ],
+      },
+    }),
+  }
+}
+
+function demoPlatformPricesApi(): PlatformPriceStatsApi {
+  return {
+    getPlatformPriceStats: async () => ({
+      ok: true,
+      data: {
+        summary: {
+          totalProjectCount: 1,
+          totalUserCount: 14,
+          totalCost: null,
+          totalAllCost: null,
+        },
+        items: [
+          {
+            id: "demo-pid-001",
+            code: "P-01",
+            name: "测试-监理项目甲（演示）",
+            startDate: "2026-01-01",
+            endDate: null,
+            memberCount: 2,
+            feePerDay: null,
+            totalFee: null,
           },
         ],
         total: 1,
@@ -312,6 +382,16 @@ describe("匿名访问来源", () => {
     })
   })
 
+  it("匿名直达平台统计页回到登录并带 returnTo", async () => {
+    window.history.pushState({}, "", "/platform/home/prices")
+    render(<AppRouter initialPathname="/platform/home/prices" />)
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get("returnTo")).toBe("/platform/home/prices")
+  })
+
   it("登录页不再提供未登录改密入口，只显示忘记密码文案", () => {
     window.history.pushState({}, "", "/login")
     render(<AppRouter initialPathname="/login" />)
@@ -493,9 +573,15 @@ describe("公司管理员（演示）", () => {
 describe("平台管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_PLATFORM_ADMIN)
 
-  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", () => {
+  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", async () => {
     window.history.pushState({}, "", "/platform/home/users")
-    render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/platform/home/users"
+        platformHomeUsersApi={demoPlatformUsersApi()}
+      />,
+    )
 
     expect(screen.getByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
     const links = within(rail()).getAllByRole("link")
@@ -515,13 +601,86 @@ describe("平台管理员（演示）", () => {
     expect(rail().style.width).toBe("248px")
     expect(document.querySelector('[data-slot="shell-brand-zh"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="shell-brand-en"]')).not.toBeNull()
+    expect(await screen.findByText("总平台账号")).toBeInTheDocument()
+  })
+
+  it("价格统计页按平台门闸渲染项目价目列表", async () => {
+    window.history.pushState({}, "", "/platform/home/prices")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/platform/home/prices"
+        platformHomePricesApi={demoPlatformPricesApi()}
+      />,
+    )
+
+    expect(screen.getByRole("heading", { level: 2, name: "价格统计" })).toBeInTheDocument()
+    expect(
+      await screen.findByRole("columnheader", { name: "项目编号" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("P-01")).toBeInTheDocument()
   })
 
   it("/platform 与 /platform/home 重定向到 /platform/home/users", async () => {
     window.history.pushState({}, "", "/platform")
-    render(<AppRouter accessSource={source} initialPathname="/platform" />)
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/platform"
+        platformHomeUsersApi={demoPlatformUsersApi()}
+      />,
+    )
     await waitFor(() => {
       expect(window.location.pathname).toBe("/platform/home/users")
+    })
+  })
+
+  it("平台管理员深链 /platform/knowledge 渲染平台知识管理库", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/platform/knowledge/folders")) {
+        return new Response(
+          JSON.stringify({
+            folders: [
+              { code: "kb270", name: "平台知识库（国标）", count: 0, readOnly: false },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )
+      }
+      return new Response(JSON.stringify({ items: [], total: 0, page: 1, pageSize: 10 }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      window.history.pushState({}, "", "/platform/knowledge")
+      render(<AppRouter accessSource={source} initialPathname="/platform/knowledge" />)
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "平台知识管理库" }),
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "上传" })).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("审批队列与全系统项目页按 section 渲染真实页面，不再走占位页", async () => {
+    window.history.pushState({}, "", "/platform/approvals/new-project")
+    const queueView = render(
+      <AppRouter accessSource={source} initialPathname="/platform/approvals/new-project" />,
+    )
+    expect(screen.getByRole("heading", { level: 2, name: "新增项目申请" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    queueView.unmount()
+
+    window.history.pushState({}, "", "/platform/projects")
+    render(<AppRouter accessSource={source} initialPathname="/platform/projects" />)
+    expect(screen.getByRole("heading", { level: 2, name: "全系统项目管理" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/platform/projects")
     })
   })
 })
@@ -542,6 +701,68 @@ describe("非平台用户访问平台分区", () => {
       const source = createDemoAccessSource(fixture)
       window.history.pushState({}, "", "/platform/home/users")
       const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
+      expect(screen.getByText("403")).toBeInTheDocument()
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员与普通用户深链 /platform/knowledge 均为 403，不渲染平台知识库", () => {
+    for (const fixture of [DEMO_COMPANY_ADMIN, DEMO_COMPANY_USER]) {
+      const source = createDemoAccessSource(fixture)
+      window.history.pushState({}, "", "/platform/knowledge")
+      const view = render(<AppRouter accessSource={source} initialPathname="/platform/knowledge" />)
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      expect(screen.queryByRole("heading", { level: 2, name: "平台知识管理库" })).not.toBeInTheDocument()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员深链 /platform/projects 与审批队列均为 403", () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    for (const path of ["/platform/projects", "/platform/approvals/new-project"]) {
+      window.history.pushState({}, "", path)
+      const view = render(<AppRouter accessSource={source} initialPathname={path} />)
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员、普通、只读、特殊、外部账号深链 /platform/home/prices 均为 403", () => {
+    const readonlyFixture = {
+      ...DEMO_COMPANY_USER,
+      companyPermissions: [],
+      tenants: [
+        {
+          ...DEMO_COMPANY_USER.tenants[0]!,
+          role: "company_readonly" as const,
+          permissions: [],
+        },
+      ],
+    }
+    const specialFixture = {
+      ...DEMO_COMPANY_USER,
+      companyPermissions: [],
+      tenants: [
+        {
+          ...DEMO_COMPANY_USER.tenants[0]!,
+          role: "company_special" as const,
+          permissions: [],
+        },
+      ],
+    }
+
+    for (const fixture of [
+      DEMO_COMPANY_ADMIN,
+      DEMO_COMPANY_USER,
+      readonlyFixture,
+      specialFixture,
+      DEMO_EXT_CONTRACTOR,
+    ]) {
+      const source = createDemoAccessSource(fixture)
+      window.history.pushState({}, "", "/platform/home/prices")
+      const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/prices" />)
       expect(screen.getByText("403")).toBeInTheDocument()
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
       view.unmount()

@@ -58,6 +58,13 @@ function secondsUntil(now: Date, target: Date): number {
 
 const PURGE_BATCH_LIMIT = 500;
 
+/** 改密限流专用固定策略：账号与 IP 两维均为 5 次失败、900 秒统计窗口、900 秒锁定。 */
+const PASSWORD_CHANGE_RATE_LIMIT = {
+  maxFailures: 5,
+  windowSeconds: 900,
+  lockSeconds: 900,
+} as const;
+
 function maxWindowSeconds(policy: LoginRateLimitPolicy): number {
   return Math.max(
     policy.phoneWindowSeconds + policy.phoneLockSeconds,
@@ -65,23 +72,35 @@ function maxWindowSeconds(policy: LoginRateLimitPolicy): number {
   );
 }
 
-/** 删除超出计数/锁定窗口很久的记录，避免表无限增长（单次有行数上限，不阻塞登录过久）。 */
+/**
+ * 删除超出计数/锁定窗口很久的记录，避免表无限增长（单次有行数上限，不阻塞登录过久）。
+ * 改密键按改密固定窗口清理，不随登录窗口配置提前或延后。
+ */
 export async function purgeStaleLoginAttempts(
   db: Db,
   policy: LoginRateLimitPolicy,
   now: Date,
 ): Promise<void> {
-  const horizonSeconds = maxWindowSeconds(policy) * 2;
-  const cutoff = new Date(now.getTime() - horizonSeconds * 1000);
+  const loginHorizonSeconds = maxWindowSeconds(policy) * 2;
+  const loginCutoff = new Date(now.getTime() - loginHorizonSeconds * 1000);
+  const changeHorizonSeconds =
+    (PASSWORD_CHANGE_RATE_LIMIT.windowSeconds + PASSWORD_CHANGE_RATE_LIMIT.lockSeconds) * 2;
+  const changeCutoff = new Date(now.getTime() - changeHorizonSeconds * 1000);
   await db.query(
     `DELETE FROM login_attempts
      WHERE ctid IN (
        SELECT ctid FROM login_attempts
-       WHERE (locked_until IS NULL OR locked_until < $1)
-         AND window_started_at < $1
+       WHERE CASE
+         WHEN key_type IN ('password_change_user', 'password_change_ip') THEN
+           (locked_until IS NULL OR locked_until < $2)
+           AND window_started_at < $2
+         ELSE
+           (locked_until IS NULL OR locked_until < $1)
+           AND window_started_at < $1
+       END
        LIMIT ${PURGE_BATCH_LIMIT}
      )`,
-    [cutoff],
+    [loginCutoff, changeCutoff],
   );
 }
 
@@ -238,10 +257,9 @@ export async function checkPasswordChangeRateLimit(
   return { blocked: false };
 }
 
-/** 旧密码校验失败后递增账号与来源 IP 的改密失败计数。 */
+/** 旧密码校验失败后递增账号与来源 IP 的改密失败计数（使用改密专用固定策略）。 */
 export async function recordPasswordChangeFailure(
   db: Db,
-  policy: LoginRateLimitPolicy,
   userId: string,
   sourceIp: string,
   appEnv: string,
@@ -251,17 +269,17 @@ export async function recordPasswordChangeFailure(
   await recordFailureForKey(db, {
     keyType: 'password_change_user',
     keyValue: userId,
-    maxFailures: policy.phoneMaxFailures,
-    windowSeconds: policy.phoneWindowSeconds,
-    lockSeconds: policy.phoneLockSeconds,
+    maxFailures: PASSWORD_CHANGE_RATE_LIMIT.maxFailures,
+    windowSeconds: PASSWORD_CHANGE_RATE_LIMIT.windowSeconds,
+    lockSeconds: PASSWORD_CHANGE_RATE_LIMIT.lockSeconds,
   }, now);
 
   await recordFailureForKey(db, {
     keyType: 'password_change_ip',
     keyValue: sourceIp,
-    maxFailures: policy.ipMaxFailures,
-    windowSeconds: policy.ipWindowSeconds,
-    lockSeconds: policy.ipLockSeconds,
+    maxFailures: PASSWORD_CHANGE_RATE_LIMIT.maxFailures,
+    windowSeconds: PASSWORD_CHANGE_RATE_LIMIT.windowSeconds,
+    lockSeconds: PASSWORD_CHANGE_RATE_LIMIT.lockSeconds,
   }, now);
 }
 
