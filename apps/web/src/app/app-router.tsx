@@ -17,6 +17,7 @@ import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
+import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
 import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
 import {
@@ -450,6 +451,7 @@ export function AppRouter({
 
 /**
  * F-87：平台分支只按 section 替换已实现的统计页，其余 section 继续走占位页。
+ * F-92：知识库 section 渲染平台知识管理库。
  * 平台门闸在调用前已校验 `accessSource.isPlatformAdmin`。
  */
 function renderPlatformPage(
@@ -466,6 +468,9 @@ function renderPlatformPage(
   }
   if (section === "company/accounts") {
     return <PlatformTenantAccountsPage />
+  }
+  if (section === "knowledge") {
+    return <PlatformKnowledgePage />
   }
   if (section === "approvals/new-project") {
     return <PlatformProjectQueuePage queue="new" />

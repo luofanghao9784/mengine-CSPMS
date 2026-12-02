@@ -189,7 +189,7 @@ export function KnowledgeUploadDialog({
                   value={folderCode}
                   items={[
                     ...uploadFolders.map((folder) => ({ value: folder.code, label: folder.name })),
-                    { value: "kb270", label: `${PLATFORM_FOLDER_NAME}（待接入）` },
+                    { value: "kb270", label: `${PLATFORM_FOLDER_NAME}（平台维护，只读）` },
                   ]}
                   onValueChange={(value) => setFolderCode(value ?? "")}
                 >
@@ -203,12 +203,12 @@ export function KnowledgeUploadDialog({
                       </SelectItem>
                     ))}
                     <SelectItem value="kb270" disabled>
-                      {PLATFORM_FOLDER_NAME}（待接入）
+                      {PLATFORM_FOLDER_NAME}（平台维护，只读）
                     </SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">
-                  「{PLATFORM_FOLDER_NAME}」由平台维护，本系统暂不支持上传。
+                  「{PLATFORM_FOLDER_NAME}」由平台维护，公司端只读，不支持公司上传。
                 </p>
               </>
             ) : (
