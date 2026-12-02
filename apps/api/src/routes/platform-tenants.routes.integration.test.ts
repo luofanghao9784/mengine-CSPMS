@@ -9,6 +9,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
+import { findActiveProjectMemberForUser } from '../data/project-access.ts';
+import { addProjectMember } from '../data/project-members.ts';
+import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
+import { pScope, tScope } from '../data/test-scope.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { createSchema, dropSchema, withSchema } from '../db/test-database.ts';
 import {
@@ -662,6 +666,212 @@ describe('F-88 平台监理公司管理接口', () => {
             headers: { authorization: `Bearer ${token}` },
           });
           expect(deleted.statusCode).toBe(204);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '停用公司后，多公司成员重新登录不再看到该公司项目，原项目访问被拒',
+      async () => {
+        await withHarness('tenant_disabled_projects', async (h) => {
+          const companyUserRoleId = await findRoleIdByCode(h.appDb, 'company_user');
+          const memberB = await addTenantMember(h.appDb, tScope(h.fixture.tenantB.tenantId), {
+            userId: h.fixture.users.plainUser.id,
+            kind: 'staff',
+            roleId: companyUserRoleId,
+          });
+          await addProjectMember(
+            h.appDb,
+            pScope(h.fixture.tenantB.tenantId, h.fixture.tenantB.projectId),
+            { tenantMemberId: memberB.id, position: 'prof_supervisor' },
+          );
+
+          const platform = await platformToken(h.app, h.fixture);
+          const beforeDisable = await findActiveProjectMemberForUser(
+            h.appDb,
+            h.fixture.users.plainUser.id,
+            h.fixture.tenantA.projectAId,
+          );
+          expect(beforeDisable).not.toBeNull();
+
+          const deactivated = await h.app.inject({
+            method: 'POST',
+            url: `/platform/tenants/${h.fixture.tenantA.tenantId}/deactivate`,
+            headers: { authorization: `Bearer ${platform}` },
+          });
+          expect(deactivated.statusCode).toBe(200);
+
+          const afterDisable = await findActiveProjectMemberForUser(
+            h.appDb,
+            h.fixture.users.plainUser.id,
+            h.fixture.tenantA.projectAId,
+          );
+          expect(afterDisable).toBeNull();
+
+          const relogin = await login(
+            h.app,
+            h.fixture.users.plainUser.phone,
+            ACCESS_TEST_PASSWORD,
+          );
+          expect(relogin.statusCode).toBe(200);
+          const reloginToken = relogin.body.token;
+          expect(reloginToken).toBeDefined();
+
+          const me = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${reloginToken}` },
+          });
+          expect(me.statusCode).toBe(200);
+          const meBody = me.json<{
+            tenants: { tenantId: string }[];
+            projects: { projectId: string; tenantId: string }[];
+          }>();
+          expect(meBody.tenants.map((tenant) => tenant.tenantId)).toEqual([
+            h.fixture.tenantB.tenantId,
+          ]);
+          expect(meBody.projects.map((project) => project.projectId)).toEqual([
+            h.fixture.tenantB.projectId,
+          ]);
+          expect(
+            meBody.projects.some((project) => project.projectId === h.fixture.tenantA.projectAId),
+          ).toBe(false);
+          expect(
+            meBody.projects.some((project) => project.tenantId === h.fixture.tenantA.tenantId),
+          ).toBe(false);
+
+          const projectBAccess = await h.app.inject({
+            method: 'GET',
+            url: `/projects/${h.fixture.tenantB.projectId}/access`,
+            headers: { authorization: `Bearer ${reloginToken}` },
+          });
+          expect(projectBAccess.statusCode).toBe(200);
+
+          const projectAAccess = await h.app.inject({
+            method: 'GET',
+            url: `/projects/${h.fixture.tenantA.projectAId}/access`,
+            headers: { authorization: `Bearer ${reloginToken}` },
+          });
+          expect(projectAAccess.statusCode).toBe(403);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '多公司成员：仍有启用公司时可重新登录；只剩停用公司且其他公司成员被停用时 403 TENANT_DISABLED',
+      async () => {
+        await withHarness('tenant_login_gate', async (h) => {
+          const companyUserRoleId = await findRoleIdByCode(h.appDb, 'company_user');
+          const memberB = await addTenantMember(h.appDb, tScope(h.fixture.tenantB.tenantId), {
+            userId: h.fixture.users.plainUser.id,
+            kind: 'staff',
+            roleId: companyUserRoleId,
+          });
+
+          const platform = await platformToken(h.app, h.fixture);
+          const deactivated = await h.app.inject({
+            method: 'POST',
+            url: `/platform/tenants/${h.fixture.tenantA.tenantId}/deactivate`,
+            headers: { authorization: `Bearer ${platform}` },
+          });
+          expect(deactivated.statusCode).toBe(200);
+
+          const stillHasActiveCompany = await login(
+            h.app,
+            h.fixture.users.plainUser.phone,
+            ACCESS_TEST_PASSWORD,
+          );
+          expect(stillHasActiveCompany.statusCode).toBe(200);
+          expect(stillHasActiveCompany.body.token).toBeDefined();
+
+          const tenantBAdminToken = await loginToken(
+            h.app,
+            h.fixture.users.otherTenantAdmin.phone,
+            ACCESS_TEST_PASSWORD,
+          );
+          const memberDeactivated = await h.app.inject({
+            method: 'POST',
+            url: `/company/members/${memberB.id}/deactivate`,
+            headers: {
+              authorization: `Bearer ${tenantBAdminToken}`,
+              'x-tenant-id': h.fixture.tenantB.tenantId,
+            },
+          });
+          expect(memberDeactivated.statusCode).toBe(200);
+
+          const blocked = await login(
+            h.app,
+            h.fixture.users.plainUser.phone,
+            ACCESS_TEST_PASSWORD,
+          );
+          expect(blocked.statusCode).toBe(403);
+          expect(blocked.body.code).toBe('TENANT_DISABLED');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '开通与编辑联系人电话拒绝内部空白：400 且不新增公司/账号、不改原值',
+      async () => {
+        await withHarness('tenant_phone_space', async (h) => {
+          const token = await platformToken(h.app, h.fixture);
+          const countRows = async () => {
+            const result = await h.appDb.query<{ tenants: string; users: string }>(
+              `SELECT (SELECT count(*) FROM tenants)::text AS tenants,
+                      (SELECT count(*) FROM users)::text AS users`,
+            );
+            return result.rows[0];
+          };
+
+          const before = await countRows();
+          const validPhone = nextUniqueTestPhone();
+          const spacedPhone = `${validPhone.slice(0, 4)} ${validPhone.slice(4)}`;
+          const create = await h.app.inject({
+            method: 'POST',
+            url: '/platform/tenants',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              name: `测试-空白电话（测试）-${Date.now()}`,
+              contactName: '测试-空白联系人（测试）',
+              contactPhone: spacedPhone,
+            },
+          });
+          expect(create.statusCode).toBe(400);
+          expect(create.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+          const afterCreate = await countRows();
+          expect(afterCreate?.tenants).toBe(before?.tenants);
+          expect(afterCreate?.users).toBe(before?.users);
+
+          const created = await createTenant(h, token, {
+            name: `测试-空白电话编辑（测试）-${Date.now()}`,
+            contactName: '测试-空白电话编辑联系人（测试）',
+            contactPhone: validPhone,
+          });
+
+          const update = await h.app.inject({
+            method: 'PATCH',
+            url: `/platform/tenants/${created.tenant.id}`,
+            headers: { authorization: `Bearer ${token}` },
+            payload: {
+              name: created.tenant.name,
+              contactName: created.tenant.contactName,
+              contactPhone: spacedPhone,
+              isActive: true,
+            },
+          });
+          expect(update.statusCode).toBe(400);
+          expect(update.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+
+          const detail = await h.app.inject({
+            method: 'GET',
+            url: `/platform/tenants/${created.tenant.id}`,
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(detail.statusCode).toBe(200);
+          expect(detail.json<{ contactPhone: string }>().contactPhone).toBe(validPhone);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

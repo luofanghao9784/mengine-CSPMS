@@ -169,6 +169,20 @@ describe("PlatformTenantAccountsPage 添加", () => {
     expect(screen.queryByRole("heading", { name: "公司已开通" })).not.toBeInTheDocument()
     expect(harness.create).toHaveBeenCalledTimes(1)
   })
+
+  it("联系人电话含内部空白时提示且不调用开通接口", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage()
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.type(screen.getByLabelText(/公司名称/u), CREATED_ROW.name)
+    await user.type(screen.getByLabelText(/联系人姓名/u), CREATED_ROW.contactName)
+    await user.type(screen.getByLabelText(/联系人电话/u), "137 0000 0003")
+    await user.click(screen.getByRole("button", { name: "确认" }))
+
+    expect(screen.getByText("联系人电话不能包含空格")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "公司查看" })).toBeInTheDocument()
+    expect(harness.create).not.toHaveBeenCalled()
+  })
 })
 
 describe("PlatformTenantAccountsPage 编辑与启停", () => {
@@ -196,6 +210,21 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
       remark: "测试-备注甲（测试）",
       isActive: true,
     })
+  })
+
+  it("编辑联系人电话含内部空白时提示且不调用保存接口", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage()
+    const activeRow = screen.getByText(ACTIVE_ROW.name).closest("tr") as HTMLElement
+    await user.click(within(activeRow).getByRole("button", { name: "编辑" }))
+
+    const contactPhone = await screen.findByDisplayValue("13800000001")
+    await user.clear(contactPhone)
+    await user.type(contactPhone, "138 0000 0001")
+    await user.click(screen.getByRole("button", { name: "确认" }))
+
+    expect(screen.getByText("联系人电话不能包含空格")).toBeInTheDocument()
+    expect(harness.update).not.toHaveBeenCalled()
   })
 
   it("停用需二次确认，确认后才调用接口", async () => {
@@ -261,5 +290,22 @@ describe("validatePlatformTenantValues", () => {
         remark: "字".repeat(201),
       }),
     ).toBe("备注不得超过 200 字")
+  })
+
+  it("联系人电话拒绝内部空白", () => {
+    expect(
+      validatePlatformTenantValues({
+        name: "测试-公司（测试）",
+        contactName: "测试-人",
+        contactPhone: "138 0000 0001",
+      }),
+    ).toBe("联系人电话不能包含空格")
+    expect(
+      validatePlatformTenantValues({
+        name: "测试-公司（测试）",
+        contactName: "测试-人",
+        contactPhone: "13800000001",
+      }),
+    ).toBeNull()
   })
 })

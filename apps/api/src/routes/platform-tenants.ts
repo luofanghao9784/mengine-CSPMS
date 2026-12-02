@@ -40,7 +40,13 @@ export interface PlatformTenantsRoutesDeps {
   readonly env: ApiEnv;
 }
 
-const phoneSchema = z.string().trim().min(3).max(20);
+/** 联系人电话与登录页同口径：去掉首尾空白后 3–20 位，且不得含任何空白（含内部空格）。 */
+const phoneSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(20)
+  .refine((value) => !/\s/u.test(value), { message: '联系人电话不能包含空格' });
 
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

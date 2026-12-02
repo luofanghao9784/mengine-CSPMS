@@ -58,6 +58,7 @@ export function validatePlatformTenantValues(values: FormDialogValues): string |
   if (contactName.length === 0) return "请填写联系人姓名"
   if (contactName.length > 50) return "联系人姓名不得超过 50 字"
   const phone = values.contactPhone?.trim() ?? ""
+  if (/\s/u.test(phone)) return "联系人电话不能包含空格"
   if (phone.length < 3 || phone.length > 20) return "联系人电话长度需在 3–20 位"
   const remark = values.remark?.trim() ?? ""
   if (remark.length > 200) return "备注不得超过 200 字"

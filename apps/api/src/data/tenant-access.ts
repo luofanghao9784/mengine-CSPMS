@@ -100,24 +100,31 @@ export async function listActiveTenantMembershipsForUser(
 }
 
 /**
- * 登录门闸：用户只属于已停用公司时拒绝登录。
+ * 登录门闸：用户没有可用公司归属时拒绝登录。
  *
- * 平台管理员即使挂着某个停用公司的成员身份也仍可登录平台；
- * 没有任何公司成员关系的账号（历史/测试数据）保持原有行为，不在本任务改口径。
+ * 可用归属 = 成员启用且所属公司启用（与租户权限查询同口径）。
+ * 拒绝条件：非平台管理员、有成员记录、没有可用归属，且至少有一条成员记录属于已停用公司。
+ * 这样只停用成员、公司仍启用的账号保持原登录行为；无任何成员记录的历史/测试账号也不受影响。
  */
 export async function isLoginBlockedByDisabledTenants(db: Db, userId: string): Promise<boolean> {
   const result = await db.query<{
     is_platform_admin: boolean;
     has_any_membership: boolean;
-    has_active_tenant: boolean;
+    has_usable_membership: boolean;
+    has_disabled_tenant_membership: boolean;
   }>(
     `SELECT u.is_platform_admin,
             EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = u.id) AS has_any_membership,
             EXISTS (
               SELECT 1 FROM tenant_members tm
               INNER JOIN tenants t ON t.id = tm.tenant_id
-              WHERE tm.user_id = u.id AND t.is_active = TRUE
-            ) AS has_active_tenant
+              WHERE tm.user_id = u.id AND tm.is_active = TRUE AND t.is_active = TRUE
+            ) AS has_usable_membership,
+            EXISTS (
+              SELECT 1 FROM tenant_members tm
+              INNER JOIN tenants t ON t.id = tm.tenant_id
+              WHERE tm.user_id = u.id AND t.is_active = FALSE
+            ) AS has_disabled_tenant_membership
      FROM users u
      WHERE u.id = $1`,
     [userId],
@@ -126,5 +133,10 @@ export async function isLoginBlockedByDisabledTenants(db: Db, userId: string): P
   if (row === undefined) {
     return false;
   }
-  return !row.is_platform_admin && row.has_any_membership && !row.has_active_tenant;
+  return (
+    !row.is_platform_admin &&
+    row.has_any_membership &&
+    !row.has_usable_membership &&
+    row.has_disabled_tenant_membership
+  );
 }
