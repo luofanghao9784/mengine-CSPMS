@@ -14,6 +14,7 @@ import '../session/session-types.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { getPlatformPriceStats, getPlatformUserStats } from '../data/platform-home-stats.ts';
+import { platformAdminScopeOf, type PlatformAdminScope } from '../data/platform-scope.ts';
 import { findUserById } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -44,19 +45,20 @@ function forbidden(reply: FastifyReply, requestId: string): void {
 
 /**
  * 守卫已经校验过一次平台标记；这里按 F-86 的写法在数据侧复核，
- * 防止路由声明被误改或账号在请求过程中被停用。
+ * 复核通过后用 `platformAdminScopeOf` 构造平台跨租户范围；
+ * 账号不存在、停用或不是平台管理员时统一 403。
  */
-async function requirePlatformAdmin(
+async function requirePlatformAdminScope(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: PlatformHomeStatsRoutesDeps,
-): Promise<boolean> {
+): Promise<PlatformAdminScope | null> {
   if (request.session === undefined) {
-    return false;
+    return null;
   }
   if (deps.db === null) {
     databaseUnavailable(reply, request.id);
-    return false;
+    return null;
   }
 
   let user;
@@ -69,16 +71,17 @@ async function requirePlatformAdmin(
         'database query failed',
       );
       databaseUnavailable(reply, request.id);
-      return false;
+      return null;
     }
     throw error;
   }
 
-  if (user === null || !user.isActive || !user.isPlatformAdmin) {
+  const scope = user === null ? null : platformAdminScopeOf(user);
+  if (scope === null) {
     forbidden(reply, request.id);
-    return false;
+    return null;
   }
-  return true;
+  return scope;
 }
 
 export function registerPlatformHomeStatsRoutes(
@@ -89,7 +92,8 @@ export function registerPlatformHomeStatsRoutes(
     '/platform/home/user-stats',
     { config: { access: { platformAdmin: true } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(await requirePlatformAdmin(request, reply, deps))) {
+      const scope = await requirePlatformAdminScope(request, reply, deps);
+      if (scope === null) {
         return;
       }
       if (deps.db === null) {
@@ -97,7 +101,7 @@ export function registerPlatformHomeStatsRoutes(
       }
 
       try {
-        const stats = await getPlatformUserStats(deps.db);
+        const stats = await getPlatformUserStats(deps.db, scope);
         reply.type('application/json; charset=utf-8').send(stats);
       } catch (error) {
         if (isDbUnavailableError(error)) {
@@ -117,7 +121,8 @@ export function registerPlatformHomeStatsRoutes(
     '/platform/home/price-stats',
     { config: { access: { platformAdmin: true } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
-      if (!(await requirePlatformAdmin(request, reply, deps))) {
+      const scope = await requirePlatformAdminScope(request, reply, deps);
+      if (scope === null) {
         return;
       }
       if (deps.db === null) {
@@ -134,7 +139,7 @@ export function registerPlatformHomeStatsRoutes(
       }
 
       try {
-        const stats = await getPlatformPriceStats(deps.db, {
+        const stats = await getPlatformPriceStats(deps.db, scope, {
           page: parsed.data.page,
           pageSize: parsed.data.pageSize,
         });

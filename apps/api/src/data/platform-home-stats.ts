@@ -13,6 +13,7 @@
  */
 
 import type { Db } from './db.ts';
+import type { PlatformAdminScope } from './platform-scope.ts';
 
 export interface PlatformAccountCounts {
   /** 四类公司账号之和。 */
@@ -71,7 +72,12 @@ function toTenantUserCount(row: TenantUserCountRow): PlatformTenantUserCount {
 export const PLATFORM_CUSTOMER_TOP_LIMIT = 5;
 
 /** 用户信息统计：公司账户、平台使用用户数、客户分布 TOP5。固定 3 条查询，无 N+1。 */
-export async function getPlatformUserStats(db: Db): Promise<PlatformUserStats> {
+export async function getPlatformUserStats(
+  db: Db,
+  scope: PlatformAdminScope,
+): Promise<PlatformUserStats> {
+  // 跨租户只读统计不按租户过滤；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   const accountsResult = await db.query<AccountCountsRow>(
     `SELECT
        (SELECT COUNT(*)::int FROM tenants) AS supervision_company,
@@ -209,8 +215,11 @@ function toPriceProject(row: PriceProjectRow): PlatformPriceProject {
 /** 价格统计：真实项目清单 + 分页；收费类指标返回 null 并标注待核。 */
 export async function getPlatformPriceStats(
   db: Db,
+  scope: PlatformAdminScope,
   query: PlatformPriceQuery,
 ): Promise<PlatformPriceStats> {
+  // 跨租户只读统计不按租户过滤；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
+  void scope;
   const summaryResult = await db.query<{
     total_project_count: number;
     total_user_count: number;
