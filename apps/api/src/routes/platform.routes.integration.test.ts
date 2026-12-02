@@ -116,7 +116,7 @@ describe('F-86 平台接口门闸', () => {
     );
 
     it(
-      '/auth/me 暴露 isPlatformAdmin；平台号无租户、落点 /platform/home',
+      '/auth/me 暴露 isPlatformAdmin；平台号无租户、/platform/home/users',
       async () => {
         const schema = `${config.schema}_platform_me`;
         const url = await migrateFreshSchema(config.migrationUrl, schema);
@@ -145,7 +145,7 @@ describe('F-86 平台接口门闸', () => {
           expect(platformBody.user.isPlatformAdmin).toBe(true);
           expect(platformBody.tenants).toEqual([]);
           expect(platformBody.projects).toEqual([]);
-          expect(platformBody.landing.path).toBe('/platform/home');
+          expect(platformBody.landing.path).toBe('/platform/home/users');
           expect(JSON.stringify(platformBody)).not.toMatch(
             /password_hash|token_version|is_platform_admin/u,
           );

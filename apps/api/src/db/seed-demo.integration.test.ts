@@ -215,7 +215,7 @@ describe('需要真实数据库：F-21 演示种子', () => {
           expect(creds?.accounts.length).toBe(14);
           const platformCred = creds?.accounts.find((account) => account.key === 'platform_admin');
           expect(platformCred?.phone).toBe('10000001999');
-          expect(platformCred?.expectedLandingPath).toBe('/platform/home');
+          expect(platformCred?.expectedLandingPath).toBe('/platform/home/users');
         } finally {
           await dropSchema(config.migrationUrl, schema);
           await rm(credDir, { recursive: true, force: true });
