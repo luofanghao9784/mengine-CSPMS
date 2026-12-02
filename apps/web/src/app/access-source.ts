@@ -14,6 +14,8 @@ export interface AccessSource {
   landingPath: string
   /** F-86：平台级门闸只认后端 `/auth/me` 返回的 `user.isPlatformAdmin`。 */
   isPlatformAdmin: boolean
+  /** F-94：需要先完成强制改密，前端只渲染改密页。 */
+  mustChangePassword?: boolean
   companyPermissions(): Set<string>
   projects: readonly DemoProject[]
   projectPermissions(pid: string): ProjectPermissionState

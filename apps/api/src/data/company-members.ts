@@ -242,3 +242,49 @@ export async function setCompanyMemberActive(
     }
   });
 }
+
+export interface CompanyMemberPasswordResetTarget {
+  readonly memberId: string;
+  readonly userId: string;
+  readonly roleCode: string | null;
+  readonly isOwner: boolean;
+  readonly isActive: boolean;
+}
+
+/**
+ * 重置密码前的目标成员快照（F-94）。只认本公司内部员工（staff 且未挂参建单位）；
+ * 停用成员也允许重置，是否放行由路由按角色规则决定。
+ */
+export async function findCompanyMemberPasswordResetTarget(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+): Promise<CompanyMemberPasswordResetTarget | null> {
+  const result = await db.query<{
+    id: string;
+    user_id: string;
+    role_code: string | null;
+    is_owner: boolean;
+    is_active: boolean;
+    user_is_active: boolean;
+  }>(
+    `SELECT m.id, m.user_id, r.code AS role_code, m.is_owner,
+            m.is_active, u.is_active AS user_is_active
+     FROM tenant_members m
+     INNER JOIN users u ON u.id = m.user_id
+     LEFT JOIN roles r ON r.id = m.role_id
+     WHERE m.tenant_id = $1 AND m.id = $2 AND m.kind = 'staff' AND m.party_id IS NULL`,
+    [scope.tenantId, memberId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    memberId: row.id,
+    userId: row.user_id,
+    roleCode: row.role_code,
+    isOwner: row.is_owner,
+    isActive: row.is_active && row.user_is_active,
+  };
+}

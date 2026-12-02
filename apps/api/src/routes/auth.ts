@@ -268,6 +268,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     reply.type('application/json; charset=utf-8').send({
       token: signed.token,
       expiresAt,
+      mustChangePassword: user.mustChangePassword,
       user: { id: user.id, displayName: user.displayName },
     });
   });
@@ -323,6 +324,37 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    // 改密限流先于旧密码校验：锁定期内即使旧密码正确也拒绝（F-94 / M2）。
+    let changeGate;
+    try {
+      changeGate = await checkPasswordChangeRateLimit(
+        db,
+        loginRateLimitPolicy,
+        request.session.userId,
+        request.ip,
+        deps.env.APP_ENV,
+      );
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (changeGate.blocked) {
+      reply
+        .code(429)
+        .header('Retry-After', String(changeGate.retryAfterSeconds))
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(
+            ERROR_CODES.passwordChangeRateLimited,
+            PASSWORD_CHANGE_RATE_LIMITED_MESSAGE,
+            request.id,
+          ),
+        );
+      return;
+    }
+
     let oldCheck;
     try {
       oldCheck = await verifyPassword(credential.passwordHash, oldPassword, passwordPolicy);
@@ -336,6 +368,20 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     }
 
     if (!oldCheck.ok) {
+      try {
+        await recordPasswordChangeFailure(
+          db,
+          loginRateLimitPolicy,
+          request.session.userId,
+          request.ip,
+          deps.env.APP_ENV,
+        );
+      } catch (error) {
+        if (handleDbError(request, reply, error)) {
+          return;
+        }
+        throw error;
+      }
       reply
         .code(400)
         .type('application/json; charset=utf-8')
@@ -373,6 +419,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         }
         // 改密成功后该用户所有旧会话立即失效；与改密写入同事务，失败整体回滚。
         await revokeAllAuthSessionsForUser(tx, sessionUserId);
+        await clearPasswordChangeFailuresForUser(tx, sessionUserId);
+        await recordAuthEvent(tx, {
+          eventType: 'password_change',
+          actorUserId: sessionUserId,
+          targetUserId: sessionUserId,
+          ipAddress: request.ip,
+        });
         return updated;
       });
     } catch (error) {
