@@ -35,6 +35,7 @@ import { registerPlatformProjectApprovalRoutes } from './routes/platform-project
 import { registerPlatformTenantRoutes } from './routes/platform-tenants.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
+import { registerProjectStaffRoutes } from './routes/project-staff.ts';
 import { registerQualificationPersonnelRoutes } from './routes/qualification-personnel.ts';
 import { registerRecordAttachmentRoutes } from './routes/record-attachments.ts';
 import { registerSearchRoutes } from './routes/search.ts';
@@ -281,6 +282,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPlatformTenantRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformProjectApprovalRoutes(app, { db: appDb, logger });
   registerProjectRoutes(app, { db: appDb, logger });
+  registerProjectStaffRoutes(app, { db: appDb, logger });
   registerProjectHomeRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger });
   registerConstructionWorkerRoutes(app, { db: appDb, logger });
