@@ -5,12 +5,20 @@
  * 手机号/公司名冲突、编辑与启停、停用后会话立即失效与禁止登录、删除规则。
  */
 
+import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
+import type { PlatformAdminScope } from '../data/platform-scope.ts';
 import { findActiveProjectMemberForUser } from '../data/project-access.ts';
 import { addProjectMember } from '../data/project-members.ts';
+import {
+  listProjectStatusEvents,
+  transitionProjectStatus,
+  transitionProjectStatusAsPlatform,
+} from '../data/project-status.ts';
+import { createProject } from '../data/projects.ts';
 import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
@@ -99,6 +107,95 @@ async function platformToken(app: Harness['app'], fixture: AccessFixture): Promi
     throw new Error('平台管理员登录失败');
   }
   return token;
+}
+
+const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
+
+async function findOwnerMemberId(db: Db, tenantId: string): Promise<string> {
+  const result = await db.query<{ id: string }>(
+    `SELECT id FROM tenant_members
+     WHERE tenant_id = $1 AND is_owner = TRUE AND is_active = TRUE
+     LIMIT 1`,
+    [tenantId],
+  );
+  const id = result.rows[0]?.id;
+  if (id === undefined) {
+    throw new Error('测试公司缺少主管理员');
+  }
+  return id;
+}
+
+/**
+ * 用真实业务流转把新建项目推进到「已结束」：先由平台管理员审批到商议中，
+ * 再由公司主管理员完成商议中 → 进行中 → 申请结束 → 已结束。
+ * 这样事件表里同时有平台操作者事件和公司成员操作者事件，不能再用直接 UPDATE 绕过。
+ */
+async function createClosedProjectWithRealEvents(
+  h: Harness,
+  input: {
+    readonly tenantId: string;
+    readonly ownerMemberId: string;
+    readonly platformUserId: string;
+    readonly code: string;
+    readonly name: string;
+  },
+): Promise<{ readonly projectId: string }> {
+  const project = await createProject(h.appDb, tScope(input.tenantId), {
+    code: input.code,
+    name: input.name,
+    startDate: '2026-03-01',
+  });
+  const platformScope: PlatformAdminScope = {
+    kind: 'platform-admin',
+    userId: input.platformUserId,
+  };
+  await transitionProjectStatusAsPlatform(h.appDb, platformScope, {
+    projectId: project.id,
+    toStatus: 'negotiating',
+    expectedFromStatus: 'pending_approval',
+    reason: '测试-平台审批通过立项（测试）',
+  });
+
+  const chain = [
+    ['negotiating', 'in_progress'],
+    ['in_progress', 'closing'],
+    ['closing', 'closed'],
+  ] as const;
+  for (const [from, to] of chain) {
+    await transitionProjectStatus(h.appDb, tScope(input.tenantId), {
+      projectId: project.id,
+      toStatus: to,
+      actorMemberId: input.ownerMemberId,
+      actorPermissions: ALL_TENANT_PERMISSIONS,
+      expectedFromStatus: from,
+      reason: '测试-公司侧真实流转（测试）',
+    });
+  }
+
+  return { projectId: project.id };
+}
+
+interface TenantDataCounts {
+  readonly tenants: number;
+  readonly members: number;
+  readonly projects: number;
+  readonly events: number;
+}
+
+async function countTenantData(db: Db, tenantId: string): Promise<TenantDataCounts> {
+  const result = await db.query<TenantDataCounts>(
+    `SELECT
+       (SELECT count(*)::int FROM tenants WHERE id = $1) AS tenants,
+       (SELECT count(*)::int FROM tenant_members WHERE tenant_id = $1) AS members,
+       (SELECT count(*)::int FROM projects WHERE tenant_id = $1) AS projects,
+       (SELECT count(*)::int FROM project_status_events WHERE tenant_id = $1) AS events`,
+    [tenantId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    throw new Error('统计公司数据失败：没有返回行');
+  }
+  return row;
 }
 
 interface CreatedBody {
@@ -666,6 +763,172 @@ describe('F-88 平台监理公司管理接口', () => {
             headers: { authorization: `Bearer ${token}` },
           });
           expect(deleted.statusCode).toBe(204);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '删除公司：真实流转留下公司与平台状态事件后仍返回 204，公司/成员/项目/事件全部清理',
+      async () => {
+        await withHarness('tenant_delete_real_events', async (h) => {
+          const token = await platformToken(h.app, h.fixture);
+          const phone = nextUniqueTestPhone();
+          const created = await createTenant(h, token, {
+            name: `测试-真实流转已结束公司（测试）-${Date.now()}`,
+            contactName: '测试-真实流转管理员（测试）',
+            contactPhone: phone,
+          });
+          const ownerMemberId = await findOwnerMemberId(h.appDb, created.tenant.id);
+          const { projectId } = await createClosedProjectWithRealEvents(h, {
+            tenantId: created.tenant.id,
+            ownerMemberId,
+            platformUserId: h.fixture.users.platformAdmin.id,
+            code: '测试-EVT-CLOSED-01',
+            name: '测试-真实流转已结束项目（测试）',
+          });
+
+          const eventsBefore = await listProjectStatusEvents(
+            h.appDb,
+            pScope(created.tenant.id, projectId),
+          );
+          expect(eventsBefore).toHaveLength(4);
+          expect(eventsBefore.map((event) => event.actorScope).sort()).toEqual([
+            'platform',
+            'tenant',
+            'tenant',
+            'tenant',
+          ]);
+          expect(
+            eventsBefore
+              .filter((event) => event.actorScope === 'tenant')
+              .every((event) => event.actorMemberId === ownerMemberId),
+          ).toBe(true);
+          expect(
+            eventsBefore.some(
+              (event) =>
+                event.actorScope === 'platform' &&
+                event.actorUserId === h.fixture.users.platformAdmin.id,
+            ),
+          ).toBe(true);
+          expect(await countTenantData(h.appDb, created.tenant.id)).toEqual({
+            tenants: 1,
+            members: 1,
+            projects: 1,
+            events: 4,
+          });
+
+          const deleted = await h.app.inject({
+            method: 'DELETE',
+            url: `/platform/tenants/${created.tenant.id}`,
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(deleted.statusCode).toBe(204);
+
+          expect(await countTenantData(h.appDb, created.tenant.id)).toEqual({
+            tenants: 0,
+            members: 0,
+            projects: 0,
+            events: 0,
+          });
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '跨租户反例：删除有真实流转与共享成员的甲公司后，乙公司项目/事件/成员与共享账号均不变',
+      async () => {
+        await withHarness('tenant_delete_cross_tenant', async (h) => {
+          const token = await platformToken(h.app, h.fixture);
+          const createdA = await createTenant(h, token, {
+            name: `测试-跨租户甲公司（测试）-${Date.now()}`,
+            contactName: '测试-跨租户甲管理员（测试）',
+            contactPhone: nextUniqueTestPhone(),
+          });
+          const createdB = await createTenant(h, token, {
+            name: `测试-跨租户乙公司（测试）-${Date.now()}`,
+            contactName: '测试-跨租户乙管理员（测试）',
+            contactPhone: nextUniqueTestPhone(),
+          });
+
+          const companyUserRoleId = await findRoleIdByCode(h.appDb, 'company_user');
+          const sharedUser = h.fixture.users.plainUser;
+          await addTenantMember(h.appDb, tScope(createdA.tenant.id), {
+            userId: sharedUser.id,
+            kind: 'staff',
+            roleId: companyUserRoleId,
+          });
+          await addTenantMember(h.appDb, tScope(createdB.tenant.id), {
+            userId: sharedUser.id,
+            kind: 'staff',
+            roleId: companyUserRoleId,
+          });
+
+          const projectA = await createClosedProjectWithRealEvents(h, {
+            tenantId: createdA.tenant.id,
+            ownerMemberId: await findOwnerMemberId(h.appDb, createdA.tenant.id),
+            platformUserId: h.fixture.users.platformAdmin.id,
+            code: '测试-EVT-CROSS-A',
+            name: '测试-跨租户甲公司已结束项目（测试）',
+          });
+          const projectB = await createClosedProjectWithRealEvents(h, {
+            tenantId: createdB.tenant.id,
+            ownerMemberId: await findOwnerMemberId(h.appDb, createdB.tenant.id),
+            platformUserId: h.fixture.users.platformAdmin.id,
+            code: '测试-EVT-CROSS-B',
+            name: '测试-跨租户乙公司已结束项目（测试）',
+          });
+
+          const beforeB = await countTenantData(h.appDb, createdB.tenant.id);
+          expect(beforeB).toEqual({ tenants: 1, members: 2, projects: 1, events: 4 });
+
+          const deleted = await h.app.inject({
+            method: 'DELETE',
+            url: `/platform/tenants/${createdA.tenant.id}`,
+            headers: { authorization: `Bearer ${token}` },
+          });
+          expect(deleted.statusCode).toBe(204);
+
+          expect(await countTenantData(h.appDb, createdA.tenant.id)).toEqual({
+            tenants: 0,
+            members: 0,
+            projects: 0,
+            events: 0,
+          });
+          expect(await countTenantData(h.appDb, createdB.tenant.id)).toEqual(beforeB);
+
+          const projectAAfter = await h.appDb.query<{ status: string }>(
+            `SELECT status FROM projects WHERE tenant_id = $1 AND id = $2`,
+            [createdA.tenant.id, projectA.projectId],
+          );
+          expect(projectAAfter.rows).toHaveLength(0);
+          const projectBAfter = await h.appDb.query<{ status: string }>(
+            `SELECT status FROM projects WHERE tenant_id = $1 AND id = $2`,
+            [createdB.tenant.id, projectB.projectId],
+          );
+          expect(projectBAfter.rows[0]?.status).toBe('closed');
+
+          const sharedUserRow = await h.appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM users WHERE id = $1`,
+            [sharedUser.id],
+          );
+          expect(sharedUserRow.rows[0]?.is_active).toBe(true);
+
+          const sharedLogin = await login(h.app, sharedUser.phone, ACCESS_TEST_PASSWORD);
+          expect(sharedLogin.statusCode).toBe(200);
+          expect(sharedLogin.body.token).toBeDefined();
+          const me = await h.app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: { authorization: `Bearer ${sharedLogin.body.token ?? ''}` },
+          });
+          expect(me.statusCode).toBe(200);
+          const meBody = me.json<{ tenants: { tenantId: string }[] }>();
+          expect(meBody.tenants.map((tenant) => tenant.tenantId)).toContain(createdB.tenant.id);
+          expect(meBody.tenants.map((tenant) => tenant.tenantId)).not.toContain(
+            createdA.tenant.id,
+          );
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

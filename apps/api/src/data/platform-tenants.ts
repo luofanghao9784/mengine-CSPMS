@@ -352,6 +352,12 @@ export async function deletePlatformTenant(
       await revokeAllAuthSessionsForUser(tx, member.user_id);
     }
 
+    // project_status_events 对 tenant_members(actor) 是 NO ACTION（迁移
+    // 20261129010000_f16b），且事件本身没有 tenants 外键：删除租户时成员会被级联删除，
+    // 项目级联删除事件可能晚于成员，导致 actor 外键冲突。这里先按 tenant_id 清理
+    // 本租户全部事件（含 actor_scope = 'platform' 的平台操作者事件），再删租户。
+    await tx.query(`DELETE FROM project_status_events WHERE tenant_id = $1`, [tenantId]);
+
     await tx.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
 
     for (const member of members.rows) {
