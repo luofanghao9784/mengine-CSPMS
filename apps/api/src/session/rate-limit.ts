@@ -12,7 +12,7 @@ export interface LoginRateLimitPolicy {
   readonly ipLockSeconds: number;
 }
 
-export type LoginRateLimitKeyType = 'phone' | 'ip';
+export type LoginRateLimitKeyType = 'phone' | 'ip' | 'password_change_user' | 'password_change_ip';
 
 export interface LoginRateLimitBlock {
   readonly blocked: true;
@@ -209,6 +209,68 @@ export async function recordLoginFailure(
 export async function clearLoginFailuresForPhone(db: Db, phone: string): Promise<void> {
   const phoneKey = hashPhoneForRateLimit(phone);
   await db.query(`DELETE FROM login_attempts WHERE key_type = 'phone' AND key_value = $1`, [phoneKey]);
+}
+
+/**
+ * 改密入口（F-94）：账号或来源 IP 只要有一个处于锁定期就拒绝。
+ * 账号维度用 `users.id` 作为键，不含手机号；锁定期内旧密码正确也会在进入校验前被拒。
+ */
+export async function checkPasswordChangeRateLimit(
+  db: Db,
+  policy: LoginRateLimitPolicy,
+  userId: string,
+  sourceIp: string,
+  appEnv: string,
+): Promise<LoginRateLimitGate> {
+  const now = resolveNow(appEnv)();
+  await purgeStaleLoginAttempts(db, policy, now);
+
+  const userLock = await checkKeyLocked(db, 'password_change_user', userId, now);
+  if (userLock !== null) {
+    return { blocked: true, retryAfterSeconds: secondsUntil(now, userLock) };
+  }
+
+  const ipLock = await checkKeyLocked(db, 'password_change_ip', sourceIp, now);
+  if (ipLock !== null) {
+    return { blocked: true, retryAfterSeconds: secondsUntil(now, ipLock) };
+  }
+
+  return { blocked: false };
+}
+
+/** 旧密码校验失败后递增账号与来源 IP 的改密失败计数。 */
+export async function recordPasswordChangeFailure(
+  db: Db,
+  policy: LoginRateLimitPolicy,
+  userId: string,
+  sourceIp: string,
+  appEnv: string,
+): Promise<void> {
+  const now = resolveNow(appEnv)();
+
+  await recordFailureForKey(db, {
+    keyType: 'password_change_user',
+    keyValue: userId,
+    maxFailures: policy.phoneMaxFailures,
+    windowSeconds: policy.phoneWindowSeconds,
+    lockSeconds: policy.phoneLockSeconds,
+  }, now);
+
+  await recordFailureForKey(db, {
+    keyType: 'password_change_ip',
+    keyValue: sourceIp,
+    maxFailures: policy.ipMaxFailures,
+    windowSeconds: policy.ipWindowSeconds,
+    lockSeconds: policy.ipLockSeconds,
+  }, now);
+}
+
+/** 改密成功后只清账号维度计数；IP 维度按登录同一口径保留。 */
+export async function clearPasswordChangeFailuresForUser(db: Db, userId: string): Promise<void> {
+  await db.query(
+    `DELETE FROM login_attempts WHERE key_type = 'password_change_user' AND key_value = $1`,
+    [userId],
+  );
 }
 
 export function loginRateLimitPolicyFrom(env: {

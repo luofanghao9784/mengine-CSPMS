@@ -9,6 +9,8 @@ export interface UserRecord {
   readonly isPlatformAdmin: boolean;
   readonly tokenVersion: number;
   readonly idCardLast6: string | null;
+  /** F-94：管理员重置密码 / 新建账号初始口令后为 true，本人改密成功后清除。 */
+  readonly mustChangePassword: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
