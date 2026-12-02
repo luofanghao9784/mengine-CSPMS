@@ -163,7 +163,12 @@ export async function authenticateRequest(
     return false;
   }
 
-  request.session = { userId: user.id, tokenVersion: user.tokenVersion, sessionId: authSession.id };
+  request.session = {
+    userId: user.id,
+    tokenVersion: user.tokenVersion,
+    sessionId: authSession.id,
+    mustChangePassword: user.mustChangePassword,
+  };
   return true;
 }
 
