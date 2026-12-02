@@ -11,6 +11,8 @@ export interface ApiFailureBody {
 export interface LoginSuccessBody {
   readonly token: string
   readonly expiresAt: string
+  /** F-94：为 true 时前端进入强制改密页。 */
+  readonly mustChangePassword?: boolean
   readonly user: {
     readonly id: string
     readonly displayName: string
@@ -23,6 +25,8 @@ export interface MeSuccessBody {
     readonly displayName: string
     readonly phoneMasked: string
     readonly isPlatformAdmin: boolean
+    /** F-94：为 true 时前端进入强制改密页。 */
+    readonly mustChangePassword?: boolean
   }
   readonly tenants: readonly TenantSummary[]
   readonly projects: readonly ProjectSummary[]

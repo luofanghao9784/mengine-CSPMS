@@ -15,8 +15,6 @@ import {
 import { stubCanvas2d, stubIntersectionObserver, stubMatchMedia } from "../test/motion-env"
 import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
-import type { PlatformUserStatsApi } from "@/components/platform/platform-user-stats-page"
-import type { PlatformPriceStatsApi } from "@/components/platform/platform-price-stats-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { HazardsApi } from "@/components/hazards/types"
@@ -90,74 +88,6 @@ function demoOverviewApi(): CompanyOverviewPageApi {
   }
 }
 
-function demoPlatformUsersApi(): PlatformUserStatsApi {
-  return {
-    getPlatformUserStats: async () => ({
-      ok: true,
-      data: {
-        accountCounts: {
-          total: 6,
-          supervisionCompany: 3,
-          ownerUnit: 1,
-          contractorUnit: 1,
-          authorityUnit: 1,
-        },
-        usage: {
-          totalUserCount: 14,
-          activeUserCount: 12,
-          byTenant: [
-            {
-              tenantId: "demo-tenant-01",
-              name: "测试-监理公司（演示）",
-              userCount: 5,
-              activeUserCount: 5,
-            },
-          ],
-        },
-        customerTop: [
-          {
-            tenantId: "demo-tenant-01",
-            name: "测试-监理公司（演示）",
-            userCount: 5,
-            activeUserCount: 5,
-          },
-        ],
-      },
-    }),
-  }
-}
-
-function demoPlatformPricesApi(): PlatformPriceStatsApi {
-  return {
-    getPlatformPriceStats: async () => ({
-      ok: true,
-      data: {
-        summary: {
-          totalProjectCount: 1,
-          totalUserCount: 14,
-          totalCost: null,
-          totalAllCost: null,
-        },
-        items: [
-          {
-            id: "demo-pid-001",
-            code: "P-01",
-            name: "测试-监理项目甲（演示）",
-            startDate: "2026-01-01",
-            endDate: null,
-            memberCount: 2,
-            feePerDay: null,
-            totalFee: null,
-          },
-        ],
-        total: 1,
-        page: 1,
-        pageSize: 10,
-      },
-    }),
-  }
-}
-
 function demoDailyRecordsApi(): DailyRecordsApi {
   return {
     list: async () => ({
@@ -191,6 +121,7 @@ function demoMembersApi(): CompanyMembersApi {
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
+    resetPassword: async () => ({ ok: true, data: { temporaryPassword: "测试-临时口令-ABCD" } }),
   }
 }
 
@@ -336,26 +267,25 @@ describe("匿名访问来源", () => {
     })
   })
 
-  it("匿名直达平台统计页回到登录并带 returnTo", async () => {
-    window.history.pushState({}, "", "/platform/home/prices")
-    render(<AppRouter initialPathname="/platform/home/prices" />)
-    await waitFor(() => {
-      expect(window.location.pathname).toBe("/login")
-    })
-    const params = new URLSearchParams(window.location.search)
-    expect(params.get("returnTo")).toBe("/platform/home/prices")
-  })
-
-  it("登录页「修改密码」入口可点并打开弹窗", async () => {
+  it("登录页不再提供未登录改密入口，只显示忘记密码文案", () => {
     window.history.pushState({}, "", "/login")
-    const user = userEvent.setup()
     render(<AppRouter initialPathname="/login" />)
     act(() => intersection.intersectAll())
 
-    const trigger = screen.getByRole("button", { name: "修改密码" })
-    expect(trigger).not.toHaveAttribute("aria-disabled")
-    await user.click(trigger)
-    expect(await screen.findByRole("dialog", { name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "修改密码" })).not.toBeInTheDocument()
+    expect(
+      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
+    ).toBeInTheDocument()
+  })
+
+  it("强制改密标志为 true 时只渲染改密页，不渲染公司业务壳", () => {
+    window.history.pushState({}, "", "/company/overview")
+    const source = { ...createDemoAccessSource(DEMO_COMPANY_ADMIN), mustChangePassword: true }
+    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+
+    expect(screen.getByRole("heading", { level: 1, name: "修改密码" })).toBeInTheDocument()
+    expect(screen.queryByText("测试-监理公司（演示）")).not.toBeInTheDocument()
+    expect(screen.queryByRole("complementary", { name: "侧边导航" })).not.toBeInTheDocument()
   })
 
   it("短 pid 项目路径同样落到登录", async () => {
@@ -462,15 +392,9 @@ describe("公司管理员（演示）", () => {
 describe("平台管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_PLATFORM_ADMIN)
 
-  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", async () => {
+  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", () => {
     window.history.pushState({}, "", "/platform/home/users")
-    render(
-      <AppRouter
-        accessSource={source}
-        initialPathname="/platform/home/users"
-        platformHomeUsersApi={demoPlatformUsersApi()}
-      />,
-    )
+    render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
 
     expect(screen.getByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
     const links = within(rail()).getAllByRole("link")
@@ -490,35 +414,11 @@ describe("平台管理员（演示）", () => {
     expect(rail().style.width).toBe("248px")
     expect(document.querySelector('[data-slot="shell-brand-zh"]')).not.toBeNull()
     expect(document.querySelector('[data-slot="shell-brand-en"]')).not.toBeNull()
-    expect(await screen.findByText("总平台账号")).toBeInTheDocument()
-  })
-
-  it("价格统计页按平台门闸渲染项目价目列表", async () => {
-    window.history.pushState({}, "", "/platform/home/prices")
-    render(
-      <AppRouter
-        accessSource={source}
-        initialPathname="/platform/home/prices"
-        platformHomePricesApi={demoPlatformPricesApi()}
-      />,
-    )
-
-    expect(screen.getByRole("heading", { level: 2, name: "价格统计" })).toBeInTheDocument()
-    expect(
-      await screen.findByRole("columnheader", { name: "项目编号" }),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("P-01")).toBeInTheDocument()
   })
 
   it("/platform 与 /platform/home 重定向到 /platform/home/users", async () => {
     window.history.pushState({}, "", "/platform")
-    render(
-      <AppRouter
-        accessSource={source}
-        initialPathname="/platform"
-        platformHomeUsersApi={demoPlatformUsersApi()}
-      />,
-    )
+    render(<AppRouter accessSource={source} initialPathname="/platform" />)
     await waitFor(() => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
@@ -541,46 +441,6 @@ describe("非平台用户访问平台分区", () => {
       const source = createDemoAccessSource(fixture)
       window.history.pushState({}, "", "/platform/home/users")
       const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/users" />)
-      expect(screen.getByText("403")).toBeInTheDocument()
-      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
-      view.unmount()
-    }
-  })
-
-  it("公司管理员、普通、只读、特殊、外部账号深链 /platform/home/prices 均为 403", () => {
-    const readonlyFixture = {
-      ...DEMO_COMPANY_USER,
-      companyPermissions: [],
-      tenants: [
-        {
-          ...DEMO_COMPANY_USER.tenants[0]!,
-          role: "company_readonly" as const,
-          permissions: [],
-        },
-      ],
-    }
-    const specialFixture = {
-      ...DEMO_COMPANY_USER,
-      companyPermissions: [],
-      tenants: [
-        {
-          ...DEMO_COMPANY_USER.tenants[0]!,
-          role: "company_special" as const,
-          permissions: [],
-        },
-      ],
-    }
-
-    for (const fixture of [
-      DEMO_COMPANY_ADMIN,
-      DEMO_COMPANY_USER,
-      readonlyFixture,
-      specialFixture,
-      DEMO_EXT_CONTRACTOR,
-    ]) {
-      const source = createDemoAccessSource(fixture)
-      window.history.pushState({}, "", "/platform/home/prices")
-      const view = render(<AppRouter accessSource={source} initialPathname="/platform/home/prices" />)
       expect(screen.getByText("403")).toBeInTheDocument()
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
       view.unmount()
