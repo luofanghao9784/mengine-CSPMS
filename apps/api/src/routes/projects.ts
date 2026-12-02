@@ -15,6 +15,7 @@ import {
 import {
   createProjectWithGeneratedCode,
   findProjectById,
+  getProjectDetail,
   listProjectsPage,
   updateProjectWithChief,
 } from '../data/projects.ts';
@@ -339,6 +340,46 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           page: query.page,
           pageSize: query.pageSize,
         });
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  // 详情路由注册在 /company/projects 与 /company/projects/chief-candidates 之后，避免与静态路径冲突。
+  app.get(
+    '/company/projects/:projectId',
+    { config: { access: { permission: 'company.project.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (db === null || scope === null || projectId === null) return;
+
+      const access = request.access;
+      if (access === undefined) return;
+
+      try {
+        const member =
+          access.memberId === undefined
+            ? null
+            : await findTenantMemberById(db, scope, access.memberId);
+        if (member === null) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+          return;
+        }
+        const detail = await getProjectDetail(db, scope, projectId, {
+          userId: access.userId,
+          kind: member.kind,
+          roleCode: member.roleCode,
+        });
+        // 项目不存在、非在册成员、别家公司项目统一 404，不泄露项目存在性。
+        if (detail === null) {
+          sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
+          return;
+        }
+        reply.type('application/json; charset=utf-8').send(detail);
       } catch (error) {
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
         throw error;

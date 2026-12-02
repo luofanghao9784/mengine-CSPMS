@@ -12,6 +12,7 @@ import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { createDb } from '../data/db.ts';
+import { promoteMemberToCompanyAdmin } from '../data/member-rules.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { listProjectStatusEvents, transitionProjectStatus } from '../data/project-status.ts';
@@ -25,7 +26,7 @@ import {
   setTenantMemberActive,
 } from '../data/tenant-members.ts';
 import { createTenant } from '../data/tenants.ts';
-import { createUser } from '../data/users.ts';
+import { createUser, setUserActive } from '../data/users.ts';
 import type { ProjectStatus } from '../data/types.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
@@ -339,6 +340,20 @@ function projectPath(projectId: string): string {
   return `/company/projects/${projectId}`;
 }
 
+/** 插入一名施工人员；本文件只校验施工人数行数，进场/出场时间留空。 */
+async function insertWorker(
+  db: Db,
+  tenantId: string,
+  projectId: string | null,
+  name: string,
+): Promise<void> {
+  await db.query(
+    `INSERT INTO construction_workers (tenant_id, name, project_id)
+     VALUES ($1, $2, $3)`,
+    [tenantId, name, projectId],
+  );
+}
+
 /**
  * 仅包装交给应用的数据库：让前 `failures` 次插入 projects 模拟编号唯一冲突（23505）。
  * 测试夹具仍使用真实连接，避免影响准备数据。
@@ -418,6 +433,24 @@ async function listBody(
   });
   expect(response.statusCode).toBe(200);
   return response.json();
+}
+
+interface ProjectDetailBody {
+  id: string;
+  code: string;
+  name: string;
+  status: ProjectStatus;
+  startDate: string;
+  endDate: string | null;
+  memberCount: number;
+  workerCount: number;
+  chiefSupervisor: { memberId: string; displayName: string } | null;
+  members: {
+    id: string;
+    memberId: string;
+    displayName: string;
+    position: string;
+  }[];
 }
 
 describe('F-33 公司项目管理接口', () => {
@@ -1171,6 +1204,272 @@ describe('F-33 公司项目管理接口', () => {
           '?pageSize=50',
         );
         expect(adminList.total).toBe(3);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收11：详情回读现有字段与在职成员；施工人数按本项目真实统计，列表与详情一致', async () => {
+      const ctx = await setup(config, 'detail');
+      try {
+        const {
+          tenantAId,
+          tenantBId,
+          projectPendingId,
+          projectInProgressId,
+          projectClosedId,
+          tenantBProjectId,
+          adminAToken,
+          staffMemberId,
+          plainMemberId,
+          readonlyMemberId,
+          staff2MemberId,
+        } = ctx.fixture;
+
+        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲一（测试）');
+        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲二（测试）');
+        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲三（测试）');
+        await insertWorker(ctx.db, tenantAId, projectInProgressId, '测试-工人甲四（测试）');
+        // 他租户项目、本公司其他项目、未分配项目的工人都不计入「甲」项目。
+        await insertWorker(ctx.db, tenantBId, tenantBProjectId, '测试-工人乙一（测试）');
+        await insertWorker(ctx.db, tenantAId, null, '测试-工人未分配（测试）');
+
+        const headers = auth(adminAToken, tenantAId);
+        const response = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectPendingId),
+          headers,
+        });
+        expect(response.statusCode).toBe(200);
+        const body = response.json<ProjectDetailBody>();
+        expect(body).toMatchObject({
+          id: projectPendingId,
+          code: '测试-A-甲-detail',
+          name: '演示项目-甲（测试）',
+          status: 'pending_approval',
+          startDate: '2026-01-01',
+          endDate: null,
+          memberCount: 3,
+          workerCount: 3,
+          chiefSupervisor: {
+            memberId: staffMemberId,
+            displayName: '测试-总监甲（演示）',
+          },
+        });
+        expect(body.members).toHaveLength(3);
+        expect(body.members.map((member) => member.memberId).sort()).toEqual(
+          [staffMemberId, plainMemberId, readonlyMemberId].sort(),
+        );
+        expect(body.members.map((member) => `${member.displayName}:${member.position}`).sort()).toEqual(
+          [
+            '测试-总监甲（演示）:chief_supervisor',
+            '测试-普通用户（演示）:prof_supervisor',
+            '测试-只读用户（演示）:inspector',
+          ].sort(),
+        );
+        expect(body.members.every((member) => member.id.length > 0)).toBe(true);
+
+        // 尚无数据库字段的费用、电子章、监理费不返回 0 或假值。
+        for (const key of [
+          'cost',
+          'electronicSeal',
+          'seal',
+          'supervisionFee',
+          'supervisionFeeProgress',
+          'contractAmount',
+        ]) {
+          expect(body).not.toHaveProperty(key);
+        }
+
+        const listed = await listBody(
+          ctx.app,
+          adminAToken,
+          tenantAId,
+          '?page=1&pageSize=50&name=%E7%94%B2',
+        );
+        expect(listed.total).toBe(1);
+        expect(listed.items[0]).toMatchObject({
+          id: projectPendingId,
+          memberCount: body.memberCount,
+          workerCount: body.workerCount,
+        });
+        expect(listed.items[0]?.workerCount).toBe(3);
+
+        const inProgressDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectInProgressId),
+          headers,
+        });
+        expect(inProgressDetail.statusCode).toBe(200);
+        expect(inProgressDetail.json<ProjectDetailBody>().workerCount).toBe(1);
+
+        const closedDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectClosedId),
+          headers,
+        });
+        expect(closedDetail.statusCode).toBe(200);
+        const closedBody = closedDetail.json<ProjectDetailBody>();
+        expect(closedBody.workerCount).toBe(0);
+        expect(closedBody.members).toEqual([]);
+
+        // 编辑后详情回读与库中字段一致。
+        const patched = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers,
+          payload: {
+            name: '演示项目-甲详情回读（测试）',
+            startDate: '2026-01-15',
+            endDate: '2026-09-30',
+            chiefMemberId: staff2MemberId,
+          },
+        });
+        expect(patched.statusCode).toBe(200);
+
+        const after = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectPendingId),
+          headers,
+        });
+        expect(after.statusCode).toBe(200);
+        const afterBody = after.json<ProjectDetailBody>();
+        expect(afterBody).toMatchObject({
+          name: '演示项目-甲详情回读（测试）',
+          status: 'pending_approval',
+          startDate: '2026-01-15',
+          endDate: '2026-09-30',
+          memberCount: 3,
+          workerCount: 3,
+          chiefSupervisor: {
+            memberId: staff2MemberId,
+            displayName: '测试-总监乙（演示）',
+          },
+        });
+        expect(afterBody.members.map((member) => member.displayName).sort()).toEqual(
+          ['测试-总监乙（演示）', '测试-普通用户（演示）', '测试-只读用户（演示）'].sort(),
+        );
+
+        const stored = await findProjectById(ctx.db, tScope(tenantAId), projectPendingId);
+        if (stored === null) throw new Error('详情回读时项目不存在');
+        expect(afterBody).toMatchObject({
+          name: stored.name,
+          startDate: stored.startDate,
+          endDate: stored.endDate,
+        });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收12：详情双向可见范围与列表一致；非所属/他公司 404，外部 403，未登录/停用 401', async () => {
+      const ctx = await setup(config, 'detail_scope');
+      try {
+        const {
+          tenantAId,
+          tenantBId,
+          projectPendingId,
+          projectInProgressId,
+          projectClosedId,
+          tenantBProjectId,
+          adminAToken,
+          adminAMemberId,
+          adminBToken,
+          plainToken,
+          readonlyToken,
+          externalToken,
+        } = ctx.fixture;
+        const tenantScopeA = tScope(tenantAId);
+        const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
+
+        // 非主管理员：公司管理员角色但 is_owner=false，可见本公司全部项目。
+        const secondAdminUser = await createUser(ctx.db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-非主管理员（演示）',
+          passwordHash,
+        });
+        const secondAdminMember = await addTenantMember(ctx.db, tenantScopeA, {
+          userId: secondAdminUser.id,
+          kind: 'staff',
+          roleId: await findRoleIdByCode(ctx.db, 'company_user'),
+        });
+        await promoteMemberToCompanyAdmin(
+          ctx.db,
+          tenantScopeA,
+          adminAMemberId,
+          secondAdminMember.id,
+        );
+        const secondAdminToken = await loginToken(ctx.app, secondAdminUser.phone);
+
+        // 特殊用户：只是「进行中」项目的在册成员，未参与的项目不可见。
+        const specialUser = await createUser(ctx.db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-特殊用户（演示）',
+          passwordHash,
+        });
+        const specialMember = await addTenantMember(ctx.db, tenantScopeA, {
+          userId: specialUser.id,
+          kind: 'staff',
+          roleId: await findRoleIdByCode(ctx.db, 'company_special'),
+        });
+        await addProjectMember(ctx.db, pScope(tenantAId, projectInProgressId), {
+          tenantMemberId: specialMember.id,
+          position: 'prof_supervisor',
+        });
+        const specialToken = await loginToken(ctx.app, specialUser.phone);
+
+        const getDetail = (
+          token: string | null,
+          tenantId: string,
+          projectId: string,
+        ) =>
+          ctx.app.inject({
+            method: 'GET',
+            url: projectPath(projectId),
+            headers:
+              token === null
+                ? { 'x-tenant-id': tenantId }
+                : auth(token, tenantId),
+          });
+
+        // 主管理员与非主管理员都可见本公司全部项目。
+        expect((await getDetail(adminAToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(secondAdminToken, tenantAId, projectInProgressId)).statusCode).toBe(200);
+        expect((await getDetail(secondAdminToken, tenantAId, projectClosedId)).statusCode).toBe(200);
+
+        // 特殊、普通、只读只见自己所属项目，非所属 404。
+        expect((await getDetail(specialToken, tenantAId, projectInProgressId)).statusCode).toBe(200);
+        const specialDenied = await getDetail(specialToken, tenantAId, projectPendingId);
+        expect(specialDenied.statusCode).toBe(404);
+        expect(specialDenied.json()).toMatchObject({ code: 'PROJECT_NOT_FOUND' });
+
+        expect((await getDetail(plainToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(plainToken, tenantAId, projectInProgressId)).statusCode).toBe(404);
+        expect((await getDetail(readonlyToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(readonlyToken, tenantAId, projectClosedId)).statusCode).toBe(404);
+
+        // 不存在、他公司项目一律 404。
+        expect((await getDetail(adminAToken, tenantAId, randomUUID())).statusCode).toBe(404);
+        expect((await getDetail(adminAToken, tenantAId, tenantBProjectId)).statusCode).toBe(404);
+        expect((await getDetail(adminBToken, tenantBId, projectPendingId)).statusCode).toBe(404);
+
+        // 用别家租户头访问本公司项目：403。
+        expect((await getDetail(adminAToken, tenantBId, projectPendingId)).statusCode).toBe(403);
+
+        // 外部单位账号、未登录。
+        const external = await getDetail(externalToken, tenantAId, projectPendingId);
+        expect(external.statusCode).toBe(403);
+        expect(external.json()).toMatchObject({ code: 'FORBIDDEN' });
+
+        const unauthenticated = await getDetail(null, tenantAId, projectPendingId);
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+
+        // 停用用户已发令牌立即 401。
+        await setUserActive(ctx.db, secondAdminUser.id, false);
+        const stopped = await getDetail(secondAdminToken, tenantAId, projectPendingId);
+        expect(stopped.statusCode).toBe(401);
+        expect(stopped.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
       } finally {
         await ctx.close();
       }
