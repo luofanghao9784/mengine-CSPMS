@@ -1,4 +1,9 @@
-import { TENANT_ROLE_DISPLAY_NAMES, type TenantRoleCode, redactPhone } from '@mengine/shared';
+import {
+  TENANT_ROLE_DISPLAY_NAMES,
+  type TenantRoleCode,
+  redactIdCard,
+  redactPhone,
+} from '@mengine/shared';
 
 import type { TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
@@ -17,6 +22,7 @@ const COMPANY_MEMBER_RANKED = `WITH ranked AS (
          m.is_owner, m.is_active, m.created_at,
          r.code AS role_code,
          u.display_name, u.phone, u.is_active AS user_is_active,
+         u.id_card_last6, u.updated_at AS user_updated_at,
          ROW_NUMBER() OVER (ORDER BY m.created_at, m.id) AS seq
   FROM tenant_members m
   INNER JOIN users u ON u.id = m.user_id
@@ -34,6 +40,8 @@ interface CompanyMemberRow {
   display_name: string;
   phone: string;
   user_is_active: boolean;
+  id_card_last6: string | null;
+  user_updated_at: Date;
   seq: string | number;
 }
 
@@ -48,6 +56,14 @@ export interface CompanyMemberSummary {
   readonly status: 'active' | 'inactive';
   readonly isSelf: boolean;
   readonly createdAt: string;
+}
+
+/** 成员详情：在列表字段上补充编辑所需的身份证后 6 位与用户资料更新时间。 */
+export interface CompanyMemberDetail extends CompanyMemberSummary {
+  /** 有管理权限时为后 6 位明文；仅查看权限时为公共函数脱敏后的值。 */
+  readonly idCardLast6: string | null;
+  /** 取 `users.updated_at`，供资料编辑做并发校验。 */
+  readonly updatedAt: string;
 }
 
 export interface CompanyMemberListQuery {
@@ -96,6 +112,19 @@ function toSummary(row: CompanyMemberRow, currentUserId: string): CompanyMemberS
   };
 }
 
+/** 详情：身份证后 6 位按调用方权限决定明文或公共函数脱敏后的值。 */
+function toDetail(
+  row: CompanyMemberRow,
+  currentUserId: string,
+  canManage: boolean,
+): CompanyMemberDetail {
+  return {
+    ...toSummary(row, currentUserId),
+    idCardLast6: canManage ? row.id_card_last6 : (redactIdCard(row.id_card_last6) ?? null),
+    updatedAt: row.user_updated_at.toISOString(),
+  };
+}
+
 export async function listCompanyMembers(
   db: Db,
   scope: TenantScope,
@@ -119,7 +148,7 @@ export async function listCompanyMembers(
   const rows = await db.query<CompanyMemberRow>(
     `${COMPANY_MEMBER_RANKED}
      SELECT id, user_id, role_code, is_owner, is_active, created_at,
-            display_name, phone, user_is_active, seq
+            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
      FROM ranked
      ${filterSql}
      ORDER BY seq
@@ -150,13 +179,123 @@ export async function findCompanyMemberDetail(
   const result = await db.query<CompanyMemberRow>(
     `${COMPANY_MEMBER_RANKED}
      SELECT id, user_id, role_code, is_owner, is_active, created_at,
-            display_name, phone, user_is_active, seq
+            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
      FROM ranked
      WHERE id = $2`,
     [scope.tenantId, memberId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toSummary(row, currentUserId);
+}
+
+export async function findCompanyMemberProfile(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+  currentUserId: string,
+  canManage: boolean,
+): Promise<CompanyMemberDetail | null> {
+  const result = await db.query<CompanyMemberRow>(
+    `${COMPANY_MEMBER_RANKED}
+     SELECT id, user_id, role_code, is_owner, is_active, created_at,
+            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
+     FROM ranked
+     WHERE id = $2`,
+    [scope.tenantId, memberId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toDetail(row, currentUserId, canManage);
+}
+
+export interface UpdateCompanyMemberProfileInput {
+  readonly name?: string;
+  readonly phone?: string;
+  /** `undefined` 表示不改；`null` 表示清空。 */
+  readonly idCardLast6?: string | null;
+  /** 客户端最后读到的 `users.updated_at`（ISO）；不一致时按并发修改拒绝。 */
+  readonly expectedUpdatedAt?: string;
+}
+
+interface LockedProfileRow {
+  id: string;
+  user_id: string;
+  phone: string;
+  id_card_last6: string | null;
+  user_updated_at: Date;
+}
+
+/**
+ * 资料编辑：只改 `users` 的姓名、手机号、身份证后 6 位，并显式 `SET updated_at = NOW()`。
+ * 不改角色、启用状态、密码或 token_version；手机号撞号按新错误码拒绝，不做账号合并。
+ */
+export async function updateCompanyMemberProfile(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+  input: UpdateCompanyMemberProfileInput,
+  currentUserId: string,
+): Promise<CompanyMemberDetail> {
+  return db.transaction(async (tx) => {
+    const locked = await tx.query<LockedProfileRow>(
+      `SELECT m.id, m.user_id, u.phone, u.id_card_last6, u.updated_at AS user_updated_at
+       FROM tenant_members m
+       INNER JOIN users u ON u.id = m.user_id
+       WHERE m.tenant_id = $1 AND m.id = $2 AND m.kind = 'staff' AND m.party_id IS NULL
+       FOR UPDATE OF m, u`,
+      [scope.tenantId, memberId],
+    );
+    const current = locked.rows[0];
+    if (current === undefined) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    if (
+      input.expectedUpdatedAt !== undefined &&
+      new Date(input.expectedUpdatedAt).getTime() !== current.user_updated_at.getTime()
+    ) {
+      throw new DataError(DATA_ERROR_CODES.memberUpdateConflict, '成员资料已被修改，请刷新后重试');
+    }
+
+    if (input.phone !== undefined && input.phone !== current.phone) {
+      // 先查一次给出明确错误；并发写入仍由 users_phone_key 唯一约束兜底。
+      const holder = await tx.query<{ id: string }>(
+        `SELECT id FROM users WHERE phone = $1 AND id <> $2`,
+        [input.phone, current.user_id],
+      );
+      if (holder.rows[0] !== undefined) {
+        throw new DataError(DATA_ERROR_CODES.memberPhoneExists, '手机号已存在');
+      }
+    }
+
+    const assignments: string[] = [];
+    const params: unknown[] = [current.user_id];
+    if (input.name !== undefined) {
+      params.push(input.name);
+      assignments.push(`display_name = $${params.length}`);
+    }
+    if (input.phone !== undefined) {
+      params.push(input.phone);
+      assignments.push(`phone = $${params.length}`);
+    }
+    if (input.idCardLast6 !== undefined) {
+      params.push(input.idCardLast6);
+      assignments.push(`id_card_last6 = $${params.length}`);
+    }
+    assignments.push('updated_at = NOW()');
+
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE users SET ${assignments.join(', ')} WHERE id = $1 RETURNING id`,
+      params,
+    );
+    if (updated.rowCount !== 1) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+
+    const detail = await findCompanyMemberProfile(tx, scope, memberId, currentUserId, true);
+    if (detail === null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    return detail;
+  });
 }
 
 /** 用于「同一电话已是本公司成员」判断；公司内已有任何成员关系（含外部联系人）都不再新增。 */

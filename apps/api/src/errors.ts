@@ -39,6 +39,10 @@ export const ERROR_CODES = {
   /** 所属公司已停用，登录被拒绝（有意不同于立达的宽松行为）。 */
   tenantDisabled: 'TENANT_DISABLED',
   memberAlreadyExists: 'MEMBER_ALREADY_EXISTS',
+  /** 资料编辑的手机号已被其他用户占用；错误码与「已是成员」「并发修改」都不同。 */
+  memberPhoneExists: 'MEMBER_PHONE_EXISTS',
+  /** 资料编辑携带的 updatedAt 已过期（并发修改）；不得被 200 覆盖。 */
+  memberUpdateConflict: 'MEMBER_UPDATE_CONFLICT',
   cannotModifySelf: 'CANNOT_MODIFY_SELF',
   cannotModifyOwner: 'CANNOT_MODIFY_OWNER',
   /** 参建单位仍被项目成员或公司外部联系人挂靠，不能删除。 */

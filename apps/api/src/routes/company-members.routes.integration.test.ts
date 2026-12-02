@@ -4,9 +4,13 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { redactIdCard } from '@mengine/shared';
+
 import { buildApp, type AppHandle } from '../app.ts';
+import { findCompanyMemberProfile, type CompanyMemberDetail } from '../data/company-members.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
+import { tScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -1465,6 +1469,671 @@ describe('F-35 公司成员管理接口', () => {
             expect(response.statusCode).toBe(401);
             expect(response.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
           }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95a 详情：字段与列表一致、后 6 位按权限脱敏、无口令字段；不存在/他公司/越权按 404/403/401',
+      async () => {
+        await withHarness('member_detail_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const original = await appDb.query<{ display_name: string; id_card_last6: string | null }>(
+            `SELECT display_name, id_card_last6 FROM users WHERE id = $1`,
+            [fixture.users.plainUser.id],
+          );
+          await appDb.query(`UPDATE users SET id_card_last6 = '123456' WHERE id = $1`, [
+            fixture.users.plainUser.id,
+          ]);
+          try {
+            const detailResponse = await app.inject({
+              method: 'GET',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+            });
+            expect(detailResponse.statusCode).toBe(200);
+            const detail = detailResponse.json<CompanyMemberDetail>();
+            expect(Object.keys(detail).sort()).toEqual(
+              [
+                'createdAt',
+                'employeeCode',
+                'id',
+                'idCardLast6',
+                'isOwner',
+                'isSelf',
+                'name',
+                'phoneMasked',
+                'roleCode',
+                'roleName',
+                'status',
+                'updatedAt',
+              ].sort(),
+            );
+            expect(detail.id).toBe(plainMemberId);
+            expect(detail.name).toBe('测试-普通专监（演示）');
+            expect(detail.roleCode).toBe('company_user');
+            expect(detail.roleName).toBe('普通用户');
+            expect(detail.employeeCode).toMatch(/^YG\d{4}$/);
+            expect(detail.phoneMasked).toMatch(/^\d{3}\*+\d{4}$/);
+            expect(detail.idCardLast6).toBe('123456');
+
+            const updatedRow = await appDb.query<{ updated_at: Date }>(
+              `SELECT updated_at FROM users WHERE id = $1`,
+              [fixture.users.plainUser.id],
+            );
+            expect(detail.updatedAt).toBe(updatedRow.rows[0]?.updated_at.toISOString());
+
+            const listResponse = await app.inject({ method: 'GET', url: '/company/members', headers });
+            expect(listResponse.statusCode).toBe(200);
+            const listBody = listResponse.json<{ items: CompanyMemberDetail[] }>();
+            const fromList = listBody.items.find((item) => item.id === plainMemberId);
+            expect(fromList).toBeDefined();
+            expect({
+              name: fromList?.name,
+              employeeCode: fromList?.employeeCode,
+              roleCode: fromList?.roleCode,
+              phoneMasked: fromList?.phoneMasked,
+              status: fromList?.status,
+              createdAt: fromList?.createdAt,
+            }).toEqual({
+              name: detail.name,
+              employeeCode: detail.employeeCode,
+              roleCode: detail.roleCode,
+              phoneMasked: detail.phoneMasked,
+              status: detail.status,
+              createdAt: detail.createdAt,
+            });
+            expect(JSON.stringify({ detail, listBody })).not.toMatch(/password|passwordHash|hash/iu);
+
+            const viewOnly = await findCompanyMemberProfile(
+              appDb,
+              tScope(fixture.tenantA.tenantId),
+              plainMemberId,
+              fixture.tenantA.ownerUserId,
+              false,
+            );
+            expect(viewOnly?.idCardLast6).toBe(redactIdCard('123456'));
+            expect(viewOnly?.idCardLast6).not.toBe('123456');
+            const managerView = await findCompanyMemberProfile(
+              appDb,
+              tScope(fixture.tenantA.tenantId),
+              plainMemberId,
+              fixture.tenantA.ownerUserId,
+              true,
+            );
+            expect(managerView?.idCardLast6).toBe('123456');
+
+            const otherTenantMemberId = await findMemberId(
+              appDb,
+              fixture.tenantB.tenantId,
+              fixture.users.otherTenantAdmin.id,
+            );
+            for (const memberId of [otherTenantMemberId, '00000000-0000-4000-8000-000000000000']) {
+              const missing = await app.inject({
+                method: 'GET',
+                url: `/company/members/${memberId}`,
+                headers,
+              });
+              expect(missing.statusCode).toBe(404);
+              const body = missing.json<{ code: string; message: string }>();
+              expect(body.code).toBe('NOT_FOUND');
+              expect(body.message).toBe('成员不存在');
+            }
+
+            const unauthenticated = await app.inject({
+              method: 'GET',
+              url: `/company/members/${plainMemberId}`,
+              headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+            });
+            expect(unauthenticated.statusCode).toBe(401);
+            expect(unauthenticated.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+            for (const user of [
+              fixture.users.plainUser,
+              fixture.users.readonlyInspector,
+              fixture.users.extOwner,
+            ]) {
+              const token = await loginToken(app, user.phone);
+              const denied = await app.inject({
+                method: 'GET',
+                url: `/company/members/${plainMemberId}`,
+                headers: headersFor(fixture.tenantA.tenantId, token),
+              });
+              expect(denied.statusCode).toBe(403);
+              expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+            }
+          } finally {
+            await appDb.query(
+              `UPDATE users SET display_name = $2, id_card_last6 = $3 WHERE id = $1`,
+              [fixture.users.plainUser.id, original.rows[0]?.display_name, original.rows[0]?.id_card_last6],
+            );
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95a 资料编辑：姓名/手机/后 6 位成功且列表回读一致；撞号 409 不泄露他租户；不改角色',
+      async () => {
+        await withHarness('member_profile_update_case', async ({ app, appDb, fixture, logs }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const original = await appDb.query<{
+            phone: string;
+            display_name: string;
+            id_card_last6: string | null;
+            role_id: string;
+          }>(
+            `SELECT u.phone, u.display_name, u.id_card_last6, m.role_id
+             FROM users u
+             INNER JOIN tenant_members m ON m.user_id = u.id
+             WHERE m.tenant_id = $1 AND m.id = $2`,
+            [fixture.tenantA.tenantId, plainMemberId],
+          );
+          const newPhone = nextUniqueTestPhone();
+          const newName = '演示-成员甲（测试）';
+          const newIdCardLast6 = '654321';
+          try {
+            const before = await app.inject({
+              method: 'GET',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+            });
+            expect(before.statusCode).toBe(200);
+            const beforeBody = before.json<CompanyMemberDetail>();
+
+            const patched = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+              payload: {
+                name: newName,
+                phone: newPhone,
+                idCardLast6: newIdCardLast6,
+                updatedAt: beforeBody.updatedAt,
+              },
+            });
+            expect(patched.statusCode).toBe(200);
+            const patchedBody = patched.json<CompanyMemberDetail>();
+            expect(patchedBody.id).toBe(plainMemberId);
+            expect(patchedBody.name).toBe(newName);
+            expect(patchedBody.phoneMasked).toBe(
+              `${newPhone.slice(0, 3)}${'*'.repeat(newPhone.length - 7)}${newPhone.slice(-4)}`,
+            );
+            expect(patchedBody.idCardLast6).toBe(newIdCardLast6);
+            expect(Number.isNaN(Date.parse(patchedBody.updatedAt))).toBe(false);
+            expect(JSON.stringify(patchedBody)).not.toMatch(/password|passwordHash|hash/iu);
+
+            const stored = await appDb.query<{
+              phone: string;
+              display_name: string;
+              id_card_last6: string | null;
+              role_id: string;
+            }>(
+              `SELECT u.phone, u.display_name, u.id_card_last6, m.role_id
+               FROM users u
+               INNER JOIN tenant_members m ON m.user_id = u.id
+               WHERE m.tenant_id = $1 AND m.id = $2`,
+              [fixture.tenantA.tenantId, plainMemberId],
+            );
+            expect(stored.rows[0]?.phone).toBe(newPhone);
+            expect(stored.rows[0]?.display_name).toBe(newName);
+            expect(stored.rows[0]?.id_card_last6).toBe(newIdCardLast6);
+            expect(stored.rows[0]?.role_id).toBe(original.rows[0]?.role_id);
+
+            const list = await app.inject({ method: 'GET', url: '/company/members', headers });
+            expect(list.statusCode).toBe(200);
+            const listItem = list.json<{ items: CompanyMemberDetail[] }>().items.find(
+              (item) => item.id === plainMemberId,
+            );
+            expect(listItem?.name).toBe(newName);
+            expect(listItem?.phoneMasked).toBe(patchedBody.phoneMasked);
+
+            const after = await app.inject({
+              method: 'GET',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+            });
+            expect(after.statusCode).toBe(200);
+            const afterBody = after.json<CompanyMemberDetail>();
+            expect(afterBody.name).toBe(newName);
+            expect(afterBody.phoneMasked).toBe(patchedBody.phoneMasked);
+            expect(afterBody.idCardLast6).toBe(newIdCardLast6);
+            expect(afterBody.updatedAt).toBe(patchedBody.updatedAt);
+
+            const foreignPhone = fixture.users.otherTenantAdmin.phone;
+            const conflict = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+              payload: { phone: foreignPhone },
+            });
+            expect(conflict.statusCode).toBe(409);
+            const conflictBody = conflict.json<{ code: string; message: string }>();
+            expect(conflictBody.code).toBe('MEMBER_PHONE_EXISTS');
+            expect(conflictBody.message).toBe('手机号已存在');
+            expect(new Set(['MEMBER_ALREADY_EXISTS', conflictBody.code, 'MEMBER_UPDATE_CONFLICT']).size).toBe(3);
+            const conflictText = JSON.stringify(conflictBody);
+            expect(conflictText).not.toContain(foreignPhone);
+            expect(conflictText).not.toContain(fixture.tenantB.tenantId);
+            expect(conflictText).not.toContain(fixture.users.otherTenantAdmin.id);
+            const unchanged = await appDb.query<{ phone: string }>(
+              `SELECT phone FROM users WHERE id = $1`,
+              [fixture.users.plainUser.id],
+            );
+            expect(unchanged.rows[0]?.phone).toBe(newPhone);
+
+            for (const payload of [{ idCardLast6: '12345A' }, { idCardLast6: '1234567' }]) {
+              const invalid = await app.inject({
+                method: 'PATCH',
+                url: `/company/members/${plainMemberId}`,
+                headers,
+                payload,
+              });
+              expect(invalid.statusCode).toBe(400);
+              expect(invalid.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+            }
+
+            const roleAttempt = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${plainMemberId}`,
+              headers,
+              payload: { name: newName, roleCode: 'company_admin' },
+            });
+            expect(roleAttempt.statusCode).toBe(200);
+            const roleAfter = await appDb.query<{ role_id: string }>(
+              `SELECT role_id FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+              [fixture.tenantA.tenantId, plainMemberId],
+            );
+            expect(roleAfter.rows[0]?.role_id).toBe(original.rows[0]?.role_id);
+
+            expect(logs.join('\n')).not.toMatch(/password_hash/iu);
+          } finally {
+            await appDb.query(
+              `UPDATE users SET phone = $2, display_name = $3, id_card_last6 = $4 WHERE id = $1`,
+              [
+                fixture.users.plainUser.id,
+                original.rows[0]?.phone,
+                original.rows[0]?.display_name,
+                original.rows[0]?.id_card_last6,
+              ],
+            );
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95a 权限与并发：非主管理员编辑管理员 403、主管理员可编辑；过期 updatedAt 409；普通/只读/外部/未登录/他公司按 403/401/404',
+      async () => {
+        await withHarness('member_profile_permissions_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const readonlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+          const specialMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.specialUser.id,
+          );
+          const roles = await appDb.query<{ code: string; id: string }>(
+            `SELECT code, id FROM roles WHERE code IN ('company_admin', 'company_user', 'company_readonly', 'company_special')`,
+          );
+          const roleIdByCode = new Map(roles.rows.map((row) => [row.code, row.id]));
+          const originalRoles = await appDb.query<{ id: string; role_id: string | null }>(
+            `SELECT id, role_id FROM tenant_members WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+            [
+              fixture.tenantA.tenantId,
+              [plainMemberId, readonlyMemberId, specialMemberId],
+            ],
+          );
+          const originalRolesById = new Map(originalRoles.rows.map((row) => [row.id, row.role_id]));
+
+          try {
+            const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+            const readonlyHeaders = headersFor(fixture.tenantA.tenantId, readonlyToken);
+            for (const request of [
+              { method: 'GET' as const, payload: undefined },
+              { method: 'PATCH' as const, payload: { name: '演示-只读写（测试）' } },
+            ]) {
+              const denied = await app.inject({
+                method: request.method,
+                url: `/company/members/${plainMemberId}`,
+                headers: readonlyHeaders,
+                ...(request.payload !== undefined ? { payload: request.payload } : {}),
+              });
+              expect(denied.statusCode).toBe(403);
+              expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+            }
+
+            const inspectorToken = await loginToken(app, fixture.users.inspectorStaff.phone);
+            const inspectorHeaders = headersFor(fixture.tenantA.tenantId, inspectorToken);
+            for (const request of [
+              { method: 'GET' as const, payload: undefined },
+              { method: 'PATCH' as const, payload: { name: '演示-普通写（测试）' } },
+            ]) {
+              const denied = await app.inject({
+                method: request.method,
+                url: `/company/members/${plainMemberId}`,
+                headers: inspectorHeaders,
+                ...(request.payload !== undefined ? { payload: request.payload } : {}),
+              });
+              expect(denied.statusCode).toBe(403);
+              expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+            }
+
+            const extToken = await loginToken(app, fixture.users.extOwner.phone);
+            const extHeaders = headersFor(fixture.tenantA.tenantId, extToken);
+            for (const request of [
+              { method: 'GET' as const, payload: undefined },
+              { method: 'PATCH' as const, payload: { name: '演示-外部写（测试）' } },
+            ]) {
+              const denied = await app.inject({
+                method: request.method,
+                url: `/company/members/${plainMemberId}`,
+                headers: extHeaders,
+                ...(request.payload !== undefined ? { payload: request.payload } : {}),
+              });
+              expect(denied.statusCode).toBe(403);
+              expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+            }
+
+            for (const request of [
+              { method: 'GET' as const, payload: undefined },
+              { method: 'PATCH' as const, payload: { name: '演示-未登录写（测试）' } },
+            ]) {
+              const unauthenticated = await app.inject({
+                method: request.method,
+                url: `/company/members/${plainMemberId}`,
+                headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+                ...(request.payload !== undefined ? { payload: request.payload } : {}),
+              });
+              expect(unauthenticated.statusCode).toBe(401);
+              expect(unauthenticated.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+            }
+
+            for (const memberId of [plainMemberId, readonlyMemberId]) {
+              const promoted = await app.inject({
+                method: 'PATCH',
+                url: `/company/members/${memberId}/role`,
+                headers,
+                payload: { roleCode: 'company_admin' },
+              });
+              expect(promoted.statusCode).toBe(200);
+              expect(promoted.json<{ roleCode: string }>().roleCode).toBe('company_admin');
+            }
+
+            const plainAdminToken = await loginToken(app, fixture.users.plainUser.phone);
+            const plainAdminHeaders = headersFor(fixture.tenantA.tenantId, plainAdminToken);
+
+            const nonOwnerEditsAdmin = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${readonlyMemberId}`,
+              headers: plainAdminHeaders,
+              payload: { name: '演示-副管理员改管理员（测试）' },
+            });
+            expect(nonOwnerEditsAdmin.statusCode).toBe(403);
+            expect(nonOwnerEditsAdmin.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+            const nonOwnerEditsOwner = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${ownerMemberId}`,
+              headers: plainAdminHeaders,
+              payload: { name: '演示-副管理员改主管理员（测试）' },
+            });
+            expect(nonOwnerEditsOwner.statusCode).toBe(409);
+            expect(nonOwnerEditsOwner.json<{ code: string }>().code).toBe('CANNOT_MODIFY_OWNER');
+
+            const nonOwnerEditsSpecial = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${specialMemberId}`,
+              headers: plainAdminHeaders,
+              payload: { name: '演示-副管理员改特殊（测试）' },
+            });
+            expect(nonOwnerEditsSpecial.statusCode).toBe(200);
+            expect(nonOwnerEditsSpecial.json<{ name: string }>().name).toBe('演示-副管理员改特殊（测试）');
+
+            const ownerEditsAdmin = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${readonlyMemberId}`,
+              headers,
+              payload: { name: '演示-主管理员改管理员（测试）' },
+            });
+            expect(ownerEditsAdmin.statusCode).toBe(200);
+            expect(ownerEditsAdmin.json<{ name: string }>().name).toBe('演示-主管理员改管理员（测试）');
+
+            const afterRoles = await appDb.query<{ id: string; role_id: string | null }>(
+              `SELECT id, role_id FROM tenant_members WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+              [fixture.tenantA.tenantId, [plainMemberId, readonlyMemberId, specialMemberId]],
+            );
+            const afterRolesById = new Map(afterRoles.rows.map((row) => [row.id, row.role_id]));
+            expect(afterRolesById.get(plainMemberId)).toBe(roleIdByCode.get('company_admin'));
+            expect(afterRolesById.get(readonlyMemberId)).toBe(roleIdByCode.get('company_admin'));
+            expect(afterRolesById.get(specialMemberId)).toBe(roleIdByCode.get('company_special'));
+
+            const beforeConflict = await app.inject({
+              method: 'GET',
+              url: `/company/members/${specialMemberId}`,
+              headers,
+            });
+            expect(beforeConflict.statusCode).toBe(200);
+            const beforeConflictBody = beforeConflict.json<CompanyMemberDetail>();
+            const firstEdit = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${specialMemberId}`,
+              headers,
+              payload: {
+                name: '演示-并发甲（测试）',
+                updatedAt: beforeConflictBody.updatedAt,
+              },
+            });
+            expect(firstEdit.statusCode).toBe(200);
+            const staleEdit = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${specialMemberId}`,
+              headers,
+              payload: {
+                name: '演示-并发乙（测试）',
+                updatedAt: '2000-01-01T00:00:00.000Z',
+              },
+            });
+            expect(staleEdit.statusCode).toBe(409);
+            const staleBody = staleEdit.json<{ code: string; message: string }>();
+            expect(staleBody.code).toBe('MEMBER_UPDATE_CONFLICT');
+            expect(new Set(['MEMBER_ALREADY_EXISTS', 'MEMBER_PHONE_EXISTS', staleBody.code]).size).toBe(3);
+            const specialAfterConflict = await appDb.query<{ display_name: string }>(
+              `SELECT display_name FROM users WHERE id = $1`,
+              [fixture.users.specialUser.id],
+            );
+            expect(specialAfterConflict.rows[0]?.display_name).toBe('演示-并发甲（测试）');
+
+            const otherTenantMemberId = await findMemberId(
+              appDb,
+              fixture.tenantB.tenantId,
+              fixture.users.otherTenantAdmin.id,
+            );
+            const crossTenantGet = await app.inject({
+              method: 'GET',
+              url: `/company/members/${otherTenantMemberId}`,
+              headers,
+            });
+            expect(crossTenantGet.statusCode).toBe(404);
+            expect(crossTenantGet.json<{ code: string }>().code).toBe('NOT_FOUND');
+            const crossTenantPatch = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${otherTenantMemberId}`,
+              headers,
+              payload: { name: '演示-跨公司编辑（测试）' },
+            });
+            expect(crossTenantPatch.statusCode).toBe(404);
+            expect(crossTenantPatch.json<{ code: string }>().code).toBe('NOT_FOUND');
+
+            const inspectorAfter = await appDb.query<{ display_name: string }>(
+              `SELECT display_name FROM users WHERE id = $1`,
+              [fixture.users.inspectorStaff.id],
+            );
+            expect(inspectorAfter.rows[0]?.display_name).toBe('测试-普通监理员（演示）');
+          } finally {
+            for (const memberId of [plainMemberId, readonlyMemberId, specialMemberId]) {
+              const roleId = originalRolesById.get(memberId);
+              if (roleId !== undefined) {
+                await appDb.query(
+                  `UPDATE tenant_members SET role_id = $3 WHERE tenant_id = $1 AND id = $2`,
+                  [fixture.tenantA.tenantId, memberId, roleId],
+                );
+              }
+            }
+            await appDb.query(
+              `UPDATE users SET display_name = $2 WHERE id = $1`,
+              [fixture.users.specialUser.id, '测试-特殊用户（演示）'],
+            );
+            await appDb.query(
+              `UPDATE users SET display_name = $2 WHERE id = $1`,
+              [fixture.users.readonlyInspector.id, '测试-只读监理员（演示）'],
+            );
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95a 与 #149 锁定对齐：平台管理员、跨公司账号资料编辑 403 且零写入；详情仍可读本公司成员',
+      async () => {
+        await withHarness('member_profile_global_scope_guard', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const blockedMessage = '该账号不能由公司管理员修改，请联系平台管理员';
+
+          const snapshotProfile = async (userId: string) => {
+            const user = await appDb.query<{
+              display_name: string;
+              phone: string;
+              id_card_last6: string | null;
+              updated_at: Date;
+              token_version: number;
+            }>(
+              `SELECT display_name, phone, id_card_last6, updated_at, token_version FROM users WHERE id = $1`,
+              [userId],
+            );
+            return user.rows[0];
+          };
+
+          const localMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.inspectorStaff.id,
+          );
+          const localAllowed = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${localMemberId}`,
+            headers,
+            payload: { name: '演示-本公司可编辑（测试）' },
+          });
+          expect(localAllowed.statusCode).toBe(200);
+          expect(localAllowed.json<{ name: string }>().name).toBe('演示-本公司可编辑（测试）');
+
+          const multi = fixture.users.multi;
+          const multiMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, multi.id);
+          const otherMembership = await appDb.query<{ exists: boolean }>(
+            `SELECT EXISTS (
+               SELECT 1 FROM tenant_members
+               WHERE user_id = $1 AND tenant_id <> $2
+             ) AS exists`,
+            [multi.id, fixture.tenantA.tenantId],
+          );
+          expect(otherMembership.rows[0]?.exists).toBe(true);
+          const multiBaseline = await snapshotProfile(multi.id);
+
+          const crossGet = await app.inject({
+            method: 'GET',
+            url: `/company/members/${multiMemberId}`,
+            headers,
+          });
+          expect(crossGet.statusCode).toBe(200);
+          expect(crossGet.json<{ id: string }>().id).toBe(multiMemberId);
+
+          const crossDenied = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${multiMemberId}`,
+            headers,
+            payload: { name: '演示-跨公司改资料（测试）' },
+          });
+          expect(crossDenied.statusCode).toBe(403);
+          expect(crossDenied.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: blockedMessage,
+          });
+          expect(await snapshotProfile(multi.id)).toEqual(multiBaseline);
+
+          const platformAdmin = fixture.users.platformAdmin;
+          const linkedPlatformAdmin = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone: platformAdmin.phone,
+              name: '测试-平台管理员兼公司成员（演示）',
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(linkedPlatformAdmin.statusCode).toBe(201);
+          const platformAdminMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            platformAdmin.id,
+          );
+          const platformGet = await app.inject({
+            method: 'GET',
+            url: `/company/members/${platformAdminMemberId}`,
+            headers,
+          });
+          expect(platformGet.statusCode).toBe(200);
+          const platformBaseline = await snapshotProfile(platformAdmin.id);
+
+          const platformDenied = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${platformAdminMemberId}`,
+            headers,
+            payload: { name: '演示-改平台管理员（测试）' },
+          });
+          expect(platformDenied.statusCode).toBe(403);
+          expect(platformDenied.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: blockedMessage,
+          });
+          expect(platformDenied.json<{ message: string }>().message).toBe(
+            crossDenied.json<{ message: string }>().message,
+          );
+          expect(await snapshotProfile(platformAdmin.id)).toEqual(platformBaseline);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

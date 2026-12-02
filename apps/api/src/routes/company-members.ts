@@ -11,9 +11,11 @@ import {
   findCompanyMemberByUser,
   findCompanyMemberDetail,
   findCompanyMemberPasswordResetTarget,
+  findCompanyMemberProfile,
   listCompanyMembers,
   setCompanyMemberActive,
   setCompanyMemberRole,
+  updateCompanyMemberProfile,
   type CompanyMemberSummary,
 } from '../data/company-members.ts';
 import type { Db } from '../data/db.ts';
@@ -60,6 +62,25 @@ const createBodySchema = z.object({
 const roleBodySchema = z.object({
   roleCode: z.enum(MEMBER_ROLE_CODES),
 });
+
+const idCardLast6Schema = z.union([z.string().trim().regex(/^[0-9]{6}$/u), z.null()]);
+
+const updateProfileBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(50).optional(),
+    phone: phoneSchema.optional(),
+    idCardLast6: idCardLast6Schema.optional(),
+    updatedAt: z
+      .string()
+      .trim()
+      .refine((value) => !Number.isNaN(Date.parse(value)), 'updatedAt 必须是合法时间')
+      .optional(),
+  })
+  .refine(
+    (value) =>
+      value.name !== undefined || value.phone !== undefined || value.idCardLast6 !== undefined,
+    { message: '至少提交一项可编辑字段' },
+  );
 
 export interface CompanyMembersRoutesDeps {
   readonly db: Db | null;
@@ -110,7 +131,19 @@ function memberAlreadyExists(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 409, ERROR_CODES.memberAlreadyExists, '该用户已是本公司成员');
 }
 
-function isUniqueViolationError(error: unknown): error is { readonly code: '23505' } {
+function memberPhoneExists(reply: FastifyReply, requestId: string): void {
+  sendError(reply, requestId, 409, ERROR_CODES.memberPhoneExists, '手机号已存在');
+}
+
+function memberUpdateConflict(reply: FastifyReply, requestId: string): void {
+  sendError(reply, requestId, 409, ERROR_CODES.memberUpdateConflict, '成员资料已被修改，请刷新后重试');
+}
+
+function isUniqueViolationError(error: unknown): error is {
+  readonly code: '23505';
+  readonly constraint?: unknown;
+  readonly message?: unknown;
+} {
   return (
     typeof error === 'object' &&
     error !== null &&
@@ -119,11 +152,25 @@ function isUniqueViolationError(error: unknown): error is { readonly code: '2350
   );
 }
 
+/** 仅按约束名判断是否手机号全局唯一冲突；不读取 pg DETAIL（可能含电话明文）。 */
+function isUsersPhoneUniqueViolation(error: { readonly constraint?: unknown; readonly message?: unknown }): boolean {
+  if (error.constraint === 'users_phone_key') {
+    return true;
+  }
+  return typeof error.message === 'string' && error.message.includes('users_phone_key');
+}
+
+interface HandleDbErrorOptions {
+  /** 资料编辑路径把 users_phone_key 映射为「手机号已存在」；创建路径保持原口径。 */
+  readonly phoneConstraint?: boolean;
+}
+
 async function handleDbError(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: CompanyMembersRoutesDeps,
   error: unknown,
+  options: HandleDbErrorOptions = {},
 ): Promise<boolean> {
   if (isDbUnavailableError(error)) {
     deps.logger.warn(
@@ -139,6 +186,10 @@ async function handleDbError(
       { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown', dbCode: '23505' },
       'unique constraint violation',
     );
+    if (options.phoneConstraint === true && isUsersPhoneUniqueViolation(error)) {
+      memberPhoneExists(reply, request.id);
+      return true;
+    }
     memberAlreadyExists(reply, request.id);
     return true;
   }
@@ -149,6 +200,14 @@ async function handleDbError(
     }
     if (error.code === DATA_ERROR_CODES.memberAlreadyExists) {
       memberAlreadyExists(reply, request.id);
+      return true;
+    }
+    if (error.code === DATA_ERROR_CODES.memberPhoneExists) {
+      memberPhoneExists(reply, request.id);
+      return true;
+    }
+    if (error.code === DATA_ERROR_CODES.memberUpdateConflict) {
+      memberUpdateConflict(reply, request.id);
       return true;
     }
     if (error.code === DATA_ERROR_CODES.cannotDeactivateOwner) {
@@ -240,6 +299,46 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
             canManage: request.access!.permissions.includes('company.member.manage'),
           },
         });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    '/company/members/:memberId',
+    { config: { access: { permission: 'company.member.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const canManage = request.access!.permissions.includes('company.member.manage');
+        const member = await findCompanyMemberProfile(
+          deps.db,
+          scope,
+          params.data.memberId,
+          request.access!.userId,
+          canManage,
+        );
+        if (member === null) {
+          memberNotFound(reply, request.id);
+          return;
+        }
+        reply.type('application/json; charset=utf-8').send(member);
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -394,6 +493,86 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         reply.type('application/json; charset=utf-8').send(memberResponse(updated));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    '/company/members/:memberId',
+    { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      const body = updateProfileBodySchema.safeParse(request.body);
+      if (!params.success || !body.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const target = await findCompanyMemberProfile(
+          deps.db,
+          scope,
+          params.data.memberId,
+          request.access!.userId,
+          true,
+        );
+        if (target === null) {
+          memberNotFound(reply, request.id);
+          return;
+        }
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        if (target.isOwner) {
+          sendError(reply, request.id, 409, ERROR_CODES.cannotModifyOwner, '不能编辑主管理员的资料');
+          return;
+        }
+        if (target.roleCode === 'company_admin' && !actor.isOwner) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能编辑公司管理员');
+          return;
+        }
+
+        // 与 #149 重置锁定一致：改的是全局用户资料，平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
+        // 统一文案，不披露具体原因；本检查位于既有拒绝路径之后、任何写入之前。
+        const lockTarget = await findCompanyMemberPasswordResetTarget(deps.db, scope, params.data.memberId);
+        if (lockTarget !== null && (lockTarget.isPlatformAdmin || lockTarget.hasOtherTenantMembership)) {
+          sendError(
+            reply,
+            request.id,
+            403,
+            ERROR_CODES.forbidden,
+            '该账号不能由公司管理员修改，请联系平台管理员',
+          );
+          return;
+        }
+
+        const input = body.data;
+        const updated = await updateCompanyMemberProfile(
+          deps.db,
+          scope,
+          target.id,
+          {
+            ...(input.name !== undefined ? { name: input.name } : {}),
+            ...(input.phone !== undefined ? { phone: input.phone } : {}),
+            ...(input.idCardLast6 !== undefined ? { idCardLast6: input.idCardLast6 } : {}),
+            ...(input.updatedAt !== undefined ? { expectedUpdatedAt: input.updatedAt } : {}),
+          },
+          request.access!.userId,
+        );
+        reply.type('application/json; charset=utf-8').send(updated);
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error, { phoneConstraint: true })) {
           return;
         }
         throw error;

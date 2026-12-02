@@ -11,6 +11,10 @@ export const DATA_ERROR_CODES = {
   memberNotFound: 'DATA_MEMBER_NOT_FOUND',
   memberInactive: 'DATA_MEMBER_INACTIVE',
   memberAlreadyExists: 'DATA_MEMBER_ALREADY_EXISTS',
+  /** 资料编辑要改的手机号已被其他用户占用（不区分公司、不泄露持有者信息）。 */
+  memberPhoneExists: 'DATA_MEMBER_PHONE_EXISTS',
+  /** 资料编辑携带的 updatedAt 与库中 users.updated_at 不一致（并发修改）。 */
+  memberUpdateConflict: 'DATA_MEMBER_UPDATE_CONFLICT',
   cannotAssignCompanyAdminDirectly: 'DATA_CANNOT_ASSIGN_COMPANY_ADMIN_DIRECTLY',
   tenantExists: 'DATA_TENANT_EXISTS',
   memberKindPositionMismatch: 'DATA_MEMBER_KIND_POSITION_MISMATCH',
