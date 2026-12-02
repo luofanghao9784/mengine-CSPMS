@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import App from "@/App"
+import { LOGIN_NOTICE_STORAGE_KEY } from "@/app/login-notice"
 import { apiRequest } from "@/lib/api/client"
 import { getProjectAccessCache } from "@/lib/api/project-access-cache"
 import { clearToken, getToken, setToken, TOKEN_STORAGE_KEY } from "@/lib/api/token-store"
@@ -316,6 +317,82 @@ describe("UserMenu 退出登录", () => {
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(true)
   })
 
+  it("反向：登出接口返回 401 时不显示「登录已过期」", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) {
+        return Promise.resolve(
+          jsonResponse(
+            { code: "UNAUTHENTICATED", message: "会话已吊销（演示）", requestId: "req-logout-401" },
+            401,
+          ),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    await screen.findByRole("heading", { level: 2, name: "登录" })
+    expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()
+    expect(getToken()).toBeNull()
+    expect(window.sessionStorage.getItem(LOGIN_NOTICE_STORAGE_KEY)).toBeNull()
+  })
+
+  it("反向：主动退出期间其他业务请求 401 也不覆盖为过期提示", async () => {
+    let resolveLogout!: (response: Response) => void
+    const logoutPending = new Promise<Response>((resolve) => {
+      resolveLogout = resolve
+    })
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/logout")) return logoutPending
+      if (url.includes("/company/overview")) {
+        return Promise.resolve(
+          jsonResponse(
+            { code: "UNAUTHENTICATED", message: "登录已失效（演示）", requestId: "req-business-401" },
+            401,
+          ),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(true)
+    })
+
+    await apiRequest("/company/overview", { tenantId: "test-tenant-business" })
+    resolveLogout(new Response(null, { status: 204 }))
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    await screen.findByRole("heading", { level: 2, name: "登录" })
+    expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()
+    expect(getToken()).toBeNull()
+  })
+
   it("反向：未退出时受保护请求仍带 Bearer 令牌", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
@@ -392,6 +469,38 @@ describe("UserMenu 修改密码", () => {
     const logoutIndex = fetchMock.mock.calls.findIndex((call) => String(call[0]).includes("/auth/logout"))
     const tail = fetchMock.mock.calls.slice(logoutIndex + 1)
     expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
+  })
+
+  it("正向：改密成功后登出接口 401，登录页提示仍是「密码已修改，请重新登录」", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/auth/change_password")) return Promise.resolve(new Response(null, { status: 204 }))
+      if (url.includes("/auth/logout")) {
+        return Promise.resolve(
+          jsonResponse(
+            { code: "UNAUTHENTICATED", message: "会话已吊销（演示）", requestId: "req-change-logout-401" },
+            401,
+          ),
+        )
+      }
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+    await submitChangePasswordForm(user)
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    expect(await screen.findByText("密码已修改，请重新登录")).toBeInTheDocument()
+    expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()
+    expect(getToken()).toBeNull()
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(true)
   })
 
   it("正向：改密接口 401 时清会话、带 returnTo 回登录且不循环", async () => {

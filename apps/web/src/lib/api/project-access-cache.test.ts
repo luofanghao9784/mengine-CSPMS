@@ -78,15 +78,85 @@ describe("project-access-cache", () => {
     expect(getProjectAccessCache(PID_A)).toBeUndefined()
   })
 
-  it("正向：拉取失败写入后端 UNAUTHENTICATED 业务码", async () => {
-    const fetcher = vi.fn().mockRejectedValue(
-      new ApiError("未授权", { code: "UNAUTHENTICATED", status: 401, requestId: "req-cache-401" }),
+  it("全量清空后旧请求的成功结果也不得回写缓存", async () => {
+    let resolveSlow!: (value: ProjectAccessBody) => void
+    const slow = new Promise<ProjectAccessBody>((resolve) => {
+      resolveSlow = resolve
+    })
+    bindProjectAccessFetcher(vi.fn().mockReturnValueOnce(slow))
+
+    const pending = ensureProjectAccessLoaded(PID_A)
+    clearProjectCache()
+    resolveSlow(bodyA)
+    await pending
+
+    expect(getProjectAccessCache(PID_A)).toBeUndefined()
+  })
+
+  it("在途请求全量清空后以 UNAUTHENTICATED 失败，缓存不得出现该条", async () => {
+    let rejectSlow!: (error: unknown) => void
+    const slow = new Promise<ProjectAccessBody>((_resolve, reject) => {
+      rejectSlow = reject
+    })
+    bindProjectAccessFetcher(vi.fn().mockReturnValueOnce(slow))
+
+    const pending = ensureProjectAccessLoaded(PID_A)
+    clearProjectCache()
+    rejectSlow(
+      new ApiError("未授权", {
+        code: "UNAUTHENTICATED",
+        status: 401,
+        requestId: "req-cache-401-inflight",
+      }),
     )
-    bindProjectAccessFetcher(fetcher)
+    await pending
+
+    expect(getProjectAccessCache(PID_A)).toBeUndefined()
+  })
+
+  it("真实 FORBIDDEN 仍按原样缓存", async () => {
+    bindProjectAccessFetcher(
+      vi.fn().mockRejectedValue(
+        new ApiError("无权访问", { code: "FORBIDDEN", status: 403, requestId: "req-cache-403" }),
+      ),
+    )
 
     await ensureProjectAccessLoaded(PID_A)
 
-    expect(getProjectAccessCache(PID_A)).toEqual({ status: "error", code: "UNAUTHENTICATED" })
+    expect(getProjectAccessCache(PID_A)).toEqual({ status: "error", code: "FORBIDDEN" })
+  })
+
+  it("全量清空后新一轮请求的在途标记不被旧请求的 finally 删除", async () => {
+    let resolveOld!: (value: ProjectAccessBody) => void
+    let resolveNew!: (value: ProjectAccessBody) => void
+    const oldRequest = new Promise<ProjectAccessBody>((resolve) => {
+      resolveOld = resolve
+    })
+    const newRequest = new Promise<ProjectAccessBody>((resolve) => {
+      resolveNew = resolve
+    })
+    const staleBody: ProjectAccessBody = { ...bodyA, role: "stale" }
+    const fetcher = vi
+      .fn()
+      .mockReturnValueOnce(oldRequest)
+      .mockReturnValueOnce(newRequest)
+    bindProjectAccessFetcher(fetcher)
+
+    const oldPending = ensureProjectAccessLoaded(PID_A)
+    clearProjectCache()
+    const newPending = ensureProjectAccessLoaded(PID_A)
+
+    resolveOld(staleBody)
+    await oldPending
+
+    // 旧请求的 finally 不能删掉新一轮的 inflight 标记：再次加载应复用旧新请求而不发第三次请求。
+    const reused = ensureProjectAccessLoaded(PID_A)
+    expect(reused).toBe(newPending)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+
+    resolveNew(bodyA)
+    await newPending
+    expect(getProjectAccessCache(PID_A)).toEqual({ status: "ready", data: bodyA })
   })
 
   it("正向：role/position 为 null 的 access 体可缓存", async () => {
