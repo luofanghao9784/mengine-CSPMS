@@ -1313,6 +1313,50 @@ describe('F-33 公司项目管理接口', () => {
         expect(closedBody.workerCount).toBe(0);
         expect(closedBody.members).toEqual([]);
 
+        // 新建后详情回读与创建入参、库值一致；新项目还没有施工人员。
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: {
+            name: '演示项目-甲新建回读（测试）',
+            startDate: '2026-06-01',
+            endDate: '2026-12-31',
+            chiefMemberId: staffMemberId,
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const createdRecord = created.json<{ id: string; code: string }>();
+        const createdDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(createdRecord.id),
+          headers,
+        });
+        expect(createdDetail.statusCode).toBe(200);
+        const createdBody = createdDetail.json<ProjectDetailBody>();
+        expect(createdBody).toMatchObject({
+          id: createdRecord.id,
+          code: createdRecord.code,
+          name: '演示项目-甲新建回读（测试）',
+          status: 'pending_approval',
+          startDate: '2026-06-01',
+          endDate: '2026-12-31',
+          memberCount: 1,
+          workerCount: 0,
+          chiefSupervisor: {
+            memberId: staffMemberId,
+            displayName: '测试-总监甲（演示）',
+          },
+        });
+        expect(createdBody.members).toHaveLength(1);
+        const createdStored = await findProjectById(ctx.db, tScope(tenantAId), createdRecord.id);
+        if (createdStored === null) throw new Error('新建项目的详情回读时项目不存在');
+        expect(createdBody).toMatchObject({
+          name: createdStored.name,
+          startDate: createdStored.startDate,
+          endDate: createdStored.endDate,
+        });
+
         // 编辑后详情回读与库中字段一致。
         const patched = await ctx.app.inject({
           method: 'PATCH',
