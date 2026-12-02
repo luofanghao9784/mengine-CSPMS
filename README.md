@@ -1,6 +1,6 @@
-# 梦擎监理管理系统（mengine-CSPMS）
+# 梦擎监理管理系统（Mengine CSPMS）
 
-英文名：Mengine Construction Supervision Project Management System，简称 mengine-CSPMS。
+英文短名：Mengine CSPMS；英文全称：Construction Supervision Project Management System。
 
 梦擎监理管理系统是一套工程监理业务管理系统：覆盖监理公司的人员与项目管理、项目现场的日常监理记录、总监审批、危大工程管理、事件提醒、资料归档与台账查询。本项目参照一套第三方监理管理系统的功能做重新实现，**仅参照功能与流程，不复用其代码、数据或素材**。
 

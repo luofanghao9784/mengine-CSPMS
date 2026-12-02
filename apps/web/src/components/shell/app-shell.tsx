@@ -12,8 +12,10 @@ import { Dialog as Drawer } from "@base-ui/react/dialog"
 import { Bell, ChevronDown, Menu, PanelLeftClose, PanelLeftOpen, X } from "lucide-react"
 import { cn } from "cn"
 
+import { BrandLogo } from "@/components/brand/brand-logo"
 import { EmptyState } from "@/components/business/empty-state"
 import { PageTransition, motionVars, useReducedMotion } from "@/components/motion"
+import { BRAND_EN, BRAND_ZH } from "@/lib/brand"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { ThemeToggle } from "./theme-toggle"
 import {
@@ -274,7 +276,7 @@ export interface AppShellProps {
 export function AppShell({
   nav,
   canAccess,
-  title = "梦擎监理管理系统",
+  title = BRAND_ZH,
   pageTitle,
   roleName,
   pathname,
@@ -334,17 +336,28 @@ export function AppShell({
         />
         <ShellSidebarProvider value={railSidebarContext}>
           <div className={cn("flex h-14 shrink-0 items-center gap-2.5", collapsed ? "justify-center" : "px-1")}>
-            <span
-              data-slot="shell-logo"
+            <BrandLogo
+              dataSlot="shell-logo"
+              alt={collapsed ? BRAND_ZH : ""}
+              className={reduced ? "" : "shell-logo-shine"}
               style={motionVars("reveal") as CSSProperties}
-              className={cn(
-                "relative flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-brand-600 text-[12px] leading-[1.5] font-semibold text-white",
-                reduced ? "" : "shell-logo-shine",
-              )}
-            >
-              梦
-            </span>
-            {!collapsed && <span className="truncate text-[15px] leading-[1.5] font-semibold">{title}</span>}
+            />
+            {!collapsed && (
+              <span className="flex min-w-0 flex-col justify-center">
+                <span
+                  data-slot="shell-brand-zh"
+                  className="truncate text-[15px] leading-[1.5] font-semibold"
+                >
+                  {title}
+                </span>
+                <span
+                  data-slot="shell-brand-en"
+                  className="truncate whitespace-nowrap text-[12px] leading-[1.5] text-sidebar-foreground/60"
+                >
+                  {BRAND_EN}
+                </span>
+              </span>
+            )}
           </div>
           {sidebarHeader ? (
             <div
@@ -488,11 +501,19 @@ export function AppShell({
             style={{ ...motionVars("slow"), width: `${SIDEBAR_WIDTH_PX.expanded}px` } as CSSProperties}
           >
             <ShellSidebarProvider value={drawerSidebarContext}>
-              <div className="flex h-14 shrink-0 items-center justify-between px-4">
-                <span className="truncate text-[15px] leading-[1.5] font-semibold">{title}</span>
+              <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <BrandLogo dataSlot="shell-drawer-logo" alt="" />
+                  <span className="flex min-w-0 flex-col justify-center">
+                    <span className="truncate text-[15px] leading-[1.5] font-semibold">{title}</span>
+                    <span className="truncate whitespace-nowrap text-[12px] leading-[1.5] text-sidebar-foreground/60">
+                      {BRAND_EN}
+                    </span>
+                  </span>
+                </div>
                 <Drawer.Close
                   aria-label="关闭导航抽屉"
-                  className="inline-flex size-8 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-sidebar-foreground/75 hover:bg-sidebar-accent"
                 >
                   <X aria-hidden="true" className="size-4" />
                 </Drawer.Close>

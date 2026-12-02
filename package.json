@@ -2,7 +2,7 @@
   "name": "mengine-cspms",
   "private": true,
   "version": "0.0.0",
-  "description": "梦擎监理管理系统（mengine-CSPMS）工作区根包",
+  "description": "梦擎监理管理系统（Mengine CSPMS）工作区根包",
   "packageManager": "pnpm@12.23.0",
   "engines": {
     "node": ">=22 <23",

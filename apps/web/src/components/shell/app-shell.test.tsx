@@ -130,6 +130,48 @@ describe("F-83：侧栏字号放大（老板反馈：侧栏与右侧正文观感
     expect(within(rail()).getByText("梦擎监理管理系统")).toHaveClass("text-[15px]", "leading-[1.5]")
   })
 
+  it("正向：品牌区中文 15px + 英文短名 12px muted 单行，logo 有浅色圆角底板", () => {
+    renderShell()
+
+    const chinese = within(rail()).getByText("梦擎监理管理系统")
+    expect(chinese).toHaveClass("text-[15px]", "leading-[1.5]", "font-semibold")
+
+    const english = within(rail()).getByText("Mengine CSPMS")
+    expect(english).toHaveClass(
+      "text-[12px]",
+      "leading-[1.5]",
+      "whitespace-nowrap",
+      "truncate",
+      "text-sidebar-foreground/60",
+    )
+
+    const logo = rail().querySelector('[data-slot="shell-logo"]')
+    expect(logo).not.toBeNull()
+    expect(logo).toHaveClass("size-8", "bg-white", "rounded-lg")
+    // 中文与英文两行所在行与 logo 一起垂直居中。
+    expect(logo?.parentElement).toHaveClass("items-center")
+
+    const image = logo?.querySelector("img")
+    expect(image).toHaveAttribute("src", "/logo.png")
+    // 旁边已有可见中文名，logo 按装饰性处理，不重复朗读。
+    expect(image).toHaveAttribute("alt", "")
+    expect(image).toHaveClass("object-contain", "size-7")
+  })
+
+  it("正向：折叠态只保留 logo，不显示中英文文字，logo 用品牌名作替代文本", async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole("button", { name: "折叠侧栏" }))
+
+    expect(within(rail()).queryByText("梦擎监理管理系统")).not.toBeInTheDocument()
+    expect(within(rail()).queryByText("Mengine CSPMS")).not.toBeInTheDocument()
+
+    const logo = rail().querySelector('[data-slot="shell-logo"]')
+    expect(logo).not.toBeNull()
+    expect(logo?.querySelector("img")).toHaveAttribute("alt", "梦擎监理管理系统")
+  })
+
   it("正向：折叠态图标仍居中、项高 40px", async () => {
     const user = userEvent.setup()
     renderShell()
@@ -517,6 +559,30 @@ describe("验收 5：窄屏抽屉", () => {
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     expect(trigger).toHaveFocus()
+  })
+
+  it("正向：抽屉头部与展开侧栏一致，展示 logo 与中英文品牌名", async () => {
+    const user = userEvent.setup()
+    renderShell()
+
+    await user.click(screen.getByRole("button", { name: "打开导航" }))
+    const dialog = screen.getByRole("dialog", { name: "侧边导航" })
+
+    const logo = dialog.querySelector('[data-slot="shell-drawer-logo"]')
+    expect(logo).toHaveClass("size-8", "bg-white", "rounded-lg")
+    expect(logo?.querySelector("img")).toHaveAttribute("src", "/logo.png")
+    expect(within(dialog).getByText("梦擎监理管理系统")).toHaveClass(
+      "text-[15px]",
+      "leading-[1.5]",
+      "font-semibold",
+    )
+    expect(within(dialog).getByText("Mengine CSPMS")).toHaveClass(
+      "text-[12px]",
+      "leading-[1.5]",
+      "whitespace-nowrap",
+      "truncate",
+      "text-sidebar-foreground/60",
+    )
   })
 
   it("正向：点遮罩关闭抽屉", async () => {
