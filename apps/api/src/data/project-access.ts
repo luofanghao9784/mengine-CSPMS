@@ -80,7 +80,7 @@ export interface ProjectMemberWithProject {
   readonly project: ProjectRecord;
 }
 
-/** 用户在某项目上的活跃成员行；项目成员、公司成员或用户停用则 null。 */
+/** 用户在某项目上的活跃成员行；项目成员、公司成员、用户或所属公司停用则 null。 */
 export async function findActiveProjectMemberForUser(
   db: Db,
   userId: string,
@@ -90,6 +90,7 @@ export async function findActiveProjectMemberForUser(
     `${MEMBER_SELECT}
      INNER JOIN tenant_members tm ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
      INNER JOIN users u ON u.id = tm.user_id
+     INNER JOIN tenants t ON t.id = pm.tenant_id AND t.is_active = TRUE
      WHERE tm.user_id = $1 AND pm.project_id = $2
        AND pm.is_active = TRUE AND tm.is_active = TRUE AND u.is_active = TRUE`,
     [userId, projectId],
@@ -98,7 +99,7 @@ export async function findActiveProjectMemberForUser(
   return row === undefined ? null : toProjectMemberRecord(row);
 }
 
-/** 用户作为活跃项目成员的全部项目（含项目字段）。 */
+/** 用户作为活跃项目成员的全部项目（含项目字段）；停用公司不计入。 */
 export async function listActiveProjectMembershipsForUser(
   db: Db,
   userId: string,
@@ -108,6 +109,7 @@ export async function listActiveProjectMembershipsForUser(
      INNER JOIN tenant_members tm ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
      INNER JOIN users u ON u.id = tm.user_id
      INNER JOIN projects p ON p.tenant_id = pm.tenant_id AND p.id = pm.project_id
+     INNER JOIN tenants t ON t.id = pm.tenant_id AND t.is_active = TRUE
      WHERE tm.user_id = $1
        AND pm.is_active = TRUE AND tm.is_active = TRUE AND u.is_active = TRUE
      ORDER BY p.created_at`,

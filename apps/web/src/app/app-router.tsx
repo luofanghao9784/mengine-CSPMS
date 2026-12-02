@@ -19,6 +19,7 @@ import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
+import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
 import {
   PlatformProjectQueuePage,
   PlatformProjectsPage,
@@ -464,6 +465,9 @@ function renderPlatformPage(
   }
   if (section === "home/prices") {
     return <PlatformPriceStatsPage api={pricesApi} />
+  }
+  if (section === "company/accounts") {
+    return <PlatformTenantAccountsPage />
   }
   if (section === "knowledge") {
     return <PlatformKnowledgePage />

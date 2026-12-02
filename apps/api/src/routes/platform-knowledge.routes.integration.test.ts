@@ -4,6 +4,7 @@
  * 覆盖：平台管理员七目录与上传/列表/详情/预览/下载/删除、文件类型白名单与文件头校验、
  * 非平台账号 401/403、公司端只读 kb270 并读到平台下发文件、公司管理员不能删平台文件、
  * 平台文件与公司文件分表存放、跨租户公司私有文件隔离不变。
+ * 另含 F-88×F-92 联验：整家公司停用后旧会话不能读 kb270，仍启用的乙公司重新登录不受影响。
  */
 
 import { randomUUID } from 'node:crypto';
@@ -14,7 +15,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
+import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from '../data/db.ts';
+import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
+import { tScope } from '../data/test-scope.ts';
+import { nextUniqueTestPhone } from '../data/test-phone.ts';
+import { createUser } from '../data/users.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import {
@@ -23,7 +29,12 @@ import {
   DEFAULT_FILE_STORAGE_DIR,
   type ApiEnv,
 } from '../env.ts';
-import { type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
+import {
+  ACCESS_TEST_PASSWORD,
+  type AccessFixture,
+  loginToken,
+  seedAccessFixture,
+} from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -631,6 +642,205 @@ describe('F-92 平台知识库', () => {
           expect(detail.statusCode).toBe(200);
           expect(json<{ folderCode: string }>(detail).folderCode).toBe('kb270');
         }
+      });
+    });
+
+    it('验收 6：整家公司停用后旧令牌不能读 kb270；乙公司重新登录仍可读', async () => {
+      await withHarness('tenant_deactivated_kb270', async ({ app, db, fixture }) => {
+        const tenantA = fixture.tenantA.tenantId;
+        const tenantB = fixture.tenantB.tenantId;
+        const platformToken = await loginToken(app, fixture.users.platformAdmin.phone);
+
+        // 造数：平台下发到 kb270 的文件（真实落盘，预览/下载校验内容）。
+        const created = await upload(app, {
+          token: platformToken,
+          url: '/platform/knowledge/files',
+          folderCode: 'kb270',
+          fileName: '（测试）F-88 停用后不可读国标文件',
+        });
+        expect(created.statusCode).toBe(201);
+        const platformFileId = String(created.body.id);
+
+        // 造数：同属甲、乙两家公司的普通成员账号，用户与两条成员关系均启用。
+        const sharedUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '（测试）F-88 跨公司知识库成员',
+          passwordHash: await hashPassword(ACCESS_TEST_PASSWORD),
+        });
+        const companyUserRoleId = await findRoleIdByCode(db, 'company_user');
+        await addTenantMember(db, tScope(tenantA), {
+          userId: sharedUser.id,
+          kind: 'staff',
+          roleId: companyUserRoleId,
+        });
+        await addTenantMember(db, tScope(tenantB), {
+          userId: sharedUser.id,
+          kind: 'staff',
+          roleId: companyUserRoleId,
+        });
+
+        const readPaths = [
+          { label: '列表', url: '/company/knowledge/files?folder=kb270&page=1&pageSize=10' },
+          { label: '详情', url: `/company/knowledge/files/${platformFileId}` },
+          { label: '预览', url: `/company/knowledge/files/${platformFileId}/preview` },
+          { label: '下载', url: `/company/knowledge/files/${platformFileId}/download` },
+        ] as const;
+
+        async function expectKnowledgeReadable(
+          token: string,
+          tenantId: string,
+          phase: string,
+        ): Promise<void> {
+          const list = await app.inject({
+            method: 'GET',
+            url: readPaths[0].url,
+            headers: auth(token, tenantId),
+          });
+          expect(list.statusCode, `${phase}-列表`).toBe(200);
+          const listBody = json<{
+            total: number;
+            items: { id: string; folderCode: string; canDelete: boolean }[];
+          }>(list);
+          expect(listBody.total, `${phase}-列表总数`).toBe(1);
+          const listed = listBody.items.find((item) => item.id === platformFileId);
+          expect(listed?.folderCode, `${phase}-列表目录`).toBe('kb270');
+          expect(listed?.canDelete, `${phase}-列表不可删`).toBe(false);
+
+          const detail = await app.inject({
+            method: 'GET',
+            url: readPaths[1].url,
+            headers: auth(token, tenantId),
+          });
+          expect(detail.statusCode, `${phase}-详情`).toBe(200);
+          expect(json<{ id: string; folderCode: string; canDelete: boolean }>(detail)).toMatchObject({
+            id: platformFileId,
+            folderCode: 'kb270',
+            canDelete: false,
+          });
+
+          const preview = await app.inject({
+            method: 'GET',
+            url: readPaths[2].url,
+            headers: auth(token, tenantId),
+          });
+          expect(preview.statusCode, `${phase}-预览`).toBe(200);
+          expect(preview.headers['content-disposition'], `${phase}-预览内联`).toContain('inline');
+          expect(preview.rawPayload.equals(PDF_CONTENT), `${phase}-预览内容`).toBe(true);
+
+          const download = await app.inject({
+            method: 'GET',
+            url: readPaths[3].url,
+            headers: auth(token, tenantId),
+          });
+          expect(download.statusCode, `${phase}-下载`).toBe(200);
+          expect(download.headers['content-disposition'], `${phase}-下载附件`).toContain(
+            'attachment',
+          );
+          expect(download.rawPayload.equals(PDF_CONTENT), `${phase}-下载内容`).toBe(true);
+        }
+
+        async function expectTenantState(input: {
+          readonly tenantId: string;
+          readonly userActive: boolean;
+          readonly memberActive: boolean;
+          readonly tenantActive: boolean;
+        }): Promise<void> {
+          const result = await db.query<{
+            user_active: boolean;
+            member_active: boolean;
+            tenant_active: boolean;
+          }>(
+            `SELECT u.is_active AS user_active, m.is_active AS member_active,
+                    t.is_active AS tenant_active
+             FROM users u
+             INNER JOIN tenant_members m ON m.user_id = u.id AND m.tenant_id = $2
+             INNER JOIN tenants t ON t.id = m.tenant_id
+             WHERE u.id = $1`,
+            [sharedUser.id, input.tenantId],
+          );
+          expect(result.rows[0]).toEqual({
+            user_active: input.userActive,
+            member_active: input.memberActive,
+            tenant_active: input.tenantActive,
+          });
+        }
+
+        const oldToken = await loginToken(app, sharedUser.phone);
+
+        // 停用前：旧会话持甲公司租户头，四条读路径全部 200。
+        await expectTenantState({
+          tenantId: tenantA,
+          userActive: true,
+          memberActive: true,
+          tenantActive: true,
+        });
+        await expectKnowledgeReadable(oldToken, tenantA, '停用前甲公司');
+
+        // 平台停用甲公司。
+        const deactivated = await app.inject({
+          method: 'POST',
+          url: `/platform/tenants/${tenantA}/deactivate`,
+          headers: auth(platformToken),
+        });
+        expect(deactivated.statusCode).toBe(200);
+        expect(json<{ isActive: boolean }>(deactivated).isActive).toBe(false);
+
+        // 停用只关公司，用户与甲公司成员关系仍启用，排除「成员被停用」造成的拒绝。
+        await expectTenantState({
+          tenantId: tenantA,
+          userActive: true,
+          memberActive: true,
+          tenantActive: false,
+        });
+
+        // 停用前签发的旧令牌已被吊销：带甲公司租户头也不能读，四条路径统一 401。
+        for (const { label, url } of readPaths) {
+          const denied = await app.inject({
+            method: 'GET',
+            url,
+            headers: auth(oldToken, tenantA),
+          });
+          expect(denied.statusCode, `停用后旧令牌-${label}`).toBe(401);
+          expect(json<{ code: string }>(denied).code, `停用后旧令牌-${label}`).toBe(
+            'UNAUTHENTICATED',
+          );
+        }
+
+        // 仍启用的乙公司可重新登录，乙租户头下四条读路径仍 200。
+        const reloginToken = await loginToken(app, sharedUser.phone);
+        expect(reloginToken).not.toBe(oldToken);
+        const me = await app.inject({
+          method: 'GET',
+          url: '/auth/me',
+          headers: auth(reloginToken),
+        });
+        expect(me.statusCode).toBe(200);
+        expect(
+          json<{ tenants: { tenantId: string }[] }>(me).tenants.map((item) => item.tenantId),
+        ).toEqual([tenantB]);
+        await expectKnowledgeReadable(reloginToken, tenantB, '停用后乙公司');
+
+        // 反向：即使新令牌带已停用甲公司的租户头，也必须 403，不能读平台下发文件。
+        for (const { label, url } of readPaths) {
+          const denied = await app.inject({
+            method: 'GET',
+            url,
+            headers: auth(reloginToken, tenantA),
+          });
+          expect(denied.statusCode, `停用后甲公司租户头-${label}`).toBe(403);
+          expect(json<{ code: string }>(denied).code, `停用后甲公司租户头-${label}`).toBe(
+            'FORBIDDEN',
+          );
+        }
+
+        // 清理平台下发文件；用户与成员关系由 withHarness 的 schema 回滚统一清理。
+        const cleaned = await app.inject({
+          method: 'DELETE',
+          url: `/platform/knowledge/files/${platformFileId}`,
+          headers: auth(platformToken),
+        });
+        expect(cleaned.statusCode).toBe(204);
+        expect(await countPlatformFiles(db)).toBe(0);
       });
     });
   });
