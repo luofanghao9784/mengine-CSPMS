@@ -397,7 +397,6 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       try {
         await recordPasswordChangeFailure(
           db,
-          loginRateLimitPolicy,
           request.session.userId,
           request.ip,
           deps.env.APP_ENV,

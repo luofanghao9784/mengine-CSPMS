@@ -59,15 +59,9 @@ const FAST_RATE_ENV: ApiEnv = {
 };
 
 /**
- * 改密 IP 维度用例：账号上限保持 5，IP 上限压到 2。
- * 这样两次不同账号的错旧密码就能证明「锁的是来源 IP，而不是某个账号」。
+ * 改密限流用例统一使用默认配置（STRICT_RATE_ENV）：
+ * 改密两维固定 5 次 / 900 秒窗口 / 900 秒锁定，与登录阈值解耦。
  */
-const CHANGE_IP_RATE_ENV: ApiEnv = {
-  ...STRICT_RATE_ENV,
-  LOGIN_RATE_LIMIT_PHONE_MAX_FAILURES: 5,
-  LOGIN_RATE_LIMIT_IP_MAX_FAILURES: 2,
-  LOGIN_RATE_LIMIT_IP_LOCK_SECONDS: 120,
-};
 
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
@@ -653,12 +647,15 @@ describe('F-19 登录限流', () => {
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
     );
-  it(
-      'F-94 改密限流 IP 维度：不同账号在同一 IP 连续错旧密码，会锁住该 IP（正确旧密码也拒）',
+
+    it(
+      'F-94 改密限流（默认配置）：同一 IP 上 5 个账号各错 1 次旧密码后，第 6 次正确旧密码也 429',
       async () => {
+        const sharedIp = '10.24.94.10';
+
         await withHarness(
           'change_ip_lock',
-          CHANGE_IP_RATE_ENV,
+          STRICT_RATE_ENV,
           async (dbUrl, phone, phone2) => {
             const db = createDb(dbUrl);
             try {
@@ -670,29 +667,39 @@ describe('F-19 登录限流', () => {
             }
           },
           async ({ app, db, phone, phone2 }) => {
-            const phone3 = nextUniqueTestPhone();
-            await createUser(db, {
-              phone: phone3,
-              displayName: '测试-改密IP丙（演示）',
-              passwordHash: await hashPassword(TEST_PASSWORD),
-            });
+            const extraPhones = [
+              nextUniqueTestPhone(),
+              nextUniqueTestPhone(),
+              nextUniqueTestPhone(),
+            ];
+            const hash = await hashPassword(TEST_PASSWORD);
+            for (const [index, extraPhone] of extraPhones.entries()) {
+              await createUser(db, {
+                phone: extraPhone,
+                displayName: `测试-改密IP丙${index + 1}（演示）`,
+                passwordHash: hash,
+              });
+            }
 
             const tokens: string[] = [];
-            for (const eachPhone of [phone, phone2, phone3]) {
+            for (const eachPhone of [phone, phone2, ...extraPhones]) {
               const login = await app.inject({
                 method: 'POST',
                 url: '/auth/login',
+                remoteAddress: sharedIp,
                 payload: { phone: eachPhone, password: TEST_PASSWORD },
               });
               expect(login.statusCode).toBe(200);
               tokens.push(login.json<{ token: string }>().token);
             }
 
-            for (const token of tokens.slice(0, 2)) {
+            // 5 个不同账号共用同一来源 IP，每个账号只错 1 次旧密码。
+            for (const token of tokens) {
               const wrong = await app.inject({
                 method: 'POST',
                 url: '/auth/change_password',
                 headers: { authorization: `Bearer ${token}` },
+                remoteAddress: sharedIp,
                 payload: {
                   oldPassword: '测试-错误旧口令',
                   newPassword: TEST_PASSWORD_NEW,
@@ -703,15 +710,16 @@ describe('F-19 登录限流', () => {
               expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
             }
 
-            // 第三个账号自己的账号维度没有失败记录，但来源 IP 已触发 2 次上限。
-            const thirdToken = tokens[2];
-            if (thirdToken === undefined) {
-              throw new Error('测试-缺少第三个账号令牌');
+            // 任一账号（此处为第一个账号）即使旧密码正确，也会被来源 IP 的锁定拒绝。
+            const firstToken = tokens[0];
+            if (firstToken === undefined) {
+              throw new Error('测试-缺少第一个账号令牌');
             }
             const ipLocked = await app.inject({
               method: 'POST',
               url: '/auth/change_password',
-              headers: { authorization: `Bearer ${thirdToken}` },
+              headers: { authorization: `Bearer ${firstToken}` },
+              remoteAddress: sharedIp,
               payload: {
                 oldPassword: TEST_PASSWORD,
                 newPassword: TEST_PASSWORD_NEW,
@@ -720,13 +728,240 @@ describe('F-19 登录限流', () => {
             });
             expect(ipLocked.statusCode).toBe(429);
             expect(ipLocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+            const retryAfter = Number(ipLocked.headers['retry-after']);
+            expect(retryAfter).toBeGreaterThanOrEqual(1);
+            expect(retryAfter).toBeLessThanOrEqual(900);
 
             const lockedIp = await db.query<{ fail_count: number; locked_until: Date | null }>(
               `SELECT fail_count, locked_until FROM login_attempts
-               WHERE key_type = 'password_change_ip'`,
+               WHERE key_type = 'password_change_ip' AND key_value = $1`,
+              [sharedIp],
             );
-            expect(lockedIp.rows[0]?.fail_count).toBe(2);
+            expect(lockedIp.rows[0]?.fail_count).toBe(5);
             expect(lockedIp.rows[0]?.locked_until).not.toBeNull();
+
+            const userRows = await db.query<{ fail_count: number; locked_until: Date | null }>(
+              `SELECT fail_count, locked_until FROM login_attempts
+               WHERE key_type = 'password_change_user'`,
+            );
+            expect(userRows.rows).toHaveLength(5);
+            for (const row of userRows.rows) {
+              expect(row.fail_count).toBe(1);
+              expect(row.locked_until).toBeNull();
+            }
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 改密限流（默认配置）：同一账号换 5 个 IP 各错 1 次旧密码后账号被锁，正确旧密码也 429',
+      async () => {
+        const attemptsIp = [
+          '10.24.94.21',
+          '10.24.94.22',
+          '10.24.94.23',
+          '10.24.94.24',
+          '10.24.94.25',
+        ];
+        const anotherIp = '10.24.94.26';
+
+        await withHarness(
+          'change_user_lock',
+          STRICT_RATE_ENV,
+          async (dbUrl, phone) => {
+            const db = createDb(dbUrl);
+            try {
+              const hash = await hashPassword(TEST_PASSWORD);
+              await createUser(db, { phone, displayName: '测试-改密账号锁（演示）', passwordHash: hash });
+            } finally {
+              await db.close();
+            }
+          },
+          async ({ app, db, phone }) => {
+            const login = await app.inject({
+              method: 'POST',
+              url: '/auth/login',
+              remoteAddress: attemptsIp[0],
+              payload: { phone, password: TEST_PASSWORD },
+            });
+            expect(login.statusCode).toBe(200);
+            const token = login.json<{ token: string }>().token;
+
+            // 5 个不同来源 IP，每个只贡献 1 次失败，锁只能来自账号维度。
+            for (const sourceIp of attemptsIp) {
+              const wrong = await app.inject({
+                method: 'POST',
+                url: '/auth/change_password',
+                headers: { authorization: `Bearer ${token}` },
+                remoteAddress: sourceIp,
+                payload: {
+                  oldPassword: '测试-错误旧口令',
+                  newPassword: TEST_PASSWORD_NEW,
+                  confirmPassword: TEST_PASSWORD_NEW,
+                },
+              });
+              expect(wrong.statusCode).toBe(400);
+              expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+            }
+
+            // 换到一个从未失败过的 IP，账号锁定仍然生效。
+            const userLocked = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: { authorization: `Bearer ${token}` },
+              remoteAddress: anotherIp,
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(userLocked.statusCode).toBe(429);
+            expect(userLocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+
+            const userRows = await db.query<{ fail_count: number; locked_until: Date | null }>(
+              `SELECT fail_count, locked_until FROM login_attempts
+               WHERE key_type = 'password_change_user'`,
+            );
+            expect(userRows.rows).toHaveLength(1);
+            expect(userRows.rows[0]?.fail_count).toBe(5);
+            expect(userRows.rows[0]?.locked_until).not.toBeNull();
+
+            const ipRows = await db.query<{ key_value: string; fail_count: number; locked_until: Date | null }>(
+              `SELECT key_value, fail_count, locked_until FROM login_attempts
+               WHERE key_type = 'password_change_ip'
+               ORDER BY key_value`,
+            );
+            expect(ipRows.rows.map((row) => row.key_value)).toEqual(attemptsIp);
+            for (const row of ipRows.rows) {
+              expect(row.fail_count).toBe(1);
+              expect(row.locked_until).toBeNull();
+            }
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 改密限流（默认配置）：锁定第 899 秒仍拒绝，第 901 秒恢复',
+      async () => {
+        let startMs = Date.now();
+        setLoginRateLimitNowForTests(() => new Date(startMs), 'test');
+        const sharedIp = '10.24.94.30';
+
+        await withHarness(
+          'change_lock_clock',
+          STRICT_RATE_ENV,
+          async (dbUrl, phone) => {
+            const db = createDb(dbUrl);
+            try {
+              const hash = await hashPassword(TEST_PASSWORD);
+              await createUser(db, { phone, displayName: '测试-改密时钟（演示）', passwordHash: hash });
+            } finally {
+              await db.close();
+            }
+          },
+          async ({ app, phone }) => {
+            const login = await app.inject({
+              method: 'POST',
+              url: '/auth/login',
+              remoteAddress: sharedIp,
+              payload: { phone, password: TEST_PASSWORD },
+            });
+            expect(login.statusCode).toBe(200);
+            const token = login.json<{ token: string }>().token;
+            const auth = { authorization: `Bearer ${token}` };
+
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+              const wrong = await app.inject({
+                method: 'POST',
+                url: '/auth/change_password',
+                headers: auth,
+                remoteAddress: sharedIp,
+                payload: {
+                  oldPassword: '测试-错误旧口令',
+                  newPassword: TEST_PASSWORD_NEW,
+                  confirmPassword: TEST_PASSWORD_NEW,
+                },
+              });
+              expect(wrong.statusCode).toBe(400);
+              expect(wrong.json<{ code: string }>().code).toBe('OLD_PASSWORD_INCORRECT');
+            }
+
+            startMs += 899 * 1000;
+            const stillLocked = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: auth,
+              remoteAddress: sharedIp,
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(stillLocked.statusCode).toBe(429);
+            expect(stillLocked.json<{ code: string }>().code).toBe('PASSWORD_CHANGE_RATE_LIMITED');
+
+            startMs += 2 * 1000;
+            const unlocked = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: auth,
+              remoteAddress: sharedIp,
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(unlocked.statusCode).toBe(204);
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-94 登录 IP 阈值保持默认 20 次：第 20 次失败仍 401，第 21 次 429',
+      async () => {
+        const sharedIp = '10.24.94.40';
+
+        await withHarness(
+          'login_ip_default_20',
+          STRICT_RATE_ENV,
+          async () => {},
+          async ({ app, db }) => {
+            for (let attempt = 0; attempt < 20; attempt += 1) {
+              const res = await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                remoteAddress: sharedIp,
+                payload: { phone: `10000009${100 + attempt}`, password: '测试-错误口令' },
+              });
+              expect(res.statusCode).toBe(401);
+              expect(res.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+            }
+
+            const blocked = await app.inject({
+              method: 'POST',
+              url: '/auth/login',
+              remoteAddress: sharedIp,
+              payload: { phone: '10000009999', password: '测试-任意' },
+            });
+            expect(blocked.statusCode).toBe(429);
+            expect(blocked.json<{ code: string }>().code).toBe('LOGIN_RATE_LIMITED');
+
+            const ipRow = await db.query<{ fail_count: number; locked_until: Date | null }>(
+              `SELECT fail_count, locked_until FROM login_attempts
+               WHERE key_type = 'ip' AND key_value = $1`,
+              [sharedIp],
+            );
+            expect(ipRow.rows[0]?.fail_count).toBe(20);
+            expect(ipRow.rows[0]?.locked_until).not.toBeNull();
           },
         );
       },
