@@ -1,4 +1,10 @@
-import { API_BASE_URL, apiRequest, type ApiResult } from "@/lib/api/client"
+import {
+  API_BASE_URL,
+  apiRequest,
+  captureTokenGeneration,
+  notifyUnauthorizedForRequest,
+  type ApiResult,
+} from "@/lib/api/client"
 import { getApiActiveTenantId } from "@/lib/api/session-tenant"
 import { getToken } from "@/lib/api/token-store"
 
@@ -119,11 +125,13 @@ export function createKnowledgeApi(options: KnowledgeApiOptions = {}): Knowledge
     action: "download" | "preview",
   ): Promise<KnowledgeBlobResult> {
     if (tokenProvider() === null) return { ok: false, error: { message: "未登录" } }
+    const tokenGenerationAtRequest = captureTokenGeneration()
     const response = await fetchImpl(buildUrl(filePath(scope, fileId, action)), {
       method: "GET",
       headers: authHeaders(scope),
     })
     if (!response.ok) {
+      if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
       return { ok: false, error: { message: await errorMessage(response) } }
     }
     return { ok: true, blob: await response.blob() }
@@ -145,12 +153,14 @@ export function createKnowledgeApi(options: KnowledgeApiOptions = {}): Knowledge
 
     upload: async (scope, formData) => {
       if (tokenProvider() === null) return { ok: false, error: { message: "未登录" } }
+      const tokenGenerationAtRequest = captureTokenGeneration()
       const response = await fetchImpl(buildUrl(`${scopePath(scope)}/files`), {
         method: "POST",
         headers: authHeaders(scope),
         body: formData,
       })
       if (!response.ok) {
+        if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
         return { ok: false, error: { message: await errorMessage(response) } }
       }
       return { ok: true, data: (await response.json()) as KnowledgeFileItem }

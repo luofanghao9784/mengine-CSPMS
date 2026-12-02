@@ -70,6 +70,40 @@ describe("apiRequest：请求头与认证", () => {
     resetApiActiveTenantForTests()
   })
 
+  it("显式 tenantId 优先于内存租户；后端 403 原样呈现为 ApiError", async () => {
+    const { resetApiActiveTenantForTests, setApiActiveTenantId } = await import("./session-tenant")
+    resetApiActiveTenantForTests()
+    setApiActiveTenantId("test-session-tenant-01")
+    const onLogin = vi.fn()
+    setUnauthorizedHandler(onLogin)
+    setToken(DEMO_TOKEN, false)
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ code: "FORBIDDEN", message: "无权访问该公司（演示）", requestId: "req-other-tenant" }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const result = await apiRequest("/company/overview", { tenantId: "test-tenant-other" })
+
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+      expect(new Headers(init.headers).get("X-Tenant-Id")).toBe("test-tenant-other")
+      expect(result.ok).toBe(false)
+      if (result.ok) return
+      expect(result.error).toBeInstanceOf(ApiError)
+      if (!(result.error instanceof ApiError)) return
+      expect(result.error.status).toBe(403)
+      expect(result.error.code).toBe("FORBIDDEN")
+      expect(result.error.message).toBe("无权访问该公司（演示）")
+      expect(onLogin).not.toHaveBeenCalled()
+    } finally {
+      setUnauthorizedHandler(null)
+      resetApiActiveTenantForTests()
+    }
+  })
+
   it("正向：传 tenantId 时带 X-Tenant-Id", async () => {
     setToken(DEMO_TOKEN, false)
     const fetchMock = vi.fn().mockResolvedValue(

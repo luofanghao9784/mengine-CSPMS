@@ -18,6 +18,7 @@ import {
   type ProjectPermissionState,
   unknownAccessSource,
 } from "./access-source"
+import { readReturnToFromSearch } from "./return-to"
 import { matchRoute } from "./routes"
 import {
   hasAnyCompanyRole,
@@ -26,7 +27,8 @@ import {
 } from "./workspace-data"
 
 export interface SessionAccessCallbacks {
-  readonly onLoginSuccess: (landingPath: string) => void
+  /** 登录后的最终落点：优先登录页 URL 里的 returnTo，否则为服务端给的 landing。 */
+  readonly onLoginSuccess: (targetPath: string) => void
 }
 
 function mapProjects(projects: SessionContextValue["state"]): readonly DemoProject[] {
@@ -67,8 +69,10 @@ function projectPermissionsFromCache(
     return "loading"
   }
   if (entry.status === "error") {
-    if (entry.code === "FORBIDDEN" || entry.code === "UNAUTHENTICATED") {
-      return "forbidden"
+    if (entry.code === "UNAUTHENTICATED") {
+      // 未认证不是已加载的权限结论：按未加载重新拉取，重新登录后才能恢复正常访问。
+      void ensureProjectAccessLoaded(pid).then(bump)
+      return "loading"
     }
     return "forbidden"
   }
@@ -113,6 +117,9 @@ export function createSessionAccessSource(
       projectPermissionsFromCache(pid, bumpProjectAccess, authenticated),
     workspace,
     login: async (payload: LoginSubmitPayload) => {
+      // 在会话状态提交前固定 returnTo：登录成功后路由守卫可能先把 URL 改成目标页，
+      // 再读 window.location.search 就会丢掉 returnTo，退回默认落点。
+      const returnTo = readReturnToFromSearch(window.location.search)
       const error = await session.login(payload.phone, payload.password, payload.remember)
       if (error !== null) {
         throw error
@@ -122,7 +129,7 @@ export function createSessionAccessSource(
       if (!meResult.ok) {
         throw meResult.error
       }
-      callbacks.onLoginSuccess(meResult.data.landing.path)
+      callbacks.onLoginSuccess(returnTo ?? meResult.data.landing.path)
     },
   }
 }
