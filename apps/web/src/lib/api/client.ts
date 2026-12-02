@@ -20,6 +20,11 @@ export interface ApiRequestInit {
    * 登录页「修改密码」用刚登录拿到的临时令牌调改密接口，用完即丢弃。
    */
   readonly authToken?: string
+  /**
+   * 主动退出/改密后退出：本次请求的 401 不触发全局「会话过期」通知。
+   * 仅用于 `/auth/logout`，退出流程由调用方清理令牌与会话，不能被被动过期提示覆盖。
+   */
+  readonly skipUnauthorizedNotification?: boolean
 }
 
 export interface ApiClientOptions {
@@ -228,6 +233,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
         if (
           response.status === 401 &&
           !isLoginRequest(path, init) &&
+          !init.skipUnauthorizedNotification &&
           getTokenGeneration() === tokenGenerationAtRequest
         ) {
           handleUnauthorizedForGeneration(tokenGenerationAtRequest)

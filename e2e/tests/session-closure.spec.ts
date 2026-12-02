@@ -213,6 +213,32 @@ test.describe("M7 登出后浏览器后退不显示业务数据", () => {
   })
 })
 
+test.describe("M7 主动退出时令牌已过期", () => {
+  test("登出接口 401：回登录页且不显示「登录已过期」", async ({ page }) => {
+    const owner = accountByKey("a_owner", credentials)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
+    await expect(page).toHaveURL(/\/company\/overview$/)
+
+    await page.route("**/api/auth/logout", (route) =>
+      route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({
+          code: "UNAUTHENTICATED",
+          message: "会话已吊销（演示）",
+          requestId: "req-e2e-logout-expired",
+        }),
+      }),
+    )
+
+    await openUserMenuAndLogout(page)
+
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByRole("heading", { level: 2, name: "登录" })).toBeVisible()
+    await expect(page.getByText("登录已过期，请重新登录", { exact: true })).toHaveCount(0)
+  })
+})
+
 test.describe("双向权限：无公司成员查看权限仍被拦", () => {
   test("只读账号 a_readonly 能进公司工作区，但深链 /company/members 仍是 403", async ({ page }) => {
     const readonly = accountByKey("a_readonly", credentials)

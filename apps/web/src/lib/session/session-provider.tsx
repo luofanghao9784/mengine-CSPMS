@@ -53,6 +53,8 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
    * 否则子页面的首个 effect 请求会先于 Provider 的 effect 发出，丢掉 `X-Tenant-Id`（M1）。
    */
   const currentTenantRef = useRef<TenantSummary | null>(null)
+  /** 主动退出/改密后退出流程：期间任何 401 都不触发被动过期提示。 */
+  const logoutInProgressRef = useRef(false)
   const onRequireLoginRef = useRef(onRequireLogin)
 
   useEffect(() => {
@@ -103,6 +105,8 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
 
   useEffect(() => {
     setUnauthorizedHandler((notification) => {
+      // 主动退出/改密后退出：401 只说明旧会话已吊销，不能覆盖已写入的一次性提示。
+      if (logoutInProgressRef.current) return
       clearSession()
       clearProjectCache()
       onRequireLoginRef.current?.(notification)
@@ -158,11 +162,19 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   )
 
   const logout = useCallback(async () => {
-    const result = await apiRequest<undefined>("/auth/logout", { method: "POST" })
-    void result
-    void clearToken()
-    clearProjectCache()
-    clearSession()
+    logoutInProgressRef.current = true
+    try {
+      const result = await apiRequest<undefined>("/auth/logout", {
+        method: "POST",
+        skipUnauthorizedNotification: true,
+      })
+      void result
+    } finally {
+      void clearToken()
+      clearProjectCache()
+      clearSession()
+      logoutInProgressRef.current = false
+    }
   }, [clearSession])
 
   const dismissRememberHint = useCallback(() => {
