@@ -12,6 +12,7 @@ export interface MeUser {
   readonly id: string;
   readonly displayName: string;
   readonly phoneMasked: string;
+  readonly isPlatformAdmin: boolean;
 }
 
 export interface MeTenant {
@@ -100,6 +101,7 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
   const projects = [...projectById.values()];
 
   const landing = computeLanding({
+    isPlatformAdmin: user.isPlatformAdmin,
     tenants,
     projects,
   });
@@ -109,6 +111,7 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
       id: user.id,
       displayName: user.displayName,
       phoneMasked: redactPhone(user.phone) ?? '***',
+      isPlatformAdmin: user.isPlatformAdmin,
     },
     tenants,
     projects,

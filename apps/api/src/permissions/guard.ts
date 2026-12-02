@@ -5,12 +5,14 @@ import './request-access.ts';
 import type { TokenService } from '../auth/token.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
+import { findUserById } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { authenticateRequest } from '../session/authenticate.ts';
 import {
   type RouteAccessDeclaration,
   isAuthenticatedAccess,
+  isPlatformAdminAccess,
   isProjectPermissionAccess,
   isPublicAccess,
   isTenantPermissionAccess,
@@ -128,6 +130,10 @@ function validateRoutes(routes: readonly RouteOptions[]): string[] {
         continue;
       }
 
+      if (isPlatformAdminAccess(access)) {
+        continue;
+      }
+
       if (isTenantPermissionAccess(access) || isProjectPermissionAccess(access)) {
         continue;
       }
@@ -172,6 +178,27 @@ async function enforceAccess(
   const userId = request.session.userId;
 
   if (isAuthenticatedAccess(access)) {
+    request.access = { userId, permissions: [] };
+    return true;
+  }
+
+  if (isPlatformAdminAccess(access)) {
+    let user;
+    try {
+      user = await findUserById(deps.db, userId);
+    } catch (error) {
+      if (isDbUnavailableError(error)) {
+        databaseUnavailable(reply, request.id);
+        return false;
+      }
+      throw error;
+    }
+
+    if (user === null || !user.isActive || !user.isPlatformAdmin) {
+      forbidden(reply, request.id);
+      return false;
+    }
+
     request.access = { userId, permissions: [] };
     return true;
   }

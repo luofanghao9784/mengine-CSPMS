@@ -22,6 +22,7 @@ export interface MeSuccessBody {
     readonly id: string
     readonly displayName: string
     readonly phoneMasked: string
+    readonly isPlatformAdmin: boolean
   }
   readonly tenants: readonly TenantSummary[]
   readonly projects: readonly ProjectSummary[]

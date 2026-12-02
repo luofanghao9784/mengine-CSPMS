@@ -19,7 +19,7 @@ const authenticatedSession: SessionContextValue = {
   state: {
     status: "authenticated",
     me: {
-      user: { id: "u-01", displayName: "演示（演示）", phoneMasked: "000****0000" },
+      user: { id: "u-01", displayName: "演示（演示）", phoneMasked: "000****0000", isPlatformAdmin: false },
       tenants: [],
       projects: [
         {
@@ -96,7 +96,7 @@ describe("createSessionAccessSource", () => {
       state: {
         status: "authenticated",
         me: {
-          user: { id: "u-02", displayName: "演示（演示）", phoneMasked: "000****0002" },
+          user: { id: "u-02", displayName: "演示（演示）", phoneMasked: "000****0002", isPlatformAdmin: false },
           tenants: [
             {
               tenantId: "t-02",
@@ -147,5 +147,29 @@ describe("createSessionAccessSource", () => {
       })
       expect(source.projectPermissions(PID)).toBe("forbidden")
     }
+  })
+
+  it("平台管理员：isPlatformAdmin 与 /platform/home/users 落点来自 /auth/me", () => {
+    const session: SessionContextValue = {
+      ...authenticatedSession,
+      state: {
+        status: "authenticated",
+        me: {
+          user: {
+            id: "u-platform",
+            displayName: "测试-平台管理员（演示）",
+            phoneMasked: "100****1999",
+            isPlatformAdmin: true,
+          },
+          tenants: [],
+          projects: [],
+          landing: { path: "/platform/home/users" },
+        },
+      },
+      currentTenant: null,
+    }
+    const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
+    expect(source.isPlatformAdmin).toBe(true)
+    expect(source.landingPath).toBe("/platform/home/users")
   })
 })

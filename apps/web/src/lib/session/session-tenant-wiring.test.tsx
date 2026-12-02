@@ -12,7 +12,7 @@ import { SessionProvider, useSession } from "./session-provider"
 const DEMO_TOKEN = "test-demo-jwt-tenant-wiring-0123456789"
 
 const multiTenantMe: MeSuccessBody = {
-  user: { id: "测试-用户-mt", displayName: "演示多公司（演示）", phoneMasked: "000****0099" },
+  user: { id: "测试-用户-mt", displayName: "演示多公司（演示）", phoneMasked: "000****0099", isPlatformAdmin: false },
   tenants: [
     {
       tenantId: "test-tenant-mt-01",

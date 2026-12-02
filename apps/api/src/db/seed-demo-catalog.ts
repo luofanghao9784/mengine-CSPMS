@@ -69,7 +69,8 @@ export type DemoAccountKey =
   | 'a_ext_owner'
   | 'a_ext_contractor'
   | 'b_owner'
-  | 'b_chief';
+  | 'b_chief'
+  | 'platform_admin';
 
 export interface DemoAccountDef {
   readonly key: DemoAccountKey;
@@ -157,6 +158,12 @@ export const DEMO_ACCOUNTS: readonly DemoAccountDef[] = [
     phone: '10000001013',
     displayName: '测试-乙总监（演示）',
     expectedLandingPath: '/company/overview',
+  },
+  {
+    key: 'platform_admin',
+    phone: '10000001999',
+    displayName: '测试-平台管理员（演示）',
+    expectedLandingPath: '/platform/home/users',
   },
 ] as const;
 

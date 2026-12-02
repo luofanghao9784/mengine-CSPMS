@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   type RouteAccessDeclaration,
   isAuthenticatedAccess,
+  isPlatformAdminAccess,
   isProjectPermissionAccess,
   isPublicAccess,
   isTenantPermissionAccess,
@@ -46,6 +47,13 @@ export function classifyAccessDeclaration(raw: unknown): ClassifiedAccess {
       return { kind: 'invalid', reason: 'authenticated 声明格式不合法' };
     }
     return { kind: 'ok', access: { authenticated: true } };
+  }
+
+  if (isPlatformAdminAccess(access)) {
+    if (keys.length !== 1 || !('platformAdmin' in access)) {
+      return { kind: 'invalid', reason: 'platformAdmin 声明格式不合法' };
+    }
+    return { kind: 'ok', access: { platformAdmin: true } };
   }
 
   if ('permission' in access) {

@@ -89,6 +89,45 @@ describe('权限守卫启动校验', () => {
     await expect(handle.app.ready()).rejects.toThrow(/scope=project/u);
   });
 
+  it('平台管理员声明：合法通过；false 或多字段导致 ready 失败', async () => {
+    const valid = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    valid.app.get('/测试-平台管理员', {
+      config: { access: { platformAdmin: true } },
+    }, async () => ({ ok: true }));
+    closing = async () => {
+      await valid.app.close();
+      await valid.database.close();
+    };
+    await valid.app.ready();
+    await valid.app.close();
+    await valid.database.close();
+    closing = null;
+
+    const invalid = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    invalid.app.get('/测试-平台管理员-非法', {
+      config: {
+        access: { platformAdmin: false } as unknown as RouteAccessDeclaration,
+      },
+    }, async () => ({ ok: true }));
+    closing = async () => {
+      await invalid.app.close();
+      await invalid.database.close();
+    };
+    await expect(invalid.app.ready()).rejects.toThrow(/无法识别的 access 声明/u);
+
+    const extraKey = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
+    extraKey.app.get('/测试-平台管理员-多字段', {
+      config: {
+        access: { platformAdmin: true, extraKey: true } as unknown as RouteAccessDeclaration,
+      },
+    }, async () => ({ ok: true }));
+    closing = async () => {
+      await extraKey.app.close();
+      await extraKey.database.close();
+    };
+    await expect(extraKey.app.ready()).rejects.toThrow(/platformAdmin 声明格式不合法/u);
+  });
+
   it('空 access 或缺 scope 导致 ready 失败', async () => {
     const handle = buildApp({ env: BASE_ENV, db: null, sink: { write: () => {} } });
     handle.app.get('/测试-空-access', {

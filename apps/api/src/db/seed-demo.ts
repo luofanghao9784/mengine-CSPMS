@@ -235,6 +235,19 @@ async function seedDemoData(
   const tenantPermissions = await loadTenantPermissionCodes(db);
 
   try {
+    // F-86：纯平台号，只置 is_platform_admin，不创建任何 tenant_members。
+    const platformDef = demoAccountByKey('platform_admin');
+    const platformUser = await ensureUser(
+      db,
+      platformDef.phone,
+      platformDef.displayName,
+      rotatePasswords,
+    );
+    if (platformUser.plainPassword !== null) {
+      passwordByKey.set('platform_admin', platformUser.plainPassword);
+    }
+    await db.query(`UPDATE users SET is_platform_admin = TRUE WHERE id = $1`, [platformUser.userId]);
+
     const tenantA = await db.transaction(async (tx) => {
       await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [DEMO_TENANT_A_NAME]);
       const existing = await findTenantByNameForUpdate(tx, DEMO_TENANT_A_NAME);

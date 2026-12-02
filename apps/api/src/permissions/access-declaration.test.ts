@@ -21,4 +21,17 @@ describe('classifyAccessDeclaration', () => {
     const ok = classifyAccessDeclaration({ authenticated: true });
     expect(ok.kind).toBe('ok');
   });
+
+  it('平台管理员专用声明可通过；false 或多字段判定为 invalid', () => {
+    const ok = classifyAccessDeclaration({ platformAdmin: true });
+    expect(ok.kind).toBe('ok');
+    if (ok.kind === 'ok') {
+      expect(ok.access).toEqual({ platformAdmin: true });
+    }
+
+    expect(classifyAccessDeclaration({ platformAdmin: false }).kind).toBe('invalid');
+    expect(
+      classifyAccessDeclaration({ platformAdmin: true, authenticated: true }).kind,
+    ).toBe('invalid');
+  });
 });

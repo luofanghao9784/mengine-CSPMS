@@ -11,7 +11,7 @@ import { useProjectAccess } from "./use-project-access"
 const DEMO_TOKEN = "test-demo-jwt-0123456789abcdefghijklmnopqrstuvwxyz"
 
 const demoMe: MeSuccessBody = {
-  user: { id: "测试-用户-01", displayName: "演示用户（演示）", phoneMasked: "000****0001" },
+  user: { id: "测试-用户-01", displayName: "演示用户（演示）", phoneMasked: "000****0001", isPlatformAdmin: false },
   tenants: [
     {
       tenantId: "测试-租户-01",

@@ -1,5 +1,7 @@
 import { normalizePath } from "@/components/shell/shell-state"
 
+import { PLATFORM_PAGES } from "./page-config"
+
 /** 项目 ID 允许小写字母、数字与连字符，长度 3–48。 */
 export const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/u
 
@@ -24,6 +26,9 @@ const PROJECT_SECTIONS = new Set([
   "standards",
 ])
 
+/** F-86：平台子路径与导航/占位页清单一致（业务页后续任务再填）。 */
+const PLATFORM_PATHS = new Set(Object.keys(PLATFORM_PAGES))
+
 export function isValidProjectId(pid: string): boolean {
   return PROJECT_ID_PATTERN.test(pid)
 }
@@ -33,6 +38,7 @@ export type RouteMatch =
   | { kind: "login" }
   | { kind: "redirect"; to: string }
   | { kind: "company"; section: string }
+  | { kind: "platform"; section: string }
   | { kind: "projects-list" }
   | { kind: "project"; pid: string; section: string; page?: "weekly" | "monthly" }
   | { kind: "forbidden" }
@@ -70,6 +76,16 @@ export function matchRoute(pathname: string): RouteMatch {
     const companySection = rest[0]
     if (rest.length === 1 && companySection !== undefined && COMPANY_SECTIONS.has(companySection)) {
       return { kind: "company", section: companySection }
+    }
+    return { kind: "not-found" }
+  }
+
+  if (head === "platform") {
+    if (rest.length === 0) return { kind: "redirect", to: "/platform/home/users" }
+    const sub = rest.join("/")
+    if (sub === "home") return { kind: "redirect", to: "/platform/home/users" }
+    if (PLATFORM_PATHS.has(sub)) {
+      return { kind: "platform", section: sub }
     }
     return { kind: "not-found" }
   }

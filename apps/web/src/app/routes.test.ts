@@ -22,6 +22,15 @@ describe("matchRoute", () => {
     expect(matchRoute("/company/unknown")).toEqual({ kind: "not-found" })
   })
 
+  it("platform 段：/platform 与 /platform/home 重定向用户信息统计，未知子路径 404", () => {
+    expect(matchRoute("/platform")).toEqual({ kind: "redirect", to: "/platform/home/users" })
+    expect(matchRoute("/platform/")).toEqual({ kind: "redirect", to: "/platform/home/users" })
+    expect(matchRoute("/platform/home")).toEqual({ kind: "redirect", to: "/platform/home/users" })
+    expect(matchRoute("/platform/home/users")).toEqual({ kind: "platform", section: "home/users" })
+    expect(matchRoute("/platform/company/accounts")).toEqual({ kind: "platform", section: "company/accounts" })
+    expect(matchRoute("/platform/questions")).toEqual({ kind: "not-found" })
+  })
+
   it("projects 列表与项目段", () => {
     expect(matchRoute("/projects")).toEqual({ kind: "projects-list" })
     expect(matchRoute("/projects/demo-pid-001")).toEqual({

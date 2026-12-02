@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
   Archive,
+  BadgeDollarSign,
+  BarChart3,
   Bell,
   BookMarked,
   BookOpen,
@@ -8,10 +10,12 @@ import {
   CheckSquare,
   ClipboardList,
   Circle,
+  FileCheck2,
   FolderKanban,
   Gauge,
   HardHat,
   Home,
+  Landmark,
   LayoutDashboard,
   Library,
   Search,
@@ -70,6 +74,10 @@ const NAV_ICONS: Readonly<Record<string, LucideIcon>> = {
   search: Search,
   "book-marked": BookMarked,
   library: Library,
+  "bar-chart-3": BarChart3,
+  "badge-dollar-sign": BadgeDollarSign,
+  "file-check": FileCheck2,
+  landmark: Landmark,
 }
 
 /** 图标名不认识时使用的占位图标。 */
