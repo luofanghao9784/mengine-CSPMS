@@ -183,6 +183,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [createActive, setCreateActive] = useState(true)
   const [createError, setCreateError] = useState<string | undefined>(undefined)
   const [createDirty, setCreateDirty] = useState(false)
+  /**
+   * F-95f：新建成员的电子签名只保留 1 个待上传文件，点「保存」创建成功后才 PUT。
+   * 与成员资料对话框分开存放，打开「添加账号」时清空，避免带入刚才编辑的签名。
+   */
+  const [createSignatureFile, setCreateSignatureFile] = useState<File | null>(null)
+  const [createSignatureFileUrl, setCreateSignatureFileUrl] = useState<string | null>(null)
+  const createSignatureInputRef = useRef<HTMLInputElement | null>(null)
 
   const [pendingActive, setPendingActive] = useState<{ row: CompanyMemberRow; active: boolean } | null>(null)
   const [pendingBusy, setPendingBusy] = useState(false)
@@ -208,7 +215,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [batchDeleteNotice, setBatchDeleteNotice] = useState<string | undefined>(undefined)
   /** 一次性口令只保存在这个对话框状态里，关闭即丢弃，不写列表、不落任何存储。 */
   const [oneTimeCredential, setOneTimeCredential] = useState<
-    { name: string; temporaryPassword: string } | null
+    { name: string; temporaryPassword: string; signatureError?: string } | null
   >(null)
   const [actionNotice, setActionNotice] = useState<string | undefined>(undefined)
 
@@ -393,6 +400,34 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       if (createdUrl !== null) URL.revokeObjectURL(createdUrl)
     }
   }, [api, existingSignatureMemberId, signatureRemoveExisting, signatureFile])
+
+  /** 新建成员待上传文件的本地预览；取消、重开或创建完成后释放旧 object URL。 */
+  useEffect(() => {
+    if (createSignatureFile === null) {
+      setCreateSignatureFileUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(createSignatureFile)
+    setCreateSignatureFileUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [createSignatureFile])
+
+  const clearCreateSignature = () => {
+    setCreateSignatureFile(null)
+    setCreateSignatureFileUrl(null)
+  }
+
+  /** 只保留 1 张：再选一张直接替换，不上传、不校验类型/大小。 */
+  const chooseCreateSignatureFile = (file: File | null) => {
+    if (file === null) return
+    setCreateSignatureFile(file)
+  }
+
+  const removeCreateSignature = () => {
+    setCreateSignatureFile(null)
+  }
 
   const chooseSignatureFile = (file: File | null) => {
     if (file === null) return
@@ -587,17 +622,21 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setCreateActive(true)
     setCreateError(undefined)
     setCreateDirty(false)
+    // 每次打开都从空签名开始，绝不带上刚才编辑某成员时的待上传/已有签名。
+    clearCreateSignature()
     setCreateOpen(true)
   }
 
   const submitCreate = async (values: FormDialogValues) => {
     setCreateError(undefined)
     setActionNotice(undefined)
+    setActionError(undefined)
     const validation = validateMemberCreate(values)
     if (validation !== null) {
       setCreateError(validation)
       return false
     }
+    const signatureFileToUpload = createSignatureFile
     const result = await api.create({
       phone: values.phone?.trim() ?? "",
       name: values.name?.trim() ?? "",
@@ -608,17 +647,39 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       setCreateError(result.error.message)
       return false
     }
+    // 成员已创建：同一确认动作里再上传签名；失败不回滚成员，也不吞掉一次性口令。
+    let signatureFailure: string | undefined
+    if (signatureFileToUpload !== null) {
+      try {
+        const signatureResult = await api.uploadSignature(result.data.id, signatureFileToUpload)
+        if (!signatureResult.ok) {
+          signatureFailure = signatureResult.error.message || "请稍后重试"
+        }
+      } catch (error) {
+        // 网络异常也算签名未保存；成员已经创建，必须把真实原因展示出来。
+        signatureFailure = error instanceof Error ? error.message : "请稍后重试"
+      }
+    }
     setCreateOpen(false)
     setCreateValues(EMPTY_CREATE_VALUES)
+    clearCreateSignature()
     setCreateError(undefined)
     setCreateDirty(false)
     if (result.data.temporaryPassword !== undefined) {
       setOneTimeCredential({
         name: result.data.name,
         temporaryPassword: result.data.temporaryPassword,
+        ...(signatureFailure !== undefined ? { signatureError: signatureFailure } : {}),
       })
     } else {
       setActionNotice("已加入本公司，沿用该账号原密码。")
+    }
+    if (signatureFailure !== undefined) {
+      setActionError(
+        `成员「${result.data.name}」已创建，但电子签名上传失败：${signatureFailure}，签名未保存。`,
+      )
+    } else if (signatureFileToUpload !== null) {
+      setActionNotice("成员已创建，电子签名已保存。")
     }
     reload()
     return true
@@ -1107,7 +1168,10 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
       <FormDialog
         open={createOpen}
-        onOpenChange={setCreateOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open)
+          if (!open) clearCreateSignature()
+        }}
         title="添加账号"
         description="新增公司内部成员；初始密码由系统生成并只显示一次，首次登录须修改。电话已存在时只追加成员关系，不修改原密码。"
         groups={[{ id: "account", title: "账号信息" }]}
@@ -1122,6 +1186,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           setCreateValues(EMPTY_CREATE_VALUES)
           setCreateError(undefined)
           setCreateDirty(false)
+          clearCreateSignature()
         }}
         onDraft={() => undefined}
         onSave={submitCreate}
@@ -1165,6 +1230,69 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 <SelectItem value="inactive">停用</SelectItem>
               </SelectContent>
             </Select>
+          </div>
+          <div className="space-y-1.5 border-t pt-3" data-testid="member-create-signature-field">
+            <Label htmlFor="member-create-signature-input">电子签名</Label>
+            <div className="flex items-start gap-3">
+              <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                <button
+                  type="button"
+                  aria-label="上传电子签名"
+                  className="absolute inset-0 flex items-center justify-center"
+                  onClick={() => createSignatureInputRef.current?.click()}
+                >
+                  {createSignatureFileUrl !== null ? (
+                    <img
+                      src={createSignatureFileUrl}
+                      alt="电子签名预览"
+                      className="size-full object-contain"
+                    />
+                  ) : (
+                    <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
+                  )}
+                </button>
+                {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
+                <input
+                  ref={createSignatureInputRef}
+                  id="member-create-signature-input"
+                  type="file"
+                  className="sr-only"
+                  aria-label="选择电子签名文件"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null
+                    chooseCreateSignatureFile(file)
+                    event.target.value = ""
+                  }}
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => createSignatureInputRef.current?.click()}
+                  >
+                    {createSignatureFileUrl !== null ? "更换" : "选择文件"}
+                  </Button>
+                  {createSignatureFile !== null ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label="删除电子签名"
+                      onClick={removeCreateSignature}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  ) : null}
+                </div>
+                {createSignatureFile !== null ? (
+                  <p className="text-xs text-muted-foreground">{createSignatureFile.name}</p>
+                ) : null}
+              </div>
+            </div>
           </div>
           {createError ? (
             <p role="alert" className="text-xs text-destructive">
@@ -1337,6 +1465,12 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 "对方首次登录时会被要求立即修改密码。"}
             </DialogDescription>
           </DialogHeader>
+          {oneTimeCredential?.signatureError !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {`成员「${oneTimeCredential.name}」已创建，但电子签名上传失败：` +
+                `${oneTimeCredential.signatureError}，签名未保存。`}
+            </p>
+          ) : null}
           <p className="break-all rounded-md bg-muted px-3 py-2 font-mono text-sm" data-testid="one-time-password">
             {oneTimeCredential?.temporaryPassword}
           </p>
