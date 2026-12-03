@@ -7,6 +7,7 @@ import type {
   FormDialogField,
   FormDialogFieldOption,
   FormDialogGroup,
+  FormDialogProps,
   FormDialogValues,
 } from "@/components/form-dialog"
 import { StatusTag } from "@/components/business/status-tag"
@@ -374,7 +375,7 @@ export function CompanyProjectsPage({
   }
 
   const chooseSealFile = (file: File | null) => {
-    if (file === null) return
+    if (savingRef.current || file === null) return
     // 再选即替换；已标记删除时不 PUT，重新选择会撤销删除标记。
     setSealFile(file)
     setSealRemoveExisting(false)
@@ -383,6 +384,7 @@ export function CompanyProjectsPage({
   }
 
   const removeSeal = () => {
+    if (savingRef.current) return
     // 先清掉待上传文件；已有电子章时标记待删除，点保存才发 DELETE。
     // 否则「先选替换文件、再点删除」只会撤销这次更换，旧电子章仍在。
     setSealFile(null)
@@ -622,6 +624,32 @@ export function CompanyProjectsPage({
     [chiefOptions],
   )
 
+  const editorValues: FormDialogValues = editor?.values ?? emptyValues()
+  // 保存期间禁用字段的键盘交互；平时沿用 FormDialog 的内置控件。
+  const renderProjectField: FormDialogProps["renderField"] = (field, { fieldId, invalid }) => {
+    if (!saving) return undefined
+    const value = editorValues[field.id] ?? ""
+    if (field.type === "select") {
+      return (
+        <Select<string> value={value} items={field.options ?? []} disabled>
+          <SelectTrigger id={fieldId} className="w-full" aria-invalid={invalid}>
+            <SelectValue />
+          </SelectTrigger>
+        </Select>
+      )
+    }
+    return (
+      <Input
+        id={fieldId}
+        type={field.type === "date" ? "date" : "text"}
+        value={value}
+        placeholder={field.placeholder}
+        disabled
+        aria-invalid={invalid}
+      />
+    )
+  }
+
   /** 待上传文件优先；否则显示已有电子章（已标记删除时不显示）。 */
   const sealPreviewUrl = sealFileUrl ?? (sealRemoveExisting ? null : sealExistingUrl)
   const sealCanDelete =
@@ -844,9 +872,10 @@ export function CompanyProjectsPage({
         descriptionRole={formError ? "alert" : undefined}
         groups={formGroups}
         fields={formFields}
-        values={editor?.values ?? emptyValues()}
+        values={editorValues}
         dirty={formDirty}
         onFieldChange={(fieldId, value) => {
+          if (savingRef.current) return
           setEditor((current) =>
             current === null
               ? current
@@ -854,6 +883,7 @@ export function CompanyProjectsPage({
           )
           setFormDirty(true)
         }}
+        renderField={renderProjectField}
         onCancel={closeEditor}
         onDraft={() => {
           setFeedback({ kind: "success", message: "表单已暂存。" })
@@ -872,6 +902,7 @@ export function CompanyProjectsPage({
                   type="button"
                   aria-label="上传电子章"
                   className="absolute inset-0 flex items-center justify-center"
+                  disabled={saving}
                   onClick={() => sealInputRef.current?.click()}
                 >
                   {sealPreviewUrl !== null ? (
@@ -891,6 +922,7 @@ export function CompanyProjectsPage({
                   type="file"
                   className="sr-only"
                   aria-label="选择电子章文件"
+                  disabled={saving}
                   onChange={(event) => {
                     const file = event.target.files?.[0] ?? null
                     chooseSealFile(file)
@@ -904,6 +936,7 @@ export function CompanyProjectsPage({
                     type="button"
                     size="sm"
                     variant="outline"
+                    disabled={saving}
                     onClick={() => sealInputRef.current?.click()}
                   >
                     {sealPreviewUrl !== null || sealFile !== null ? "更换" : "选择文件"}
@@ -914,6 +947,7 @@ export function CompanyProjectsPage({
                       size="sm"
                       variant="ghost"
                       aria-label="预览电子章"
+                      disabled={saving}
                       onClick={() => window.open(sealPreviewUrl, "_blank", "noopener,noreferrer")}
                     >
                       预览
@@ -925,6 +959,7 @@ export function CompanyProjectsPage({
                       size="sm"
                       variant="ghost"
                       aria-label="删除电子章"
+                      disabled={saving}
                       onClick={removeSeal}
                     >
                       <Trash2 className="size-3.5" aria-hidden="true" />
