@@ -51,10 +51,17 @@ export type ProjectStaffApi = {
 export type ProjectStaffDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
-  project: { readonly id: string; readonly name: string } | null
+  project: {
+    readonly id: string
+    readonly name: string
+    /** 当前在册总监也要从「待添加人员」中排除。 */
+    readonly chiefSupervisor?: { readonly memberId: string } | null
+  } | null
   candidates: readonly ChiefCandidate[]
   /** 已结束项目只读展示：不渲染添加、改岗与移出控件。 */
   readOnly?: boolean
+  /** 添加或移出普通人员成功后通知父页重新拉取项目列表（人数口径以接口为准）。 */
+  onMembershipChange?: () => void
   api: ProjectStaffApi
 }
 
@@ -91,6 +98,7 @@ export function ProjectStaffDialog({
   project,
   candidates,
   readOnly = false,
+  onMembershipChange,
   api,
 }: ProjectStaffDialogProps) {
   const projectId = project?.id ?? null
@@ -131,10 +139,14 @@ export function ProjectStaffDialog({
     }
   }, [api, open, projectId, reloadKey])
 
-  const registeredMemberIds = useMemo(
-    () => new Set(staff.map((member) => member.tenantMemberId)),
-    [staff],
-  )
+  const chiefMemberId = project?.chiefSupervisor?.memberId ?? null
+  const registeredMemberIds = useMemo(() => {
+    const ids = new Set(staff.map((member) => member.tenantMemberId))
+    if (chiefMemberId !== null && chiefMemberId.length > 0) {
+      ids.add(chiefMemberId)
+    }
+    return ids
+  }, [chiefMemberId, staff])
   /** 只排除已在册人员；同一岗位允许任意多人。 */
   const availableCandidates = useMemo(
     () => candidates.filter((candidate) => !registeredMemberIds.has(candidate.id)),
@@ -179,6 +191,7 @@ export function ProjectStaffDialog({
       setCandidateId(null)
       setPosition(null)
       setNotice(`已添加「${result.data.name}」`)
+      onMembershipChange?.()
     } finally {
       setBusy(false)
     }
@@ -221,6 +234,7 @@ export function ProjectStaffDialog({
       setLoadState((current) => (staff.length <= 1 && current !== "error" ? "empty" : current))
       setPendingRemove(null)
       setNotice(`已将「${target.name}」移出本项目`)
+      onMembershipChange?.()
     } finally {
       setBusy(false)
     }
@@ -237,7 +251,10 @@ export function ProjectStaffDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <div
+            data-testid="project-staff-scroll"
+            className="max-h-[min(60vh,28rem)] space-y-4 overflow-y-auto pr-1"
+          >
             {actionError ? (
               <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {actionError}

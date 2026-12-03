@@ -636,6 +636,7 @@ export function CompanyProjectsPage({
         project={staffProject}
         candidates={candidates}
         readOnly={staffProject?.status === "closed"}
+        onMembershipChange={refresh}
         api={api}
       />
     </div>

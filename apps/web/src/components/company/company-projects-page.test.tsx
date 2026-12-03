@@ -93,12 +93,18 @@ function createApi(
     endDate: PENDING_PROJECT.endDate,
   }
   const candidates = options.candidates ?? []
+  const memberCounts = new Map(items.map((item) => [item.id, item.memberCount]))
+  const currentItems = (): CompanyProject[] =>
+    items.map((item) => ({
+      ...item,
+      memberCount: memberCounts.get(item.id) ?? item.memberCount,
+    }))
   const staffByProject = new Map<string, ProjectStaffMember[]>(
     Object.entries(options.staff ?? {}).map(([projectId, staff]) => [projectId, [...staff]]),
   )
   return {
     listCompanyProjects: vi.fn(
-      async (): Promise<ApiResult<CompanyProjectList>> => listResult(items),
+      async (): Promise<ApiResult<CompanyProjectList>> => listResult(currentItems()),
     ),
     listChiefCandidates: vi.fn(
       async (): Promise<ApiResult<{ members: ChiefCandidate[] }>> => ({
@@ -160,6 +166,8 @@ function createApi(
           createdAt: "2026-01-03T00:00:00.000Z",
         }
         staffByProject.set(projectId, [...(staffByProject.get(projectId) ?? []), member])
+        // 项目人数含总监与全部在职成员，按接口口径在添加后加一。
+        memberCounts.set(projectId, (memberCounts.get(projectId) ?? 0) + 1)
         return { ok: true, data: member }
       },
     ),
@@ -189,6 +197,8 @@ function createApi(
           projectId,
           staff.filter((member) => member.id !== projectMemberId),
         )
+        // 移出后项目人数减一，仍由列表接口返回的 memberCount 展示。
+        memberCounts.set(projectId, Math.max(0, (memberCounts.get(projectId) ?? 0) - 1))
         return { ok: true, data: undefined }
       },
     ),
@@ -550,6 +560,110 @@ describe("公司项目管理页：普通人员维护", () => {
     expect(api.addProjectStaffMember).not.toHaveBeenCalled()
     expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
     expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
+  })
+
+  it("添加或移出普通人员后关闭弹窗，列表按接口 memberCount 重新拉取并更新人数", async () => {
+    // workerCount 取不同值，避免与人数断言混淆。
+    const project: CompanyProject = { ...PENDING_PROJECT, workerCount: 8 }
+    const api = createApi([project], {
+      candidates: [CANDIDATE_A],
+      staff: { [project.id]: [STAFF_PROF, STAFF_INSPECTOR] },
+    })
+    const { user, dialog } = await openStaffDialog(api, project)
+
+    const currentRow = (): HTMLElement => {
+      const row = screen.getByText(project.name).closest("tr")
+      expect(row).not.toBeNull()
+      return row as HTMLElement
+    }
+    expect(within(currentRow()).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    await user.click(await screen.findByRole("option", { name: CANDIDATE_A.displayName }))
+    await user.click(within(dialog).getByRole("combobox", { name: "岗位" }))
+    await user.click(await screen.findByRole("option", { name: "专业监理工程师" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(api.listCompanyProjects).toHaveBeenCalledTimes(2)
+    })
+
+    await user.click(within(dialog).getByRole("button", { name: "关闭" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
+    })
+    await waitFor(() => {
+      expect(within(currentRow()).getByRole("cell", { name: "4" })).toBeInTheDocument()
+    })
+
+    await user.click(within(currentRow()).getByRole("button", { name: "普通人员" }))
+    const reopened = await screen.findByRole("dialog", { name: "普通人员维护" })
+    await waitFor(() => {
+      expect(within(reopened).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()
+    })
+    await user.click(
+      within(reopened).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
+    )
+    const confirm = screen.getByRole("dialog", { name: "移出人员？" })
+    await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
+    await waitFor(() => {
+      expect(api.removeProjectStaffMember).toHaveBeenCalledWith(project.id, STAFF_INSPECTOR.id)
+    })
+    await waitFor(() => {
+      expect(api.listCompanyProjects).toHaveBeenCalledTimes(3)
+    })
+
+    await user.click(within(reopened).getByRole("button", { name: "关闭" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
+    })
+    await waitFor(() => {
+      expect(within(currentRow()).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
+    })
+  })
+
+  it("现任总监不出现在待添加人员下拉，也不会被当作普通人员提交", async () => {
+    const chiefCandidate: ChiefCandidate = {
+      id: "22222222-2222-4222-8222-222222222222",
+      displayName: "测试-总监甲（演示）",
+    }
+    const api = createApi([PENDING_PROJECT], {
+      candidates: [chiefCandidate, CANDIDATE_A],
+      staff: { [PENDING_PROJECT.id]: [STAFF_PROF] },
+    })
+    const { user, dialog } = await openStaffDialog(api, PENDING_PROJECT)
+
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    expect(await screen.findByRole("option", { name: CANDIDATE_A.displayName })).toBeInTheDocument()
+    expect(
+      screen.queryByRole("option", { name: chiefCandidate.displayName }),
+    ).not.toBeInTheDocument()
+    await user.keyboard("{Escape}")
+
+    expect(api.addProjectStaffMember).not.toHaveBeenCalled()
+  })
+
+  it("名单较长时内容区可纵向滚动，添加人员与关闭区域仍可到达", async () => {
+    const manyStaff: ProjectStaffMember[] = Array.from({ length: 30 }, (_, index) => ({
+      id: `staff-long-${index}`,
+      tenantMemberId: `member-long-${index}`,
+      name: `测试-长名单${index}（演示）`,
+      position: index % 2 === 0 ? "prof_supervisor" : "inspector",
+      createdAt: "2026-01-04T00:00:00.000Z",
+    }))
+    const api = createApi([PENDING_PROJECT], {
+      staff: { [PENDING_PROJECT.id]: manyStaff },
+    })
+    const { dialog } = await openStaffDialog(api, PENDING_PROJECT)
+
+    const scroll = within(dialog).getByTestId("project-staff-scroll")
+    expect(scroll).toHaveClass("max-h-[min(60vh,28rem)]")
+    expect(scroll).toHaveClass("overflow-y-auto")
+    expect(within(dialog).getByText("添加人员", { selector: "legend" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "添加人员" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "关闭" })).toBeInTheDocument()
   })
 
   it("新建项目保存前没有 projectId，不调用任何 staff 接口", async () => {
