@@ -224,6 +224,27 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [profileStale, setProfileStale] = useState(false)
   const profileRequestRef = useRef(0)
 
+  /**
+   * F-95e 电子签名：只保留 1 个待上传文件，再选即替换；点「保存」才 PUT。
+   * 预览优先用本地文件，否则用带权限接口取回的 blob；不设 accept、不做类型/大小校验。
+   */
+  const [signatureFile, setSignatureFile] = useState<File | null>(null)
+  const [signatureFileUrl, setSignatureFileUrl] = useState<string | null>(null)
+  const [signatureExistingUrl, setSignatureExistingUrl] = useState<string | null>(null)
+  const [signatureExistingError, setSignatureExistingError] = useState<string | undefined>(undefined)
+  const [signatureRemoveExisting, setSignatureRemoveExisting] = useState(false)
+  const signatureInputRef = useRef<HTMLInputElement | null>(null)
+
+  const profileReadOnly = profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner)
+  /**
+   * F-95e：签名预览只需要查看权（详情接口已鉴权）；写控件用详情返回的
+   * `canEditProfile`，与后端资料编辑同一套锁定规则。保留既有 `profileReadOnly`
+   * 对「自己」的 UI 锁定，防止打开只读详情时误出现写入口。
+   */
+  const canEditSignature = profileDetail?.canEditProfile === true && !profileReadOnly
+  const existingSignatureMemberId =
+    profileDetail?.hasSignature === true ? profileDetail.id : null
+
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
   }, [])
@@ -278,6 +299,11 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setProfileSaving(false)
     setProfileError(undefined)
     setProfileStale(false)
+    setSignatureFile(null)
+    setSignatureFileUrl(null)
+    setSignatureExistingUrl(null)
+    setSignatureExistingError(undefined)
+    setSignatureRemoveExisting(false)
   }, [])
 
   const openProfile = useCallback(
@@ -293,6 +319,11 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       setProfileSaving(false)
       setProfileError(undefined)
       setProfileStale(false)
+      setSignatureFile(null)
+      setSignatureFileUrl(null)
+      setSignatureExistingUrl(null)
+      setSignatureExistingError(undefined)
+      setSignatureRemoveExisting(false)
       void (async () => {
         try {
           const result = await api.get(row.id)
@@ -319,6 +350,67 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     [api, canManage, viewer.canManage],
   )
 
+  /** 待上传文件的本地预览；替换/关闭时释放旧 object URL。 */
+  useEffect(() => {
+    if (signatureFile === null) {
+      setSignatureFileUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(signatureFile)
+    setSignatureFileUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [signatureFile])
+
+  /** 已有签名通过带 Authorization 头的接口取 blob 预览；不把令牌拼进 URL。 */
+  useEffect(() => {
+    if (existingSignatureMemberId === null || signatureRemoveExisting || signatureFile !== null) {
+      setSignatureExistingUrl(null)
+      setSignatureExistingError(undefined)
+      return
+    }
+    let cancelled = false
+    let createdUrl: string | null = null
+    setSignatureExistingError(undefined)
+    void (async () => {
+      try {
+        const result = await api.getSignature(existingSignatureMemberId)
+        if (cancelled) return
+        if (!result.ok) {
+          setSignatureExistingError(result.error.message || "电子签名预览加载失败")
+          return
+        }
+        createdUrl = URL.createObjectURL(result.data.blob)
+        setSignatureExistingUrl(createdUrl)
+      } catch (error) {
+        if (cancelled) return
+        setSignatureExistingError(error instanceof Error ? error.message : "电子签名预览加载失败")
+      }
+    })()
+    return () => {
+      cancelled = true
+      if (createdUrl !== null) URL.revokeObjectURL(createdUrl)
+    }
+  }, [api, existingSignatureMemberId, signatureRemoveExisting, signatureFile])
+
+  const chooseSignatureFile = (file: File | null) => {
+    if (file === null) return
+    // 只保留 1 张：再选一张直接替换，不上传、不校验类型/大小。
+    setSignatureFile(file)
+    setSignatureRemoveExisting(false)
+    setSignatureExistingError(undefined)
+  }
+
+  const removeSignature = () => {
+    // 先清掉待上传文件；打开详情时已有签名则必须标记待删除。
+    // 否则「先选替换文件、再点删除」只会撤销这次更换，保存时不发 DELETE，旧签名仍在。
+    setSignatureFile(null)
+    if (profileDetail?.hasSignature === true) {
+      setSignatureRemoveExisting(true)
+    }
+  }
+
   const submitProfile = async (values: FormDialogValues): Promise<boolean> => {
     if (profileTarget === null || profileDetail === null || profileStale) return false
     if (profileDetail.updatedAt.length === 0) {
@@ -343,14 +435,38 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setProfileSaving(true)
     setProfileError(undefined)
     const result = await api.updateProfile(profileTarget.id, input)
-    setProfileSaving(false)
     if (!result.ok) {
+      setProfileSaving(false)
       setProfileError(profileErrorMessage(result.error))
       if (result.error.code === "MEMBER_UPDATE_CONFLICT") setProfileStale(true)
       return false
     }
+    // 资料已保存：回填新的 updatedAt，签名失败后重试不会因为并发标记被拦住。
+    setProfileDetail(result.data)
+    setProfileDirty(false)
+
+    const signatureChanged = signatureRemoveExisting || signatureFile !== null
+    if (signatureChanged) {
+      // 先 PUT/DELETE 签名，成功后才提示整体保存成功；失败时资料仍在，错误明确展示。
+      // 已标记删除时只发一次 DELETE（不再 PUT 替换文件）；只有本地选择被撤销时不发任何签名请求。
+      const signatureResult = signatureRemoveExisting
+        ? await api.removeSignature(profileTarget.id)
+        : signatureFile !== null
+          ? await api.uploadSignature(profileTarget.id, signatureFile)
+          : null
+      if (signatureResult !== null && !signatureResult.ok) {
+        setProfileSaving(false)
+        setProfileError(
+          `资料已保存，但电子签名${signatureRemoveExisting ? "删除" : "上传"}失败：` +
+            `${signatureResult.error.message || "请稍后重试"}`,
+        )
+        reload()
+        return false
+      }
+    }
+    setProfileSaving(false)
     closeProfile()
-    setActionNotice("成员资料已保存。")
+    setActionNotice(signatureChanged ? "成员资料与电子签名已保存。" : "成员资料已保存。")
     reload()
     return true
   }
@@ -793,7 +909,6 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     </div>
   )
 
-  const profileReadOnly = profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner)
   const profileDescription =
     profileDetail === null
       ? ""
@@ -803,6 +918,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         (profileReadOnly
           ? "该成员按现有锁定规则只能查看，不能编辑。"
           : "手机号留空表示不修改；身份证后 6 位须为 6 位数字，留空表示清除。")
+
+  /** 待上传文件优先；否则显示已有签名（已标记删除时不显示）。 */
+  const signaturePreviewUrl =
+    signatureFileUrl ?? (signatureRemoveExisting ? null : signatureExistingUrl)
+  const signatureCanDelete =
+    signatureFile !== null ||
+    (profileDetail?.hasSignature === true && !signatureRemoveExisting)
 
   return (
     <div className="mx-auto max-w-[1080px] space-y-4">
@@ -888,6 +1010,93 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           disableSubmit={profileSaving || profileStale}
           saveLabel={profileSaving ? "保存中…" : "保存"}
         >
+          {profileDetail.hasSignature === true || canEditSignature ? (
+            <div className="space-y-1.5 border-t pt-3" data-testid="member-signature-field">
+              <Label htmlFor="member-signature-input">电子签名</Label>
+              {canEditSignature ? (
+                <div className="flex items-start gap-3">
+                  <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                    <button
+                      type="button"
+                      aria-label="上传电子签名"
+                      className="absolute inset-0 flex items-center justify-center"
+                      onClick={() => signatureInputRef.current?.click()}
+                    >
+                      {signaturePreviewUrl !== null ? (
+                        <img
+                          src={signaturePreviewUrl}
+                          alt="电子签名预览"
+                          className="size-full object-contain"
+                        />
+                      ) : (
+                        <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
+                      )}
+                    </button>
+                    {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
+                    <input
+                      ref={signatureInputRef}
+                      id="member-signature-input"
+                      type="file"
+                      className="sr-only"
+                      aria-label="选择电子签名文件"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] ?? null
+                        chooseSignatureFile(file)
+                        event.target.value = ""
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => signatureInputRef.current?.click()}
+                      >
+                        {signaturePreviewUrl !== null || signatureFile !== null ? "更换" : "选择文件"}
+                      </Button>
+                      {signatureCanDelete ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label="删除电子签名"
+                          onClick={removeSignature}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                          删除
+                        </Button>
+                      ) : null}
+                    </div>
+                    {signatureFile !== null ? (
+                      <p className="text-xs text-muted-foreground">{signatureFile.name}</p>
+                    ) : null}
+                    {signatureExistingError !== undefined ? (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {signatureExistingError}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                  {signatureExistingUrl !== null ? (
+                    <img
+                      src={signatureExistingUrl}
+                      alt="电子签名预览"
+                      className="size-full object-contain"
+                    />
+                  ) : null}
+                </div>
+              )}
+              {!canEditSignature && signatureExistingError !== undefined ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {signatureExistingError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {profileError ? (
             <p role="alert" className="text-xs text-destructive">
               {profileError}

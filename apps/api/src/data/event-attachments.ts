@@ -367,9 +367,10 @@ export async function listEventAttachmentsOfEvent(
  * 运维清理命令读取的已知存储键（全部租户/项目）。
  *
  * F-67：不再写死表名，改为从 `information_schema.columns` 找出当前 schema 下
- * 所有含 `storage_key` 列的普通表，逐表只读 `SELECT storage_key`。
- * 以后新增带文件的表无需再改这里，结构用例会验证所有表都被覆盖。
- * 表名取服务端 `quote_ident` 的结果再拼接，不接受外部输入；一张表都找不到时
+ * 所有以 `storage_key` 结尾的列（`storage_key`、`signature_storage_key` 等），
+ * 逐表逐列只读 `SELECT <列名>`。
+ * 以后新增带文件的表或带前缀的存储键列无需再改这里，结构用例会验证都被覆盖。
+ * 表名/列名取服务端 `quote_ident` 的结果再拼接，不接受外部输入；一张表都找不到时
  * 直接抛错中止清理，避免把全部文件误判成孤儿。
  */
 export const STORAGE_CLEANUP_SCOPE = Object.freeze({ kind: 'all-tenants' as const });
@@ -383,25 +384,30 @@ export async function listKnownStorageKeys(
   if (scope.kind !== 'all-tenants') {
     throw new Error('存储清理范围不合法');
   }
-  const tables = await db.query<{ quoted_name: string }>(
-    `SELECT DISTINCT quote_ident(table_name) AS quoted_name
+  const columns = await db.query<{ quoted_table: string; quoted_column: string }>(
+    `SELECT DISTINCT quote_ident(table_name) AS quoted_table,
+            quote_ident(column_name) AS quoted_column
      FROM information_schema.columns
      WHERE table_schema = ANY (current_schemas(false))
-       AND column_name = 'storage_key'
+       AND column_name ~ '(^|_)storage_key$'
        AND table_name IN (
          SELECT table_name
          FROM information_schema.tables
          WHERE table_schema = ANY (current_schemas(false))
            AND table_type = 'BASE TABLE'
        )
-     ORDER BY quoted_name`,
+     ORDER BY quoted_table, quoted_column`,
   );
-  if (tables.rows.length === 0) {
+  if (columns.rows.length === 0) {
     throw new Error('未找到含 storage_key 的表，已中止清理');
   }
   const known = await db.query<{ storage_key: string }>(
-    tables.rows
-      .map((row) => `SELECT storage_key FROM ${row.quoted_name} WHERE storage_key IS NOT NULL`)
+    columns.rows
+      .map(
+        (row) =>
+          `SELECT ${row.quoted_column} AS storage_key FROM ${row.quoted_table} ` +
+          `WHERE ${row.quoted_column} IS NOT NULL`,
+      )
       .join(' UNION '),
   );
   return known.rows.map((row) => row.storage_key);

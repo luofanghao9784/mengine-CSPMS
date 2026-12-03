@@ -180,6 +180,18 @@ async function insertRecordAttachment(context: CleanupContext, key: string): Pro
   );
 }
 
+async function insertMemberSignatureReference(
+  context: CleanupContext,
+  key: string,
+): Promise<void> {
+  await context.db.query(
+    `UPDATE tenant_members
+     SET signature_storage_key = $3
+     WHERE tenant_id = $1 AND user_id = $2`,
+    [context.fixture.tenantA.tenantId, context.fixture.users.plainUser.id, key],
+  );
+}
+
 /** 新建一张带 storage_key 的表并插入引用，模拟以后新增的带文件表。 */
 async function insertProbeReference(context: CleanupContext, key: string): Promise<void> {
   const admin = await connectPg(withSchema(context.migrationUrl, context.schema));
@@ -188,6 +200,26 @@ async function insertProbeReference(context: CleanupContext, key: string): Promi
       'CREATE TABLE IF NOT EXISTS storage_key_probe (id integer PRIMARY KEY, storage_key text NOT NULL)',
     );
     await admin.query('INSERT INTO storage_key_probe (id, storage_key) VALUES (1, $1)', [key]);
+  } finally {
+    await admin.end();
+  }
+}
+
+/** 带前缀的存储键列也要被结构识别，模拟以后新增 `signature_storage_key` 这类列。 */
+async function insertPrefixedProbeReference(
+  context: CleanupContext,
+  key: string,
+): Promise<void> {
+  const admin = await connectPg(withSchema(context.migrationUrl, context.schema));
+  try {
+    await admin.query(
+      'CREATE TABLE IF NOT EXISTS signature_storage_key_probe ' +
+        '(id integer PRIMARY KEY, signature_storage_key text NOT NULL)',
+    );
+    await admin.query(
+      'INSERT INTO signature_storage_key_probe (id, signature_storage_key) VALUES (1, $1)',
+      [key],
+    );
   } finally {
     await admin.end();
   }
@@ -222,28 +254,40 @@ describe('F-67 事件附件孤儿清理', () => {
       });
     });
 
-    it('验收3：事件附件、资料、记录附件、新表引用都不删', async () => {
+    it('验收3：事件附件、资料、记录附件、成员签名、新表与带前缀列引用都不删', async () => {
       await withCleanup(database, 'known', async (context) => {
         const eventKey = storageKey(context);
         const documentKey = storageKey(context);
         const recordKey = storageKey(context);
+        const memberSignatureKey = storageKey(context);
         const probeKey = storageKey(context);
+        const prefixedProbeKey = storageKey(context);
         await insertEventAttachment(context, eventKey);
         await insertDocumentFile(context, documentKey);
         await insertRecordAttachment(context, recordKey);
+        await insertMemberSignatureReference(context, memberSignatureKey);
         await insertProbeReference(context, probeKey);
-        for (const key of [eventKey, documentKey, recordKey, probeKey]) {
+        await insertPrefixedProbeReference(context, prefixedProbeKey);
+        const allKeys = [
+          eventKey,
+          documentKey,
+          recordKey,
+          memberSignatureKey,
+          probeKey,
+          prefixedProbeKey,
+        ];
+        for (const key of allKeys) {
           await writeStoredFile(context, key, 2 * HOUR_MS);
         }
 
         const known = await listKnownStorageKeys(context.db, STORAGE_CLEANUP_SCOPE);
-        expect(new Set(known)).toEqual(new Set([eventKey, documentKey, recordKey, probeKey]));
+        expect(new Set(known)).toEqual(new Set(allKeys));
 
         const outcome = await cleanupOrphanAttachments(context.db, cleanupEnv(context));
 
         expect(outcome.deletedCount).toBe(0);
         expect(outcome.failureCount).toBe(0);
-        for (const key of [eventKey, documentKey, recordKey, probeKey]) {
+        for (const key of allKeys) {
           expect(await storedFileExists(context, key)).toBe(true);
         }
       });
