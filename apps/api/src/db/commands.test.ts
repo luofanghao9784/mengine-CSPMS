@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   type CommandDependencies,
   type CommandIo,
+  type MigrateQueueLockConnection,
+  MIGRATE_QUEUE_LOCK_KEY,
+  MIGRATE_QUEUE_LOCK_TIMEOUT_MS,
   createDatabaseCommands,
   runCommand,
   schemaOf,
+  withMigrateQueueLock,
 } from './commands.ts';
 import { TEST_DATABASE_SUFFIX, parseDatabaseUrl } from './target.ts';
 
@@ -61,6 +65,82 @@ function makeDeps(prismaExitCode = 0, sqlError: Error | null = null): {
     },
   };
 }
+
+function makeLockConnection(
+  events: string[],
+  queries: string[],
+): MigrateQueueLockConnection {
+  return {
+    on: () => undefined,
+    connect: async () => {
+      events.push('connect');
+    },
+    query: async (text: string) => {
+      queries.push(text);
+      if (text.includes('pg_advisory_lock')) events.push('lock');
+      if (text.includes('pg_advisory_unlock')) events.push('unlock');
+      return { rows: [] };
+    },
+    end: async () => {
+      events.push('end');
+    },
+  } as unknown as MigrateQueueLockConnection;
+}
+
+describe('migrate 排队锁', () => {
+  it('先取排队锁再执行迁移，结束后解锁并关闭连接', async () => {
+    const events: string[] = [];
+    const queries: string[] = [];
+    let connectionStringSeen = '';
+    const connection = makeLockConnection(events, queries);
+
+    const result = await withMigrateQueueLock(
+      `${TEST_URL}?schema=test_queue`,
+      async () => {
+        events.push('migrate');
+        return 0;
+      },
+      {
+        createConnection: (url) => {
+          connectionStringSeen = url;
+          return connection;
+        },
+      },
+    );
+
+    expect(result).toBe(0);
+    expect(events).toEqual(['connect', 'lock', 'migrate', 'unlock', 'end']);
+    expect(queries[0]).toContain('lock_timeout');
+    expect(queries[1]).toContain('pg_advisory_lock');
+    expect(queries[2]).toContain('pg_advisory_unlock');
+    // 排队锁是库级的：连接串里的 schema 参数必须去掉。
+    expect(connectionStringSeen).not.toContain('schema=');
+  });
+
+  it('排队锁的键与 Prisma 自己的 72707369 不同，等待上限至少 120s', () => {
+    expect(MIGRATE_QUEUE_LOCK_KEY).not.toBe(72_707_369);
+    expect(MIGRATE_QUEUE_LOCK_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+  });
+
+  it('动作抛错时仍然解锁并关闭连接', async () => {
+    const events: string[] = [];
+    const queries: string[] = [];
+    const connection = makeLockConnection(events, queries);
+
+    await expect(
+      withMigrateQueueLock(
+        TEST_URL,
+        async () => {
+          events.push('migrate');
+          throw new Error('测试-迁移失败');
+        },
+        { createConnection: () => connection },
+      ),
+    ).rejects.toThrow('测试-迁移失败');
+
+    expect(events).toEqual(['connect', 'lock', 'migrate', 'unlock', 'end']);
+  });
+});
 
 describe('db:reset 的库名闸门', () => {
   it('非测试库：拒绝执行，不建连接、不跑 prisma', async () => {

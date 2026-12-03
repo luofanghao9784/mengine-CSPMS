@@ -88,7 +88,16 @@ export function runCli(
     child.once('error', (error: unknown) => {
       reject(error instanceof Error ? error : new Error(String(error)));
     });
-    child.once('close', (code) => resolve({ code, output }));
+    child.once('close', (code) => {
+      // migrate/reset 失败时把子进程合并输出回写到测试进程的 stderr：用例只断言退出码，
+      // 不回写的话 CI 日志里看不到 Prisma 原文（例如 P1002 的完整提示）。
+      // 其它命令（如 reset-password 的预期非 0）保持原有日志噪音不变。
+      const printsFailure = args[0] === 'migrate' || args[0] === 'reset';
+      if (printsFailure && code !== 0 && output !== '') {
+        process.stderr.write(output.endsWith('\n') ? output : `${output}\n`);
+      }
+      resolve({ code, output });
+    });
   });
 }
 
