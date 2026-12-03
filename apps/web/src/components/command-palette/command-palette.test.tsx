@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -176,5 +176,122 @@ describe("双向权限替代：命中 / 无命中回调", () => {
     await user.type(screen.getByRole("searchbox"), "不会命中")
     await user.keyboard("{Enter}")
     expect(onSelect).not.toHaveBeenCalled()
+  })
+})
+
+describe("验收 6：鼠标点选", () => {
+  const selectedId = () =>
+    screen
+      .getAllByRole("option")
+      .find((node) => node.getAttribute("aria-selected") === "true")?.id
+
+  it("正向：点击列表项触发 onSelect 并关闭面板", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await user.click(screen.getByRole("option", { name: /测试-总览页/ }))
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe("overview")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+  })
+
+  it("正向：点击非首项时打开被点击的一项，而不是当前高亮项", async () => {
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+    const target = screen.getByRole("option", { name: /测试-项目甲/ })
+    // 只用 click，不触发 mouseenter，确保选择依据是「被点击的项」而非当前高亮。
+    fireEvent.click(target)
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe("proj-a")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+  })
+
+  it("正向：过滤关键字后点击仍打开匹配项", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await user.type(screen.getByRole("searchbox"), "xm")
+    await user.click(screen.getByRole("option", { name: /测试-项目乙/ }))
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe("proj-b")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+  })
+})
+
+describe("验收 7：焦点不在输入框时的键盘操作", () => {
+  const selectedId = () =>
+    screen
+      .getAllByRole("option")
+      .find((node) => node.getAttribute("aria-selected") === "true")?.id
+
+  it("正向：输入框失焦后 ↑↓ 仍能移动高亮", async () => {
+    const user = userEvent.setup()
+    render(<Harness defaultOpen />)
+
+    const input = screen.getByRole("searchbox")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+
+    input.blur()
+    expect(input).not.toHaveFocus()
+
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[1]}`))
+
+    await user.keyboard("{ArrowUp}")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+  })
+
+  it("正向：输入框失焦后回车仍能打开当前高亮项", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    const input = screen.getByRole("searchbox")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+
+    input.blur()
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[1]}`))
+
+    await user.keyboard("{Enter}")
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe(DEMO_FLAT_IDS[1])
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+  })
+
+  it("正向：过滤后回车打开当前高亮匹配项", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    await user.type(screen.getByRole("searchbox"), "xm")
+    await waitFor(() =>
+      expect(screen.getAllByRole("option").map((node) => node.id)).toEqual([
+        "cmdk-option-proj-a",
+        "cmdk-option-proj-b",
+      ]),
+    )
+
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(selectedId()).toBe("cmdk-option-proj-b"))
+    await user.keyboard("{Enter}")
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe("proj-b")
   })
 })

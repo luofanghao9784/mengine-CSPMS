@@ -84,33 +84,54 @@ export function CommandPalette({
   const moveSelection = useCallback(
     (delta: number) => {
       if (flatIds.length === 0) return
-      const current = selectedId === null ? -1 : flatIds.indexOf(selectedId)
-      const next = (current + delta + flatIds.length) % flatIds.length
-      setSelectedId(flatIds[next] ?? null)
+      setSelectedId((currentId) => {
+        const current = currentId === null ? -1 : flatIds.indexOf(currentId)
+        const next = (current + delta + flatIds.length) % flatIds.length
+        return flatIds[next] ?? null
+      })
     },
-    [flatIds, selectedId],
+    [flatIds],
+  )
+
+  /** 执行某一项并关闭面板；鼠标点击与回车共用，不依赖当前高亮。 */
+  const selectItem = useCallback(
+    (item: CommandPaletteItem) => {
+      onSelect?.(item)
+      close()
+    },
+    [close, onSelect],
   )
 
   const confirm = useCallback(() => {
-    if (!selectedId || flatIds.length === 0) return
+    if (!selectedId || flatRows.length === 0) return
     const row = flatRows.find((entry) => entry.item.id === selectedId)
     if (!row) return
-    onSelect?.(row.item)
-    close()
-  }, [close, flatIds.length, flatRows, onSelect, selectedId])
+    selectItem(row.item)
+  }, [flatRows, selectItem, selectedId])
 
-  const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown") {
-      event.preventDefault()
-      moveSelection(1)
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault()
-      moveSelection(-1)
-    } else if (event.key === "Enter") {
-      event.preventDefault()
-      confirm()
+  /**
+   * 键盘处理挂在 document 捕获阶段：Base UI 的 Dialog.Popup 会在冒泡阶段拦截
+   * ↑↓ 等 COMPOSITE_KEYS，焦点不在输入框时面板内监听收不到，因此在这里统一接管。
+   * 面板打开时是模态的，不存在其它可交互区域，捕获箭头与回车是安全的。
+   */
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (event.key === "ArrowDown") {
+        event.preventDefault()
+        moveSelection(1)
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault()
+        moveSelection(-1)
+      } else if (event.key === "Enter") {
+        event.preventDefault()
+        confirm()
+      }
     }
-  }
+    document.addEventListener("keydown", onKeyDown, true)
+    return () => document.removeEventListener("keydown", onKeyDown, true)
+  }, [confirm, moveSelection, open])
 
   const panelStyle = motionVars("normal") as CSSProperties
 
@@ -143,7 +164,6 @@ export function CommandPalette({
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={onInputKeyDown}
               placeholder={placeholder}
               aria-controls={listId}
               aria-activedescendant={selectedId ? `cmdk-option-${selectedId}` : undefined}
@@ -177,15 +197,23 @@ export function CommandPalette({
                     const Icon = item.icon
                     const segments = highlightLabel(item.label, query)
                     return (
-                      <div
+                      <button
                         key={item.id}
+                        type="button"
                         id={`cmdk-option-${item.id}`}
                         role="option"
+                        tabIndex={-1}
                         aria-selected={selected}
                         data-slot="cmdk-item"
                         data-selected={selected ? "true" : "false"}
+                        onMouseDown={(event) => {
+                          // 保住搜索框焦点，避免点击项后方向键被 Base UI 吞掉。
+                          event.preventDefault()
+                        }}
+                        onMouseEnter={() => setSelectedId(item.id)}
+                        onClick={() => selectItem(item)}
                         className={cn(
-                          "flex h-9 cursor-default items-center gap-3 rounded-md px-2 text-[13px]",
+                          "flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-left text-[13px]",
                           selected
                             ? "bg-muted text-foreground"
                             : "text-foreground/80",
@@ -221,7 +249,7 @@ export function CommandPalette({
                             className="size-3.5 text-muted-foreground"
                           />
                         ) : null}
-                      </div>
+                      </button>
                     )
                   })}
                 </div>
