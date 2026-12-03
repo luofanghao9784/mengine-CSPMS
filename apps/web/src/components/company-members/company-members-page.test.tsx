@@ -1051,6 +1051,79 @@ describe("CompanyMembersPage 电子签名", () => {
     expect(screen.getByText("成员资料与电子签名已保存。")).toBeInTheDocument()
   })
 
+  it("正向：已有签名先选替换再点删除，保存只调用 DELETE，重开视为无签名", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...MEMBER_ROW,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+        hasSignature: true,
+        canEditProfile: true,
+      },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(harness.getSignature).toHaveBeenCalledWith("m-user")
+
+    // 先选择替换文件 B：只进入待上传，不立即上传。
+    await user.upload(
+      within(dialog).getByLabelText("选择电子签名文件"),
+      new File(["测试-替换签名B"], "替换签名B（测试）.bin", { type: "application/octet-stream" }),
+    )
+    await waitFor(() => {
+      expect(within(dialog).getByText("替换签名B（测试）.bin")).toBeInTheDocument()
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    // 再点删除：必须回到「待删除已有签名」，而不是只撤销这次更换。
+    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    expect(within(dialog).queryByText("替换签名B（测试）.bin")).not.toBeInTheDocument()
+    expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.removeSignature).toHaveBeenCalledWith("m-user")
+    })
+    expect(harness.removeSignature).toHaveBeenCalledTimes(1)
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
+    })
+    expect(screen.getByText("成员资料与电子签名已保存。")).toBeInTheDocument()
+
+    // 重开详情：后端已无签名，不再取预览、也不再出现删除按钮。
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...MEMBER_ROW,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-05T08:00:00.000Z",
+        hasSignature: false,
+        canEditProfile: true,
+      },
+    })
+    harness.getSignature.mockClear()
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const reopened = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    expect(within(reopened).getByLabelText("选择电子签名文件")).toBeInTheDocument()
+    expect(within(reopened).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    expect(within(reopened).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
+    expect(harness.getSignature).not.toHaveBeenCalled()
+    expect(harness.removeSignature).toHaveBeenCalledTimes(1)
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+  })
+
   it("反向：锁定目标仍可预览已有签名，但没有上传/删除控件", async () => {
     const user = userEvent.setup()
     stubObjectUrls()

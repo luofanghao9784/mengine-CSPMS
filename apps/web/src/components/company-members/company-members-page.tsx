@@ -403,10 +403,9 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   }
 
   const removeSignature = () => {
-    if (signatureFile !== null) {
-      setSignatureFile(null)
-      return
-    }
+    // 先清掉待上传文件；打开详情时已有签名则必须标记待删除。
+    // 否则「先选替换文件、再点删除」只会撤销这次更换，保存时不发 DELETE，旧签名仍在。
+    setSignatureFile(null)
     if (profileDetail?.hasSignature === true) {
       setSignatureRemoveExisting(true)
     }
@@ -449,6 +448,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     const signatureChanged = signatureRemoveExisting || signatureFile !== null
     if (signatureChanged) {
       // 先 PUT/DELETE 签名，成功后才提示整体保存成功；失败时资料仍在，错误明确展示。
+      // 已标记删除时只发一次 DELETE（不再 PUT 替换文件）；只有本地选择被撤销时不发任何签名请求。
       const signatureResult = signatureRemoveExisting
         ? await api.removeSignature(profileTarget.id)
         : signatureFile !== null
