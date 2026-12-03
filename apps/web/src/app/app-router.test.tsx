@@ -189,6 +189,16 @@ function demoMembersApi(): CompanyMembersApi {
     createdAt: "2026-01-01T08:00:00.000Z",
   }
   return {
+    listRoles: async () => ({
+      ok: true,
+      data: {
+        roles: [
+          { code: "company_special", name: "特殊用户", assignable: false },
+          { code: "company_user", name: "普通用户", assignable: false },
+          { code: "company_readonly", name: "只读用户", assignable: false },
+        ],
+      },
+    }),
     list: async () => ({
       ok: true,
       data: { items: [row], total: 1, page: 1, pageSize: 10, viewer: { isOwner: false, canManage: false } },

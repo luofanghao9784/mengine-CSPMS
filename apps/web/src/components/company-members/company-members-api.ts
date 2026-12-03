@@ -10,6 +10,7 @@ import type {
   CompanyMembersApi,
   CompanyMembersList,
   CompanyMembersListParams,
+  CompanyMembersRoles,
 } from "./types"
 
 function buildListPath(params: CompanyMembersListParams): string {
@@ -36,6 +37,7 @@ export function createCompanyMembersApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
 ): CompanyMembersApi {
   return {
+    listRoles: () => request<CompanyMembersRoles>("/company/members/roles"),
     list: (params) => request<CompanyMembersList>(buildListPath(params)),
     get: (memberId: string) => request<CompanyMemberDetail>(memberProfilePath(memberId)),
     updateProfile: (memberId: string, input: CompanyMemberProfileUpdateInput) =>

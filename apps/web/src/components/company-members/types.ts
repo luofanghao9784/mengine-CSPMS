@@ -24,6 +24,17 @@ export interface CompanyMembersViewer {
   canManage: boolean
 }
 
+/** 角色列表接口返回项：`assignable` 才允许出现在新增/改角色下拉。 */
+export interface CompanyMemberRoleOption {
+  code: CompanyMemberRoleCode
+  name: string
+  assignable: boolean
+}
+
+export interface CompanyMembersRoles {
+  roles: CompanyMemberRoleOption[]
+}
+
 export interface CompanyMembersList {
   items: CompanyMemberRow[]
   total: number
@@ -77,6 +88,9 @@ export interface CompanyMemberApiError {
 }
 
 export interface CompanyMembersApi {
+  listRoles(): Promise<
+    { ok: true; data: CompanyMembersRoles } | { ok: false; error: { message: string } }
+  >
   list(params: CompanyMembersListParams): Promise<
     { ok: true; data: CompanyMembersList } | { ok: false; error: { message: string } }
   >

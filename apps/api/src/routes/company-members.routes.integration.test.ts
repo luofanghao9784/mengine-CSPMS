@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
 
 import { redactIdCard, redactPhone } from '@mengine/shared';
 
@@ -19,6 +20,8 @@ import {
   runCli,
 } from '../db/test-support.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
+import { createLogger } from '../logging.ts';
+import { registerCompanyMemberRoutes } from './company-members.ts';
 import { ACCESS_TEST_PASSWORD, type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
@@ -212,6 +215,124 @@ describe('F-35 公司成员管理接口', () => {
           for (const attempt of await Promise.all(writeAttempts)) {
             expect(attempt.statusCode).toBe(403);
             expect(attempt.json<{ code: string }>().code).toBe('FORBIDDEN');
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-95c 验收：角色列表按查看/管理/主管理员返回可分配项，未登录与无 view 拒绝',
+      async () => {
+        await withHarness('roles_case', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+
+          const ownerResponse = await app.inject({
+            method: 'GET',
+            url: '/company/members/roles',
+            headers,
+          });
+          expect(ownerResponse.statusCode).toBe(200);
+          const ownerBody = ownerResponse.json<{
+            roles: { code: string; name: string; assignable: boolean }[];
+          }>();
+          expect(ownerBody.roles).toEqual([
+            { code: 'company_admin', name: '公司管理员', assignable: true },
+            { code: 'company_special', name: '特殊用户', assignable: true },
+            { code: 'company_user', name: '普通用户', assignable: true },
+            { code: 'company_readonly', name: '只读用户', assignable: true },
+          ]);
+          expect(JSON.stringify(ownerBody)).not.toMatch(/permissions|password|hash/iu);
+          expect(ownerResponse.json<Record<string, unknown>>()).not.toHaveProperty('tenantId');
+
+          // 非主管理员：先由主管理员把普通成员提为管理员，再用该账号读取。
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const promote = await app.inject({
+            method: 'PATCH',
+            url: `/company/members/${plainMemberId}/role`,
+            headers,
+            payload: { roleCode: 'company_admin' },
+          });
+          expect(promote.statusCode).toBe(200);
+          const nonOwnerToken = await loginToken(app, fixture.users.plainUser.phone);
+          const nonOwnerResponse = await app.inject({
+            method: 'GET',
+            url: '/company/members/roles',
+            headers: headersFor(fixture.tenantA.tenantId, nonOwnerToken),
+          });
+          expect(nonOwnerResponse.statusCode).toBe(200);
+          const nonOwnerRoles = nonOwnerResponse.json<{
+            roles: { code: string; name: string; assignable: boolean }[];
+          }>().roles;
+          expect(nonOwnerRoles.map((role) => role.code)).toEqual([
+            'company_admin',
+            'company_special',
+            'company_user',
+            'company_readonly',
+          ]);
+          expect(nonOwnerRoles.find((role) => role.code === 'company_admin')?.assignable).toBe(false);
+          for (const code of ['company_special', 'company_user', 'company_readonly']) {
+            expect(nonOwnerRoles.find((role) => role.code === code)?.assignable).toBe(true);
+          }
+
+          // 无 view：只读角色不在成员查看权限内，拒绝口径与列表一致。
+          const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const readonlyDenied = await app.inject({
+            method: 'GET',
+            url: '/company/members/roles',
+            headers: headersFor(fixture.tenantA.tenantId, readonlyToken),
+          });
+          expect(readonlyDenied.statusCode).toBe(403);
+          expect(readonlyDenied.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const anonymous = await app.inject({ method: 'GET', url: '/company/members/roles' });
+          expect(anonymous.statusCode).toBe(401);
+
+          // 仅 view、无 manage：用最小应用注入访问上下文，验证四条 assignable 全为 false。
+          const viewOnlyApp = Fastify();
+          const viewOnlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+          viewOnlyApp.addHook('onRequest', async (request) => {
+            request.access = {
+              userId: fixture.users.readonlyInspector.id,
+              tenantId: fixture.tenantA.tenantId,
+              memberId: viewOnlyMemberId,
+              permissions: ['company.member.view'],
+            };
+          });
+          registerCompanyMemberRoutes(viewOnlyApp, {
+            db: appDb,
+            logger: createLogger('silent', { write: () => undefined }),
+            env: BASE_ENV,
+          });
+          await viewOnlyApp.ready();
+          try {
+            const viewOnlyResponse = await viewOnlyApp.inject({
+              method: 'GET',
+              url: '/company/members/roles',
+            });
+            expect(viewOnlyResponse.statusCode).toBe(200);
+            const viewOnlyRoles = viewOnlyResponse.json<{
+              roles: { code: string; name: string; assignable: boolean }[];
+            }>().roles;
+            expect(viewOnlyRoles).toHaveLength(4);
+            expect(viewOnlyRoles.every((role) => role.assignable === false)).toBe(true);
+            expect(viewOnlyRoles.map((role) => role.name)).toEqual([
+              '公司管理员',
+              '特殊用户',
+              '普通用户',
+              '只读用户',
+            ]);
+          } finally {
+            await viewOnlyApp.close();
           }
         });
       },

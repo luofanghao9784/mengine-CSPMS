@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { CompanyMembersPage, roleOptionsFor, validateMemberCreate, validateMemberProfile } from "./company-members-page"
 import type {
+  CompanyMemberRoleOption,
   CompanyMemberRow,
   CompanyMembersApi,
   CompanyMembersList,
@@ -68,9 +69,14 @@ function listBody(
   return { items, total: items.length, page: 1, pageSize: 10, viewer }
 }
 
-function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewer"]): {
+function createApi(
+  items: CompanyMemberRow[],
+  viewer?: CompanyMembersList["viewer"],
+  rolesOverride?: CompanyMemberRoleOption[] | "error",
+): {
   api: CompanyMembersApi
   list: ReturnType<typeof vi.fn>
+  listRoles: ReturnType<typeof vi.fn>
   get: ReturnType<typeof vi.fn>
   updateProfile: ReturnType<typeof vi.fn>
   create: ReturnType<typeof vi.fn>
@@ -78,6 +84,20 @@ function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewe
   setActive: ReturnType<typeof vi.fn>
   resetPassword: ReturnType<typeof vi.fn>
 } {
+  const effectiveViewer = viewer ?? { isOwner: true, canManage: true }
+  const roles: CompanyMemberRoleOption[] = [
+    { code: "company_admin", name: "公司管理员", assignable: effectiveViewer.isOwner },
+    { code: "company_special", name: "特殊用户", assignable: effectiveViewer.canManage },
+    { code: "company_user", name: "普通用户", assignable: effectiveViewer.canManage },
+    { code: "company_readonly", name: "只读用户", assignable: effectiveViewer.canManage },
+  ]
+  const listRoles =
+    rolesOverride === "error"
+      ? vi.fn().mockResolvedValue({
+          ok: false,
+          error: { message: "角色列表加载失败（测试）" },
+        })
+      : vi.fn().mockResolvedValue({ ok: true, data: { roles: rolesOverride ?? roles } })
   const create = vi.fn().mockResolvedValue({
     ok: true,
     data: { ...MEMBER_ROW, temporaryPassword: "测试-临时口令-ABCD1234" },
@@ -101,6 +121,7 @@ function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewe
     data: { ...MEMBER_ROW, idCardLast6: "123456", updatedAt: "2026-01-05T08:00:00.000Z" },
   })
   const api: CompanyMembersApi = {
+    listRoles,
     list,
     get,
     updateProfile,
@@ -109,7 +130,7 @@ function createApi(items: CompanyMemberRow[], viewer?: CompanyMembersList["viewe
     setActive,
     resetPassword,
   }
-  return { api, list, get, updateProfile, create, setRole, setActive, resetPassword }
+  return { api, list, listRoles, get, updateProfile, create, setRole, setActive, resetPassword }
 }
 
 const USER_INACTIVE: CompanyMemberRow = { ...MEMBER_ROW, status: "inactive" }
@@ -118,11 +139,15 @@ async function renderPage(options: {
   items: CompanyMemberRow[]
   canManage: boolean
   viewer?: CompanyMembersList["viewer"]
+  roles?: CompanyMemberRoleOption[] | "error"
 }) {
-  const harness = createApi(options.items, options.viewer)
+  const harness = createApi(options.items, options.viewer, options.roles)
   render(<CompanyMembersPage canManage={options.canManage} api={harness.api} />)
   await waitFor(() => {
     expect(screen.getByText(options.items[0]?.name ?? "")).toBeInTheDocument()
+  })
+  await waitFor(() => {
+    expect(harness.listRoles).toHaveBeenCalledTimes(1)
   })
   return harness
 }
@@ -189,6 +214,135 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
     ).toBeInTheDocument()
     expect(roleOptionsFor(false).map((option) => option.value)).not.toContain("company_admin")
     expect(roleOptionsFor(true).map((option) => option.value)).toContain("company_admin")
+  })
+
+  it("正向：主管理员的新增/改角色下拉来自角色接口，可提交公司管理员", async () => {
+    const user = userEvent.setup()
+    const apiRoles = [
+      { code: "company_admin", name: "（测试）接口公司管理员", assignable: true },
+      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
+      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
+      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
+    ] as const
+    const assignableNames = ["（测试）接口公司管理员", "（测试）接口普通用户", "（测试）接口只读用户"]
+    const harness = await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      roles: [...apiRoles],
+    })
+
+    const expectAssignableOptions = async () => {
+      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+      expect(names).toEqual(assignableNames)
+      expect(screen.queryByRole("option", { name: "（测试）接口特殊用户" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "特殊用户" })).not.toBeInTheDocument()
+    }
+
+    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    await user.click(
+      within(row as HTMLElement).getByRole("combobox", {
+        name: "修改 测试-普通成员（演示） 的角色",
+      }),
+    )
+    await expectAssignableOptions()
+    await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
+    await waitFor(() => {
+      expect(harness.setRole).toHaveBeenCalledWith("m-user", "company_admin")
+    })
+    expect(harness.setRole).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const ownerCreateDialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await user.click(within(ownerCreateDialog).getByLabelText(/^员工角色/))
+    await expectAssignableOptions()
+    await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
+    await user.type(within(ownerCreateDialog).getByLabelText(/^电话/), "19900000011")
+    await user.type(within(ownerCreateDialog).getByLabelText(/^姓名/), "测试-新管理员（测试）")
+    await user.click(within(ownerCreateDialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledWith({
+        phone: "19900000011",
+        name: "测试-新管理员（测试）",
+        roleCode: "company_admin",
+        isActive: true,
+      })
+    })
+    expect(harness.create).toHaveBeenCalledTimes(1)
+  })
+
+  it("反向：非主管理员的新增/改角色下拉不出现公司管理员", async () => {
+    const user = userEvent.setup()
+    const apiRoles = [
+      { code: "company_admin", name: "（测试）接口公司管理员", assignable: false },
+      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
+      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
+      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
+    ] as const
+    const assignableNames = ["（测试）接口普通用户", "（测试）接口只读用户"]
+    await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+      roles: [...apiRoles],
+    })
+
+    const expectAssignableOptions = async () => {
+      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+      expect(names).toEqual(assignableNames)
+      expect(screen.queryByRole("option", { name: "（测试）接口公司管理员" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    }
+
+    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    await user.click(
+      within(row as HTMLElement).getByRole("combobox", {
+        name: "修改 测试-普通成员（演示） 的角色",
+      }),
+    )
+    await expectAssignableOptions()
+    await user.keyboard("{Escape}")
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const createDialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await user.click(within(createDialog).getByLabelText(/^员工角色/))
+    await expectAssignableOptions()
+  })
+
+  it("正向：角色筛选项使用接口返回的名称", async () => {
+    const user = userEvent.setup()
+    await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      roles: [
+        { code: "company_admin", name: "接口公司管理员（测试）", assignable: true },
+        { code: "company_special", name: "接口特殊用户（测试）", assignable: true },
+        { code: "company_user", name: "接口普通用户（测试）", assignable: true },
+        { code: "company_readonly", name: "接口只读用户（测试）", assignable: true },
+      ],
+    })
+
+    await user.click(screen.getByRole("combobox", { name: "员工角色" }))
+    expect(
+      await screen.findByRole("option", { name: "接口公司管理员（测试）" }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: "接口只读用户（测试）" })).toBeInTheDocument()
+  })
+
+  it("反向：角色接口失败时非主管理员的可提交下拉仍不出现公司管理员", async () => {
+    const user = userEvent.setup()
+    await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+      roles: "error",
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const createDialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await user.click(within(createDialog).getByLabelText(/^员工角色/))
+    expect(await screen.findByRole("option", { name: "普通用户" })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
   })
 })
 
