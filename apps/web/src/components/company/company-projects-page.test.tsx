@@ -24,6 +24,7 @@ const PENDING_PROJECT: CompanyProject = {
   memberCount: 3,
   workerCount: 4,
   chiefSupervisor: { memberId: "22222222-2222-4222-8222-222222222222", displayName: "测试-总监甲（演示）" },
+  hasSeal: false,
   canClose: true,
   canDelete: false,
 }
@@ -38,6 +39,7 @@ const CLOSED_PROJECT: CompanyProject = {
   memberCount: 1,
   workerCount: 0,
   chiefSupervisor: null,
+  hasSeal: false,
   canClose: false,
   canDelete: true,
 }
@@ -78,6 +80,7 @@ const CANDIDATE_B: ChiefCandidate = {
 type CreateApiOptions = {
   candidates?: ChiefCandidate[]
   staff?: Record<string, ProjectStaffMember[]>
+  sealBlob?: Blob
 }
 
 function createApi(
@@ -144,6 +147,28 @@ function createApi(
     ),
     deleteCompanyProject: vi.fn(
       async (): Promise<ApiResult<undefined>> => ({ ok: true, data: undefined }),
+    ),
+    getCompanyProjectSeal: vi.fn(
+      async () => ({
+        ok: true as const,
+        data: {
+          blob:
+            options.sealBlob ??
+            new Blob(["测试-电子章内容（测试）"], { type: "image/png" }),
+        },
+      }),
+    ),
+    uploadCompanyProjectSeal: vi.fn(
+      async (projectId: string) => ({
+        ok: true as const,
+        data: { id: projectId, hasSeal: true },
+      }),
+    ),
+    removeCompanyProjectSeal: vi.fn(
+      async (projectId: string): Promise<ApiResult<{ id: string; hasSeal: boolean }>> => ({
+        ok: true,
+        data: { id: projectId, hasSeal: false },
+      }),
     ),
     listProjectStaff: vi.fn(
       async (projectId: string): Promise<ApiResult<{ staff: ProjectStaffMember[] }>> => ({
@@ -694,5 +719,292 @@ describe("公司项目管理页：普通人员维护", () => {
     expect(api.addProjectStaffMember).not.toHaveBeenCalled()
     expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
     expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
+  })
+})
+
+/** jsdom 没有实现 object URL，用例里用递增的假地址验证预览与释放。 */
+function stubObjectUrls() {
+  let sequence = 0
+  const createObjectURL = vi.fn(() => `blob:测试电子章-${++sequence}`)
+  const revokeObjectURL = vi.fn()
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL })
+  return { createObjectURL, revokeObjectURL }
+}
+
+function fillRequiredProjectFields(dialog: HTMLElement, name: string): void {
+  fireEvent.change(within(dialog).getByLabelText(/项目名称/), { target: { value: name } })
+  fireEvent.change(within(dialog).getByLabelText(/开始时间/), { target: { value: "2026-02-01" } })
+}
+
+function chooseSealFile(dialog: HTMLElement, file: File): void {
+  fireEvent.change(within(dialog).getByLabelText("选择电子章文件"), {
+    target: { files: [file] },
+  })
+}
+
+describe("公司项目管理页：项目电子章", () => {
+  const permissions = new Set([
+    "company.project.view",
+    "company.project.manage",
+    "company.project.delete",
+  ])
+
+  it("新建项目选章后确认：先创建项目，再用返回的项目 id 上传电子章", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    const file = new File(["测试-电子章（测试）"], "电子章（测试）.png", { type: "image/png" })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-新建带章（测试）")
+    chooseSealFile(dialog, file)
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(PENDING_PROJECT.id, file)
+    })
+    expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.createCompanyProject).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(api.uploadCompanyProjectSeal).mock.invocationCallOrder[0] ?? 0,
+    )
+  })
+
+  it("新建项目未选章：不发送任何电子章请求", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-新建无章（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.getCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("打开新建弹窗会清空上一次选择的电子章", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const firstDialog = screen.getByRole("dialog", { name: "添加项目" })
+    chooseSealFile(
+      firstDialog,
+      new File(["测试-第一次选择（测试）"], "第一次（测试）.png", { type: "image/png" }),
+    )
+    await waitFor(() => {
+      expect(within(firstDialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    await user.click(within(firstDialog).getByRole("button", { name: "取消" }))
+    const discard = await screen.findByRole("dialog", { name: "放弃未保存的修改？" })
+    await user.click(within(discard).getByRole("button", { name: "放弃修改" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "添加项目" })).not.toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const reopened = screen.getByRole("dialog", { name: "添加项目" })
+    expect(within(reopened).queryByAltText("电子章预览")).not.toBeInTheDocument()
+    fillRequiredProjectFields(reopened, "演示项目-重开无章（测试）")
+    await user.click(within(reopened).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("项目已创建但电子章上传失败：保留项目并明确提示电子章未保存", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    vi.mocked(api.uploadCompanyProjectSeal).mockResolvedValueOnce({
+      ok: false,
+      error: { message: "存储不可用（测试）" },
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-创建后上传失败（测试）")
+    chooseSealFile(
+      dialog,
+      new File(["测试-上传失败（测试）"], "上传失败（测试）.png", { type: "image/png" }),
+    )
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(
+      await screen.findByText(/项目已创建，电子章未保存：存储不可用（测试）/u),
+    ).toBeInTheDocument()
+    expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    expect(api.deleteCompanyProject).not.toHaveBeenCalled()
+  })
+
+  it("编辑已有电子章：回显、预览、再选一张即替换，编辑其它字段不发电子章写请求", async () => {
+    stubObjectUrls()
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal], {
+      sealBlob: new Blob(["测试-已有电子章（测试）"], { type: "image/png" }),
+    })
+    const firstFile = new File(["测试-替换一（测试）"], "替换一（测试）.png", { type: "image/png" })
+    const secondFile = new File(["测试-替换二（测试）"], "替换二（测试）.png", { type: "image/png" })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
+
+    await user.click(within(dialog).getByRole("button", { name: "预览电子章" }))
+    expect(openSpy).toHaveBeenCalledWith(
+      expect.stringContaining("blob:测试电子章"),
+      "_blank",
+      "noopener,noreferrer",
+    )
+
+    chooseSealFile(dialog, firstFile)
+    chooseSealFile(dialog, secondFile)
+    await waitFor(() => {
+      expect(within(dialog).getByText(secondFile.name)).toBeInTheDocument()
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id, secondFile)
+    })
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(
+      vi.mocked(api.updateCompanyProject).mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(api.uploadCompanyProjectSeal).mock.invocationCallOrder[0] ?? 0)
+    openSpy.mockRestore()
+  })
+
+  it("编辑已有电子章：点删除后保存才发 DELETE，且不再上传", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.removeCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
+    })
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("编辑已有电子章：先选替换再点删除，保存时只发 DELETE 不再上传", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    chooseSealFile(
+      dialog,
+      new File(["测试-先替换再删除（测试）"], "先替换再删除（测试）.png", { type: "image/png" }),
+    )
+    await waitFor(() => {
+      expect(within(dialog).getByText("先替换再删除（测试）.png")).toBeInTheDocument()
+    })
+    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.removeCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
+    })
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("只读权限看不到电子章写控件", async () => {
+    const api = createApi([{ ...PENDING_PROJECT, hasSeal: true }])
+    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    expect(screen.queryByText("上传电子章")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+  })
+
+  it("编辑其它字段不触发电子章读写请求", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
+      target: { value: "演示项目-仅改名（测试）" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.getCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
   })
 })

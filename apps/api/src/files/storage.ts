@@ -69,6 +69,11 @@ export function createMemberSignatureStorageKey(tenantId: string): string {
   return `${tenantId}/sig/${randomUUID()}`;
 }
 
+/** F-96e 项目电子章存储键：`<tenantId>/seal/<随机 UUID>`；用户文件名不进路径。 */
+export function createProjectSealStorageKey(tenantId: string): string {
+  return `${tenantId}/seal/${randomUUID()}`;
+}
+
 export interface StageArchiveFileInput {
   readonly rootDir: string;
   readonly storageKey: string;

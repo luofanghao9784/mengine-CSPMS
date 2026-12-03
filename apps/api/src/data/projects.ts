@@ -146,6 +146,8 @@ export interface ProjectListItem extends ProjectRecord {
   /** 施工人数：该项目在 construction_workers 的行数（按租户+项目统计）。 */
   readonly workerCount: number;
   readonly chiefSupervisor: ChiefSupervisorSummary | null;
+  /** F-96e：是否已有电子章；不返回存储键、大小、类型。 */
+  readonly hasSeal: boolean;
 }
 
 /** 项目详情中的在职成员；以 `project_members` 为准，成员、账号均在职才返回。 */
@@ -158,7 +160,7 @@ export interface ProjectMemberSummary {
   readonly position: ProjectPosition;
 }
 
-/** 公司项目详情：列表字段 + 在职成员只读列表；不含尚无数据库字段的费用、电子章等。 */
+/** 公司项目详情：列表字段 + 在职成员只读列表；不含尚无数据库字段的费用、监理费等。 */
 export interface ProjectDetail extends ProjectListItem {
   readonly members: readonly ProjectMemberSummary[];
 }
@@ -173,6 +175,7 @@ interface ProjectListRow extends ProjectRow {
   worker_count: number;
   chief_member_id: string | null;
   chief_display_name: string | null;
+  has_seal: boolean;
 }
 
 /** 在职项目成员条件：项目成员、公司成员、账号三者均在职；列表与详情共用同一口径。 */
@@ -252,6 +255,7 @@ function toProjectListItem(row: ProjectListRow): ProjectListItem {
       row.chief_member_id === null || row.chief_display_name === null
         ? null
         : { memberId: row.chief_member_id, displayName: row.chief_display_name },
+    hasSeal: row.has_seal,
   };
 }
 
@@ -277,6 +281,7 @@ export async function listProjectsPage(
   const itemsResult = await db.query<ProjectListRow>(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
             p.created_at, p.updated_at,
+            (p.seal_storage_key IS NOT NULL) AS has_seal,
             COALESCE(mc.member_count, 0)::int AS member_count,
             COALESCE(wc.worker_count, 0)::int AS worker_count,
             chief.tenant_member_id AS chief_member_id,
@@ -321,7 +326,7 @@ function toProjectDetail(row: ProjectDetailRow): ProjectDetail {
  *
  * 可见范围与列表一致：公司管理员可见本公司全部项目；其余角色只能是项目在册成员，
  * 非在册项目与不存在、别家公司项目一律返回 null（路由按 404 处理，不泄露存在性）。
- * 费用、电子章、监理费尚无数据库字段，不在此返回 0 或假值。
+ * 费用、监理费等尚无数据库字段，不在此返回 0 或假值；电子章只返回布尔 `hasSeal`。
  */
 export async function getProjectDetail(
   db: Db,
@@ -332,6 +337,7 @@ export async function getProjectDetail(
   const result = await db.query<ProjectDetailRow>(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
             p.created_at, p.updated_at,
+            (p.seal_storage_key IS NOT NULL) AS has_seal,
             COALESCE(mc.member_count, 0)::int AS member_count,
             COALESCE(wc.worker_count, 0)::int AS worker_count,
             chief.tenant_member_id AS chief_member_id,

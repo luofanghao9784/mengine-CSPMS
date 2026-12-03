@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react"
-import { Plus, Search } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { Plus, Search, Trash2 } from "lucide-react"
 
 import { BatchBar, ListPage, type ListColumn } from "@/components/list"
 import { FormDialog } from "@/components/form-dialog"
@@ -12,6 +12,7 @@ import type {
 import { StatusTag } from "@/components/business/status-tag"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -27,13 +28,16 @@ import {
   batchDeleteCompanyProjects,
   createCompanyProject,
   deleteCompanyProject,
+  getCompanyProjectSeal,
   listChiefCandidates,
   listCompanyProjects,
   listProjectStaff,
+  removeCompanyProjectSeal,
   removeProjectStaffMember,
   transitionCompanyProject,
   updateCompanyProject,
   updateProjectStaffPosition,
+  uploadCompanyProjectSeal,
   type ChiefCandidate,
   type CompanyProject,
   type CompanyProjectList,
@@ -66,6 +70,9 @@ export type CompanyProjectsApi = {
   batchCloseCompanyProjects: typeof batchCloseCompanyProjects
   batchDeleteCompanyProjects: typeof batchDeleteCompanyProjects
   deleteCompanyProject: typeof deleteCompanyProject
+  getCompanyProjectSeal: typeof getCompanyProjectSeal
+  uploadCompanyProjectSeal: typeof uploadCompanyProjectSeal
+  removeCompanyProjectSeal: typeof removeCompanyProjectSeal
   listProjectStaff: typeof listProjectStaff
   addProjectStaffMember: typeof addProjectStaffMember
   updateProjectStaffPosition: typeof updateProjectStaffPosition
@@ -81,6 +88,9 @@ const defaultApi: CompanyProjectsApi = {
   batchCloseCompanyProjects,
   batchDeleteCompanyProjects,
   deleteCompanyProject,
+  getCompanyProjectSeal,
+  uploadCompanyProjectSeal,
+  removeCompanyProjectSeal,
   listProjectStaff,
   addProjectStaffMember,
   updateProjectStaffPosition,
@@ -146,6 +156,13 @@ export function CompanyProjectsPage({
   const [formError, setFormError] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [staffProject, setStaffProject] = useState<CompanyProject | null>(null)
+  /** F-96e 电子章：本地待上传文件优先，编辑时用带权限接口取已有章预览。 */
+  const [sealFile, setSealFile] = useState<File | null>(null)
+  const [sealFileUrl, setSealFileUrl] = useState<string | null>(null)
+  const [sealExistingUrl, setSealExistingUrl] = useState<string | null>(null)
+  const [sealExistingError, setSealExistingError] = useState<string | undefined>()
+  const [sealRemoveExisting, setSealRemoveExisting] = useState(false)
+  const sealInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (!canManage) return
@@ -196,6 +213,68 @@ export function CompanyProjectsPage({
     }
   }, [api, page, appliedName, statusFilter, refreshKey])
 
+  /** 每次打开/关闭新建或编辑弹窗都清空本地电子章状态，避免串用。 */
+  const resetSealState = () => {
+    setSealFile(null)
+    setSealFileUrl(null)
+    setSealExistingUrl(null)
+    setSealExistingError(undefined)
+    setSealRemoveExisting(false)
+  }
+
+  /** 待上传文件的本地预览；替换/关闭时释放旧 object URL。 */
+  useEffect(() => {
+    if (sealFile === null) {
+      setSealFileUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(sealFile)
+    setSealFileUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [sealFile])
+
+  const sealProjectId = editor?.project?.id ?? null
+  const sealProjectHasSeal = editor?.project?.hasSeal === true
+
+  /** 已有电子章通过带 Authorization 头的接口取 blob 预览；不把令牌拼进 URL。 */
+  useEffect(() => {
+    if (
+      sealProjectId === null ||
+      !sealProjectHasSeal ||
+      sealRemoveExisting ||
+      sealFile !== null
+    ) {
+      setSealExistingUrl(null)
+      setSealExistingError(undefined)
+      return
+    }
+    let active = true
+    let createdUrl: string | null = null
+    setSealExistingUrl(null)
+    setSealExistingError(undefined)
+    void api
+      .getCompanyProjectSeal(sealProjectId)
+      .then((result) => {
+        if (!active) return
+        if (!result.ok) {
+          setSealExistingError(result.error.message || "电子章预览加载失败")
+          return
+        }
+        createdUrl = URL.createObjectURL(result.data.blob)
+        setSealExistingUrl(createdUrl)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        setSealExistingError(error instanceof Error ? error.message : "电子章预览加载失败")
+      })
+    return () => {
+      active = false
+      if (createdUrl !== null) URL.revokeObjectURL(createdUrl)
+    }
+  }, [api, sealProjectId, sealProjectHasSeal, sealRemoveExisting, sealFile])
+
   const refresh = () => {
     setSelectedIds(new Set())
     setRefreshKey((value) => value + 1)
@@ -229,21 +308,43 @@ export function CompanyProjectsPage({
   }
 
   const openCreate = () => {
+    resetSealState()
     setEditor({ project: null, values: emptyValues() })
     setFormDirty(false)
     setFormError(undefined)
   }
 
   const openEdit = (project: CompanyProject) => {
+    resetSealState()
     setEditor({ project, values: valuesFromProject(project) })
     setFormDirty(false)
     setFormError(undefined)
   }
 
   const closeEditor = () => {
+    resetSealState()
     setEditor(null)
     setFormDirty(false)
     setFormError(undefined)
+  }
+
+  const chooseSealFile = (file: File | null) => {
+    if (file === null) return
+    // 再选即替换；已标记删除时不 PUT，重新选择会撤销删除标记。
+    setSealFile(file)
+    setSealRemoveExisting(false)
+    setSealExistingError(undefined)
+    setFormDirty(true)
+  }
+
+  const removeSeal = () => {
+    // 先清掉待上传文件；已有电子章时标记待删除，点保存才发 DELETE。
+    // 否则「先选替换文件、再点删除」只会撤销这次更换，旧电子章仍在。
+    setSealFile(null)
+    if (editor?.project?.hasSeal === true) {
+      setSealRemoveExisting(true)
+    }
+    setFormDirty(true)
   }
 
   const runTransition = async (project: CompanyProject, to: CompanyProjectStatus) => {
@@ -333,15 +434,19 @@ export function CompanyProjectsPage({
     setFormError(undefined)
     try {
       const chiefMemberId = chiefMemberIdFromValue(formValues.chiefMemberId)
+      const editingProject = editor.project
+      const isCreate = editingProject === null
+      const sealFileToUpload = sealFile
+      const sealShouldRemove = sealRemoveExisting
       const result =
-        editor.project === null
+        editingProject === null
           ? await api.createCompanyProject({
               name: formValues.name.trim(),
               startDate: formValues.startDate,
               endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
               chiefMemberId,
             })
-          : await api.updateCompanyProject(editor.project.id, {
+          : await api.updateCompanyProject(editingProject.id, {
               name: formValues.name.trim(),
               startDate: formValues.startDate,
               endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
@@ -351,12 +456,40 @@ export function CompanyProjectsPage({
         setFormError(mutationErrorMessage(result.error))
         return false
       }
-      setFeedback({
-        kind: "success",
-        message: editor.project === null ? "项目已创建" : "项目已更新",
-      })
+
+      // 电子章用独立接口，不随 PATCH 覆盖：编辑名称/日期/总监不会清掉已有章。
+      // 新建先确认项目创建，再上传电子章；失败不回滚项目，也不吞掉失败原因。
+      const projectId = editingProject === null ? result.data.id : editingProject.id
+      let sealFailure: string | undefined
+      if (sealShouldRemove || sealFileToUpload !== null) {
+        try {
+          const sealResult = sealShouldRemove
+            ? await api.removeCompanyProjectSeal(projectId)
+            : await api.uploadCompanyProjectSeal(projectId, sealFileToUpload as File)
+          if (!sealResult.ok) {
+            sealFailure = sealResult.error.message || "请稍后重试"
+          }
+        } catch (error) {
+          sealFailure = error instanceof Error ? error.message : "请稍后重试"
+        }
+      }
+
       closeEditor()
       refresh()
+      if (sealFailure !== undefined) {
+        setFeedback({
+          kind: "error",
+          message: isCreate
+            ? `项目已创建，电子章未保存：${sealFailure}`
+            : `项目已更新，但电子章${sealShouldRemove ? "删除" : "上传"}失败：${sealFailure}，电子章未保存。`,
+        })
+      } else if (sealShouldRemove) {
+        setFeedback({ kind: "success", message: "项目已更新，电子章已删除" })
+      } else if (sealFileToUpload !== null) {
+        setFeedback({ kind: "success", message: isCreate ? "项目已创建，电子章已保存" : "项目已更新，电子章已保存" })
+      } else {
+        setFeedback({ kind: "success", message: isCreate ? "项目已创建" : "项目已更新" })
+      }
       return true
     } finally {
       setSaving(false)
@@ -398,6 +531,11 @@ export function CompanyProjectsPage({
     ],
     [chiefOptions],
   )
+
+  /** 待上传文件优先；否则显示已有电子章（已标记删除时不显示）。 */
+  const sealPreviewUrl = sealFileUrl ?? (sealRemoveExisting ? null : sealExistingUrl)
+  const sealCanDelete =
+    sealFile !== null || (editor?.project?.hasSeal === true && !sealRemoveExisting)
 
   const columns = useMemo<ListColumn<CompanyProject>[]>(() => {
     return [
@@ -626,7 +764,89 @@ export function CompanyProjectsPage({
         }}
         onSave={saveEditor}
         className={saving ? "pointer-events-none opacity-80" : undefined}
-      />
+      >
+        {canManage ? (
+          <div className="space-y-1.5 border-t pt-3" data-testid="project-seal-field">
+            <Label htmlFor="project-seal-input">上传电子章</Label>
+            <div className="flex items-start gap-3">
+              <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                <button
+                  type="button"
+                  aria-label="上传电子章"
+                  className="absolute inset-0 flex items-center justify-center"
+                  onClick={() => sealInputRef.current?.click()}
+                >
+                  {sealPreviewUrl !== null ? (
+                    <img
+                      src={sealPreviewUrl}
+                      alt="电子章预览"
+                      className="size-full object-contain"
+                    />
+                  ) : (
+                    <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
+                  )}
+                </button>
+                {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
+                <input
+                  ref={sealInputRef}
+                  id="project-seal-input"
+                  type="file"
+                  className="sr-only"
+                  aria-label="选择电子章文件"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0] ?? null
+                    chooseSealFile(file)
+                    event.target.value = ""
+                  }}
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => sealInputRef.current?.click()}
+                  >
+                    {sealPreviewUrl !== null || sealFile !== null ? "更换" : "选择文件"}
+                  </Button>
+                  {sealPreviewUrl !== null ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label="预览电子章"
+                      onClick={() => window.open(sealPreviewUrl, "_blank", "noopener,noreferrer")}
+                    >
+                      预览
+                    </Button>
+                  ) : null}
+                  {sealCanDelete ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label="删除电子章"
+                      onClick={removeSeal}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                      删除
+                    </Button>
+                  ) : null}
+                </div>
+                {sealFile !== null ? (
+                  <p className="text-xs text-muted-foreground">{sealFile.name}</p>
+                ) : null}
+                {sealExistingError !== undefined ? (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {sealExistingError}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </FormDialog>
 
       <ProjectStaffDialog
         open={staffProject !== null}
