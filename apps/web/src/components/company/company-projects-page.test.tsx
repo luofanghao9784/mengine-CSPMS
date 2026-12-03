@@ -1304,4 +1304,133 @@ describe("公司项目管理页：项目电子章", () => {
     expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
     expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
   })
+
+  it("编辑已有章替换上传未完成时按 Esc：不弹出放弃确认，上传完成前弹窗不关闭", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    const upload = deferred<Awaited<ReturnType<CompanyProjectsApi["uploadCompanyProjectSeal"]>>>()
+    vi.mocked(api.uploadCompanyProjectSeal).mockReturnValueOnce(upload.promise)
+    const file = new File(["测试-替换上传中（测试）"], "替换上传中（测试）.png", {
+      type: "image/png",
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    chooseSealFile(dialog, file)
+
+    const saveButton = within(dialog).getByRole("button", { name: "保存" })
+    await user.click(saveButton)
+    await waitFor(() => {
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    })
+    // saving 已生效：保存按钮 disabled，此时按 Esc 与点取消都不得放弃关闭。
+    expect(saveButton).toBeDisabled()
+    within(dialog).getByLabelText(/项目名称/).focus()
+    await user.keyboard("{Escape}")
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }))
+
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "编辑项目" })).toBeInTheDocument()
+    expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
+
+    await act(async () => {
+      upload.resolve({ ok: true, data: { id: projectWithSeal.id, hasSeal: true } })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑项目" })).not.toBeInTheDocument()
+    })
+    expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id, file)
+    expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+  })
+
+  it("编辑已有章删除 DELETE 未完成时按 Esc：不弹出放弃确认，删除完成前弹窗不关闭", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    const remove = deferred<Awaited<ReturnType<CompanyProjectsApi["removeCompanyProjectSeal"]>>>()
+    vi.mocked(api.removeCompanyProjectSeal).mockReturnValueOnce(remove.promise)
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
+    })
+    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+
+    const saveButton = within(dialog).getByRole("button", { name: "保存" })
+    await user.click(saveButton)
+    await waitFor(() => {
+      expect(api.removeCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    })
+    expect(saveButton).toBeDisabled()
+    within(dialog).getByLabelText(/项目名称/).focus()
+    await user.keyboard("{Escape}")
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }))
+
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "编辑项目" })).toBeInTheDocument()
+    expect(api.removeCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+
+    await act(async () => {
+      remove.resolve({ ok: true, data: { id: projectWithSeal.id, hasSeal: false } })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑项目" })).not.toBeInTheDocument()
+    })
+    expect(await screen.findByText("项目已更新，电子章已删除")).toBeInTheDocument()
+    expect(api.removeCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("仅选择替换文件未保存时按 Esc 仍弹出放弃确认，确认后关闭且不发上传或删除", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    const file = new File(["测试-仅选择未保存（测试）"], "仅选择未保存（测试）.png", {
+      type: "image/png",
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    chooseSealFile(dialog, file)
+
+    within(dialog).getByLabelText(/项目名称/).focus()
+    await user.keyboard("{Escape}")
+    const discard = await screen.findByRole("dialog", { name: "放弃未保存的修改？" })
+    expect(screen.getByText("编辑项目")).toBeInTheDocument()
+
+    await user.click(within(discard).getByRole("button", { name: "放弃修改" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑项目" })).not.toBeInTheDocument()
+    })
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
+  })
 })

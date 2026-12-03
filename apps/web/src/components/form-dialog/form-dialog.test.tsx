@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -215,6 +215,101 @@ describe("FormDialog 脏数据关闭", () => {
     expect(visited.size).toBeGreaterThanOrEqual(2)
   })
 })
+describe("FormDialog 提交中禁止关闭", () => {
+  function DismissHarness({
+    preventDismiss,
+    onCancel,
+    onOpenChange,
+  }: {
+    preventDismiss: boolean
+    onCancel: () => void
+    onOpenChange: (open: boolean) => void
+  }) {
+    return (
+      <FormDialog
+        open
+        onOpenChange={onOpenChange}
+        title="测试表单（演示）"
+        groups={groups}
+        fields={fields}
+        values={{ title: "标题（演示）" }}
+        dirty
+        preventDismiss={preventDismiss}
+        onFieldChange={() => undefined}
+        onCancel={onCancel}
+        onDraft={() => undefined}
+        onSave={() => undefined}
+      />
+    )
+  }
+
+  it("preventDismiss 为 true：取消、Esc 与关闭按钮都无效，也不弹出放弃确认", async () => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    const onOpenChange = vi.fn()
+    render(<DismissHarness preventDismiss onCancel={onCancel} onOpenChange={onOpenChange} />)
+
+    await user.click(screen.getByRole("button", { name: "取消" }))
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+
+    await user.keyboard("{Escape}")
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "测试表单（演示）" })).toBeInTheDocument()
+  })
+
+  it("提交中切换 preventDismiss 为 true：已打开的放弃确认直接收起", async () => {
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    const onOpenChange = vi.fn()
+    const { rerender } = render(
+      <DismissHarness preventDismiss={false} onCancel={onCancel} onOpenChange={onOpenChange} />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "取消" }))
+    expect(screen.getByRole("dialog", { name: "放弃未保存的修改？" })).toBeInTheDocument()
+
+    rerender(<DismissHarness preventDismiss onCancel={onCancel} onOpenChange={onOpenChange} />)
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+    expect(screen.getByRole("dialog", { name: "测试表单（演示）" })).toBeInTheDocument()
+  })
+
+  it("preventDismiss 为 true 时保存完成仍直接关闭弹窗", async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(
+      <FormDialog
+        open
+        onOpenChange={onOpenChange}
+        title="测试表单（演示）"
+        groups={groups}
+        fields={fields}
+        values={{ title: "标题（演示）" }}
+        dirty
+        preventDismiss
+        onFieldChange={() => undefined}
+        onCancel={() => undefined}
+        onDraft={() => undefined}
+        onSave={() => undefined}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(onOpenChange).toHaveBeenCalledWith(false)
+    })
+    expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
+  })
+})
+
 describe("FormDialog 自定义字段", () => {
   it("renderField 覆盖内置控件，custom 字段的必填校验交给调用方", () => {
     const customField: FormDialogField = {

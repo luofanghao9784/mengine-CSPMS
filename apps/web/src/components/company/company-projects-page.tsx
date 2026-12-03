@@ -860,6 +860,7 @@ export function CompanyProjectsPage({
         }}
         onSave={saveEditor}
         disableSubmit={saving}
+        preventDismiss={saving}
         className={saving ? "pointer-events-none opacity-80" : undefined}
       >
         {canManage ? (

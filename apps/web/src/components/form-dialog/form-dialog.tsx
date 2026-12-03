@@ -55,6 +55,11 @@ export type FormDialogProps = {
   hideDraftAction?: boolean
   /** 禁用暂存与保存（如危大工程下拉为空时不允许保存），默认不启用。 */
   disableSubmit?: boolean
+  /**
+   * 提交进行中禁止关闭：忽略取消按钮、Esc、点遮罩与关闭按钮，且不弹出放弃确认。
+   * 仅用于「保存请求已发出、撤回会留下半完成结果」的场景；默认关闭。
+   */
+  preventDismiss?: boolean
   /** 底部保存按钮文案，默认「保存」；立达部分弹窗用「确认」。 */
   saveLabel?: string
   /** 底部取消按钮文案，默认「取消」；立达部分弹窗用「关闭」。 */
@@ -107,6 +112,7 @@ function FormDialog({
   readOnly = false,
   hideDraftAction = false,
   disableSubmit = false,
+  preventDismiss = false,
   saveLabel = "保存",
   cancelLabel = "取消",
   children,
@@ -124,17 +130,24 @@ function FormDialog({
     }
   }, [open])
 
+  // 进入提交中状态时，若放弃确认还开着，直接收起，避免在请求完成前误确认放弃。
+  useEffect(() => {
+    if (preventDismiss) setDiscardOpen(false)
+  }, [preventDismiss])
+
   const requestClose = useCallback(() => {
+    if (preventDismiss) return
     if (dirty) {
       setDiscardOpen(true)
       return
     }
     onCancel()
     onOpenChange(false)
-  }, [dirty, onCancel, onOpenChange])
+  }, [dirty, onCancel, onOpenChange, preventDismiss])
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
+      if (preventDismiss) return
       if (dirty) {
         setDiscardOpen(true)
         return
@@ -162,6 +175,7 @@ function FormDialog({
   }
 
   const confirmDiscard = () => {
+    if (preventDismiss) return
     setDiscardOpen(false)
     onCancel()
     onOpenChange(false)
@@ -304,7 +318,7 @@ function FormDialog({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={discardOpen} onOpenChange={setDiscardOpen}>
+      <Dialog open={discardOpen && !preventDismiss} onOpenChange={setDiscardOpen}>
         <DialogContent showCloseButton={false} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>放弃未保存的修改？</DialogTitle>
