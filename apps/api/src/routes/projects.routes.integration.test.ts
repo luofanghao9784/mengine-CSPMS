@@ -973,7 +973,7 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收7：已结束项目 204；非已结束 409', async () => {
+    it('（测试）验收7：主管理员删除已结束项目 204；非已结束 409 且项目仍在、canDelete=false', async () => {
       const ctx = await setup(config, 'delete');
       try {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
@@ -992,6 +992,20 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(notClosed.statusCode).toBe(409);
         expect(notClosed.json()).toMatchObject({ code: 'PROJECT_DELETE_NOT_ALLOWED' });
+        expect(
+          await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId),
+        ).not.toBeNull();
+
+        const pendingDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(ctx.fixture.projectPendingId),
+          headers,
+        });
+        expect(pendingDetail.statusCode).toBe(200);
+        expect(pendingDetail.json<ProjectDetailBody>()).toMatchObject({
+          status: 'pending_approval',
+          canDelete: false,
+        });
       } finally {
         await ctx.close();
       }
@@ -1714,7 +1728,7 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收16：批量删除未登录 401、无 delete 权限 403；非主管理员有 delete 仍可删已结束项目', async () => {
+    it('（测试）验收16：批量删除未登录 401、无 delete 权限 403；非主管理员即使有 delete 也单条与批量 403', async () => {
       const ctx = await setup(config, 'batch_delete_permissions');
       try {
         const {
@@ -1746,7 +1760,8 @@ describe('F-33 公司项目管理接口', () => {
           expect(denied.json()).toMatchObject({ code: 'FORBIDDEN' });
         }
 
-        // 非主管理员（公司管理员角色、is_owner=false）拥有 company.project.delete，仍可删除已结束项目。
+        // 非主管理员（公司管理员角色、is_owner=false）拥有 company.project.delete，
+        // 但 PC-1 规定仅主管理员可删除，单条与批量都必须拒绝。
         const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
         const secondAdminUser = await createUser(ctx.db, {
           phone: nextUniqueTestPhone(),
@@ -1766,7 +1781,7 @@ describe('F-33 公司项目管理接口', () => {
         );
         const secondAdminToken = await loginToken(ctx.app, secondAdminUser.phone);
 
-        // 列表中按当前请求者权限返回 canDelete=true，证明没有误用 PC-1 的仅主管理员限制。
+        // 列表/详情 canDelete 必须随 is_owner=false 变为 false，与单条删除规则一致。
         const secondAdminList = await listBody(
           ctx.app,
           secondAdminToken,
@@ -1775,15 +1790,27 @@ describe('F-33 公司项目管理接口', () => {
         );
         expect(
           secondAdminList.items.find((item) => item.id === projectClosedId),
-        ).toMatchObject({ status: 'closed', canDelete: true });
+        ).toMatchObject({ status: 'closed', canDelete: false });
+
+        const secondAdminDetail = await ctx.app.inject({
+          method: 'GET',
+          url: projectPath(projectClosedId),
+          headers: auth(secondAdminToken, tenantAId),
+        });
+        expect(secondAdminDetail.statusCode).toBe(200);
+        expect(secondAdminDetail.json<ProjectDetailBody>()).toMatchObject({
+          status: 'closed',
+          canDelete: false,
+        });
 
         const singleDelete = await ctx.app.inject({
           method: 'DELETE',
           url: projectPath(projectClosedId),
           headers: auth(secondAdminToken, tenantAId),
         });
-        expect(singleDelete.statusCode).toBe(204);
-        expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).toBeNull();
+        expect(singleDelete.statusCode).toBe(403);
+        expect(singleDelete.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).not.toBeNull();
 
         const extraClosed = await createProject(ctx.db, tScope(tenantAId), {
           code: '测试-A-批删-非主管理员',
@@ -1795,13 +1822,12 @@ describe('F-33 公司项目管理接口', () => {
           method: 'POST',
           url: batchDeletePath,
           headers: auth(secondAdminToken, tenantAId),
-          payload: { ids: [extraClosed.id] },
+          payload: { ids: [projectClosedId, extraClosed.id] },
         });
-        expect(batchDelete.statusCode).toBe(200);
-        expect(batchDelete.json<{ results: { id: string; ok: boolean }[] }>().results).toEqual([
-          { id: extraClosed.id, ok: true },
-        ]);
-        expect(await findProjectById(ctx.db, tScope(tenantAId), extraClosed.id)).toBeNull();
+        expect(batchDelete.statusCode).toBe(403);
+        expect(batchDelete.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).not.toBeNull();
+        expect(await findProjectById(ctx.db, tScope(tenantAId), extraClosed.id)).not.toBeNull();
       } finally {
         await ctx.close();
       }

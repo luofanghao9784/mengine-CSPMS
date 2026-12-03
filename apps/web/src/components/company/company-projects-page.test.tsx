@@ -231,7 +231,7 @@ function createApi(
 }
 
 describe("公司项目管理页：双向权限", () => {
-  it("有 manage/delete 权限：显示新建、编辑、状态操作；删除只出现在已结束行", async () => {
+  it("（测试）有 manage/delete 权限的主管理员：显示新建、编辑、状态操作；删除只出现在已结束行", async () => {
     const api = createApi()
     render(
       <CompanyProjectsPage
@@ -282,6 +282,35 @@ describe("公司项目管理页：双向权限", () => {
     expect(screen.queryByRole("button", { name: "申请结束" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "重新启动" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+  })
+
+  it("（测试）非主管理员即使有 delete 权限也看不到行内删除，批量删除入口不出现", async () => {
+    const api = createApi([
+      { ...PENDING_PROJECT, canClose: true, canDelete: false },
+      { ...CLOSED_PROJECT, canClose: false, canDelete: false },
+    ])
+    render(
+      <CompanyProjectsPage
+        permissions={new Set(["company.project.view", "company.project.manage", "company.project.delete"])}
+        api={api}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText("演示项目-已结束（测试）")).toBeInTheDocument()
+    })
+
+    const closedRow = screen.getByText("演示项目-已结束（测试）").closest("tr")
+    expect(closedRow).not.toBeNull()
+    expect(within(closedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除项目" })).not.toBeInTheDocument()
+
+    // 即使勾选已结束行，也没有可提交的批量删除入口，接口不会被调用。
+    await userEvent
+      .setup()
+      .click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
+    expect(api.batchDeleteCompanyProjects).not.toHaveBeenCalled()
+    expect(api.deleteCompanyProject).not.toHaveBeenCalled()
   })
 })
 

@@ -198,7 +198,7 @@ export interface DeleteProjectInput {
   readonly actorPermissions: ReadonlySet<string> | readonly string[];
 }
 
-/** 硬删除已结束项目；级联成员、参建关系与状态事件（库外键 ON DELETE CASCADE）。 */
+/** 主管理员硬删除已结束项目；级联成员、参建关系与状态事件（库外键 ON DELETE CASCADE）。 */
 export async function deleteProject(
   db: Db,
   scope: TenantScope,
@@ -220,6 +220,15 @@ export async function deleteProject(
       throw new ProjectStatusError(
         PROJECT_STATUS_ERROR_CODES.permissionDenied,
         '缺少权限点 company.project.delete',
+      );
+    }
+
+    // PC-1：删除仅限本租户主管理员，与成员模块的 is_owner 口径一致；
+    // company_admin 角色名本身不再构成删除资格。
+    if (actor.isOwner !== true) {
+      throw new ProjectStatusError(
+        PROJECT_STATUS_ERROR_CODES.permissionDenied,
+        '仅主管理员可以删除项目',
       );
     }
 

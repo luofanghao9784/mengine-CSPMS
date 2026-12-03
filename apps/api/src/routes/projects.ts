@@ -120,26 +120,30 @@ export interface ProjectCapabilities {
 }
 
 /**
- * 按当前请求者的公司级权限与该行状态计算可操作标记，不写库。
+ * 按当前请求者的公司级权限、主管理员身份与该行状态计算可操作标记，不写库。
  * - canClose：有 `company.project.manage` 且状态允许转到批量结束目标；
- * - canDelete：有 `company.project.delete` 且项目已结束（与单条删除规则一致）。
+ * - canDelete：有 `company.project.delete` 且当前成员 `is_owner=true` 且项目已结束
+ *   （与单条删除的数据层规则一致）。
  */
 export function projectCapabilities(
   permissions: readonly string[],
   status: ProjectStatus,
+  isOwner: boolean,
 ): ProjectCapabilities {
   return {
     canClose:
       permissions.includes('company.project.manage') && BATCH_CLOSE_SOURCE_STATUSES.has(status),
-    canDelete: permissions.includes('company.project.delete') && status === 'closed',
+    canDelete:
+      permissions.includes('company.project.delete') && isOwner && status === 'closed',
   };
 }
 
 function withProjectCapabilities<T extends { readonly status: ProjectStatus }>(
   item: T,
   permissions: readonly string[],
+  isOwner: boolean,
 ): T & ProjectCapabilities {
-  return { ...item, ...projectCapabilities(permissions, item.status) };
+  return { ...item, ...projectCapabilities(permissions, item.status, isOwner) };
 }
 
 /**
@@ -390,7 +394,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           },
         );
         reply.type('application/json; charset=utf-8').send({
-          items: result.items.map((item) => withProjectCapabilities(item, access.permissions)),
+          items: result.items.map((item) =>
+            withProjectCapabilities(item, access.permissions, member.isOwner),
+          ),
           total: result.total,
           page: query.page,
           pageSize: query.pageSize,
@@ -436,7 +442,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
         }
         reply
           .type('application/json; charset=utf-8')
-          .send(withProjectCapabilities(detail, access.permissions));
+          .send(withProjectCapabilities(detail, access.permissions, member.isOwner));
       } catch (error) {
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
         throw error;
@@ -592,6 +598,13 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
       }[] = [];
 
       try {
+        const member = await findTenantMemberById(db, scope, access.memberId);
+        // PC-1：批量删除与单条一致，仅本租户主管理员可操作；整批在进入逐项处理前拒绝。
+        if (member === null || member.isOwner !== true) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+          return;
+        }
+
         for (const id of parsed.data.ids) {
           try {
             await deleteProject(db, scope, {
