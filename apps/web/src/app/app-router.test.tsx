@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { unknownAccessSource } from "./access-source"
 import { AppRouter } from "./app-router"
 import { useSessionAccessSource } from "./create-session-access-source"
+import { LOGIN_NOTICE_STORAGE_KEY } from "./login-notice"
 import { SessionProvider } from "@/lib/session/session-provider"
 import { clearToken, getToken, hasLocalStoredToken, setToken } from "@/lib/api/token-store"
 import type { MeSuccessBody } from "@/lib/api/types"
@@ -437,6 +438,24 @@ describe("匿名访问来源", () => {
 
     await user.click(reset)
     expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+  })
+
+  it("改密成功返回登录页按普通提示展示，点击重置密码后同一提示位显示联系管理员", async () => {
+    const user = userEvent.setup()
+    window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
+    window.history.pushState({}, "", "/login")
+    render(<AppRouter initialPathname="/login" />)
+    act(() => intersection.intersectAll())
+
+    const status = await screen.findByRole("status")
+    expect(status).toHaveTextContent("密码已修改，请重新登录")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    // 一次性通知已被消费，刷新登录页不会重复展示。
+    expect(window.sessionStorage.getItem(LOGIN_NOTICE_STORAGE_KEY)).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "重置密码" }))
+    expect(screen.getByRole("status")).toHaveTextContent("请联系管理员重置密码")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
   it("强制改密标志为 true 时只渲染改密页，不渲染公司业务壳", () => {

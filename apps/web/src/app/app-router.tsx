@@ -263,7 +263,7 @@ export function AppRouter({
     if (match.kind !== "login") return
     const notice = consumeLoginNotice()
     if (notice !== undefined) {
-      setLoginError(notice)
+      setLoginNotice(notice)
     }
   }, [match.kind, pathname])
 
