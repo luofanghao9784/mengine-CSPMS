@@ -288,27 +288,103 @@ describe("无障碍：错误提示与输入框关联、焦点管理", () => {
   })
 })
 
-describe("F-94 登录页改密入口与忘记密码文案", () => {
-  it("反向：登录页不再提供未登录改密入口", () => {
+describe("F-94f 登录页忘记密码入口与提示", () => {
+  const resetButton = () => screen.getByRole("button", { name: "重置密码" })
+
+  it("正向：记住登录附近提供「忘记密码？」与「重置密码」按钮，且没有未登录改密入口", () => {
     renderPage()
 
+    expect(screen.getByText("忘记密码？")).toBeInTheDocument()
+    expect(resetButton()).toHaveAttribute("type", "button")
     expect(screen.queryByRole("button", { name: "修改密码" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "重置密码" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("dialog", { name: "修改密码" })).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(
+        "忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。",
+      ),
+    ).not.toBeInTheDocument()
   })
 
-  it("正向：忘记密码只给管理员重置指引，不泄露手机号是否存在", () => {
+  it("反向：未点击重置密码时不显示联系管理员提示", () => {
     renderPage()
 
-    const hint = screen.getByText(
-      "忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。",
-    )
-    expect(hint).toBeInTheDocument()
-    expect(hint).toHaveAttribute("role", "note")
-    expect(hint).not.toHaveTextContent("未注册")
-    expect(hint).not.toHaveTextContent("不存在")
-    expect(hint).not.toHaveTextContent("手机号")
-    expect(screen.queryByText(/该手机号未注册/u)).not.toBeInTheDocument()
-    expect(screen.queryByText(/手机号/u)).not.toBeInTheDocument()
+    expect(screen.queryByText("请联系管理员重置密码")).not.toBeInTheDocument()
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("正向：点击重置密码在提示区显示固定文案，不发请求也不提交表单", async () => {
+    const user = userEvent.setup()
+    const fetchSpy = vi.fn()
+    vi.stubGlobal("fetch", fetchSpy)
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    await user.click(resetButton())
+
+    const status = screen.getByRole("status")
+    expect(status.textContent).toBe("请联系管理员重置密码")
+    expect(status).not.toHaveTextContent("未注册")
+    expect(status).not.toHaveTextContent("不存在")
+    expect(status).not.toHaveTextContent("该手机号")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.getByText("使用公司分配的账号登录")).toHaveClass("invisible")
+    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("正向：键盘聚焦重置密码后按回车同样显示提示，也不提交登录表单", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    resetButton().focus()
+    await user.keyboard("{Enter}")
+
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it("正向：提示文案不随电话号已填或未填而变化", async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.click(resetButton())
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+
+    await user.type(phoneBox(), FAKE_PHONE)
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+
+    await user.clear(phoneBox())
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+  })
+
+  it("正向：登录失败提示仍占错误位，点击重置密码不覆盖错误", async () => {
+    const user = userEvent.setup()
+    renderPage({ submitError: "测试-电话号或密码不正确" })
+
+    expect(screen.getByRole("alert")).toHaveTextContent("测试-电话号或密码不正确")
+
+    await user.click(resetButton())
+
+    expect(screen.getByRole("alert")).toHaveTextContent("测试-电话号或密码不正确")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("正向：显示忘记密码提示后仍能正常登录并提交一次", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit })
+
+    await user.click(resetButton())
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
+
+    await user.type(phoneBox(), FAKE_PHONE)
+    await user.type(passwordBox(), FAKE_PASSWORD)
+    await user.click(submitButton())
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith(FIXED)
+    expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
   })
 
   it("正向：登录页渲染与输入都不发请求，也不提交表单", async () => {
@@ -335,33 +411,6 @@ describe("F-94 登录页改密入口与忘记密码文案", () => {
     expect(status).toHaveTextContent("密码已修改，请用新密码登录")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.getByText("使用公司分配的账号登录")).toHaveClass("invisible")
-  })
-
-  it("正向：登录失败提示仍显示在错误位，且不会被忘记密码文案覆盖", () => {
-    renderPage({ submitError: "测试-电话号或密码不正确" })
-
-    expect(screen.getByRole("alert")).toHaveTextContent("测试-电话号或密码不正确")
-    expect(
-      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("status")).not.toBeInTheDocument()
-  })
-
-  it("正向：显示忘记密码文案后仍能正常登录并提交一次", async () => {
-    const user = userEvent.setup()
-    const onSubmit = vi.fn()
-    renderPage({ onSubmit })
-
-    expect(
-      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
-    ).toBeInTheDocument()
-    await user.type(phoneBox(), FAKE_PHONE)
-    await user.type(passwordBox(), FAKE_PASSWORD)
-    await user.click(submitButton())
-
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(onSubmit).toHaveBeenCalledWith(FIXED)
-    expect(screen.queryByText(/请输入电话号/u)).not.toBeInTheDocument()
   })
 })
 

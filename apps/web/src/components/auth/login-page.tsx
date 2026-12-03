@@ -59,9 +59,8 @@ const FIELD_LABELS: Record<LoginField, string> = {
   password: "密码",
 }
 
-/** 「忘记密码」文案：不暴露手机号是否存在，也不调接口；与 PC-5 的口径一致。 */
-const FORGOT_PASSWORD_NOTICE =
-  "忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"
+/** 点击「重置密码」后的固定提示：不暴露手机号是否存在，也不调接口；与 PC-5 的口径一致。 */
+const FORGOT_PASSWORD_NOTICE = "请联系管理员重置密码"
 
 /**
  * DotGrid 只接受 `#rrggbb` 这类字面量（`parseHexColor` 不解析 CSS 变量），
@@ -177,12 +176,13 @@ export function LoginPage({
   const [passwordShown, setPasswordShown] = useState(false)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState<string | undefined>(undefined)
+  const [forgotNoticeVisible, setForgotNoticeVisible] = useState(false)
   const phoneRef = useRef<HTMLInputElement>(null)
   const passwordRef = useRef<HTMLInputElement>(null)
 
   const busy = pending || submitting
   const message = submitError ?? failed
-  const activeNotice = notice
+  const activeNotice = forgotNoticeVisible ? FORGOT_PASSWORD_NOTICE : notice
   const showNotice = message === undefined && activeNotice !== undefined && activeNotice.length > 0
 
   const updateField = (field: LoginField, value: string) => {
@@ -356,28 +356,42 @@ export function LoginPage({
                 }
               />
 
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id={IDS.remember}
-                  checked={remember}
-                  disabled={busy}
-                  onCheckedChange={setRemember}
-                />
-                <Label
-                  htmlFor={IDS.remember}
-                  className="text-[13px] font-normal text-muted-foreground"
-                >
-                  记住登录（7 天）
-                </Label>
-              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id={IDS.remember}
+                    checked={remember}
+                    disabled={busy}
+                    onCheckedChange={setRemember}
+                  />
+                  <Label
+                    htmlFor={IDS.remember}
+                    className="text-[13px] font-normal text-muted-foreground"
+                  >
+                    记住登录（7 天）
+                  </Label>
+                </div>
 
-              {/*
-                F-94：忘记密码走「管理员重置 + 首登强制改密」，登录页只给文案，
-                不发请求、不判断手机号是否存在；「修改密码」入口移至登录后右上角菜单。
-              */}
-              <p role="note" className="rounded-md bg-muted/60 px-3 py-2 text-xs leading-5 text-muted-foreground">
-                {FORGOT_PASSWORD_NOTICE}
-              </p>
+                {/*
+                  F-94f：恢复立达式「忘记密码？ / 重置密码」入口。点击只在提示区给固定文案，
+                  不发请求、不判断手机号是否存在；「修改密码」入口仍只在登录后右上角菜单。
+                */}
+                <div className="flex items-center gap-0.5">
+                  <span className="text-[13px] text-muted-foreground">忘记密码？</span>
+                  <Button
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    className="h-auto px-0 text-[13px] font-normal"
+                    onClick={() => {
+                      setFailed(undefined)
+                      setForgotNoticeVisible(true)
+                    }}
+                  >
+                    重置密码
+                  </Button>
+                </div>
+              </div>
 
               <Magnet
                 className="w-full"
