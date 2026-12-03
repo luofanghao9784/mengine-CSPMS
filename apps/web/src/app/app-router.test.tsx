@@ -419,15 +419,24 @@ describe("匿名访问来源", () => {
     expect(params.get("returnTo")).toBe("/platform/home/prices")
   })
 
-  it("登录页不再提供未登录改密入口，只显示忘记密码文案", () => {
+  it("登录页恢复忘记密码入口，仍不提供未登录改密入口", async () => {
+    const user = userEvent.setup()
     window.history.pushState({}, "", "/login")
     render(<AppRouter initialPathname="/login" />)
     act(() => intersection.intersectAll())
 
     expect(screen.queryByRole("button", { name: "修改密码" })).not.toBeInTheDocument()
+    expect(screen.getByText("忘记密码？")).toBeInTheDocument()
+    const reset = screen.getByRole("button", { name: "重置密码" })
+    expect(reset).toHaveAttribute("type", "button")
     expect(
-      screen.getByText("忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。"),
-    ).toBeInTheDocument()
+      screen.queryByText(
+        "忘记密码？请联系公司管理员重置密码；公司管理员请联系平台管理员。",
+      ),
+    ).not.toBeInTheDocument()
+
+    await user.click(reset)
+    expect(screen.getByRole("status").textContent).toBe("请联系管理员重置密码")
   })
 
   it("强制改密标志为 true 时只渲染改密页，不渲染公司业务壳", () => {
