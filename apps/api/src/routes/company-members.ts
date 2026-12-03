@@ -12,6 +12,7 @@ import '../session/session-types.ts';
 import { passwordHashPolicyFrom } from '../auth/config.ts';
 import { hashPassword } from '../auth/password.ts';
 import {
+  deleteCompanyMember,
   findCompanyMemberByUser,
   findCompanyMemberDetail,
   findCompanyMemberPasswordResetTarget,
@@ -65,6 +66,11 @@ const createBodySchema = z.object({
 
 const roleBodySchema = z.object({
   roleCode: z.enum(MEMBER_ROLE_CODES),
+});
+
+/** 批量删除上限 50，避免单次请求无界放大事务与审计负担。 */
+const batchDeleteBodySchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(50),
 });
 
 const idCardLast6Schema = z.union([z.string().trim().regex(/^[0-9]{6}$/u), z.null()]);
@@ -218,6 +224,10 @@ async function handleDbError(
       sendError(reply, request.id, 409, ERROR_CODES.cannotModifyOwner, '不能停用主管理员');
       return true;
     }
+    if (error.code === DATA_ERROR_CODES.memberInactive) {
+      sendError(reply, request.id, 409, ERROR_CODES.memberAlreadyInactive, '该成员已停用或已删除');
+      return true;
+    }
   }
   return false;
 }
@@ -258,6 +268,73 @@ function ensureRoleAssignable(
   return true;
 }
 
+interface MemberDeleteViewer {
+  readonly isOwner: boolean;
+  readonly canManage: boolean;
+}
+
+interface MemberDeleteDenial {
+  readonly status: number;
+  readonly code: ErrorCode;
+  readonly message: string;
+}
+
+/**
+ * 删除规则单一来源：列表 / 详情的 `canDelete` 与单条、批量删除共用。
+ * 顺序按「能否操作」到「目标是否可删」排列，错误文案不披露目标所在的其他租户。
+ */
+function memberDeleteDenial(
+  target: CompanyMemberSummary,
+  viewer: MemberDeleteViewer,
+): MemberDeleteDenial | null {
+  if (!viewer.canManage) {
+    return { status: 403, code: ERROR_CODES.forbidden, message: '无权访问' };
+  }
+  if (target.isSelf) {
+    return { status: 409, code: ERROR_CODES.cannotModifySelf, message: '不能删除自己' };
+  }
+  if (target.isOwner) {
+    return { status: 409, code: ERROR_CODES.cannotModifyOwner, message: '不能删除主管理员' };
+  }
+  if (target.roleCode === 'company_admin' && !viewer.isOwner) {
+    return { status: 403, code: ERROR_CODES.forbidden, message: '只有主管理员能删除公司管理员' };
+  }
+  if (target.status !== 'active') {
+    return {
+      status: 409,
+      code: ERROR_CODES.memberAlreadyInactive,
+      message: '该成员已停用或已删除',
+    };
+  }
+  return null;
+}
+
+function withCanDelete(
+  member: CompanyMemberSummary,
+  viewer: MemberDeleteViewer,
+): CompanyMemberSummary & { readonly canDelete: boolean } {
+  return { ...member, canDelete: memberDeleteDenial(member, viewer) === null };
+}
+
+/** 批量删除逐项独立：只把已知业务错误转成该项结果，未知异常继续上抛，不吞异常。 */
+function memberDeleteFailureFromDataError(
+  error: unknown,
+): { readonly code: ErrorCode; readonly message: string } | null {
+  if (!(error instanceof DataError)) {
+    return null;
+  }
+  if (error.code === DATA_ERROR_CODES.memberNotFound) {
+    return { code: ERROR_CODES.notFound, message: '成员不存在' };
+  }
+  if (error.code === DATA_ERROR_CODES.memberInactive) {
+    return { code: ERROR_CODES.memberAlreadyInactive, message: '该成员已停用或已删除' };
+  }
+  if (error.code === DATA_ERROR_CODES.cannotDeactivateOwner) {
+    return { code: ERROR_CODES.cannotModifyOwner, message: '不能删除主管理员' };
+  }
+  return null;
+}
+
 export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyMembersRoutesDeps): void {
   app.get(
     '/company/members',
@@ -294,14 +371,16 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         if (actor === null) {
           return;
         }
+        const viewer = {
+          isOwner: actor.isOwner,
+          canManage: request.access!.permissions.includes('company.member.manage'),
+        };
         reply.type('application/json; charset=utf-8').send({
           ...result,
+          items: result.items.map((member) => withCanDelete(member, viewer)),
           page,
           pageSize,
-          viewer: {
-            isOwner: actor.isOwner,
-            canManage: request.access!.permissions.includes('company.member.manage'),
-          },
+          viewer,
         });
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
@@ -348,6 +427,125 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
     },
   );
 
+  // F-95d：批量删除必须注册在 `/company/members/:memberId` 之前，避免被详情路由误匹配。
+  // 逐项独立处理：成功项不回滚，失败项返回具体 code/message。
+  app.post(
+    '/company/members/batch-delete',
+    { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const parsed = batchDeleteBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        const viewer: MemberDeleteViewer = { isOwner: actor.isOwner, canManage: true };
+        const results: {
+          id: string;
+          ok: boolean;
+          code?: ErrorCode;
+          message?: string;
+        }[] = [];
+        for (const memberId of parsed.data.ids) {
+          try {
+            const target = await findCompanyMemberDetail(
+              deps.db,
+              scope,
+              memberId,
+              request.access!.userId,
+            );
+            if (target === null) {
+              results.push({ id: memberId, ok: false, code: ERROR_CODES.notFound, message: '成员不存在' });
+              continue;
+            }
+            const denial = memberDeleteDenial(target, viewer);
+            if (denial !== null) {
+              results.push({ id: memberId, ok: false, code: denial.code, message: denial.message });
+              continue;
+            }
+            await deleteCompanyMember(deps.db, scope, memberId);
+            results.push({ id: memberId, ok: true });
+          } catch (error) {
+            const failure = memberDeleteFailureFromDataError(error);
+            if (failure === null) {
+              throw error;
+            }
+            results.push({ id: memberId, ok: false, code: failure.code, message: failure.message });
+          }
+        }
+        reply.type('application/json; charset=utf-8').send({ results });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.delete(
+    '/company/members/:memberId',
+    { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const target = await findCompanyMemberDetail(
+          deps.db,
+          scope,
+          params.data.memberId,
+          request.access!.userId,
+        );
+        if (target === null) {
+          memberNotFound(reply, request.id);
+          return;
+        }
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        const denial = memberDeleteDenial(target, {
+          isOwner: actor.isOwner,
+          canManage: request.access!.permissions.includes('company.member.manage'),
+        });
+        if (denial !== null) {
+          sendError(reply, request.id, denial.status, denial.code, denial.message);
+          return;
+        }
+        await deleteCompanyMember(deps.db, scope, params.data.memberId);
+        reply.type('application/json; charset=utf-8').send({ id: params.data.memberId, ok: true });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
   app.get(
     '/company/members/:memberId',
     { config: { access: { permission: 'company.member.view', scope: 'tenant' } } },
@@ -378,7 +576,13 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           memberNotFound(reply, request.id);
           return;
         }
-        reply.type('application/json; charset=utf-8').send(member);
+        const actor = await loadActorMember(deps.db, scope, request, reply);
+        if (actor === null) {
+          return;
+        }
+        reply
+          .type('application/json; charset=utf-8')
+          .send(withCanDelete(member, { isOwner: actor.isOwner, canManage }));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -461,7 +665,10 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           .code(201)
           .type('application/json; charset=utf-8')
           .send({
-            ...memberResponse(outcome.member),
+            ...withCanDelete(memberResponse(outcome.member), {
+              isOwner: actor.isOwner,
+              canManage: true,
+            }),
             // 仅在「新建用户」时返回一次；已存在电话只追加成员关系，不重置原密码。
             ...(outcome.temporaryPassword === null
               ? {}
@@ -530,7 +737,9 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           memberNotFound(reply, request.id);
           return;
         }
-        reply.type('application/json; charset=utf-8').send(memberResponse(updated));
+        reply
+          .type('application/json; charset=utf-8')
+          .send(withCanDelete(updated, { isOwner: actor.isOwner, canManage: true }));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -610,7 +819,9 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           },
           request.access!.userId,
         );
-        reply.type('application/json; charset=utf-8').send(updated);
+        reply
+          .type('application/json; charset=utf-8')
+          .send(withCanDelete(updated, { isOwner: actor.isOwner, canManage: true }));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error, { phoneConstraint: true })) {
           return;
@@ -756,7 +967,9 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         memberNotFound(reply, request.id);
         return;
       }
-      reply.type('application/json; charset=utf-8').send(memberResponse(updated));
+      reply
+        .type('application/json; charset=utf-8')
+        .send(withCanDelete(updated, { isOwner: actor.isOwner, canManage: true }));
     } catch (error) {
       if (await handleDbError(request, reply, deps, error)) {
         return;
