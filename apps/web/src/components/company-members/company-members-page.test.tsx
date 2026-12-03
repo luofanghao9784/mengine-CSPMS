@@ -20,6 +20,7 @@ const OWNER_ROW: CompanyMemberRow = {
   isOwner: true,
   status: "active",
   isSelf: false,
+  canDelete: false,
   createdAt: "2026-01-01T08:00:00.000Z",
 }
 
@@ -33,6 +34,7 @@ const SELF_ROW: CompanyMemberRow = {
   isOwner: false,
   status: "active",
   isSelf: true,
+  canDelete: false,
   createdAt: "2026-01-02T08:00:00.000Z",
 }
 
@@ -46,6 +48,7 @@ const MEMBER_ROW: CompanyMemberRow = {
   isOwner: false,
   status: "active",
   isSelf: false,
+  canDelete: true,
   createdAt: "2026-01-03T08:00:00.000Z",
 }
 
@@ -59,6 +62,7 @@ const ADMIN_ROW: CompanyMemberRow = {
   isOwner: false,
   status: "active",
   isSelf: false,
+  canDelete: false,
   createdAt: "2026-01-04T08:00:00.000Z",
 }
 
@@ -83,6 +87,8 @@ function createApi(
   setRole: ReturnType<typeof vi.fn>
   setActive: ReturnType<typeof vi.fn>
   resetPassword: ReturnType<typeof vi.fn>
+  remove: ReturnType<typeof vi.fn>
+  batchDelete: ReturnType<typeof vi.fn>
 } {
   const effectiveViewer = viewer ?? { isOwner: true, canManage: true }
   const roles: CompanyMemberRoleOption[] = [
@@ -108,6 +114,14 @@ function createApi(
     ok: true,
     data: { temporaryPassword: "测试-重置口令-EFGH5678" },
   })
+  const remove = vi.fn().mockImplementation(async (memberId: string) => ({
+    ok: true,
+    data: { id: memberId, ok: true },
+  }))
+  const batchDelete = vi.fn().mockImplementation(async (ids: string[]) => ({
+    ok: true,
+    data: { results: ids.map((id) => ({ id, ok: true })) },
+  }))
   const list = vi.fn().mockResolvedValue({ ok: true, data: listBody(items, viewer) })
   const get = vi.fn().mockImplementation(async (memberId: string) => {
     const row = items.find((item) => item.id === memberId) ?? MEMBER_ROW
@@ -129,8 +143,22 @@ function createApi(
     setRole,
     setActive,
     resetPassword,
+    remove,
+    batchDelete,
   }
-  return { api, list, listRoles, get, updateProfile, create, setRole, setActive, resetPassword }
+  return {
+    api,
+    list,
+    listRoles,
+    get,
+    updateProfile,
+    create,
+    setRole,
+    setActive,
+    resetPassword,
+    remove,
+    batchDelete,
+  }
 }
 
 const USER_INACTIVE: CompanyMemberRow = { ...MEMBER_ROW, status: "inactive" }
@@ -701,5 +729,97 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       "请填写新手机号，不要提交掩码",
     )
     expect(validateMemberProfile({ name: "测试", phone: "19900000003" })).toBeNull()
+  })
+})
+
+describe("CompanyMembersPage 删除与批量删除", () => {
+  it("正向：只有 canDelete=true 的行出现删除入口，确认后调用单条删除并回读列表", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({
+      items: [OWNER_ROW, SELF_ROW, ADMIN_ROW, MEMBER_ROW],
+      canManage: true,
+    })
+
+    expect(
+      screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }),
+    ).toBeInTheDocument()
+    for (const row of [OWNER_ROW, SELF_ROW, ADMIN_ROW]) {
+      expect(
+        screen.queryByRole("button", { name: `删除 ${row.name}` }),
+      ).not.toBeInTheDocument()
+    }
+
+    await user.click(screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }))
+    const dialog = await screen.findByRole("dialog", { name: "删除成员" })
+    expect(dialog).toHaveTextContent("现有登录立即失效")
+    expect(dialog).toHaveTextContent("从全部项目移出")
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    await waitFor(() => {
+      expect(harness.remove).toHaveBeenCalledWith("m-user")
+    })
+    expect(harness.remove).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.queryByRole("dialog", { name: "删除成员" })).not.toBeInTheDocument()
+  })
+
+  it("反向：非主管理员视角下 canDelete=false 的公司管理员没有删除入口", async () => {
+    await renderPage({
+      items: [ADMIN_ROW, MEMBER_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+    })
+
+    expect(
+      screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: `删除 ${ADMIN_ROW.name}` }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("正向：批量删除只提交 canDelete=true 的 id，确认文案写明跳过不可删项", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({
+      items: [MEMBER_ROW, ADMIN_ROW, SELF_ROW],
+      canManage: true,
+    })
+
+    await user.click(screen.getByLabelText("选择 m-user"))
+    await user.click(screen.getByLabelText("选择 m-admin"))
+    await user.click(screen.getByLabelText("选择 m-self"))
+    await user.click(screen.getByRole("button", { name: "批量删除" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "批量删除成员" })
+    expect(dialog).toHaveTextContent("其中 1 名可删除")
+    expect(dialog).toHaveTextContent("不可删除的 2 名")
+    await user.click(within(dialog).getByRole("button", { name: "删除 1 项" }))
+
+    await waitFor(() => {
+      expect(harness.batchDelete).toHaveBeenCalledWith(["m-user"])
+    })
+    expect(harness.batchDelete).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it("反向：勾选项全部不可删除时批量按钮禁用，零可删项不发请求", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({
+      items: [ADMIN_ROW, SELF_ROW],
+      canManage: true,
+    })
+
+    await user.click(screen.getByLabelText("选择 m-admin"))
+    await user.click(screen.getByLabelText("选择 m-self"))
+
+    const batchButton = screen.getByRole("button", { name: "批量删除" })
+    expect(batchButton).toBeDisabled()
+    await user.click(batchButton)
+    expect(screen.queryByRole("dialog", { name: "批量删除成员" })).not.toBeInTheDocument()
+    expect(harness.batchDelete).not.toHaveBeenCalled()
   })
 })

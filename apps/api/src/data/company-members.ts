@@ -6,6 +6,7 @@ import {
 } from '@mengine/shared';
 
 import type { TenantScope } from '../permissions/scope.ts';
+import { revokeAllAuthSessionsForUser } from './auth-sessions.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findRoleIdByCode, lockTenantMemberForUpdate } from './tenant-members.ts';
@@ -56,6 +57,8 @@ export interface CompanyMemberSummary {
   readonly status: 'active' | 'inactive';
   readonly isSelf: boolean;
   readonly createdAt: string;
+  /** 当前调用者能否删除该成员；由路由按与 DELETE 接口相同的规则计算。 */
+  readonly canDelete?: boolean;
 }
 
 /** 成员详情：在列表字段上补充编辑所需的身份证后 6 位与用户资料更新时间。 */
@@ -383,6 +386,56 @@ export async function setCompanyMemberActive(
         await bumpTokenVersion(tx, current.userId);
       }
     }
+  });
+}
+
+/**
+ * 删除公司成员（F-95d）：软删除 `tenant_members` 关系，并级联处理登录与项目归属。
+ *
+ * 同一事务内：
+ * 1. 锁定并复核目标仍是本公司内部员工、处于启用状态、且不是主管理员；
+ * 2. 停用成员关系；
+ * 3. 停用其在本公司的全部项目成员关系（项目人数只统计启用成员，不会留下悬挂引用）；
+ * 4. 吊销该用户全部服务端会话并递增 `token_version`，旧令牌立即 401。
+ *
+ * 第 4 步是「删除」相对「停用」更强的语义：会话表没有租户列，无法只吊销某一个公司的会话，
+ * 因此删除会同时终止该账号在其他公司的登录；其他公司的成员关系本身保持不动。
+ */
+export async function deleteCompanyMember(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const current = await lockTenantMemberForUpdate(tx, scope, memberId);
+    if (current === null || current.kind !== 'staff' || current.partyId !== null) {
+      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+    }
+    if (current.isOwner) {
+      throw new DataError(DATA_ERROR_CODES.cannotDeactivateOwner, '不能删除主管理员');
+    }
+    if (!current.isActive) {
+      throw new DataError(DATA_ERROR_CODES.memberInactive, '该成员已停用或已删除');
+    }
+
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE tenant_members SET is_active = FALSE
+       WHERE tenant_id = $1 AND id = $2 AND kind = 'staff' AND party_id IS NULL AND is_active = TRUE
+       RETURNING id`,
+      [scope.tenantId, memberId],
+    );
+    if (updated.rows[0] === undefined) {
+      throw new DataError(DATA_ERROR_CODES.memberInactive, '该成员已停用或已删除');
+    }
+
+    await tx.query(
+      `UPDATE project_members SET is_active = FALSE
+       WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
+      [scope.tenantId, memberId],
+    );
+
+    await revokeAllAuthSessionsForUser(tx, current.userId);
+    await bumpTokenVersion(tx, current.userId);
   });
 }
 

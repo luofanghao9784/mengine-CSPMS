@@ -186,6 +186,7 @@ function demoMembersApi(): CompanyMembersApi {
     isOwner: false,
     status: "active" as const,
     isSelf: false,
+    canDelete: false,
     createdAt: "2026-01-01T08:00:00.000Z",
   }
   return {
@@ -215,6 +216,11 @@ function demoMembersApi(): CompanyMembersApi {
     setRole: async () => ({ ok: true, data: row }),
     setActive: async () => ({ ok: true, data: row }),
     resetPassword: async () => ({ ok: true, data: { temporaryPassword: "测试-临时口令-ABCD" } }),
+    remove: async () => ({ ok: true, data: { id: row.id, ok: true } }),
+    batchDelete: async (ids: string[]) => ({
+      ok: true,
+      data: { results: ids.map((id) => ({ id, ok: true })) },
+    }),
   }
 }
 

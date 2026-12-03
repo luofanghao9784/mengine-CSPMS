@@ -3,11 +3,13 @@ import { apiRequest, type ApiResult } from "@/lib/api/client"
 import type {
   CompanyMemberCreateInput,
   CompanyMemberCreateResult,
+  CompanyMemberDeleteResult,
   CompanyMemberDetail,
   CompanyMemberProfileUpdateInput,
   CompanyMemberRoleCode,
   CompanyMemberRow,
   CompanyMembersApi,
+  CompanyMembersBatchDeleteResult,
   CompanyMembersList,
   CompanyMembersListParams,
   CompanyMembersRoles,
@@ -56,6 +58,15 @@ export function createCompanyMembersApi(
     resetPassword: (memberId: string) =>
       request<{ temporaryPassword: string }>(memberPath(memberId, "reset-password"), {
         method: "POST",
+      }),
+    remove: (memberId: string) =>
+      request<CompanyMemberDeleteResult>(memberProfilePath(memberId), {
+        method: "DELETE",
+      }),
+    batchDelete: (ids: string[]) =>
+      request<CompanyMembersBatchDeleteResult>("/company/members/batch-delete", {
+        method: "POST",
+        body: { ids },
       }),
   }
 }

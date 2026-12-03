@@ -49,6 +49,8 @@ export const ERROR_CODES = {
   memberPhoneExists: 'MEMBER_PHONE_EXISTS',
   /** 资料编辑携带的 updatedAt 已过期（并发修改）；不得被 200 覆盖。 */
   memberUpdateConflict: 'MEMBER_UPDATE_CONFLICT',
+  /** 删除 / 批量删除的目标已经停用（已删除或已被停用），不是可再次删除的启用成员。 */
+  memberAlreadyInactive: 'MEMBER_ALREADY_INACTIVE',
   cannotModifySelf: 'CANNOT_MODIFY_SELF',
   cannotModifyOwner: 'CANNOT_MODIFY_OWNER',
   /** 参建单位仍被项目成员或公司外部联系人挂靠，不能删除。 */

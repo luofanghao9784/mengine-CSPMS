@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Plus, Search } from "lucide-react"
+import { Plus, Search, Trash2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { FormDialog } from "@/components/form-dialog"
@@ -135,6 +135,15 @@ function profileErrorMessage(error: CompanyMemberApiError): string {
   return error.message || "保存失败，请稍后重试"
 }
 
+/** 删除接口的已知业务码给固定中文提示；未知错误保留服务端文案。 */
+function deleteErrorMessage(error: CompanyMemberApiError): string {
+  if (error.code === "MEMBER_ALREADY_INACTIVE") return "该成员已停用或已删除"
+  if (error.code === "CANNOT_MODIFY_SELF") return "不能删除自己"
+  if (error.code === "CANNOT_MODIFY_OWNER") return "不能删除主管理员"
+  if (error.code === "FORBIDDEN") return error.message || "无权删除该成员"
+  return error.message || "删除失败，请稍后重试"
+}
+
 function formatAddedAt(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -180,6 +189,18 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const [pendingReset, setPendingReset] = useState<CompanyMemberRow | null>(null)
   const [resetBusy, setResetBusy] = useState(false)
+
+  /** 单条删除：只有后端 `canDelete === true` 的行才会出现入口。 */
+  const [pendingDelete, setPendingDelete] = useState<CompanyMemberRow | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | undefined>(undefined)
+
+  /** 批量删除：勾选可包含不可删项，提交时只发 `canDelete === true` 的 id。 */
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
+  const [batchDeleteBusy, setBatchDeleteBusy] = useState(false)
+  const [batchDeleteError, setBatchDeleteError] = useState<string | undefined>(undefined)
+  const [batchDeleteNotice, setBatchDeleteNotice] = useState<string | undefined>(undefined)
   /** 一次性口令只保存在这个对话框状态里，关闭即丢弃，不写列表、不落任何存储。 */
   const [oneTimeCredential, setOneTimeCredential] = useState<
     { name: string; temporaryPassword: string } | null
@@ -201,6 +222,15 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
   }, [])
+
+  const canManageActions = canManage && viewer.canManage
+
+  /** 只把当前页、可删除且已勾选的 id 交给批量接口；不可删项在确认文案里明示跳过。 */
+  const deletableSelectedIds = useMemo(
+    () => rows.filter((row) => selectedIds.has(row.id) && row.canDelete).map((row) => row.id),
+    [rows, selectedIds],
+  )
+  const skippedSelectedCount = selectedIds.size - deletableSelectedIds.length
 
   const closeProfile = useCallback(() => {
     profileRequestRef.current += 1
@@ -461,6 +491,82 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     reload()
   }
 
+  const openDelete = useCallback(
+    (row: CompanyMemberRow) => {
+      if (!canManageActions || row.canDelete !== true) return
+      setActionError(undefined)
+      setActionNotice(undefined)
+      setDeleteError(undefined)
+      setPendingDelete(row)
+    },
+    [canManageActions],
+  )
+
+  const confirmDelete = async () => {
+    if (pendingDelete === null) return
+    setDeleteBusy(true)
+    setDeleteError(undefined)
+    setActionError(undefined)
+    const result = await api.remove(pendingDelete.id)
+    setDeleteBusy(false)
+    if (!result.ok) {
+      setDeleteError(deleteErrorMessage(result.error))
+      return
+    }
+    setPendingDelete(null)
+    setSelectedIds((previous) => {
+      const next = new Set(previous)
+      next.delete(pendingDelete.id)
+      return next
+    })
+    setActionNotice(`已删除「${pendingDelete.name}」，其登录已失效并从全部项目移出。`)
+    reload()
+  }
+
+  const openBatchDelete = () => {
+    if (!canManageActions || deletableSelectedIds.length === 0) return
+    setActionError(undefined)
+    setActionNotice(undefined)
+    setBatchDeleteError(undefined)
+    setBatchDeleteNotice(undefined)
+    setBatchDeleteOpen(true)
+  }
+
+  const confirmBatchDelete = async () => {
+    if (deletableSelectedIds.length === 0) {
+      // 零可删项绝不发请求；保留对话框让用户看到原因。
+      setBatchDeleteNotice("所选成员均不可删除，未发送请求。")
+      setBatchDeleteError(undefined)
+      return
+    }
+    setBatchDeleteBusy(true)
+    setBatchDeleteError(undefined)
+    setActionError(undefined)
+    setBatchDeleteNotice(undefined)
+    const result = await api.batchDelete(deletableSelectedIds)
+    setBatchDeleteBusy(false)
+    if (!result.ok) {
+      setBatchDeleteError(result.error.message || "批量删除失败，请稍后再试")
+      return
+    }
+    const succeeded = result.data.results.filter((item) => item.ok)
+    const failed = result.data.results.filter((item) => !item.ok)
+    setBatchDeleteOpen(false)
+    setSelectedIds(new Set())
+    setActionNotice(
+      `批量删除完成：成功 ${succeeded.length} 项${failed.length > 0 ? `，失败 ${failed.length} 项` : ""}。`,
+    )
+    if (failed.length > 0) {
+      const names = new Map(rows.map((row) => [row.id, row.name]))
+      setActionError(
+        failed
+          .map((item) => `${names.get(item.id) ?? item.id}：${item.message ?? "删除失败"}`)
+          .join("；"),
+      )
+    }
+    reload()
+  }
+
   const columns = useMemo<ListColumn<CompanyMemberRow>[]>(() => {
     const base: ListColumn<CompanyMemberRow>[] = [
       { id: "employeeCode", header: "员工编号", className: "w-28", render: (row) => <span className="tnum">{row.employeeCode}</span> },
@@ -470,7 +576,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       { id: "createdAt", header: "添加时间", className: "whitespace-nowrap", render: (row) => formatAddedAt(row.createdAt) },
       { id: "status", header: "状态", className: "w-20", render: (row) => <StatusTag status={statusLabel(row.status)} /> },
     ]
-    if (!canManage || !viewer.canManage) {
+    if (!canManageActions) {
       return base
     }
     return [
@@ -539,12 +645,23 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
               >
                 重置密码
               </Button>
+              {row.canDelete === true ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  aria-label={`删除 ${row.name}`}
+                  onClick={() => openDelete(row)}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  删除
+                </Button>
+              ) : null}
             </div>
           )
         },
       },
     ]
-  }, [assignableRoles, canManage, openProfile, viewer.canManage, viewer.isOwner])
+  }, [assignableRoles, canManageActions, openDelete, openProfile, viewer.isOwner])
 
   const filters = (
     <div className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
@@ -610,10 +727,22 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           重置
         </Button>
         {canManage ? (
-          <Button className="ml-auto" onClick={openCreate}>
-            <Plus aria-hidden="true" />
-            添加账号
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {canManageActions ? (
+              <Button
+                variant="destructive"
+                disabled={deletableSelectedIds.length === 0}
+                onClick={openBatchDelete}
+              >
+                <Trash2 aria-hidden="true" />
+                批量删除
+              </Button>
+            ) : null}
+            <Button onClick={openCreate}>
+              <Plus aria-hidden="true" />
+              添加账号
+            </Button>
+          </div>
         ) : null}
       </div>
       {actionError ? (
@@ -653,6 +782,9 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         rows={rows}
         pagination={{ total, page, pageSize, onPageChange: setPage }}
         filters={filters}
+        selectable={canManageActions}
+        selectedIds={selectedIds}
+        onSelectedIdsChange={setSelectedIds}
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle="暂无公司成员"
@@ -849,6 +981,102 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
               }}
             >
               {resetBusy ? "重置中…" : "确认重置"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingDelete !== null} onOpenChange={(open) => {
+        if (!open) {
+          setPendingDelete(null)
+          setDeleteError(undefined)
+        }
+      }}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>删除成员</DialogTitle>
+            <DialogDescription>
+              {`确认删除「${pendingDelete?.name ?? ""}」？删除后该账号在本公司停用、现有登录立即失效，` +
+                "并从全部项目移出；此操作不可撤销。"}
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {deleteError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={deleteBusy}
+              onClick={() => {
+                setPendingDelete(null)
+                setDeleteError(undefined)
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteBusy}
+              onClick={() => {
+                void confirmDelete()
+              }}
+            >
+              {deleteBusy ? "删除中…" : "确认删除"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={batchDeleteOpen} onOpenChange={(open) => {
+        if (!open) {
+          setBatchDeleteOpen(false)
+          setBatchDeleteError(undefined)
+          setBatchDeleteNotice(undefined)
+        }
+      }}>
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>批量删除成员</DialogTitle>
+            <DialogDescription>
+              {`已勾选 ${selectedIds.size} 名成员，其中 ${deletableSelectedIds.length} 名可删除。` +
+                (skippedSelectedCount > 0
+                  ? `不可删除的 ${skippedSelectedCount} 名（自己、主管理员或超出权限）将跳过，不会提交。`
+                  : "") +
+                "删除后这些账号在本公司停用、登录立即失效，并从全部项目移出；此操作不可撤销。"}
+            </DialogDescription>
+          </DialogHeader>
+          {batchDeleteError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {batchDeleteError}
+            </p>
+          ) : null}
+          {batchDeleteNotice ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              {batchDeleteNotice}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              disabled={batchDeleteBusy}
+              onClick={() => {
+                setBatchDeleteOpen(false)
+                setBatchDeleteError(undefined)
+                setBatchDeleteNotice(undefined)
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={batchDeleteBusy || deletableSelectedIds.length === 0}
+              onClick={() => {
+                void confirmBatchDelete()
+              }}
+            >
+              {batchDeleteBusy ? "删除中…" : `删除 ${deletableSelectedIds.length} 项`}
             </Button>
           </DialogFooter>
         </DialogContent>

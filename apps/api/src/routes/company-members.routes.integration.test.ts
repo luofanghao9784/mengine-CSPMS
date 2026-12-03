@@ -131,6 +131,7 @@ describe('F-35 公司成员管理接口', () => {
           expect(owner?.phoneMasked).not.toBe(rawPhone);
           expect(Object.keys(owner ?? {}).sort()).toEqual(
             [
+              'canDelete',
               'createdAt',
               'employeeCode',
               'id',
@@ -1623,6 +1624,7 @@ describe('F-35 公司成员管理接口', () => {
             const detail = detailResponse.json<CompanyMemberDetail>();
             expect(Object.keys(detail).sort()).toEqual(
               [
+                'canDelete',
                 'createdAt',
                 'employeeCode',
                 'id',
@@ -2259,6 +2261,441 @@ describe('F-35 公司成员管理接口', () => {
             crossDenied.json<{ message: string }>().message,
           );
           expect(await snapshotProfile(platformAdmin.id)).toEqual(platformBaseline);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+  it(
+      '验收 F-95d canDelete：列表与详情随调用者角色和目标身份变化',
+      async () => {
+        await withHarness('member_can_delete', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const readonlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+          const specialMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.specialUser.id,
+          );
+
+          const readItems = async (token: string) => {
+            const response = await app.inject({
+              method: 'GET',
+              url: '/company/members?pageSize=100',
+              headers: headersFor(fixture.tenantA.tenantId, token),
+            });
+            expect(response.statusCode).toBe(200);
+            return response.json<{
+              items: { id: string; canDelete: boolean; roleCode: string }[];
+              viewer: { isOwner: boolean; canManage: boolean };
+            }>();
+          };
+
+          const ownerView = await readItems(ownerToken);
+          const byId = (body: { items: { id: string; canDelete: boolean; roleCode: string }[] }, id: string) =>
+            body.items.find((item) => item.id === id);
+          expect(byId(ownerView, ownerMemberId)?.canDelete).toBe(false);
+          expect(byId(ownerView, plainMemberId)?.canDelete).toBe(true);
+          expect(byId(ownerView, readonlyMemberId)?.canDelete).toBe(true);
+          expect(byId(ownerView, specialMemberId)?.canDelete).toBe(true);
+
+          const ownerDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${plainMemberId}`,
+            headers,
+          });
+          expect(ownerDetail.statusCode).toBe(200);
+          expect(ownerDetail.json<{ canDelete: boolean }>().canDelete).toBe(true);
+
+          for (const memberId of [plainMemberId, readonlyMemberId]) {
+            const promoted = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${memberId}/role`,
+              headers,
+              payload: { roleCode: 'company_admin' },
+            });
+            expect(promoted.statusCode).toBe(200);
+            expect(promoted.json<{ roleCode: string }>().roleCode).toBe('company_admin');
+          }
+
+          const ownerAfterPromote = await readItems(ownerToken);
+          expect(byId(ownerAfterPromote, plainMemberId)?.canDelete).toBe(true);
+          expect(byId(ownerAfterPromote, readonlyMemberId)?.canDelete).toBe(true);
+
+          const nonOwnerToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const nonOwnerView = await readItems(nonOwnerToken);
+          expect(nonOwnerView.viewer).toEqual({ isOwner: false, canManage: true });
+          expect(byId(nonOwnerView, ownerMemberId)?.canDelete).toBe(false);
+          expect(byId(nonOwnerView, readonlyMemberId)?.canDelete).toBe(false);
+          expect(byId(nonOwnerView, plainMemberId)?.canDelete).toBe(false);
+          expect(byId(nonOwnerView, specialMemberId)?.canDelete).toBe(true);
+
+          const adminDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${plainMemberId}`,
+            headers: headersFor(fixture.tenantA.tenantId, nonOwnerToken),
+          });
+          expect(adminDetail.statusCode).toBe(200);
+          expect(adminDetail.json<{ canDelete: boolean }>().canDelete).toBe(false);
+
+          const specialDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${specialMemberId}`,
+            headers: headersFor(fixture.tenantA.tenantId, nonOwnerToken),
+          });
+          expect(specialDetail.statusCode).toBe(200);
+          expect(specialDetail.json<{ canDelete: boolean }>().canDelete).toBe(true);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95d 单条删除：停用成员、旧令牌 401、移出全部项目；重复删除 409、跨租户 404',
+      async () => {
+        await withHarness('member_delete', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const specialMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.specialUser.id,
+          );
+          const specialToken = await loginToken(app, fixture.users.specialUser.phone);
+          const specialHeaders = headersFor(fixture.tenantA.tenantId, specialToken);
+
+          const before = await app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: specialHeaders,
+          });
+          expect(before.statusCode).toBe(403);
+
+          const activeProjectsBefore = await appDb.query<{ count: number }>(
+            `SELECT count(*)::int AS count
+             FROM project_members pm
+             INNER JOIN tenant_members tm
+               ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+             WHERE pm.tenant_id = $1 AND tm.user_id = $2 AND pm.is_active = TRUE`,
+            [fixture.tenantA.tenantId, fixture.users.specialUser.id],
+          );
+          expect(activeProjectsBefore.rows[0]?.count).toBe(1);
+
+          const deleted = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${specialMemberId}`,
+            headers,
+          });
+          expect(deleted.statusCode).toBe(200);
+          expect(deleted.json<{ id: string; ok: boolean }>()).toEqual({
+            id: specialMemberId,
+            ok: true,
+          });
+
+          const memberRow = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, specialMemberId],
+          );
+          expect(memberRow.rows[0]?.is_active).toBe(false);
+
+          const projectRows = await appDb.query<{ total: number; active: number }>(
+            `SELECT count(*)::int AS total,
+                    count(*) FILTER (WHERE pm.is_active)::int AS active
+             FROM project_members pm
+             INNER JOIN tenant_members tm
+               ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+             WHERE pm.tenant_id = $1 AND tm.user_id = $2`,
+            [fixture.tenantA.tenantId, fixture.users.specialUser.id],
+          );
+          expect(projectRows.rows[0]).toEqual({ total: 1, active: 0 });
+
+          const oldToken = await app.inject({
+            method: 'GET',
+            url: '/company/members',
+            headers: specialHeaders,
+          });
+          expect(oldToken.statusCode).toBe(401);
+          expect(oldToken.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const repeated = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${specialMemberId}`,
+            headers,
+          });
+          expect(repeated.statusCode).toBe(409);
+          expect(repeated.json<{ code: string }>().code).toBe('MEMBER_ALREADY_INACTIVE');
+
+          const selfDelete = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${ownerMemberId}`,
+            headers,
+          });
+          expect(selfDelete.statusCode).toBe(409);
+          expect(selfDelete.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
+          const ownerRow = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, ownerMemberId],
+          );
+          expect(ownerRow.rows[0]?.is_active).toBe(true);
+
+          const otherTenantMemberId = await findMemberId(
+            appDb,
+            fixture.tenantB.tenantId,
+            fixture.users.otherTenantAdmin.id,
+          );
+          for (const memberId of [otherTenantMemberId, fixture.users.extOwner.memberId]) {
+            const missing = await app.inject({
+              method: 'DELETE',
+              url: `/company/members/${memberId}`,
+              headers,
+            });
+            expect(missing.statusCode).toBe(404);
+            expect(missing.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'NOT_FOUND',
+              message: '成员不存在',
+            });
+          }
+
+          const unauthenticated = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${specialMemberId}`,
+            headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+          });
+          expect(unauthenticated.statusCode).toBe(401);
+          const unauthenticatedBatch = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+            payload: { ids: [specialMemberId] },
+          });
+          expect(unauthenticatedBatch.statusCode).toBe(401);
+
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const plainDelete = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${ownerMemberId}`,
+            headers: headersFor(fixture.tenantA.tenantId, plainToken),
+          });
+          expect(plainDelete.statusCode).toBe(403);
+          expect(plainDelete.json<{ code: string }>().code).toBe('FORBIDDEN');
+          const externalToken = await loginToken(app, fixture.users.extOwner.phone);
+          const externalDelete = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${ownerMemberId}`,
+            headers: headersFor(fixture.tenantA.tenantId, externalToken),
+          });
+          expect(externalDelete.statusCode).toBe(403);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95d 删除规则：非主管理员可删普通/特殊/只读，不能删管理员与主管理员；主管理员可删管理员',
+      async () => {
+        await withHarness('member_delete_rules', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const safetyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.safetySupervisor.id,
+          );
+          const specialMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.specialUser.id,
+          );
+          const readonlyMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.readonlyInspector.id,
+          );
+
+          for (const memberId of [plainMemberId, safetyMemberId]) {
+            const promoted = await app.inject({
+              method: 'PATCH',
+              url: `/company/members/${memberId}/role`,
+              headers,
+              payload: { roleCode: 'company_admin' },
+            });
+            expect(promoted.statusCode).toBe(200);
+          }
+          const nonOwnerToken = await loginToken(app, fixture.users.plainUser.phone);
+          const nonOwnerHeaders = headersFor(fixture.tenantA.tenantId, nonOwnerToken);
+
+          const deleteAdmin = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${safetyMemberId}`,
+            headers: nonOwnerHeaders,
+          });
+          expect(deleteAdmin.statusCode).toBe(403);
+          expect(deleteAdmin.json<{ code: string }>().code).toBe('FORBIDDEN');
+          const safetyRow = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, safetyMemberId],
+          );
+          expect(safetyRow.rows[0]?.is_active).toBe(true);
+
+          const deleteOwner = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${ownerMemberId}`,
+            headers: nonOwnerHeaders,
+          });
+          expect(deleteOwner.statusCode).toBe(409);
+          expect(deleteOwner.json<{ code: string }>().code).toBe('CANNOT_MODIFY_OWNER');
+
+          const deleteSelf = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${plainMemberId}`,
+            headers: nonOwnerHeaders,
+          });
+          expect(deleteSelf.statusCode).toBe(409);
+          expect(deleteSelf.json<{ code: string }>().code).toBe('CANNOT_MODIFY_SELF');
+
+          const deleteSpecial = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${specialMemberId}`,
+            headers: nonOwnerHeaders,
+          });
+          expect(deleteSpecial.statusCode).toBe(200);
+
+          const batch = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers: nonOwnerHeaders,
+            payload: { ids: [safetyMemberId, readonlyMemberId] },
+          });
+          expect(batch.statusCode).toBe(200);
+          const batchBody = batch.json<{
+            results: { id: string; ok: boolean; code?: string; message?: string }[];
+          }>();
+          expect(batchBody.results).toEqual([
+            { id: safetyMemberId, ok: false, code: 'FORBIDDEN', message: '只有主管理员能删除公司管理员' },
+            { id: readonlyMemberId, ok: true },
+          ]);
+
+          const ownerDeleteAdmin = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${safetyMemberId}`,
+            headers,
+          });
+          expect(ownerDeleteAdmin.statusCode).toBe(200);
+          const safetyAfter = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, safetyMemberId],
+          );
+          expect(safetyAfter.rows[0]?.is_active).toBe(false);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95d 批量删除：逐项独立，成功项不回滚；不存在/他租户/重复项明确失败',
+      async () => {
+        await withHarness('member_batch_delete', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const ownerMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.tenantA.ownerUserId,
+          );
+          const specialMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.specialUser.id,
+          );
+          const otherTenantMemberId = await findMemberId(
+            appDb,
+            fixture.tenantB.tenantId,
+            fixture.users.otherTenantAdmin.id,
+          );
+          const missingId = '00000000-0000-4000-8000-000000000000';
+
+          const invalid = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers,
+            payload: { ids: [] },
+          });
+          expect(invalid.statusCode).toBe(400);
+          const tooMany = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers,
+            payload: { ids: Array.from({ length: 51 }, () => missingId) },
+          });
+          expect(tooMany.statusCode).toBe(400);
+
+          const response = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers,
+            payload: { ids: [specialMemberId, ownerMemberId, otherTenantMemberId, missingId] },
+          });
+          expect(response.statusCode).toBe(200);
+          const body = response.json<{
+            results: { id: string; ok: boolean; code?: string; message?: string }[];
+          }>();
+          expect(body.results).toEqual([
+            { id: specialMemberId, ok: true },
+            { id: ownerMemberId, ok: false, code: 'CANNOT_MODIFY_SELF', message: '不能删除自己' },
+            { id: otherTenantMemberId, ok: false, code: 'NOT_FOUND', message: '成员不存在' },
+            { id: missingId, ok: false, code: 'NOT_FOUND', message: '成员不存在' },
+          ]);
+
+          const specialRow = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, specialMemberId],
+          );
+          expect(specialRow.rows[0]?.is_active).toBe(false);
+          const ownerRow = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+            [fixture.tenantA.tenantId, ownerMemberId],
+          );
+          expect(ownerRow.rows[0]?.is_active).toBe(true);
+
+          const after = await app.inject({
+            method: 'POST',
+            url: '/company/members/batch-delete',
+            headers,
+            payload: { ids: [specialMemberId] },
+          });
+          expect(after.statusCode).toBe(200);
+          expect(after.json<{ results: { id: string; ok: boolean; code?: string }[] }>().results).toEqual([
+            { id: specialMemberId, ok: false, code: 'MEMBER_ALREADY_INACTIVE', message: '该成员已停用或已删除' },
+          ]);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

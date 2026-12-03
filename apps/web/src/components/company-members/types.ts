@@ -16,6 +16,8 @@ export interface CompanyMemberRow {
   isOwner: boolean
   status: CompanyMemberStatus
   isSelf: boolean
+  /** 后端按当前调用者与目标身份计算；只有 true 时才允许出现删除入口。 */
+  canDelete: boolean
   createdAt: string
 }
 
@@ -87,6 +89,24 @@ export interface CompanyMemberApiError {
   code?: string
 }
 
+/** 单条删除成功只回 id，页面随后重新拉列表。 */
+export interface CompanyMemberDeleteResult {
+  id: string
+  ok: true
+}
+
+/** 批量删除逐项结果：成功项不回滚，失败项带 code/message。 */
+export interface CompanyMemberBatchDeleteItem {
+  id: string
+  ok: boolean
+  code?: string
+  message?: string
+}
+
+export interface CompanyMembersBatchDeleteResult {
+  results: CompanyMemberBatchDeleteItem[]
+}
+
 export interface CompanyMembersApi {
   listRoles(): Promise<
     { ok: true; data: CompanyMembersRoles } | { ok: false; error: { message: string } }
@@ -116,5 +136,11 @@ export interface CompanyMembersApi {
   ): Promise<{ ok: true; data: CompanyMemberRow } | { ok: false; error: { message: string } }>
   resetPassword(memberId: string): Promise<
     { ok: true; data: { temporaryPassword: string } } | { ok: false; error: { message: string } }
+  >
+  remove(memberId: string): Promise<
+    { ok: true; data: CompanyMemberDeleteResult } | { ok: false; error: CompanyMemberApiError }
+  >
+  batchDelete(ids: string[]): Promise<
+    { ok: true; data: CompanyMembersBatchDeleteResult } | { ok: false; error: { message: string } }
   >
 }
