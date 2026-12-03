@@ -236,8 +236,14 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const signatureInputRef = useRef<HTMLInputElement | null>(null)
 
   const profileReadOnly = profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner)
+  /**
+   * F-95e：签名预览只需要查看权（详情接口已鉴权）；写控件用详情返回的
+   * `canEditProfile`，与后端资料编辑同一套锁定规则。保留既有 `profileReadOnly`
+   * 对「自己」的 UI 锁定，防止打开只读详情时误出现写入口。
+   */
+  const canEditSignature = profileDetail?.canEditProfile === true && !profileReadOnly
   const existingSignatureMemberId =
-    profileDetail?.hasSignature === true && !profileReadOnly ? profileDetail.id : null
+    profileDetail?.hasSignature === true ? profileDetail.id : null
 
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
@@ -1004,74 +1010,91 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           disableSubmit={profileSaving || profileStale}
           saveLabel={profileSaving ? "保存中…" : "保存"}
         >
-          {!profileReadOnly ? (
+          {profileDetail.hasSignature === true || canEditSignature ? (
             <div className="space-y-1.5 border-t pt-3" data-testid="member-signature-field">
               <Label htmlFor="member-signature-input">电子签名</Label>
-              <div className="flex items-start gap-3">
-                <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
-                  <button
-                    type="button"
-                    aria-label="上传电子签名"
-                    className="absolute inset-0 flex items-center justify-center"
-                    onClick={() => signatureInputRef.current?.click()}
-                  >
-                    {signaturePreviewUrl !== null ? (
-                      <img
-                        src={signaturePreviewUrl}
-                        alt="电子签名预览"
-                        className="size-full object-contain"
-                      />
-                    ) : (
-                      <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
-                    )}
-                  </button>
-                  {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
-                  <input
-                    ref={signatureInputRef}
-                    id="member-signature-input"
-                    type="file"
-                    className="sr-only"
-                    aria-label="选择电子签名文件"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0] ?? null
-                      chooseSignatureFile(file)
-                      event.target.value = ""
-                    }}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Button
+              {canEditSignature ? (
+                <div className="flex items-start gap-3">
+                  <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                    <button
                       type="button"
-                      size="sm"
-                      variant="outline"
+                      aria-label="上传电子签名"
+                      className="absolute inset-0 flex items-center justify-center"
                       onClick={() => signatureInputRef.current?.click()}
                     >
-                      {signaturePreviewUrl !== null || signatureFile !== null ? "更换" : "选择文件"}
-                    </Button>
-                    {signatureCanDelete ? (
+                      {signaturePreviewUrl !== null ? (
+                        <img
+                          src={signaturePreviewUrl}
+                          alt="电子签名预览"
+                          className="size-full object-contain"
+                        />
+                      ) : (
+                        <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
+                      )}
+                    </button>
+                    {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
+                    <input
+                      ref={signatureInputRef}
+                      id="member-signature-input"
+                      type="file"
+                      className="sr-only"
+                      aria-label="选择电子签名文件"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] ?? null
+                        chooseSignatureFile(file)
+                        event.target.value = ""
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        aria-label="删除电子签名"
-                        onClick={removeSignature}
+                        variant="outline"
+                        onClick={() => signatureInputRef.current?.click()}
                       >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                        删除
+                        {signaturePreviewUrl !== null || signatureFile !== null ? "更换" : "选择文件"}
                       </Button>
+                      {signatureCanDelete ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          aria-label="删除电子签名"
+                          onClick={removeSignature}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                          删除
+                        </Button>
+                      ) : null}
+                    </div>
+                    {signatureFile !== null ? (
+                      <p className="text-xs text-muted-foreground">{signatureFile.name}</p>
+                    ) : null}
+                    {signatureExistingError !== undefined ? (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        {signatureExistingError}
+                      </p>
                     ) : null}
                   </div>
-                  {signatureFile !== null ? (
-                    <p className="text-xs text-muted-foreground">{signatureFile.name}</p>
-                  ) : null}
-                  {signatureExistingError !== undefined ? (
-                    <p role="status" className="text-xs text-muted-foreground">
-                      {signatureExistingError}
-                    </p>
+                </div>
+              ) : (
+                <div className="flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+                  {signatureExistingUrl !== null ? (
+                    <img
+                      src={signatureExistingUrl}
+                      alt="电子签名预览"
+                      className="size-full object-contain"
+                    />
                   ) : null}
                 </div>
-              </div>
+              )}
+              {!canEditSignature && signatureExistingError !== undefined ? (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {signatureExistingError}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {profileError ? (

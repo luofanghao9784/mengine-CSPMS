@@ -148,6 +148,7 @@ function createApi(
         idCardLast6: "123456",
         updatedAt: "2026-01-03T08:00:00.000Z",
         hasSignature: false,
+        canEditProfile: true,
       },
     }
   })
@@ -158,6 +159,7 @@ function createApi(
       idCardLast6: "123456",
       updatedAt: "2026-01-05T08:00:00.000Z",
       hasSignature: false,
+      canEditProfile: true,
     },
   })
   const api: CompanyMembersApi = {
@@ -1023,6 +1025,7 @@ describe("CompanyMembersPage 电子签名", () => {
         idCardLast6: "123456",
         updatedAt: "2026-01-03T08:00:00.000Z",
         hasSignature: true,
+        canEditProfile: true,
       },
     })
 
@@ -1048,7 +1051,7 @@ describe("CompanyMembersPage 电子签名", () => {
     expect(screen.getByText("成员资料与电子签名已保存。")).toBeInTheDocument()
   })
 
-  it("反向：锁定目标只有只读详情，没有签名上传/删除控件也不取预览", async () => {
+  it("反向：锁定目标仍可预览已有签名，但没有上传/删除控件", async () => {
     const user = userEvent.setup()
     stubObjectUrls()
     const harness = await renderPage({
@@ -1063,6 +1066,7 @@ describe("CompanyMembersPage 电子签名", () => {
         idCardLast6: "123456",
         updatedAt: "2026-01-01T08:00:00.000Z",
         hasSignature: true,
+        canEditProfile: false,
       },
     })
 
@@ -1070,11 +1074,88 @@ describe("CompanyMembersPage 电子签名", () => {
       screen.getByRole("button", { name: `查看 ${OWNER_ROW.name} 的资料` }),
     )
     const dialog = await screen.findByRole("dialog", { name: "成员详情" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(harness.getSignature).toHaveBeenCalledWith(OWNER_ROW.id)
     expect(within(dialog).queryByLabelText("选择电子签名文件")).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "上传电子签名" })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
-    expect(harness.getSignature).not.toHaveBeenCalled()
     expect(harness.updateProfile).not.toHaveBeenCalled()
     expect(harness.uploadSignature).not.toHaveBeenCalled()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
+  })
+
+  it("反向：副管理员看自己（锁定目标）可预览已有签名，没有写控件", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const selfAdmin: CompanyMemberRow = {
+      ...ADMIN_ROW,
+      id: "m-self-admin",
+      name: "测试-本人副管理员（演示）",
+      isSelf: true,
+    }
+    const harness = await renderPage({
+      items: [selfAdmin],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+    })
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...selfAdmin,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-04T08:00:00.000Z",
+        hasSignature: true,
+        canEditProfile: false,
+      },
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: `查看 ${selfAdmin.name} 的资料` }),
+    )
+    const dialog = await screen.findByRole("dialog", { name: "成员详情" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(harness.getSignature).toHaveBeenCalledWith(selfAdmin.id)
+    expect(within(dialog).queryByLabelText("选择电子签名文件")).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
+  })
+
+  it("反向：后端判定不可编辑（如跨公司/平台账号）时打开编辑也无签名写控件，保存不发签名写请求", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...MEMBER_ROW,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+        hasSignature: true,
+        canEditProfile: false,
+      },
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: `编辑 ${MEMBER_ROW.name} 的资料` }),
+    )
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(within(dialog).queryByLabelText("选择电子签名文件")).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "上传电子签名" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
   })
 })

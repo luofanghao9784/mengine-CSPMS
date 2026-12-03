@@ -410,6 +410,27 @@ function withCanDelete(
   return { ...member, canDelete: memberDeleteDenial(member, viewer) === null };
 }
 
+/**
+ * F-95e：详情额外返回不透露原因的 `canEditProfile`，与资料编辑/签名写接口
+ * 共用 `memberProfileEditDenial`。仅当前调用者拥有 manage 权限且目标未被锁定时为 true。
+ */
+async function withCanEditProfile(
+  db: Db,
+  scope: TenantScope,
+  member: CompanyMemberDetail,
+  viewer: MemberDeleteViewer,
+): Promise<
+  CompanyMemberDetail & { readonly canDelete: boolean; readonly canEditProfile: boolean }
+> {
+  const canEditProfile =
+    viewer.canManage && (await memberProfileEditDenial(db, scope, member, viewer)) === null;
+  return {
+    ...member,
+    canDelete: memberDeleteDenial(member, viewer) === null,
+    canEditProfile,
+  };
+}
+
 /** 批量删除逐项独立：只把已知业务错误转成该项结果，未知异常继续上抛，不吞异常。 */
 function memberDeleteFailureFromDataError(
   error: unknown,
@@ -1032,9 +1053,11 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         if (actor === null) {
           return;
         }
-        reply
-          .type('application/json; charset=utf-8')
-          .send(withCanDelete(member, { isOwner: actor.isOwner, canManage }));
+        const body = await withCanEditProfile(deps.db, scope, member, {
+          isOwner: actor.isOwner,
+          canManage,
+        });
+        reply.type('application/json; charset=utf-8').send(body);
       } catch (error) {
         if (await handleDbError(request, reply, deps, error)) {
           return;
@@ -1247,7 +1270,12 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         );
         reply
           .type('application/json; charset=utf-8')
-          .send(withCanDelete(updated, { isOwner: authorized.actorIsOwner, canManage: true }));
+          .send(
+            await withCanEditProfile(deps.db, scope, updated, {
+              isOwner: authorized.actorIsOwner,
+              canManage: true,
+            }),
+          );
       } catch (error) {
         if (await handleDbError(request, reply, deps, error, { phoneConstraint: true })) {
           return;

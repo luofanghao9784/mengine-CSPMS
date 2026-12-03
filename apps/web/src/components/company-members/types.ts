@@ -75,6 +75,8 @@ export interface CompanyMemberDetail extends CompanyMemberRow {
   updatedAt: string
   /** F-95e：是否已有电子签名；不返回存储键或文件内容。 */
   hasSignature: boolean
+  /** F-95e：当前调用者能否编辑该目标资料/签名；与后端同一套锁定规则，不说明原因。 */
+  canEditProfile: boolean
 }
 
 /** 资料编辑只提交姓名、新手机号、身份证后 6 位与详情里读到的 `updatedAt`。 */

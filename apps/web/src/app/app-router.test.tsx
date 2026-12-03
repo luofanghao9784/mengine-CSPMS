@@ -206,11 +206,11 @@ function demoMembersApi(): CompanyMembersApi {
     }),
     get: async () => ({
       ok: true,
-      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false },
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false, canEditProfile: true },
     }),
     updateProfile: async () => ({
       ok: true,
-      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false },
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false, canEditProfile: true },
     }),
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),

@@ -6,13 +6,15 @@
  * 测试数据一律带「（测试）」前缀，只写入假库与本机临时目录。
  */
 
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
+import { STORAGE_CLEANUP_SCOPE, listKnownStorageKeys } from '../data/event-attachments.ts';
+import { cleanupOrphanAttachments } from '../db/event-attachment-cleanup.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { withSchema, dropSchema } from '../db/test-database.ts';
 import {
@@ -58,6 +60,7 @@ interface Harness {
   readonly appDb: Db;
   readonly fixture: AccessFixture;
   readonly storageDir: string;
+  readonly url: string;
   readonly logs: readonly string[];
 }
 
@@ -222,7 +225,15 @@ describe('F-95e 公司成员电子签名接口', () => {
       await handle.app.ready();
       try {
         const fixture = await seedAccessFixture(db);
-        await run({ app: handle.app, database: handle.database, appDb: db, fixture, storageDir, logs });
+        await run({
+          app: handle.app,
+          database: handle.database,
+          appDb: db,
+          fixture,
+          storageDir,
+          url,
+          logs,
+        });
       } finally {
         await handle.app.close();
         await handle.database.close();
@@ -279,9 +290,11 @@ describe('F-95e 公司成员电子签名接口', () => {
           expect(detail.statusCode).toBe(200);
           const detailBody = detail.json<Record<string, unknown>>();
           expect(detailBody.hasSignature).toBe(true);
+          expect(detailBody.canEditProfile).toBe(true);
           expect(Object.keys(detailBody).sort()).toEqual(
             [
               'canDelete',
+              'canEditProfile',
               'createdAt',
               'employeeCode',
               'hasSignature',
@@ -322,6 +335,73 @@ describe('F-95e 公司成员电子签名接口', () => {
           expect(read.headers['content-security-policy']).toBe('sandbox');
           expect(read.headers['cache-control']).toBe('private, no-store');
           expect(read.headers['content-length']).toBe(String(content.length));
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95e 跨清理周期：超过宽限期的有效签名不被当孤儿删除，同目录无引用文件被清除',
+      async () => {
+        await withHarness('signature_cleanup', async ({ app, appDb, fixture, storageDir, url }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const plainMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.plainUser.id,
+          );
+          const content = Buffer.from('测试-清理后仍应可读的签名（测试）', 'utf8');
+          const uploaded = await uploadSignature(
+            app,
+            fixture.tenantA.tenantId,
+            ownerToken,
+            plainMemberId,
+            { fileName: '待清理签名（测试）.txt', content, contentType: 'text/plain' },
+          );
+          expect(uploaded.statusCode).toBe(200);
+
+          const meta = await readSignatureMeta(appDb, plainMemberId);
+          const signatureKey = meta.signature_storage_key;
+          expect(signatureKey).not.toBeNull();
+          const signaturePath = path.join(storageDir, signatureKey as string);
+          const orphanKey = `${fixture.tenantA.tenantId}/sig/${randomUUID()}`;
+          const orphanPath = path.join(storageDir, orphanKey);
+          await writeFile(orphanPath, Buffer.from('测试-无引用孤儿（测试）', 'utf8'));
+
+          const oldSeconds = (Date.now() - 2 * 60 * 60 * 1000) / 1000;
+          await utimes(signaturePath, oldSeconds, oldSeconds);
+          await utimes(orphanPath, oldSeconds, oldSeconds);
+
+          const known = await listKnownStorageKeys(appDb, STORAGE_CLEANUP_SCOPE);
+          expect(known).toContain(signatureKey as string);
+
+          const outcome = await cleanupOrphanAttachments(appDb, {
+            APP_ENV: 'test',
+            DATABASE_URL: url,
+            FILE_STORAGE_DIR: storageDir,
+            FILE_ORPHAN_GRACE_MINUTES: '60',
+          });
+          expect(outcome.deletedCount).toBe(1);
+          expect(outcome.failureCount).toBe(0);
+          expect(await fileExists(orphanPath)).toBe(false);
+          expect(await fileExists(signaturePath)).toBe(true);
+
+          const read = await app.inject({
+            method: 'GET',
+            url: `/company/members/${plainMemberId}/signature`,
+            headers,
+          });
+          expect(read.statusCode).toBe(200);
+          expect(read.rawPayload.equals(content)).toBe(true);
+
+          const detail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${plainMemberId}`,
+            headers,
+          });
+          expect(detail.statusCode).toBe(200);
+          expect(detail.json<{ hasSignature: boolean }>().hasSignature).toBe(true);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -792,6 +872,13 @@ describe('F-95e 公司成员电子签名接口', () => {
           expect(ownerDenied.statusCode).toBe(409);
           expect(ownerDenied.json<{ code: string }>().code).toBe('CANNOT_MODIFY_OWNER');
           expect((await readSignatureMeta(appDb, ownerMemberId)).signature_storage_key).toBeNull();
+          const ownerDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${ownerMemberId}`,
+            headers,
+          });
+          expect(ownerDetail.statusCode).toBe(200);
+          expect(ownerDetail.json<{ canEditProfile: boolean }>().canEditProfile).toBe(false);
 
           // 目标已有签名：先由主管理员写入，随后非主管理员改管理员时不能替换/删除。
           const seeded = await uploadSignature(
@@ -840,6 +927,13 @@ describe('F-95e 公司成员电子签名接口', () => {
           });
           expect(nonOwnerDelete.statusCode).toBe(403);
           expect(nonOwnerDelete.json<{ code: string }>().code).toBe('FORBIDDEN');
+          const adminDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${readonlyMemberId}`,
+            headers: plainAdminHeaders,
+          });
+          expect(adminDetail.statusCode).toBe(200);
+          expect(adminDetail.json<{ canEditProfile: boolean }>().canEditProfile).toBe(false);
 
           // 非主管理员编辑主管理员：与资料编辑相同的 409。
           const nonOwnerEditsOwner = await uploadSignature(
@@ -866,6 +960,13 @@ describe('F-95e 公司成员电子签名接口', () => {
             message: '该账号不能由公司管理员修改，请联系平台管理员',
           });
           expect((await readSignatureMeta(appDb, multiMemberId)).signature_storage_key).toBeNull();
+          const multiDetail = await app.inject({
+            method: 'GET',
+            url: `/company/members/${multiMemberId}`,
+            headers,
+          });
+          expect(multiDetail.statusCode).toBe(200);
+          expect(multiDetail.json<{ canEditProfile: boolean }>().canEditProfile).toBe(false);
 
           // 被拒绝的替换与删除都没有改变已有签名。
           const after = await readSignatureMeta(appDb, readonlyMemberId);

@@ -1622,10 +1622,11 @@ describe('F-35 公司成员管理接口', () => {
               headers,
             });
             expect(detailResponse.statusCode).toBe(200);
-            const detail = detailResponse.json<CompanyMemberDetail>();
+            const detail = detailResponse.json<CompanyMemberDetail & { canEditProfile: boolean }>();
             expect(Object.keys(detail).sort()).toEqual(
               [
                 'canDelete',
+                'canEditProfile',
                 'createdAt',
                 'employeeCode',
                 'hasSignature',
@@ -1641,6 +1642,7 @@ describe('F-35 公司成员管理接口', () => {
                 'updatedAt',
               ].sort(),
             );
+            expect(detail.canEditProfile).toBe(true);
             expect(detail.id).toBe(plainMemberId);
             expect(detail.name).toBe('测试-普通专监（演示）');
             expect(detail.roleCode).toBe('company_user');
@@ -2187,7 +2189,10 @@ describe('F-35 公司成员管理接口', () => {
             payload: { name: '演示-本公司可编辑（测试）' },
           });
           expect(localAllowed.statusCode).toBe(200);
-          expect(localAllowed.json<{ name: string }>().name).toBe('演示-本公司可编辑（测试）');
+          expect(localAllowed.json<{ name: string; canEditProfile: boolean }>()).toMatchObject({
+            name: '演示-本公司可编辑（测试）',
+            canEditProfile: true,
+          });
 
           const multi = fixture.users.multi;
           const multiMemberId = await findMemberId(appDb, fixture.tenantA.tenantId, multi.id);
@@ -2207,7 +2212,10 @@ describe('F-35 公司成员管理接口', () => {
             headers,
           });
           expect(crossGet.statusCode).toBe(200);
-          expect(crossGet.json<{ id: string }>().id).toBe(multiMemberId);
+          expect(crossGet.json<{ id: string; canEditProfile: boolean }>()).toMatchObject({
+            id: multiMemberId,
+            canEditProfile: false,
+          });
 
           const crossDenied = await app.inject({
             method: 'PATCH',
@@ -2246,6 +2254,7 @@ describe('F-35 公司成员管理接口', () => {
             headers,
           });
           expect(platformGet.statusCode).toBe(200);
+          expect(platformGet.json<{ canEditProfile: boolean }>().canEditProfile).toBe(false);
           const platformBaseline = await snapshotProfile(platformAdmin.id);
 
           const platformDenied = await app.inject({
