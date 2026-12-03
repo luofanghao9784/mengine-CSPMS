@@ -1,9 +1,15 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { stubMatchMedia } from "@/test/motion-env"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { CommandPalette } from "./command-palette"
 import { DEMO_COMMAND_GROUPS } from "./demo-groups"
 import { filterGroups, flatItemIds } from "./match"
@@ -30,6 +36,37 @@ function Harness({
         groups={DEMO_COMMAND_GROUPS}
         onSelect={onSelect}
       />
+    </>
+  )
+}
+
+/**
+ * 夹具：命令面板先打开，独立的业务「编辑记录」弹窗随后打开。
+ * 用于验证后台命令面板不会截走后开弹窗里 textarea 的方向键与回车。
+ */
+function LaterEditDialogHarness({ onSelect }: { onSelect?: (item: CommandPaletteItem) => void }) {
+  const [paletteOpen, setPaletteOpen] = useState(true)
+  const [editOpen, setEditOpen] = useState(false)
+
+  useEffect(() => {
+    setEditOpen(true)
+  }, [])
+
+  return (
+    <>
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        groups={DEMO_COMMAND_GROUPS}
+        onSelect={onSelect}
+      />
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent>
+          <DialogTitle>编辑记录（演示）</DialogTitle>
+          <DialogDescription>独立业务弹窗夹具，不参与命令面板的键盘处理。</DialogDescription>
+          <textarea aria-label="截止本周末完成形象进度" />
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
@@ -293,5 +330,89 @@ describe("验收 7：焦点不在输入框时的键盘操作", () => {
 
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0]?.[0]?.id).toBe("proj-b")
+  })
+})
+
+describe("验收 8：输入法组字回车不误打开", () => {
+  const selectedId = () =>
+    screen
+      .getAllByRole("option")
+      .find((node) => node.getAttribute("aria-selected") === "true")?.id
+
+  it("组字中（isComposing）的回车不取消事件、不打开、不关闭面板", async () => {
+    render(<Harness defaultOpen onSelect={vi.fn()} />)
+
+    const input = screen.getByRole("searchbox")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+
+    const notCanceled = fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+
+    expect(notCanceled).toBe(true)
+    expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`)
+    expect(screen.getByRole("dialog", { name: "命令面板" })).toBeInTheDocument()
+  })
+
+  it("compositionend 后的 229 确认回车不拦截，随后普通回车才打开", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<Harness defaultOpen onSelect={onSelect} />)
+
+    const input = screen.getByRole("searchbox")
+    await waitFor(() => expect(selectedId()).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`))
+
+    const notCanceled = fireEvent.keyDown(input, { key: "Enter", keyCode: 229 })
+
+    expect(notCanceled).toBe(true)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(screen.getByRole("dialog", { name: "命令面板" })).toBeInTheDocument()
+
+    await user.keyboard("{Enter}")
+
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]?.[0]?.id).toBe(DEMO_FLAT_IDS[0])
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "命令面板" })).not.toBeInTheDocument(),
+    )
+  })
+})
+
+describe("验收 9：后开业务弹窗的按键不被后台命令面板截走", () => {
+  const panelElement = () => document.querySelector<HTMLElement>('[data-slot="cmdk-panel"]')
+  const selectedElement = () =>
+    document.querySelector<HTMLElement>('[data-slot="cmdk-item"][data-selected="true"]')
+
+  it("后开的编辑弹窗中 textarea 收到 ↓ / Enter 时，面板不移动高亮、不打开、不关闭、不取消事件", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(<LaterEditDialogHarness onSelect={onSelect} />)
+
+    await waitFor(() => expect(panelElement()).not.toBeNull())
+    await waitFor(() =>
+      expect(selectedElement()?.id).toBe(`cmdk-option-${DEMO_FLAT_IDS[0]}`),
+    )
+    const selectedBefore = selectedElement()?.id
+    const panel = panelElement()!
+
+    const textarea = await waitFor(() => {
+      const node = document.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="截止本周末完成形象进度"]',
+      )
+      expect(node).not.toBeNull()
+      return node!
+    })
+    await user.click(textarea)
+    expect(textarea).toHaveFocus()
+
+    const arrowDownNotCanceled = fireEvent.keyDown(textarea, { key: "ArrowDown" })
+    expect(arrowDownNotCanceled).toBe(true)
+    expect(selectedElement()?.id).toBe(selectedBefore)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(panel.isConnected).toBe(true)
+
+    const enterNotCanceled = fireEvent.keyDown(textarea, { key: "Enter" })
+    expect(enterNotCanceled).toBe(true)
+    expect(selectedElement()?.id).toBe(selectedBefore)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(panel.isConnected).toBe(true)
   })
 })

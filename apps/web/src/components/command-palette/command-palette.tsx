@@ -42,6 +42,7 @@ export function CommandPalette({
   const reduced = useReducedMotion()
   const listId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const [query, setQuery] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -112,19 +113,33 @@ export function CommandPalette({
   /**
    * 键盘处理挂在 document 捕获阶段：Base UI 的 Dialog.Popup 会在冒泡阶段拦截
    * ↑↓ 等 COMPOSITE_KEYS，焦点不在输入框时面板内监听收不到，因此在这里统一接管。
-   * 面板打开时是模态的，不存在其它可交互区域，捕获箭头与回车是安全的。
+   * 只处理属于当前面板的按键：目标在面板内，或焦点回落到 body 且面板仍是当前
+   * 交互层。后打开的业务弹窗、输入控件或下拉层取得焦点后，按键直接放行。
    */
   useEffect(() => {
     if (!open) return
+    const isPaletteKeyTarget = (target: EventTarget | null) => {
+      const panel = panelRef.current
+      if (!panel || !(target instanceof Node)) return false
+      if (panel.contains(target)) return true
+      if (target !== document.body) return false
+      // 焦点回落到 body 时继续兜底；若面板已被后打开的模态层隐藏，则不再接管。
+      return !panel.closest('[aria-hidden="true"]')
+    }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return
+      if (event.defaultPrevented) return
+      // 组字中的回车不拦截；部分浏览器/输入法在 compositionend 之后才发确认回车，
+      // 那次 keydown 的 isComposing 为 false 但 keyCode 为 229，同样不能当成打开。
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return
+      if (!isPaletteKeyTarget(event.target)) return
       if (event.key === "ArrowDown") {
         event.preventDefault()
         moveSelection(1)
       } else if (event.key === "ArrowUp") {
         event.preventDefault()
         moveSelection(-1)
-      } else if (event.key === "Enter") {
+      } else {
         event.preventDefault()
         confirm()
       }
@@ -147,6 +162,7 @@ export function CommandPalette({
           style={panelStyle}
         />
         <CommandDialog.Popup
+          ref={panelRef}
           role="dialog"
           aria-modal="true"
           aria-label="命令面板"
