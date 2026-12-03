@@ -22,6 +22,7 @@ import {
   describeResetRefusal,
   describeTarget,
   parseDatabaseUrl,
+  splitSchemaFromDatabaseUrl,
 } from './target.ts';
 
 export interface CommandIo {
@@ -73,10 +74,80 @@ export interface RunPrismaOptions {
 }
 
 /**
- * 跑一次 Prisma CLI，返回退出码。子进程输出原样透传到当前进程的 stdout/stderr，
- * 这样 `pnpm db:migrate` 的日志和直接跑 prisma 一致，CI 里能看到具体失败原因。
+ * 迁移排队锁的键。**不能等于 Prisma 自己用的 72707369**：
+ * 若先占住 Prisma 的键再调 `migrate deploy`，子进程会等同一把锁直到 10s 超时（P1002）。
  */
-export function runPrisma(options: RunPrismaOptions): Promise<number> {
+export const MIGRATE_QUEUE_LOCK_KEY = 72_707_370;
+
+/**
+ * 排队锁的等待上限：Prisma 只给 10s，这里至少给 120s；取 180s 留出冷启动与慢库的余量。
+ * 超过上限仍未轮到则报 PG 的 lock timeout，而不是在 CI 里无限挂起。
+ */
+export const MIGRATE_QUEUE_LOCK_TIMEOUT_MS = 180_000;
+
+/** 排队锁连接的最小接口：只用到 on/connect/query/end，测试可注入假连接。 */
+export interface MigrateQueueLockConnection {
+  on(event: 'error', listener: (error: unknown) => void): unknown;
+  connect(): Promise<unknown>;
+  query<R extends pg.QueryResultRow = pg.QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<pg.QueryResult<R>>;
+  end(): Promise<void>;
+}
+
+export interface MigrateQueueLockOptions {
+  /** 测试注入假连接；不传时新建 `pg.Client`。 */
+  readonly createConnection?: (connectionString: string) => MigrateQueueLockConnection;
+}
+
+/**
+ * 在库级 advisory lock 下执行动作，用于串行化同一数据库上的 `prisma migrate deploy`。
+ *
+ * Prisma 的迁移锁是**整库一把键**（72707369），并不按 schema 区分；因此多个测试文件
+ * 对同一测试库的不同 schema 并发迁移时，后到者会在 Prisma 的 10s 等待里超时（P1002）。
+ * 这里用另一把等待更长的锁先排队，保证同一时刻只有一个 Prisma 迁移进入它的锁窗口。
+ */
+export async function withMigrateQueueLock<T>(
+  databaseUrl: string,
+  action: () => Promise<T>,
+  options: MigrateQueueLockOptions = {},
+): Promise<T> {
+  // 去掉 `?schema=`：排队锁是库级的，不依赖 search_path。
+  const { connectionString } = splitSchemaFromDatabaseUrl(databaseUrl);
+  const createConnection =
+    options.createConnection ??
+    ((url: string): MigrateQueueLockConnection => new pg.Client({ connectionString: url }));
+  const client = createConnection(connectionString);
+  let broken = false;
+  // 先挂监听再连接：空闲或等待锁时断线不会变成未处理的 error 事件。
+  client.on('error', () => {
+    broken = true;
+  });
+
+  await client.connect();
+  try {
+    await client.query(`SET lock_timeout = ${MIGRATE_QUEUE_LOCK_TIMEOUT_MS}`);
+    await client.query('SELECT pg_advisory_lock($1)', [MIGRATE_QUEUE_LOCK_KEY]);
+    try {
+      return await action();
+    } finally {
+      // 连接断开时 PostgreSQL 会自动释放会话锁，不要再对已作废的连接发语句。
+      if (!broken) {
+        await client.query('SELECT pg_advisory_unlock($1)', [MIGRATE_QUEUE_LOCK_KEY]);
+      }
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+/** 只有 `migrate deploy` 会去抢 Prisma 的整库迁移锁；其余子命令不需要排队。 */
+function needsMigrateQueueLock(args: readonly string[]): boolean {
+  return args[0] === 'migrate' && args[1] === 'deploy';
+}
+
+function spawnPrisma(options: RunPrismaOptions): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [PRISMA_CLI, ...options.args], {
       cwd: API_ROOT,
@@ -96,6 +167,21 @@ export function runPrisma(options: RunPrismaOptions): Promise<number> {
       resolve(code ?? 1);
     });
   });
+}
+
+/**
+ * 跑一次 Prisma CLI，返回退出码。子进程输出原样透传到当前进程的 stdout/stderr，
+ * 这样 `pnpm db:migrate` 的日志和直接跑 prisma 一致，CI 里能看到具体失败原因。
+ *
+ * `migrate deploy` 在进入 Prisma 之前先过排队锁；因此 `db:migrate`、`db:reset`、
+ * `db:check` 以及测试里直接调用本函数的路径都会被覆盖。
+ */
+export function runPrisma(options: RunPrismaOptions): Promise<number> {
+  const run = (): Promise<number> => spawnPrisma(options);
+  if (!needsMigrateQueueLock(options.args)) {
+    return run();
+  }
+  return withMigrateQueueLock(options.databaseUrl, run);
 }
 
 export interface DatabaseCommands {

@@ -78,7 +78,10 @@ function ratioNumber(value: string | null): number | null {
   return Number.isFinite(numeric) ? numeric : null
 }
 
-/** 建设进度 / 投资进度圆环：44px、线宽 4、橙到深橙渐变、圆头；无数据只留底轨。 */
+/**
+ * 建设进度 / 投资进度圆环：64px、线宽 7、橙到深橙渐变、圆头；无数据只留底轨。
+ * 百分比放在圈的正中，底轨用比卡片背景更深的灰，浅色与深色都可辨认。
+ */
 function ProgressRing({
   kind,
   label,
@@ -90,7 +93,10 @@ function ProgressRing({
 }) {
   const numeric = ratioNumber(value)
   const clamped = numeric === null ? 0 : Math.min(100, Math.max(0, numeric))
-  const radius = 20
+  const size = 64
+  const strokeWidth = 7
+  const radius = (size - strokeWidth) / 2
+  const center = size / 2
   const circumference = 2 * Math.PI * radius
   const gradientId = `overview-ring-gradient-${kind}`
 
@@ -101,50 +107,76 @@ function ProgressRing({
       data-has-value={numeric === null ? "false" : "true"}
       className="flex items-center gap-2.5 rounded-lg bg-muted p-2.5 dark:bg-white/[0.04]"
     >
-      <svg aria-hidden="true" width="44" height="44" viewBox="0 0 44 44" className="shrink-0">
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stopColor="#f98a53" />
-            <stop offset="1" stopColor="#bf4e00" />
-          </linearGradient>
-        </defs>
-        <circle
-          className="stroke-ink-200 dark:stroke-white/[0.08]"
-          cx="22"
-          cy="22"
-          r={radius}
-          fill="none"
-          strokeWidth="4"
-        />
-        {numeric === null ? null : (
+      <div
+        data-slot="overview-progress-ring"
+        className="relative size-16 shrink-0"
+      >
+        <svg
+          aria-hidden="true"
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="block size-16"
+        >
+          <defs>
+            <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#f98a53" />
+              <stop offset="1" stopColor="#bf4e00" />
+            </linearGradient>
+          </defs>
           <circle
-            data-slot="overview-progress-value"
-            data-progress-kind={kind}
-            stroke={`url(#${gradientId})`}
-            cx="22"
-            cy="22"
+            data-slot="overview-progress-track"
+            className="stroke-ink-200 dark:stroke-white/[0.16]"
+            cx={center}
+            cy={center}
             r={radius}
             fill="none"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeDasharray={circumference.toFixed(2)}
-            strokeDashoffset={(circumference * (1 - clamped / 100)).toFixed(2)}
-            transform="rotate(-90 22 22)"
+            strokeWidth={strokeWidth}
           />
-        )}
-      </svg>
-      <div className="min-w-0">
-        <b className="block text-[18px] leading-[1.1] font-semibold tracking-[-0.02em] tnum">
+          {numeric === null ? null : (
+            <circle
+              data-slot="overview-progress-value"
+              data-progress-kind={kind}
+              stroke={`url(#${gradientId})`}
+              cx={center}
+              cy={center}
+              r={radius}
+              fill="none"
+              strokeWidth={strokeWidth}
+              strokeLinecap="round"
+              strokeDasharray={circumference.toFixed(2)}
+              strokeDashoffset={(circumference * (1 - clamped / 100)).toFixed(2)}
+              transform={`rotate(-90 ${center} ${center})`}
+            />
+          )}
+        </svg>
+        <span
+          data-slot="overview-progress-center"
+          data-has-value={numeric === null ? "false" : "true"}
+          className={cn(
+            "overview-progress-center absolute inset-0 flex items-center justify-center",
+            numeric === null
+              ? "text-[12px] font-medium text-muted-foreground"
+              : "text-ink-900 dark:text-white",
+          )}
+        >
           {numeric === null ? (
-            <span className="font-medium text-muted-foreground">未填</span>
+            <span>未填</span>
           ) : (
             <>
-              {Math.round(clamped)}
-              <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">%</small>
+              <b className="text-[21px] leading-none font-semibold tracking-[-0.02em]">
+                {Math.round(clamped)}
+              </b>
+              <small className="ml-px text-[11px] leading-none font-medium">%</small>
             </>
           )}
-        </b>
-        <span className="text-[12px] leading-[1.5] text-muted-foreground">{label}</span>
+        </span>
+      </div>
+      <div className="min-w-0">
+        <b className="block text-[13px] leading-[1.4] font-medium tnum">{label}</b>
+        <span className="text-[11px] leading-[1.4] text-muted-foreground">
+          {numeric === null ? "暂无进度数据" : "已完成比例"}
+        </span>
       </div>
     </div>
   )

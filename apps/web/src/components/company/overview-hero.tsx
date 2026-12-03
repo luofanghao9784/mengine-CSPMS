@@ -17,7 +17,11 @@ import {
   SpotlightCard,
   motionVars,
 } from "@/components/motion"
-import type { CompanyOverview, CompanyOverviewTrend } from "@/lib/api/company-overview"
+import type {
+  CompanyOverview,
+  CompanyOverviewTrend,
+  OverviewProjectStatus,
+} from "@/lib/api/company-overview"
 
 export type OverviewHeroProps = {
   tenantName: string | null
@@ -25,15 +29,23 @@ export type OverviewHeroProps = {
   trend: CompanyOverviewTrend | null
   loading: boolean
   reducedMotion: boolean
+  /** null 表示「三态项目合计」（全部状态）。 */
+  activeStatus: OverviewProjectStatus | null
+  onStatusChange: (status: OverviewProjectStatus | null) => void
 }
 
 type OverviewCountKey = keyof CompanyOverview["counts"]
 
-const COUNT_CARDS: ReadonlyArray<{ key: OverviewCountKey; label: string; icon: LucideIcon }> = [
-  { key: "total", label: "三态项目合计", icon: FolderKanban },
-  { key: "negotiating", label: "商议中", icon: Handshake },
-  { key: "inProgress", label: "进行中", icon: HardHat },
-  { key: "closing", label: "结束申请中", icon: ClipboardCheck },
+const COUNT_CARDS: ReadonlyArray<{
+  key: OverviewCountKey
+  label: string
+  icon: LucideIcon
+  status: OverviewProjectStatus | null
+}> = [
+  { key: "total", label: "三态项目合计", icon: FolderKanban, status: null },
+  { key: "negotiating", label: "商议中", icon: Handshake, status: "negotiating" },
+  { key: "inProgress", label: "进行中", icon: HardHat, status: "in_progress" },
+  { key: "closing", label: "结束申请中", icon: ClipboardCheck, status: "closing" },
 ]
 
 /** 入场用 reveal，悬停等微交互仍走 slow；两个时长都从令牌取，不写毫秒。 */
@@ -87,7 +99,15 @@ function StatSkeleton() {
   )
 }
 
-export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion }: OverviewHeroProps) {
+export function OverviewHero({
+  tenantName,
+  counts,
+  trend,
+  loading,
+  reducedMotion,
+  activeStatus,
+  onStatusChange,
+}: OverviewHeroProps) {
   return (
     <section
       data-slot="overview-hero"
@@ -169,6 +189,7 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
           const Icon = card.icon
           const delta = trend?.delta[card.key]
           const sparkline = trend === null || trend === undefined ? null : buildSparkline(trend.points.map((point) => point[card.key]))
+          const active = activeStatus === card.status
 
           return (
             <SpotlightCard
@@ -178,86 +199,96 @@ export function OverviewHero({ tenantName, counts, trend, loading, reducedMotion
               spotlightColor="rgba(229, 103, 26, 0.18)"
               spotlightSize={320}
               disabled={reducedMotion}
-              className={cn(
-                "overview-stat relative rounded-[11.2px] px-4 pt-[14px] pb-[10px] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] backdrop-blur-[6px] hover:shadow-[inset_0_0_0_1px_rgba(249,138,83,0.35)]",
-                index === 0 ? "overview-stat-main" : "",
-                reducedMotion ? "" : "overview-enter",
-              )}
-              style={
-                {
-                  ...motionVars("slow"),
-                  "--overview-reveal": REVEAL_DURATION,
-                  animationDelay: `${index * MOTION_STAGGER_MS}ms`,
-                } as CSSProperties
-              }
+              className="relative rounded-[11.2px]"
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[13px] text-ink-300">{card.label}</span>
-                <span className="flex size-7 items-center justify-center rounded-lg bg-brand-400/15 text-brand-400">
-                  <Icon aria-hidden="true" className="size-4" />
-                </span>
-              </div>
-
-              <div className="mt-2 flex items-end justify-between gap-2">
-                <p className="text-[34px] font-semibold leading-none tracking-[-0.03em] tnum">
-                  <CountUp
-                    to={value}
-                    startOnView={false}
-                    duration="reveal"
-                    data-slot="overview-count-value"
-                  />
-                  <small className="ml-1 text-[12px] font-normal text-ink-400">个</small>
-                </p>
-                {delta === undefined ? null : (
-                  <span
-                    data-slot="overview-delta"
-                    data-count-key={card.key}
-                    className="text-[11px] text-ink-400"
-                  >
-                    近 3 月{" "}
-                    <b className="font-medium text-brand-300">{formatTrendDelta(delta)}</b>
-                  </span>
+              <button
+                type="button"
+                data-slot="overview-count-button"
+                data-count-key={card.key}
+                data-active={active ? "true" : "false"}
+                aria-pressed={active}
+                onClick={() => onStatusChange(card.status)}
+                className={cn(
+                  "overview-stat flex w-full cursor-pointer flex-col rounded-[11.2px] px-4 pt-[14px] pb-[10px] text-left shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] backdrop-blur-[6px] hover:shadow-[inset_0_0_0_1px_rgba(249,138,83,0.35)]",
+                  index === 0 && active ? "overview-stat-main" : "",
+                  reducedMotion ? "" : "overview-enter",
                 )}
-              </div>
+                style={
+                  {
+                    ...motionVars("slow"),
+                    "--overview-reveal": REVEAL_DURATION,
+                    animationDelay: `${index * MOTION_STAGGER_MS}ms`,
+                  } as CSSProperties
+                }
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[13px] text-ink-300">{card.label}</span>
+                  <span className="flex size-7 items-center justify-center rounded-lg bg-brand-400/15 text-brand-400">
+                    <Icon aria-hidden="true" className="size-4" />
+                  </span>
+                </div>
 
-              {sparkline === null ? null : (
-                <svg
-                  data-slot="overview-sparkline"
-                  data-count-key={card.key}
-                  aria-hidden="true"
-                  className="mt-1.5 block h-[34px] w-full"
-                  viewBox="0 0 240 34"
-                  preserveAspectRatio="none"
-                >
-                  <defs>
-                    <linearGradient
-                      id={`overview-area-gradient-${card.key}`}
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
+                <div className="mt-2 flex items-end justify-between gap-2">
+                  <p className="text-[34px] font-semibold leading-none tracking-[-0.03em] tnum">
+                    <CountUp
+                      to={value}
+                      startOnView={false}
+                      duration="reveal"
+                      data-slot="overview-count-value"
+                    />
+                    <small className="ml-1 text-[12px] font-normal text-ink-400">个</small>
+                  </p>
+                  {delta === undefined ? null : (
+                    <span
+                      data-slot="overview-delta"
+                      data-count-key={card.key}
+                      className="text-[11px] text-ink-400"
                     >
-                      <stop offset="0%" stopColor="#e5671a" stopOpacity="0.35" />
-                      <stop offset="100%" stopColor="#e5671a" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    data-slot="overview-sparkline-area"
-                    className={reducedMotion ? "" : "overview-area-fade"}
-                    d={sparkline.area}
-                    fill={`url(#overview-area-gradient-${card.key})`}
-                    stroke="none"
-                  />
-                  <path
-                    data-slot="overview-sparkline-line"
-                    className={cn(
-                      "fill-none stroke-brand-400 [stroke-width:1.6]",
-                      reducedMotion ? "" : "overview-sparkline-draw",
-                    )}
-                    d={sparkline.line}
-                  />
-                </svg>
-              )}
+                      近 3 月{" "}
+                      <b className="font-medium text-brand-300">{formatTrendDelta(delta)}</b>
+                    </span>
+                  )}
+                </div>
+
+                {sparkline === null ? null : (
+                  <svg
+                    data-slot="overview-sparkline"
+                    data-count-key={card.key}
+                    aria-hidden="true"
+                    className="mt-1.5 block h-[34px] w-full"
+                    viewBox="0 0 240 34"
+                    preserveAspectRatio="none"
+                  >
+                    <defs>
+                      <linearGradient
+                        id={`overview-area-gradient-${card.key}`}
+                        x1="0"
+                        y1="0"
+                        x2="0"
+                        y2="1"
+                      >
+                        <stop offset="0%" stopColor="#e5671a" stopOpacity="0.35" />
+                        <stop offset="100%" stopColor="#e5671a" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      data-slot="overview-sparkline-area"
+                      className={reducedMotion ? "" : "overview-area-fade"}
+                      d={sparkline.area}
+                      fill={`url(#overview-area-gradient-${card.key})`}
+                      stroke="none"
+                    />
+                    <path
+                      data-slot="overview-sparkline-line"
+                      className={cn(
+                        "fill-none stroke-brand-400 [stroke-width:1.6]",
+                        reducedMotion ? "" : "overview-sparkline-draw",
+                      )}
+                      d={sparkline.line}
+                    />
+                  </svg>
+                )}
+              </button>
             </SpotlightCard>
           )
         })}

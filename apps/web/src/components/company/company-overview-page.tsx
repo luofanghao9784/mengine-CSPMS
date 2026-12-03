@@ -62,6 +62,27 @@ function errorMessage(error: { readonly message: string }): string {
   return error.message.length > 0 ? error.message : "请稍后重试"
 }
 
+/** 只认三个已有状态值；其他值（含重复参数）一律按「全部」处理。 */
+function statusFromSearch(search: string): string {
+  const value = new URLSearchParams(search).get("status")
+  if (value === null) return ALL_STATUS_VALUE
+  return (OVERVIEW_PROJECT_STATUSES as readonly string[]).includes(value)
+    ? value
+    : ALL_STATUS_VALUE
+}
+
+/** 状态只作为前端同步写回 URL：合计/全部时删掉参数，其余参数原样保留。 */
+function writeStatusToSearch(status: string): void {
+  if (typeof window === "undefined") return
+  const params = new URLSearchParams(window.location.search)
+  if (status === ALL_STATUS_VALUE) params.delete("status")
+  else params.set("status", status)
+  const query = params.toString()
+  const next = `${window.location.pathname}${query.length > 0 ? `?${query}` : ""}`
+  const current = `${window.location.pathname}${window.location.search}`
+  if (next !== current) window.history.replaceState(window.history.state, "", next)
+}
+
 /** 状态分段：滑动底块按当前按钮的实际几何定位，减少动态效果时由 SlidingIndicator 关掉过渡。 */
 function StatusSegments({
   value,
@@ -178,11 +199,32 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
   const [page, setPage] = useState(1)
   const [nameInput, setNameInput] = useState("")
   const [appliedQ, setAppliedQ] = useState("")
-  const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUS_VALUE)
+  const [statusFilter, setStatusFilter] = useState<string>(() =>
+    statusFromSearch(typeof window === "undefined" ? "" : window.location.search),
+  )
   const [data, setData] = useState<CompanyOverview | null>(null)
   const [loadState, setLoadState] = useState<LoadState>("loading")
   const [loadError, setLoadError] = useState<string | undefined>()
   const [refreshKey, setRefreshKey] = useState(0)
+
+  /** 状态筛选的唯一入口：统计卡、分段按钮与下拉都走这里，保证 URL 与分页一起复位。 */
+  const applyStatus = (next: string) => {
+    setStatusFilter(next)
+    setPage(1)
+  }
+
+  useEffect(() => {
+    writeStatusToSearch(statusFilter)
+  }, [statusFilter])
+
+  useEffect(() => {
+    const syncFromLocation = () => {
+      setStatusFilter(statusFromSearch(window.location.search))
+      setPage(1)
+    }
+    window.addEventListener("popstate", syncFromLocation)
+    return () => window.removeEventListener("popstate", syncFromLocation)
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -255,11 +297,22 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
         </div>
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]"
+          data-slot="overview-backdrop-glow"
+          data-glow="left"
+          className={cn(
+            "pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-600/[0.34] blur-[120px]",
+            reducedMotion ? "" : "overview-ambience-breathe",
+          )}
         />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-600/15 blur-[120px]"
+          data-slot="overview-backdrop-glow"
+          data-glow="right"
+          className={cn(
+            "pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-600/[0.24] blur-[120px]",
+            reducedMotion ? "" : "overview-ambience-breathe",
+          )}
+          style={{ ...motionVars("slow"), animationDelay: "-4.5s" } as CSSProperties}
         />
       </div>
 
@@ -287,14 +340,14 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
           aria-hidden="true"
           data-slot="overview-backdrop-light-glow"
           data-glow="left"
-          className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-500/[0.09] blur-[120px]"
+          className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-500/[0.14] blur-[120px]"
         />
         <span
           aria-hidden="true"
           data-slot="overview-backdrop-light-glow"
           data-glow="right"
           className={cn(
-            "pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-500/[0.1] blur-[120px]",
+            "pointer-events-none absolute -top-52 -right-28 size-[480px] rounded-full bg-brand-500/[0.16] blur-[120px]",
             reducedMotion ? "" : "overview-ambience-breathe",
           )}
           style={motionVars("slow") as CSSProperties}
@@ -308,6 +361,12 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
           trend={data?.trend ?? null}
           loading={loadState === "loading"}
           reducedMotion={reducedMotion}
+          activeStatus={
+            statusFilter === ALL_STATUS_VALUE
+              ? null
+              : (statusFilter as OverviewProjectStatus)
+          }
+          onStatusChange={(status) => applyStatus(status ?? ALL_STATUS_VALUE)}
         />
 
         {loadState === "error" ? (
@@ -393,8 +452,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                       })),
                     ]}
                     onValueChange={(value) => {
-                      setStatusFilter(value ?? ALL_STATUS_VALUE)
-                      setPage(1)
+                      applyStatus(value ?? ALL_STATUS_VALUE)
                     }}
                   >
                     <SelectTrigger
@@ -416,10 +474,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
                 <StatusSegments
                   value={statusFilter}
-                  onChange={(next) => {
-                    setStatusFilter(next)
-                    setPage(1)
-                  }}
+                  onChange={applyStatus}
                 />
 
                 <Magnet
