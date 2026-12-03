@@ -568,6 +568,34 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       }
     });
 
+    it('（测试）非主管理员即使拥有 company.project.delete 也不能删除已结束项目', async () => {
+      const schema = `${config.schema}_delete_non_owner`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const seed = await seedTenantForStatus(url);
+      const db = createDb(url);
+      try {
+        const project = await createProject(db, tScope(seed.tenantId), {
+          code: '测试-PRJ-非主管理员删',
+          name: '测试-非主管理员删除（测试）',
+          startDate: '2026-01-01',
+        });
+        await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
+
+        // staffMember 不是主管理员（is_owner=false），即便权限点齐全也必须拒绝。
+        await expect(
+          deleteProject(db, tScope(seed.tenantId), {
+            projectId: project.id,
+            actorMemberId: seed.staffMemberId,
+            actorPermissions: ALL_TENANT_PERMISSIONS,
+          }),
+        ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.permissionDenied });
+        expect(await findProjectById(db, tScope(seed.tenantId), project.id)).not.toBeNull();
+      } finally {
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it('他租户成员作为 actorMemberId 被拒', async () => {
       const schema = `${config.schema}_cross_tenant_actor`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);

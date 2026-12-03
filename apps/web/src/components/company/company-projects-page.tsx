@@ -180,6 +180,12 @@ export function CompanyProjectsPage({
   const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUS_VALUE)
   const [items, setItems] = useState<CompanyProject[]>([])
   const [total, setTotal] = useState(0)
+  /** 批量删除入口只在接口至少返回一行可删（已结束且有主管理员身份）时出现。 */
+  const hasDeletableProjects = useMemo(
+    () => items.some((item) => item.canDelete),
+    [items],
+  )
+  const canBatchDelete = canDelete && hasDeletableProjects
   const [loadState, setLoadState] = useState<"loading" | "ready" | "empty" | "error">("loading")
   const [loadError, setLoadError] = useState<string | undefined>()
   const [refreshKey, setRefreshKey] = useState(0)
@@ -827,7 +833,7 @@ export function CompanyProjectsPage({
             id: "batch-delete",
             label: "删除项目",
             variant: "destructive",
-            visible: canDelete,
+            visible: canBatchDelete,
             requireConfirm: true,
             confirmTitle: "删除所选项目？",
             confirmDescription: `将删除 ${deletableSelectedIds.length} 个项目，跳过 ${deleteSkippedCount} 个不可删除项目。删除后不可恢复。`,
@@ -847,7 +853,7 @@ export function CompanyProjectsPage({
           onPageChange: setPage,
         }}
         filters={filters}
-        selectable={canManage || canDelete}
+        selectable={canManage || canBatchDelete}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         errorTitle="项目列表加载失败"
