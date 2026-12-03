@@ -147,6 +147,11 @@ model Project {
   endDate   DateTime? @map("end_date") @db.Date
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  /** F-96e 项目电子章：存储键与元数据；接口只返回 hasSeal，不回传这些内部字段。 */
+  sealStorageKey   String?   @map("seal_storage_key")
+  sealSizeBytes    BigInt?   @map("seal_size_bytes")
+  sealContentType  String?   @map("seal_content_type")
+  sealUpdatedAt    DateTime? @map("seal_updated_at") @db.Timestamptz(6)
 
   tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   parties      ProjectParty[]

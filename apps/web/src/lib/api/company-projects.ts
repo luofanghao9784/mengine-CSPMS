@@ -1,4 +1,12 @@
-import { apiRequest, type ApiResult } from "./client"
+import {
+  API_BASE_URL,
+  apiRequest,
+  captureTokenGeneration,
+  notifyUnauthorizedForRequest,
+  type ApiResult,
+} from "./client"
+import { getApiActiveTenantId } from "./session-tenant"
+import { getToken } from "./token-store"
 
 export const COMPANY_PROJECT_STATUSES = [
   "pending_approval",
@@ -33,6 +41,8 @@ export type CompanyProject = {
   memberCount: number
   workerCount: number
   chiefSupervisor: ChiefSupervisor | null
+  /** F-96e：是否已有电子章；后端只返回布尔，不含存储键、大小、类型。 */
+  hasSeal: boolean
   /** 当前请求者是否可把该项目批量结束（有权限且状态为进行中）。 */
   canClose: boolean
   /** 当前请求者是否可删除该项目（有权限且状态为已结束）。 */
@@ -41,7 +51,7 @@ export type CompanyProject = {
 
 export type CompanyProjectSummary = Omit<
   CompanyProject,
-  "memberCount" | "workerCount" | "chiefSupervisor" | "canClose" | "canDelete"
+  "memberCount" | "workerCount" | "chiefSupervisor" | "hasSeal" | "canClose" | "canDelete"
 >
 
 export type CompanyProjectList = {
@@ -193,6 +203,120 @@ export function batchDeleteCompanyProjects(
 
 export function deleteCompanyProject(projectId: string): Promise<ApiResult<undefined>> {
   return apiRequest(`/company/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" })
+}
+
+/** F-96e：上传/删除电子章后只返回是否已有电子章，不回传存储键或文件内容。 */
+export type CompanyProjectSealState = {
+  id: string
+  hasSeal: boolean
+}
+
+/** F-96e：电子章预览通过带鉴权的 fetch 取 blob，令牌不放进 URL。 */
+export type CompanyProjectSealBlob = {
+  blob: Blob
+}
+
+type SealFetchResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: { message: string } }
+
+type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+
+function projectSealPath(projectId: string): string {
+  return `/company/projects/${encodeURIComponent(projectId)}/seal`
+}
+
+function buildApiUrl(path: string): string {
+  return `${API_BASE_URL.replace(/\/$/u, "")}${path}`
+}
+
+/** 直连 fetch 时沿用 API 客户端的鉴权与公司上下文头，令牌不放进 URL。 */
+function sealAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {}
+  const token = getToken()
+  if (token !== null) headers.Authorization = `Bearer ${token}`
+  const tenantId = getApiActiveTenantId()
+  if (tenantId !== null) headers["X-Tenant-Id"] = tenantId
+  return headers
+}
+
+async function sealErrorMessage(response: Response): Promise<string> {
+  try {
+    const payload: unknown = await response.json()
+    if (typeof payload === "object" && payload !== null && "message" in payload) {
+      const message = (payload as { message?: unknown }).message
+      if (typeof message === "string" && message.length > 0) return message
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+  }
+  return response.statusText.length > 0 ? response.statusText : "请求失败"
+}
+
+function fetchProjectSealBlob(
+  fetchImpl: FetchFn,
+  projectId: string,
+): Promise<SealFetchResult<CompanyProjectSealBlob>> {
+  return (async () => {
+    if (getToken() === null) return { ok: false, error: { message: "未登录" } }
+    const tokenGenerationAtRequest = captureTokenGeneration()
+    const response = await fetchImpl(buildApiUrl(projectSealPath(projectId)), {
+      method: "GET",
+      headers: sealAuthHeaders(),
+    })
+    if (!response.ok) {
+      if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
+      return { ok: false, error: { message: await sealErrorMessage(response) } }
+    }
+    return { ok: true, data: { blob: await response.blob() } }
+  })()
+}
+
+function uploadProjectSeal(
+  fetchImpl: FetchFn,
+  projectId: string,
+  file: File,
+): Promise<SealFetchResult<CompanyProjectSealState>> {
+  return (async () => {
+    if (getToken() === null) return { ok: false, error: { message: "未登录" } }
+    const tokenGenerationAtRequest = captureTokenGeneration()
+    const body = new FormData()
+    body.append("file", file)
+    const response = await fetchImpl(buildApiUrl(projectSealPath(projectId)), {
+      method: "PUT",
+      headers: sealAuthHeaders(),
+      body,
+    })
+    if (!response.ok) {
+      if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
+      return { ok: false, error: { message: await sealErrorMessage(response) } }
+    }
+    return { ok: true, data: (await response.json()) as CompanyProjectSealState }
+  })()
+}
+
+/** F-96e：上传电子章；不设 accept、不做类型/大小校验，只由后端基础设施兜底。 */
+export function uploadCompanyProjectSeal(
+  projectId: string,
+  file: File,
+  fetchImpl: FetchFn = (input, init) => globalThis.fetch(input, init),
+): Promise<SealFetchResult<CompanyProjectSealState>> {
+  return uploadProjectSeal(fetchImpl, projectId, file)
+}
+
+/** F-96e：清空电子章；幂等，没有电子章时也返回 hasSeal=false。 */
+export function removeCompanyProjectSeal(
+  projectId: string,
+): Promise<ApiResult<CompanyProjectSealState>> {
+  return apiRequest<CompanyProjectSealState>(projectSealPath(projectId), { method: "DELETE" })
+}
+
+/** F-96e：用带权限接口取电子章 blob 供编辑弹窗回显/预览。 */
+export function getCompanyProjectSeal(
+  projectId: string,
+  fetchImpl: FetchFn = (input, init) => globalThis.fetch(input, init),
+): Promise<SealFetchResult<CompanyProjectSealBlob>> {
+  return fetchProjectSealBlob(fetchImpl, projectId)
 }
 
 export function listProjectStaff(
