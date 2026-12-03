@@ -453,6 +453,176 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(screen.queryByRole("dialog", { name: "临时口令（仅显示一次）" })).not.toBeInTheDocument()
   })
 
+  it("正向：添加账号未选签名时保持原创建流程，不调用签名上传", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText(/^电话/), "19900000021")
+    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-无签名成员（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledWith({
+        phone: "19900000021",
+        name: "测试-无签名成员（测试）",
+        roleCode: "company_user",
+        isActive: true,
+      })
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-临时口令-ABCD1234",
+    )
+  })
+
+  it("正向：添加账号选签名后确认，先创建成员再按新 id 上传，且只保留 1 张", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    const input = within(dialog).getByLabelText("选择电子签名文件")
+    expect(input).not.toHaveAttribute("accept")
+    expect(input).not.toHaveAttribute("multiple")
+
+    await user.upload(
+      input,
+      new File(["测试-新建签名一"], "新建签名一（测试）.txt", { type: "text/plain" }),
+    )
+    await waitFor(() => {
+      expect(within(dialog).getByText("新建签名一（测试）.txt")).toBeInTheDocument()
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    const replacement = new File(["测试-新建签名二"], "新建签名二（测试）.bin", {
+      type: "application/octet-stream",
+    })
+    await user.upload(input, replacement)
+    await waitFor(() => {
+      expect(within(dialog).getByText("新建签名二（测试）.bin")).toBeInTheDocument()
+    })
+    expect(within(dialog).getAllByAltText("电子签名预览")).toHaveLength(1)
+    expect(within(dialog).queryByText("新建签名一（测试）.txt")).not.toBeInTheDocument()
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    await user.type(within(dialog).getByLabelText(/^电话/), "19900000022")
+    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-带签名成员（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.uploadSignature).toHaveBeenCalledWith(MEMBER_ROW.id, replacement)
+    })
+    expect(harness.create).toHaveBeenCalledWith({
+      phone: "19900000022",
+      name: "测试-带签名成员（测试）",
+      roleCode: "company_user",
+      isActive: true,
+    })
+    expect(harness.create).toHaveBeenCalledTimes(1)
+    expect(harness.uploadSignature).toHaveBeenCalledTimes(1)
+    // 顺序：必须先创建拿到成员 id，再上传签名。
+    const [createCallOrder] = harness.create.mock.invocationCallOrder
+    const [uploadCallOrder] = harness.uploadSignature.mock.invocationCallOrder
+    expect(createCallOrder).toBeDefined()
+    expect(uploadCallOrder).toBeDefined()
+    expect(createCallOrder ?? 0).toBeLessThan(uploadCallOrder ?? 0)
+    expect(screen.getByText("成员已创建，电子签名已保存。")).toBeInTheDocument()
+    const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-临时口令-ABCD1234",
+    )
+  })
+
+  it("正向：打开添加账号时签名为空，关掉再打开也不带上刚才编辑的签名", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    // 先在成员资料里选一张未保存的签名，然后取消。
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const profileDialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await user.upload(
+      within(profileDialog).getByLabelText("选择电子签名文件"),
+      new File(["测试-编辑中的签名"], "编辑中签名（测试）.txt", { type: "text/plain" }),
+    )
+    await waitFor(() => {
+      expect(within(profileDialog).getByText("编辑中签名（测试）.txt")).toBeInTheDocument()
+    })
+    await user.click(within(profileDialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const createDialog = await screen.findByRole("dialog", { name: "添加账号" })
+    expect(within(createDialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    expect(within(createDialog).queryByText("编辑中签名（测试）.txt")).not.toBeInTheDocument()
+    expect(within(createDialog).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
+
+    // 在新建弹窗里选一张后取消，再打开仍为空。
+    await user.upload(
+      within(createDialog).getByLabelText("选择电子签名文件"),
+      new File(["测试-新建后取消的签名"], "新建后取消（测试）.txt", { type: "text/plain" }),
+    )
+    await waitFor(() => {
+      expect(within(createDialog).getByText("新建后取消（测试）.txt")).toBeInTheDocument()
+    })
+    await user.click(within(createDialog).getByRole("button", { name: "取消" }))
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const reopened = await screen.findByRole("dialog", { name: "添加账号" })
+    expect(within(reopened).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    expect(within(reopened).queryByText("新建后取消（测试）.txt")).not.toBeInTheDocument()
+  })
+
+  it("反向：创建成功但签名上传失败时提示成员已创建、签名未保存，且照常展示一次性口令", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.create.mockResolvedValue({
+      ok: true,
+      data: {
+        ...MEMBER_ROW,
+        name: "测试-签名失败成员（测试）",
+        temporaryPassword: "测试-临时口令-ABCD1234",
+      },
+    })
+    harness.uploadSignature.mockResolvedValue({
+      ok: false,
+      error: { message: "电子签名上传失败（测试）", code: "INVALID_REQUEST" },
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await user.upload(
+      within(dialog).getByLabelText("选择电子签名文件"),
+      new File(["测试-上传失败的签名"], "失败签名（测试）.txt", { type: "text/plain" }),
+    )
+    await user.type(within(dialog).getByLabelText(/^电话/), "19900000023")
+    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-签名失败成员（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.uploadSignature).toHaveBeenCalledWith(MEMBER_ROW.id, expect.any(File))
+    })
+    expect(harness.create).toHaveBeenCalledTimes(1)
+    expect(harness.uploadSignature).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole("dialog", { name: "添加账号" })).not.toBeInTheDocument()
+
+    // 一次性口令不能因为签名失败而丢失；提示与口令在同一弹窗里明确展示。
+    const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-临时口令-ABCD1234",
+    )
+    expect(
+      within(credential).getByText(
+        "成员「测试-签名失败成员（测试）」已创建，但电子签名上传失败：电子签名上传失败（测试），签名未保存。",
+      ),
+    ).toBeInTheDocument()
+  })
+
   it("正向：重置密码需要确认，返回的一次性口令只展示一次", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
