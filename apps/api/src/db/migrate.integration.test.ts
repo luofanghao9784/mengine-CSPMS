@@ -90,38 +90,40 @@ describe('需要真实数据库：迁移与重置', () => {
       expect(result.output).toContain('mengine_保护验证');
     });
 
-    it('并发迁移两个独立 schema：各自完整，删掉一个不影响另一个', async () => {
-      const schemaA = `${config.schema}_ca`;
-      const schemaB = `${config.schema}_cb`;
+    it('多个不同 schema 同时迁移都成功（Prisma 迁移锁是整库级，不按 schema 分开）', async () => {
+      const schemas = Array.from({ length: 6 }, (_, index) => `${config.schema}_c${index}`);
       const expected = (await readMigrations(MIGRATIONS_DIR)).length;
 
       try {
-        await Promise.all([
-          createSchema(config.migrationUrl, schemaA),
-          createSchema(config.migrationUrl, schemaB),
-        ]);
+        await Promise.all(schemas.map((schema) => createSchema(config.migrationUrl, schema)));
 
-        const [resultA, resultB] = await Promise.all([
-          runCli(['migrate'], { DATABASE_URL: withSchema(config.migrationUrl, schemaA) }),
-          runCli(['migrate'], { DATABASE_URL: withSchema(config.migrationUrl, schemaB) }),
-        ]);
+        const results = await Promise.all(
+          schemas.map((schema) =>
+            runCli(['migrate'], { DATABASE_URL: withSchema(config.migrationUrl, schema) }),
+          ),
+        );
 
-        expect(resultA.code).toBe(0);
-        expect(resultB.code).toBe(0);
-        expect(await countAppliedMigrations(config.migrationUrl, schemaA)).toBe(expected);
-        expect(await countAppliedMigrations(config.migrationUrl, schemaB)).toBe(expected);
+        for (const result of results) {
+          expect(result.code, result.output).toBe(0);
+        }
+        for (const schema of schemas) {
+          expect(await countAppliedMigrations(config.migrationUrl, schema)).toBe(expected);
+        }
 
-        await dropSchema(config.migrationUrl, schemaA);
-        // B 不受 A 被删的影响：两组测试并发跑不会互相污染。
-        expect(await countAppliedMigrations(config.migrationUrl, schemaA)).toBeNull();
-        expect(await countAppliedMigrations(config.migrationUrl, schemaB)).toBe(expected);
+        const [dropped, ...remaining] = schemas;
+        if (dropped === undefined) throw new Error('并发迁移用例没有生成 schema');
+        await dropSchema(config.migrationUrl, dropped);
+        // 其余 schema 不受影响：两组测试并发跑不会互相污染。
+        expect(await countAppliedMigrations(config.migrationUrl, dropped)).toBeNull();
+        for (const schema of remaining) {
+          expect(await countAppliedMigrations(config.migrationUrl, schema)).toBe(expected);
+        }
       } finally {
-        await dropSchema(config.migrationUrl, schemaA);
-        await dropSchema(config.migrationUrl, schemaB);
+        await Promise.all(schemas.map((schema) => dropSchema(config.migrationUrl, schema)));
       }
     });
 
-    it('两个进程同时迁移同一个 schema 不会互相破坏（锁按 schema 生效）', async () => {
+    it('两个进程同时迁移同一个 schema 不会互相破坏（整库级锁由 runPrisma 排队）', async () => {
       const schema = `${config.schema}_lock`;
       await createSchema(config.migrationUrl, schema);
       const url = withSchema(config.migrationUrl, schema);
@@ -132,7 +134,8 @@ describe('需要真实数据库：迁移与重置', () => {
           runPrisma({ args: ['migrate', 'deploy'], databaseUrl: url }),
         ]);
 
-        // Prisma 用 advisory lock 串行化同一 schema 上的迁移，两个进程都应成功。
+        // Prisma 的 advisory lock 是整库一把键（72707369），不按 schema 区分；
+        // 这里两个 runPrisma 先在一把等待更长的排队锁上串行，再依次进入 Prisma。
         expect(codes).toEqual([0, 0]);
         expect(await countAppliedMigrations(config.migrationUrl, schema)).toBe(
           (await readMigrations(MIGRATIONS_DIR)).length,

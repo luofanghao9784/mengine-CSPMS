@@ -336,7 +336,9 @@ async function withRecordsApp(
 ): Promise<void> {
   const schema = `${database.schema}_${suffix}`;
   const url = withSchema(database.config.migrationUrl, schema);
-  expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+  const migrate = await runCli(['migrate'], { DATABASE_URL: url });
+  // 把完整输出放进断言消息：失败时即使日志被裁剪，也能看到 Prisma 的 P1002 原文。
+  expect(migrate.code, migrate.output).toBe(0);
 
   const db = createDb(url);
   const appDb = options.wrapAppDb === undefined ? db : options.wrapAppDb(db);
