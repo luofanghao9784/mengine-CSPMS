@@ -8,6 +8,7 @@ import type {
   CompanyMemberRow,
   CompanyMembersApi,
   CompanyMembersList,
+  CompanyMembersListParams,
 } from "./types"
 
 const OWNER_ROW: CompanyMemberRow = {
@@ -804,6 +805,52 @@ describe("CompanyMembersPage 删除与批量删除", () => {
     await waitFor(() => {
       expect(harness.list).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it("正向：跨页勾选的两名可删成员按 2 人统计并一起提交", async () => {
+    const user = userEvent.setup()
+    const pageOneRow = MEMBER_ROW
+    const pageTwoRow: CompanyMemberRow = {
+      ...MEMBER_ROW,
+      id: "m-user-2",
+      employeeCode: "YG0005",
+      name: "测试-第二页成员（演示）",
+      createdAt: "2026-01-05T08:00:00.000Z",
+    }
+    const harness = createApi([pageOneRow])
+    harness.list.mockImplementation(async ({ page }: CompanyMembersListParams) => ({
+      ok: true,
+      data: {
+        items: page === 2 ? [pageTwoRow] : [pageOneRow],
+        total: 2,
+        page,
+        pageSize: 1,
+        viewer: { isOwner: true, canManage: true },
+      },
+    }))
+
+    render(<CompanyMembersPage canManage api={harness.api} pageSize={1} />)
+    await waitFor(() => {
+      expect(screen.getByText(pageOneRow.name)).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByLabelText(`选择 ${pageOneRow.id}`))
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+    await waitFor(() => {
+      expect(screen.getByText(pageTwoRow.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByLabelText(`选择 ${pageTwoRow.id}`))
+
+    await user.click(screen.getByRole("button", { name: "批量删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "批量删除成员" })
+    expect(dialog).toHaveTextContent("已勾选 2 名成员，其中 2 名可删除")
+    expect(dialog).not.toHaveTextContent("不可删除的")
+    await user.click(within(dialog).getByRole("button", { name: "删除 2 项" }))
+
+    await waitFor(() => {
+      expect(harness.batchDelete).toHaveBeenCalledWith([pageOneRow.id, pageTwoRow.id])
+    })
+    expect(harness.batchDelete).toHaveBeenCalledTimes(1)
   })
 
   it("反向：勾选项全部不可删除时批量按钮禁用，零可删项不发请求", async () => {

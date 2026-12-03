@@ -335,6 +335,20 @@ export async function setCompanyMemberRole(
   }
 }
 
+/** 用户是否还有「成员启用且所属公司启用」的可用归属；与登录闸门同口径，停用公司不计入。 */
+async function hasActiveTenantMembership(db: Db, userId: string): Promise<boolean> {
+  const remaining = await db.query<{ has_active: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM tenant_members tm
+       INNER JOIN tenants t ON t.id = tm.tenant_id
+       WHERE tm.user_id = $1 AND tm.is_active = TRUE AND t.is_active = TRUE
+     ) AS has_active`,
+    [userId],
+  );
+  return remaining.rows[0]?.has_active === true;
+}
+
 /**
  * 停用/启用本公司内部成员，并在同一事务内决定是否吊销用户令牌：
  * 只有该用户在所有公司都不再有「成员启用且所属公司启用」的可用归属时才递增 token_version，
@@ -373,16 +387,7 @@ export async function setCompanyMemberActive(
          WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
         [scope.tenantId, memberId],
       );
-      const remaining = await tx.query<{ has_active: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1
-           FROM tenant_members tm
-           INNER JOIN tenants t ON t.id = tm.tenant_id
-           WHERE tm.user_id = $1 AND tm.is_active = TRUE AND t.is_active = TRUE
-         ) AS has_active`,
-        [current.userId],
-      );
-      if (remaining.rows[0]?.has_active !== true) {
+      if (!(await hasActiveTenantMembership(tx, current.userId))) {
         await bumpTokenVersion(tx, current.userId);
       }
     }
@@ -390,16 +395,20 @@ export async function setCompanyMemberActive(
 }
 
 /**
- * 删除公司成员（F-95d）：软删除 `tenant_members` 关系，并级联处理登录与项目归属。
+ * 删除公司成员（F-95d）：软删除 `tenant_members` 关系，并级联处理项目归属与登录边界。
  *
  * 同一事务内：
  * 1. 锁定并复核目标仍是本公司内部员工、处于启用状态、且不是主管理员；
  * 2. 停用成员关系；
  * 3. 停用其在本公司的全部项目成员关系（项目人数只统计启用成员，不会留下悬挂引用）；
- * 4. 吊销该用户全部服务端会话并递增 `token_version`，旧令牌立即 401。
+ * 4. 与停用路径同口径决定登录边界：如果该用户在**其他启用公司仍有启用成员关系**，
+ *    只停用本公司关系，不吊销会话、不递增 `token_version`；其其他公司登录保持有效，
+ *    本公司上下文由 `findActiveTenantMemberForUser` 拒绝（403）。
+ *    仅当该用户已无任何可用归属时，才吊销全部服务端会话并递增 `token_version`，
+ *    旧令牌立即 401。
  *
- * 第 4 步是「删除」相对「停用」更强的语义：会话表没有租户列，无法只吊销某一个公司的会话，
- * 因此删除会同时终止该账号在其他公司的登录；其他公司的成员关系本身保持不动。
+ * 会话表没有租户列，无法只吊销某一个公司的会话；因此不把「全局登出」当作满足本租户边界，
+ * 而是沿用停用路径的「剩余可用归属」判断，避免误伤其他公司的有效登录。
  */
 export async function deleteCompanyMember(
   db: Db,
@@ -434,8 +443,10 @@ export async function deleteCompanyMember(
       [scope.tenantId, memberId],
     );
 
-    await revokeAllAuthSessionsForUser(tx, current.userId);
-    await bumpTokenVersion(tx, current.userId);
+    if (!(await hasActiveTenantMembership(tx, current.userId))) {
+      await revokeAllAuthSessionsForUser(tx, current.userId);
+      await bumpTokenVersion(tx, current.userId);
+    }
   });
 }
 

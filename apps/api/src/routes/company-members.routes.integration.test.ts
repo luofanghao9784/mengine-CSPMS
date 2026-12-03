@@ -12,6 +12,7 @@ import { findCompanyMemberProfile, type CompanyMemberDetail } from '../data/comp
 import { createDb, type Db } from '../data/db.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
+import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -2504,6 +2505,163 @@ describe('F-35 公司成员管理接口', () => {
             headers: headersFor(fixture.tenantA.tenantId, externalToken),
           });
           expect(externalDelete.statusCode).toBe(403);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95d 跨公司删除：只停用本公司关系，其他启用公司的令牌与会话不受影响',
+      async () => {
+        await withHarness('member_delete_cross_tenant', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const ownerHeaders = headersFor(fixture.tenantA.tenantId, ownerToken);
+
+          // 让同一账号同时属于甲、乙两家启用公司。
+          const userRoleId = await findRoleIdByCode(appDb, 'company_user');
+          await addTenantMember(appDb, tScope(fixture.tenantB.tenantId), {
+            userId: fixture.users.multi.id,
+            kind: 'staff',
+            roleId: userRoleId,
+          });
+          const multiMemberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.multi.id,
+          );
+          const multiToken = await loginToken(app, fixture.users.multi.phone);
+
+          const beforeA = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: headersFor(fixture.tenantA.tenantId, multiToken),
+          });
+          expect(beforeA.statusCode).toBe(200);
+          const beforeB = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: headersFor(fixture.tenantB.tenantId, multiToken),
+          });
+          expect(beforeB.statusCode).toBe(200);
+
+          const snapshot = async (): Promise<{
+            tokenVersion: number | undefined;
+            sessions: { id: string; revoked_at: Date | null }[];
+          }> => {
+            const user = await appDb.query<{ token_version: number }>(
+              `SELECT token_version FROM users WHERE id = $1`,
+              [fixture.users.multi.id],
+            );
+            const sessions = await appDb.query<{ id: string; revoked_at: Date | null }>(
+              `SELECT id, revoked_at FROM auth_sessions WHERE user_id = $1 ORDER BY id`,
+              [fixture.users.multi.id],
+            );
+            return { tokenVersion: user.rows[0]?.token_version, sessions: [...sessions.rows] };
+          };
+          const baseline = await snapshot();
+          expect(baseline.sessions.length).toBeGreaterThan(0);
+          expect(baseline.sessions.every((session) => session.revoked_at === null)).toBe(true);
+
+          const deleted = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${multiMemberId}`,
+            headers: ownerHeaders,
+          });
+          expect(deleted.statusCode).toBe(200);
+
+          // 甲公司上下文立即失败，但乙公司原令牌仍可访问。
+          const afterA = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: headersFor(fixture.tenantA.tenantId, multiToken),
+          });
+          expect(afterA.statusCode).toBe(403);
+          const afterB = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: headersFor(fixture.tenantB.tenantId, multiToken),
+          });
+          expect(afterB.statusCode).toBe(200);
+
+          const me = await app.inject({
+            method: 'GET',
+            url: '/auth/me',
+            headers: headersFor(fixture.tenantB.tenantId, multiToken),
+          });
+          expect(me.statusCode).toBe(200);
+          const tenantIds = me.json<{ tenants: { tenantId: string }[] }>().tenants.map(
+            (tenant) => tenant.tenantId,
+          );
+          expect(tenantIds).not.toContain(fixture.tenantA.tenantId);
+          expect(tenantIds).toContain(fixture.tenantB.tenantId);
+
+          // 乙公司成员关系、会话与 token_version 均未被这次删除改动。
+          const memberB = await appDb.query<{ is_active: boolean }>(
+            `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
+            [fixture.tenantB.tenantId, fixture.users.multi.id],
+          );
+          expect(memberB.rows[0]?.is_active).toBe(true);
+          expect(await snapshot()).toEqual(baseline);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-95d 删除仅属于本公司的成员：旧令牌立即 401，会话被吊销',
+      async () => {
+        await withHarness('member_delete_local_only', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const ownerHeaders = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const memberId = await findMemberId(
+            appDb,
+            fixture.tenantA.tenantId,
+            fixture.users.inspectorStaff.id,
+          );
+          const memberToken = await loginToken(app, fixture.users.inspectorStaff.phone);
+          const memberHeaders = headersFor(fixture.tenantA.tenantId, memberToken);
+
+          const before = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: memberHeaders,
+          });
+          expect(before.statusCode).toBe(200);
+
+          const versionBefore = await appDb.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [fixture.users.inspectorStaff.id],
+          );
+
+          const deleted = await app.inject({
+            method: 'DELETE',
+            url: `/company/members/${memberId}`,
+            headers: ownerHeaders,
+          });
+          expect(deleted.statusCode).toBe(200);
+
+          const after = await app.inject({
+            method: 'GET',
+            url: '/company/projects',
+            headers: memberHeaders,
+          });
+          expect(after.statusCode).toBe(401);
+          expect(after.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+
+          const sessions = await appDb.query<{ revoked_at: Date | null }>(
+            `SELECT revoked_at FROM auth_sessions WHERE user_id = $1 ORDER BY id`,
+            [fixture.users.inspectorStaff.id],
+          );
+          expect(sessions.rows.length).toBeGreaterThan(0);
+          expect(sessions.rows.every((session) => session.revoked_at !== null)).toBe(true);
+
+          const versionAfter = await appDb.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [fixture.users.inspectorStaff.id],
+          );
+          expect(versionAfter.rows[0]?.token_version).toBe(
+            (versionBefore.rows[0]?.token_version ?? 0) + 1,
+          );
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

@@ -195,8 +195,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined)
 
-  /** 批量删除：勾选可包含不可删项，提交时只发 `canDelete === true` 的 id。 */
+  /**
+   * 批量删除：`ListPage` 保留跨页勾选，因此不能用当前页 `rows` 反推可删项。
+   * `selectedMembers` 记住每个已选成员的名称与 `canDelete`（成员出现在当前页时刷新，
+   * 取消勾选时移除），确认文案与提交都按同一份集合计算。
+   */
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [selectedMembers, setSelectedMembers] = useState<Map<string, CompanyMemberRow>>(new Map())
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchDeleteBusy, setBatchDeleteBusy] = useState(false)
   const [batchDeleteError, setBatchDeleteError] = useState<string | undefined>(undefined)
@@ -225,12 +230,43 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const canManageActions = canManage && viewer.canManage
 
-  /** 只把当前页、可删除且已勾选的 id 交给批量接口；不可删项在确认文案里明示跳过。 */
+  /** 只把已勾选且 canDelete=true 的 id 交给批量接口；跨页勾选也按同一集合统计。 */
   const deletableSelectedIds = useMemo(
-    () => rows.filter((row) => selectedIds.has(row.id) && row.canDelete).map((row) => row.id),
-    [rows, selectedIds],
+    () =>
+      [...selectedIds].filter((id) => selectedMembers.get(id)?.canDelete === true),
+    [selectedIds, selectedMembers],
   )
   const skippedSelectedCount = selectedIds.size - deletableSelectedIds.length
+
+  /**
+   * 同步已选成员的缓存：当前页出现的成员刷新名称与可删标记；取消勾选的 id 立即移除。
+   * 不在当前页的已选成员保留上次在页面上读到的值，避免翻页后把可删项误判为不可删。
+   */
+  useEffect(() => {
+    setSelectedMembers((previous) => {
+      const next = new Map(previous)
+      let changed = false
+      for (const id of next.keys()) {
+        if (!selectedIds.has(id)) {
+          next.delete(id)
+          changed = true
+        }
+      }
+      for (const row of rows) {
+        if (!selectedIds.has(row.id)) continue
+        const before = previous.get(row.id)
+        if (
+          before === undefined ||
+          before.canDelete !== row.canDelete ||
+          before.name !== row.name
+        ) {
+          next.set(row.id, row)
+          changed = true
+        }
+      }
+      return changed ? next : previous
+    })
+  }, [rows, selectedIds])
 
   const closeProfile = useCallback(() => {
     profileRequestRef.current += 1
@@ -557,10 +593,9 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       `批量删除完成：成功 ${succeeded.length} 项${failed.length > 0 ? `，失败 ${failed.length} 项` : ""}。`,
     )
     if (failed.length > 0) {
-      const names = new Map(rows.map((row) => [row.id, row.name]))
       setActionError(
         failed
-          .map((item) => `${names.get(item.id) ?? item.id}：${item.message ?? "删除失败"}`)
+          .map((item) => `${selectedMembers.get(item.id)?.name ?? item.id}：${item.message ?? "删除失败"}`)
           .join("；"),
       )
     }
