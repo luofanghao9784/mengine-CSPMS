@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -732,6 +732,15 @@ function stubObjectUrls() {
   return { createObjectURL, revokeObjectURL }
 }
 
+/** 手动控制何时完成的上传 Promise，用于验证上传期间的重复保存。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
 function fillRequiredProjectFields(dialog: HTMLElement, name: string): void {
   fireEvent.change(within(dialog).getByLabelText(/项目名称/), { target: { value: name } })
   fireEvent.change(within(dialog).getByLabelText(/开始时间/), { target: { value: "2026-02-01" } })
@@ -865,7 +874,7 @@ describe("公司项目管理页：项目电子章", () => {
     expect(api.deleteCompanyProject).not.toHaveBeenCalled()
   })
 
-  it("编辑已有电子章：回显、预览、再选一张即替换，编辑其它字段不发电子章写请求", async () => {
+  it("编辑已有电子章：回显、预览、再选一张即替换，只改章时不 PATCH 项目", async () => {
     stubObjectUrls()
     const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
     const user = userEvent.setup()
@@ -904,13 +913,11 @@ describe("公司项目管理页：项目电子章", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
-      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
       expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id, secondFile)
     })
+    // 项目资料全未改动，只换章：不得发 PATCH，避免用弹窗旧值覆盖别人已保存的总监。
+    expect(api.updateCompanyProject).not.toHaveBeenCalled()
     expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
-    expect(
-      vi.mocked(api.updateCompanyProject).mock.invocationCallOrder[0],
-    ).toBeLessThan(vi.mocked(api.uploadCompanyProjectSeal).mock.invocationCallOrder[0] ?? 0)
     openSpy.mockRestore()
   })
 
@@ -984,7 +991,7 @@ describe("公司项目管理页：项目电子章", () => {
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
   })
 
-  it("编辑其它字段不触发电子章读写请求", async () => {
+  it("编辑其它字段不触发电子章读写请求，且 PATCH 只带改过的名称", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
     render(<CompanyProjectsPage permissions={permissions} api={api} />)
@@ -1003,7 +1010,63 @@ describe("公司项目管理页：项目电子章", () => {
     await waitFor(() => {
       expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
     })
+    expect(api.updateCompanyProject).toHaveBeenCalledWith(PENDING_PROJECT.id, {
+      name: "演示项目-仅改名（测试）",
+    })
     expect(api.getCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
+    expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
+  })
+
+  it("编辑无总监项目只换章：不发 PATCH，避免用打开时的旧值清空别人已保存的总监", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithoutChief: CompanyProject = {
+      ...PENDING_PROJECT,
+      name: "演示项目-无总监（测试）",
+      chiefSupervisor: null,
+    }
+    const api = createApi([projectWithoutChief])
+    const file = new File(["测试-只换章（测试）"], "只换章（测试）.png", { type: "image/png" })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithoutChief.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithoutChief.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    chooseSealFile(dialog, file)
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(projectWithoutChief.id, file)
+    })
+    // 甲没有动项目资料，不能把弹窗里的旧初值（总监为空）发给 PATCH。
+    expect(api.updateCompanyProject).not.toHaveBeenCalled()
+  })
+
+  it("编辑时明确把总监改成暂不指定：PATCH 才带 chiefMemberId: null", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+
+    await user.click(within(dialog).getByRole("combobox", { name: /负责人/ }))
+    await user.click(await screen.findByRole("option", { name: "暂不指定" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledWith(PENDING_PROJECT.id, {
+        chiefMemberId: null,
+      })
+    })
     expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
     expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
   })
@@ -1151,5 +1214,94 @@ describe("公司项目管理页：项目电子章", () => {
       )
     })
     openSpy.mockRestore()
+  })
+
+  it("新建项目章上传未完成时连续触发表单保存：创建与上传各只调用一次", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    const upload = deferred<Awaited<ReturnType<CompanyProjectsApi["uploadCompanyProjectSeal"]>>>()
+    vi.mocked(api.uploadCompanyProjectSeal).mockReturnValueOnce(upload.promise)
+    const file = new File(["测试-上传中（测试）"], "上传中（测试）.png", { type: "image/png" })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-上传中防重（测试）")
+    chooseSealFile(dialog, file)
+
+    const saveButton = within(dialog).getByRole("button", { name: "保存" })
+    // 第一次进入保存后上传尚未结束，弹窗仍打开；同一帧再触发一次保存。
+    await act(async () => {
+      fireEvent.click(saveButton)
+      fireEvent.click(saveButton)
+    })
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    })
+    // 项目 + 电子章流程结束前，保存按钮保持 disabled。
+    expect(saveButton).toBeDisabled()
+
+    await act(async () => {
+      upload.resolve({ ok: true, data: { id: PENDING_PROJECT.id, hasSeal: true } })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "添加项目" })).not.toBeInTheDocument()
+    })
+    expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+  })
+
+  it("编辑项目章上传未完成时连续触发表单保存：PATCH 与上传各只调用一次", async () => {
+    stubObjectUrls()
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal])
+    const upload = deferred<Awaited<ReturnType<CompanyProjectsApi["uploadCompanyProjectSeal"]>>>()
+    vi.mocked(api.uploadCompanyProjectSeal).mockReturnValueOnce(upload.promise)
+    const file = new File(["测试-编辑上传中（测试）"], "编辑上传中（测试）.png", {
+      type: "image/png",
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
+      target: { value: "演示项目-编辑上传中防重（测试）" },
+    })
+    chooseSealFile(dialog, file)
+
+    const saveButton = within(dialog).getByRole("button", { name: "保存" })
+    await act(async () => {
+      fireEvent.click(saveButton)
+      fireEvent.click(saveButton)
+    })
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
+    })
+    expect(api.updateCompanyProject).toHaveBeenCalledWith(projectWithSeal.id, {
+      name: "演示项目-编辑上传中防重（测试）",
+    })
+    expect(saveButton).toBeDisabled()
+
+    await act(async () => {
+      upload.resolve({ ok: true, data: { id: projectWithSeal.id, hasSeal: true } })
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑项目" })).not.toBeInTheDocument()
+    })
+    expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+    expect(api.uploadCompanyProjectSeal).toHaveBeenCalledTimes(1)
   })
 })

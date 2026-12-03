@@ -42,6 +42,7 @@ import {
   type CompanyProject,
   type CompanyProjectList,
   type CompanyProjectStatus,
+  type UpdateCompanyProjectInput,
 } from "@/lib/api/company-projects"
 import type { ApiResult } from "@/lib/api/client"
 import type { ApiError, NetworkError } from "@/lib/api/errors"
@@ -136,6 +137,28 @@ function valuesFromProject(project: CompanyProject): ProjectFormValues {
   }
 }
 
+/**
+ * F-96e：编辑时只把用户实际改过的项目字段发给 PATCH。
+ * 弹窗初值来自打开时的列表行，未改动的字段必须省略；未动总监时省略 chiefMemberId，
+ * 避免用旧初值把别人刚保存的总监清掉。用户明确改成「暂不指定」才发 null。
+ */
+function buildProjectPatch(
+  initial: ProjectFormValues,
+  current: ProjectFormValues,
+): UpdateCompanyProjectInput {
+  const patch: UpdateCompanyProjectInput = {}
+  const name = current.name.trim()
+  if (name !== initial.name.trim()) patch.name = name
+  if (current.startDate !== initial.startDate) patch.startDate = current.startDate
+  const endDate = current.endDate.length > 0 ? current.endDate : null
+  const initialEndDate = initial.endDate.length > 0 ? initial.endDate : null
+  if (endDate !== initialEndDate) patch.endDate = endDate
+  if (current.chiefMemberId !== initial.chiefMemberId) {
+    patch.chiefMemberId = chiefMemberIdFromValue(current.chiefMemberId)
+  }
+  return patch
+}
+
 function mutationErrorMessage(error: ApiError | NetworkError): string {
   return error.message.length > 0 ? error.message : "操作失败，请稍后重试"
 }
@@ -175,6 +198,8 @@ export function CompanyProjectsPage({
   const [sealExistingNonInline, setSealExistingNonInline] = useState(false)
   const [sealRemoveExisting, setSealRemoveExisting] = useState(false)
   const sealInputRef = useRef<HTMLInputElement | null>(null)
+  /** 同步的提交中标记：项目创建/更新与电子章写入全部结束前，重复保存直接返回。 */
+  const savingRef = useRef(false)
 
   useEffect(() => {
     if (!canManage) return
@@ -470,6 +495,9 @@ export function CompanyProjectsPage({
   }
 
   const saveEditor = async (values: FormDialogValues): Promise<boolean> => {
+    // 同步防重入：不依赖按钮 disabled 或 CSS；第一次保存的项目与电子章步骤全部结束前，
+    // 回车/点击再次进入都直接返回，不会重复创建、更新或上传。
+    if (savingRef.current) return false
     if (editor === null) return false
     const formValues: ProjectFormValues = {
       name: values.name ?? "",
@@ -483,36 +511,44 @@ export function CompanyProjectsPage({
       return false
     }
 
+    savingRef.current = true
     setSaving(true)
     setFormError(undefined)
     try {
-      const chiefMemberId = chiefMemberIdFromValue(formValues.chiefMemberId)
       const editingProject = editor.project
       const isCreate = editingProject === null
       const sealFileToUpload = sealFile
       const sealShouldRemove = sealRemoveExisting
-      const result =
-        editingProject === null
-          ? await api.createCompanyProject({
-              name: formValues.name.trim(),
-              startDate: formValues.startDate,
-              endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
-              chiefMemberId,
-            })
-          : await api.updateCompanyProject(editingProject.id, {
-              name: formValues.name.trim(),
-              startDate: formValues.startDate,
-              endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
-              chiefMemberId,
-            })
-      if (!result.ok) {
-        setFormError(mutationErrorMessage(result.error))
-        return false
+      let projectId: string
+
+      if (editingProject === null) {
+        const result = await api.createCompanyProject({
+          name: formValues.name.trim(),
+          startDate: formValues.startDate,
+          endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
+          chiefMemberId: chiefMemberIdFromValue(formValues.chiefMemberId),
+        })
+        if (!result.ok) {
+          setFormError(mutationErrorMessage(result.error))
+          return false
+        }
+        projectId = result.data.id
+      } else {
+        // 编辑只发用户实际改过的字段；未改名称/日期/总监时完全不发 PATCH。
+        const patch = buildProjectPatch(valuesFromProject(editingProject), formValues)
+        if (Object.keys(patch).length > 0) {
+          const result = await api.updateCompanyProject(editingProject.id, patch)
+          if (!result.ok) {
+            setFormError(mutationErrorMessage(result.error))
+            return false
+          }
+        }
+        projectId = editingProject.id
       }
 
       // 电子章用独立接口，不随 PATCH 覆盖：编辑名称/日期/总监不会清掉已有章。
       // 新建先确认项目创建，再上传电子章；失败不回滚项目，也不吞掉失败原因。
-      const projectId = editingProject === null ? result.data.id : editingProject.id
+      // 资料与章都改时保持先 PATCH 后写章；PATCH 失败已在上面返回，不会走到这里。
       let sealFailure: string | undefined
       if (sealShouldRemove || sealFileToUpload !== null) {
         try {
@@ -545,6 +581,7 @@ export function CompanyProjectsPage({
       }
       return true
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -822,6 +859,7 @@ export function CompanyProjectsPage({
           setFeedback({ kind: "success", message: "表单已暂存。" })
         }}
         onSave={saveEditor}
+        disableSubmit={saving}
         className={saving ? "pointer-events-none opacity-80" : undefined}
       >
         {canManage ? (
