@@ -63,6 +63,38 @@ export type ChiefCandidate = {
   displayName: string
 }
 
+/** 普通人员岗位：与后端 `PROJECT_STAFF_POSITIONS` 一致，总监与外部单位不在本列表。 */
+export const PROJECT_STAFF_POSITIONS = [
+  "prof_supervisor",
+  "safety_supervisor",
+  "inspector",
+] as const
+
+export type ProjectStaffPosition = (typeof PROJECT_STAFF_POSITIONS)[number]
+
+export const PROJECT_STAFF_POSITION_LABELS: Record<ProjectStaffPosition, string> = {
+  prof_supervisor: "专业监理工程师",
+  safety_supervisor: "安全监理工程师",
+  inspector: "监理员",
+}
+
+export type ProjectStaffMember = {
+  id: string
+  tenantMemberId: string
+  name: string
+  position: ProjectStaffPosition
+  createdAt: string
+}
+
+export type AddProjectStaffInput = {
+  tenantMemberId: string
+  position: ProjectStaffPosition
+}
+
+export type UpdateProjectStaffPositionInput = {
+  position: ProjectStaffPosition
+}
+
 export type CreateCompanyProjectInput = {
   name: string
   startDate: string
@@ -161,4 +193,41 @@ export function batchDeleteCompanyProjects(
 
 export function deleteCompanyProject(projectId: string): Promise<ApiResult<undefined>> {
   return apiRequest(`/company/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" })
+}
+
+export function listProjectStaff(
+  projectId: string,
+): Promise<ApiResult<{ staff: ProjectStaffMember[] }>> {
+  return apiRequest(`/company/projects/${encodeURIComponent(projectId)}/staff`)
+}
+
+export function addProjectStaffMember(
+  projectId: string,
+  input: AddProjectStaffInput,
+): Promise<ApiResult<ProjectStaffMember>> {
+  return apiRequest(`/company/projects/${encodeURIComponent(projectId)}/staff`, {
+    method: "POST",
+    body: input,
+  })
+}
+
+export function updateProjectStaffPosition(
+  projectId: string,
+  projectMemberId: string,
+  input: UpdateProjectStaffPositionInput,
+): Promise<ApiResult<ProjectStaffMember>> {
+  return apiRequest(
+    `/company/projects/${encodeURIComponent(projectId)}/staff/${encodeURIComponent(projectMemberId)}`,
+    { method: "PATCH", body: input },
+  )
+}
+
+export function removeProjectStaffMember(
+  projectId: string,
+  projectMemberId: string,
+): Promise<ApiResult<undefined>> {
+  return apiRequest(
+    `/company/projects/${encodeURIComponent(projectId)}/staff/${encodeURIComponent(projectMemberId)}`,
+    { method: "DELETE" },
+  )
 }

@@ -9,6 +9,7 @@ import type {
   ChiefCandidate,
   CompanyProject,
   CompanyProjectList,
+  ProjectStaffMember,
 } from "@/lib/api/company-projects"
 
 import { CompanyProjectsPage, type CompanyProjectsApi } from "./company-projects-page"
@@ -48,7 +49,41 @@ function listResult(items: CompanyProject[]): ApiResult<CompanyProjectList> {
   }
 }
 
-function createApi(items: CompanyProject[] = [PENDING_PROJECT, CLOSED_PROJECT]): CompanyProjectsApi {
+const STAFF_PROF: ProjectStaffMember = {
+  id: "44444444-4444-4444-8444-444444444444",
+  tenantMemberId: "55555555-5555-4555-8555-555555555555",
+  name: "测试-专监甲（演示）",
+  position: "prof_supervisor",
+  createdAt: "2026-01-01T00:00:00.000Z",
+}
+
+const STAFF_INSPECTOR: ProjectStaffMember = {
+  id: "66666666-6666-4666-8666-666666666666",
+  tenantMemberId: "77777777-7777-4777-8777-777777777777",
+  name: "测试-监理员乙（演示）",
+  position: "inspector",
+  createdAt: "2026-01-02T00:00:00.000Z",
+}
+
+const CANDIDATE_A: ChiefCandidate = {
+  id: "88888888-8888-4888-8888-888888888888",
+  displayName: "测试-候选甲（演示）",
+}
+
+const CANDIDATE_B: ChiefCandidate = {
+  id: "99999999-9999-4999-8999-999999999999",
+  displayName: "测试-候选乙（演示）",
+}
+
+type CreateApiOptions = {
+  candidates?: ChiefCandidate[]
+  staff?: Record<string, ProjectStaffMember[]>
+}
+
+function createApi(
+  items: CompanyProject[] = [PENDING_PROJECT, CLOSED_PROJECT],
+  options: CreateApiOptions = {},
+): CompanyProjectsApi {
   const mutatedProject = {
     id: PENDING_PROJECT.id,
     code: PENDING_PROJECT.code,
@@ -57,6 +92,10 @@ function createApi(items: CompanyProject[] = [PENDING_PROJECT, CLOSED_PROJECT]):
     startDate: PENDING_PROJECT.startDate,
     endDate: PENDING_PROJECT.endDate,
   }
+  const candidates = options.candidates ?? []
+  const staffByProject = new Map<string, ProjectStaffMember[]>(
+    Object.entries(options.staff ?? {}).map(([projectId, staff]) => [projectId, [...staff]]),
+  )
   return {
     listCompanyProjects: vi.fn(
       async (): Promise<ApiResult<CompanyProjectList>> => listResult(items),
@@ -64,7 +103,7 @@ function createApi(items: CompanyProject[] = [PENDING_PROJECT, CLOSED_PROJECT]):
     listChiefCandidates: vi.fn(
       async (): Promise<ApiResult<{ members: ChiefCandidate[] }>> => ({
         ok: true,
-        data: { members: [] },
+        data: { members: candidates },
       }),
     ),
     createCompanyProject: vi.fn(
@@ -99,6 +138,59 @@ function createApi(items: CompanyProject[] = [PENDING_PROJECT, CLOSED_PROJECT]):
     ),
     deleteCompanyProject: vi.fn(
       async (): Promise<ApiResult<undefined>> => ({ ok: true, data: undefined }),
+    ),
+    listProjectStaff: vi.fn(
+      async (projectId: string): Promise<ApiResult<{ staff: ProjectStaffMember[] }>> => ({
+        ok: true,
+        data: { staff: [...(staffByProject.get(projectId) ?? [])] },
+      }),
+    ),
+    addProjectStaffMember: vi.fn(
+      async (
+        projectId: string,
+        input: { tenantMemberId: string; position: ProjectStaffMember["position"] },
+      ): Promise<ApiResult<ProjectStaffMember>> => {
+        const member: ProjectStaffMember = {
+          id: `staff-${input.tenantMemberId}`,
+          tenantMemberId: input.tenantMemberId,
+          name:
+            candidates.find((candidate) => candidate.id === input.tenantMemberId)?.displayName ??
+            "测试-新成员（演示）",
+          position: input.position,
+          createdAt: "2026-01-03T00:00:00.000Z",
+        }
+        staffByProject.set(projectId, [...(staffByProject.get(projectId) ?? []), member])
+        return { ok: true, data: member }
+      },
+    ),
+    updateProjectStaffPosition: vi.fn(
+      async (
+        projectId: string,
+        projectMemberId: string,
+        input: { position: ProjectStaffMember["position"] },
+      ): Promise<ApiResult<ProjectStaffMember>> => {
+        const staff = staffByProject.get(projectId) ?? []
+        const target = staff.find((member) => member.id === projectMemberId)
+        if (target === undefined) {
+          throw new Error("测试桩：找不到项目成员")
+        }
+        const updated: ProjectStaffMember = { ...target, position: input.position }
+        staffByProject.set(
+          projectId,
+          staff.map((member) => (member.id === projectMemberId ? updated : member)),
+        )
+        return { ok: true, data: updated }
+      },
+    ),
+    removeProjectStaffMember: vi.fn(
+      async (projectId: string, projectMemberId: string): Promise<ApiResult<undefined>> => {
+        const staff = staffByProject.get(projectId) ?? []
+        staffByProject.set(
+          projectId,
+          staff.filter((member) => member.id !== projectMemberId),
+        )
+        return { ok: true, data: undefined }
+      },
     ),
   }
 }
@@ -289,5 +381,204 @@ describe("公司项目管理页：新建表单校验", () => {
 
     expect(await within(dialog).findByText("结束时间不能早于开始时间")).toBeInTheDocument()
     expect(api.createCompanyProject).not.toHaveBeenCalled()
+  })
+})
+
+describe("公司项目管理页：普通人员维护", () => {
+  const permissions = new Set([
+    "company.project.view",
+    "company.project.manage",
+    "company.project.delete",
+  ])
+
+  async function openStaffDialog(api: CompanyProjectsApi, project: CompanyProject) {
+    const user = userEvent.setup()
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    await waitFor(() => {
+      expect(screen.getByText(project.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(project.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "普通人员" }))
+    const dialog = await screen.findByRole("dialog", { name: "普通人员维护" })
+    await waitFor(() => {
+      expect(api.listProjectStaff).toHaveBeenCalledWith(project.id)
+    })
+    return { user, dialog }
+  }
+
+  it("有管理权限：可添加、改岗、移出，请求体正确且添加后同一人不再出现在候选", async () => {
+    const api = createApi([PENDING_PROJECT], {
+      candidates: [CANDIDATE_A, CANDIDATE_B],
+      staff: { [PENDING_PROJECT.id]: [STAFF_PROF, STAFF_INSPECTOR] },
+    })
+    const { user, dialog } = await openStaffDialog(api, PENDING_PROJECT)
+
+    // 在册人员按姓名 + 岗位中文名展示。
+    expect(within(dialog).getByText(STAFF_PROF.name)).toBeInTheDocument()
+    expect(within(dialog).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()
+    expect(within(dialog).getByText("专业监理工程师")).toBeInTheDocument()
+    expect(within(dialog).getByText("监理员")).toBeInTheDocument()
+
+    // 添加人员：选候选人与岗位后 POST 的 body 只含 tenantMemberId + position。
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    await user.click(await screen.findByRole("option", { name: CANDIDATE_A.displayName }))
+    await user.click(within(dialog).getByRole("combobox", { name: "岗位" }))
+    await user.click(await screen.findByRole("option", { name: "安全监理工程师" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledWith(PENDING_PROJECT.id, {
+        tenantMemberId: CANDIDATE_A.id,
+        position: "safety_supervisor",
+      })
+    })
+    expect(api.addProjectStaffMember).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(within(dialog).getByText(CANDIDATE_A.displayName)).toBeInTheDocument()
+    })
+
+    // 添加后同一人从候选排除，其他候选人仍可选。
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    await screen.findByRole("option", { name: CANDIDATE_B.displayName })
+    expect(
+      screen.queryByRole("option", { name: CANDIDATE_A.displayName }),
+    ).not.toBeInTheDocument()
+    await user.keyboard("{Escape}")
+
+    // 改岗：PATCH 只提交 position。
+    const profRow = within(dialog).getByText(STAFF_PROF.name).closest("li")
+    expect(profRow).not.toBeNull()
+    await user.click(
+      within(profRow as HTMLElement).getByRole("combobox", {
+        name: `${STAFF_PROF.name} 的岗位`,
+      }),
+    )
+    await user.click(await screen.findByRole("option", { name: "监理员" }))
+    await waitFor(() => {
+      expect(api.updateProjectStaffPosition).toHaveBeenCalledWith(
+        PENDING_PROJECT.id,
+        STAFF_PROF.id,
+        { position: "inspector" },
+      )
+    })
+
+    // 移出：确认后 DELETE。
+    await user.click(
+      within(dialog).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
+    )
+    const confirm = screen.getByRole("dialog", { name: "移出人员？" })
+    await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
+    await waitFor(() => {
+      expect(api.removeProjectStaffMember).toHaveBeenCalledWith(
+        PENDING_PROJECT.id,
+        STAFF_INSPECTOR.id,
+      )
+    })
+    expect(api.removeProjectStaffMember).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(within(dialog).queryByText(STAFF_INSPECTOR.name)).not.toBeInTheDocument()
+    })
+  })
+
+  it("同一岗位可以添加第二人，不限制岗位人数", async () => {
+    const api = createApi([PENDING_PROJECT], {
+      candidates: [CANDIDATE_A, CANDIDATE_B],
+      staff: { [PENDING_PROJECT.id]: [STAFF_PROF] },
+    })
+    const { user, dialog } = await openStaffDialog(api, PENDING_PROJECT)
+
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    await user.click(await screen.findByRole("option", { name: CANDIDATE_A.displayName }))
+    await user.click(within(dialog).getByRole("combobox", { name: "岗位" }))
+    await user.click(await screen.findByRole("option", { name: "专业监理工程师" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledWith(PENDING_PROJECT.id, {
+        tenantMemberId: CANDIDATE_A.id,
+        position: "prof_supervisor",
+      })
+    })
+
+    await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
+    await user.click(await screen.findByRole("option", { name: CANDIDATE_B.displayName }))
+    await user.click(within(dialog).getByRole("combobox", { name: "岗位" }))
+    await user.click(await screen.findByRole("option", { name: "专业监理工程师" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledTimes(2)
+    })
+    expect(api.addProjectStaffMember).toHaveBeenLastCalledWith(PENDING_PROJECT.id, {
+      tenantMemberId: CANDIDATE_B.id,
+      position: "prof_supervisor",
+    })
+    expect(within(dialog).getByText(STAFF_PROF.name)).toBeInTheDocument()
+    expect(within(dialog).getByText(CANDIDATE_A.displayName)).toBeInTheDocument()
+    expect(within(dialog).getByText(CANDIDATE_B.displayName)).toBeInTheDocument()
+  })
+
+  it("无 company.project.manage 权限：看不到普通人员入口，也不拉取 staff", async () => {
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+
+    expect(screen.queryByRole("button", { name: "普通人员" })).not.toBeInTheDocument()
+    expect(api.listProjectStaff).not.toHaveBeenCalled()
+    expect(api.addProjectStaffMember).not.toHaveBeenCalled()
+    expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
+    expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
+  })
+
+  it("已结束项目不提供普通人员入口，也不发出任何 staff 写请求", async () => {
+    const api = createApi([CLOSED_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(CLOSED_PROJECT.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(CLOSED_PROJECT.name).closest("tr")
+    expect(row).not.toBeNull()
+
+    expect(
+      within(row as HTMLElement).queryByRole("button", { name: "普通人员" }),
+    ).not.toBeInTheDocument()
+    expect(api.listProjectStaff).not.toHaveBeenCalled()
+    expect(api.addProjectStaffMember).not.toHaveBeenCalled()
+    expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
+    expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
+  })
+
+  it("新建项目保存前没有 projectId，不调用任何 staff 接口", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    expect(within(dialog).queryByRole("button", { name: "添加人员" })).not.toBeInTheDocument()
+
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
+      target: { value: "演示项目-新建普通人员（测试）" },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/开始时间/), {
+      target: { value: "2026-02-01" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.listProjectStaff).not.toHaveBeenCalled()
+    expect(api.addProjectStaffMember).not.toHaveBeenCalled()
+    expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
+    expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
   })
 })

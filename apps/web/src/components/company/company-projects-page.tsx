@@ -22,14 +22,18 @@ import {
 import {
   COMPANY_PROJECT_STATUSES,
   COMPANY_PROJECT_STATUS_LABELS,
+  addProjectStaffMember,
   batchCloseCompanyProjects,
   batchDeleteCompanyProjects,
   createCompanyProject,
   deleteCompanyProject,
   listChiefCandidates,
   listCompanyProjects,
+  listProjectStaff,
+  removeProjectStaffMember,
   transitionCompanyProject,
   updateCompanyProject,
+  updateProjectStaffPosition,
   type ChiefCandidate,
   type CompanyProject,
   type CompanyProjectList,
@@ -46,6 +50,7 @@ import {
   validateProjectForm,
   type ProjectFormValues,
 } from "./project-management"
+import { ProjectStaffDialog } from "./project-staff-dialog"
 
 export type CompanyProjectsApi = {
   listCompanyProjects: (query: {
@@ -61,6 +66,10 @@ export type CompanyProjectsApi = {
   batchCloseCompanyProjects: typeof batchCloseCompanyProjects
   batchDeleteCompanyProjects: typeof batchDeleteCompanyProjects
   deleteCompanyProject: typeof deleteCompanyProject
+  listProjectStaff: typeof listProjectStaff
+  addProjectStaffMember: typeof addProjectStaffMember
+  updateProjectStaffPosition: typeof updateProjectStaffPosition
+  removeProjectStaffMember: typeof removeProjectStaffMember
 }
 
 const defaultApi: CompanyProjectsApi = {
@@ -72,6 +81,10 @@ const defaultApi: CompanyProjectsApi = {
   batchCloseCompanyProjects,
   batchDeleteCompanyProjects,
   deleteCompanyProject,
+  listProjectStaff,
+  addProjectStaffMember,
+  updateProjectStaffPosition,
+  removeProjectStaffMember,
 }
 
 const PAGE_SIZE = 10
@@ -132,6 +145,7 @@ export function CompanyProjectsPage({
   const [formDirty, setFormDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
+  const [staffProject, setStaffProject] = useState<CompanyProject | null>(null)
 
   useEffect(() => {
     if (!canManage) return
@@ -418,9 +432,14 @@ export function CompanyProjectsPage({
         render: (row) => (
           <div className="flex flex-wrap items-center gap-1">
             {canManage && row.status !== "closed" ? (
-              <Button size="sm" variant="ghost" onClick={() => openEdit(row)}>
-                编辑
-              </Button>
+              <>
+                <Button size="sm" variant="ghost" onClick={() => setStaffProject(row)}>
+                  普通人员
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => openEdit(row)}>
+                  编辑
+                </Button>
+              </>
             ) : null}
             {canManage
               ? PROJECT_STATUS_TRANSITIONS[row.status].map((target) => (
@@ -607,6 +626,17 @@ export function CompanyProjectsPage({
         }}
         onSave={saveEditor}
         className={saving ? "pointer-events-none opacity-80" : undefined}
+      />
+
+      <ProjectStaffDialog
+        open={staffProject !== null}
+        onOpenChange={(open) => {
+          if (!open) setStaffProject(null)
+        }}
+        project={staffProject}
+        candidates={candidates}
+        readOnly={staffProject?.status === "closed"}
+        api={api}
       />
     </div>
   )
