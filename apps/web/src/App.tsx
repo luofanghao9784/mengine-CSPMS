@@ -39,9 +39,11 @@ function AuthenticatedAppRouter() {
     navigateTo("/login", { replace: true })
   }, [session])
 
-  const handlePasswordChanged = useCallback(async () => {
+  const handlePasswordChanged = useCallback(() => {
+    // F-94g：改密成功后旧会话已被服务端全部吊销，不再调用必然 401 的 /auth/logout；
+    // 只清本地令牌与会话状态，让登录页稳定展示改密成功通知。
     persistLoginNotice("密码已修改，请重新登录")
-    await session.logout()
+    session.clearSessionAfterPasswordChange()
     navigateTo("/login", { replace: true })
   }, [session])
 

@@ -42,6 +42,7 @@ const authenticatedSession: SessionContextValue = {
   setCurrentTenantId: () => {},
   login: vi.fn(),
   applyIssuedToken: vi.fn(),
+  clearSessionAfterPasswordChange: vi.fn(),
   logout: vi.fn(),
   refreshMe: vi.fn(),
 }
