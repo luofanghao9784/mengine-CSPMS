@@ -103,6 +103,10 @@ describe('需要真实数据库：迁移与重置', () => {
           ),
         );
 
+        // 循环之外再整体断言一次：并发数量与全部退出码都要符合预期。
+        expect(results).toHaveLength(schemas.length);
+        expect(results.map((result) => result.code)).toEqual(schemas.map(() => 0));
+
         for (const result of results) {
           expect(result.code, result.output).toBe(0);
         }
