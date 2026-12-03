@@ -90,6 +90,9 @@ function createApi(
   resetPassword: ReturnType<typeof vi.fn>
   remove: ReturnType<typeof vi.fn>
   batchDelete: ReturnType<typeof vi.fn>
+  uploadSignature: ReturnType<typeof vi.fn>
+  removeSignature: ReturnType<typeof vi.fn>
+  getSignature: ReturnType<typeof vi.fn>
 } {
   const effectiveViewer = viewer ?? { isOwner: true, canManage: true }
   const roles: CompanyMemberRoleOption[] = [
@@ -123,17 +126,39 @@ function createApi(
     ok: true,
     data: { results: ids.map((id) => ({ id, ok: true })) },
   }))
+  const uploadSignature = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { hasSignature: true },
+  })
+  const removeSignature = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { hasSignature: false },
+  })
+  const getSignature = vi.fn().mockResolvedValue({
+    ok: true,
+    data: { blob: new Blob(["测试-电子签名（测试）"], { type: "image/png" }) },
+  })
   const list = vi.fn().mockResolvedValue({ ok: true, data: listBody(items, viewer) })
   const get = vi.fn().mockImplementation(async (memberId: string) => {
     const row = items.find((item) => item.id === memberId) ?? MEMBER_ROW
     return {
       ok: true,
-      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-03T08:00:00.000Z" },
+      data: {
+        ...row,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+        hasSignature: false,
+      },
     }
   })
   const updateProfile = vi.fn().mockResolvedValue({
     ok: true,
-    data: { ...MEMBER_ROW, idCardLast6: "123456", updatedAt: "2026-01-05T08:00:00.000Z" },
+    data: {
+      ...MEMBER_ROW,
+      idCardLast6: "123456",
+      updatedAt: "2026-01-05T08:00:00.000Z",
+      hasSignature: false,
+    },
   })
   const api: CompanyMembersApi = {
     listRoles,
@@ -146,6 +171,9 @@ function createApi(
     resetPassword,
     remove,
     batchDelete,
+    uploadSignature,
+    removeSignature,
+    getSignature,
   }
   return {
     api,
@@ -159,6 +187,9 @@ function createApi(
     resetPassword,
     remove,
     batchDelete,
+    uploadSignature,
+    removeSignature,
+    getSignature,
   }
 }
 
@@ -179,6 +210,16 @@ async function renderPage(options: {
     expect(harness.listRoles).toHaveBeenCalledTimes(1)
   })
   return harness
+}
+
+/** jsdom 没有实现 object URL，用例里用递增的假地址验证预览与释放。 */
+function stubObjectUrls() {
+  let sequence = 0
+  const createObjectURL = vi.fn(() => `blob:测试电子签名-${++sequence}`)
+  const revokeObjectURL = vi.fn()
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL })
+  return { createObjectURL, revokeObjectURL }
 }
 
 describe("CompanyMembersPage 列表与操作显隐", () => {
@@ -868,5 +909,172 @@ describe("CompanyMembersPage 删除与批量删除", () => {
     await user.click(batchButton)
     expect(screen.queryByRole("dialog", { name: "批量删除成员" })).not.toBeInTheDocument()
     expect(harness.batchDelete).not.toHaveBeenCalled()
+  })
+})
+
+describe("CompanyMembersPage 电子签名", () => {
+  it("正向：picture-card 只保留 1 张，再选即替换且不点保存不上传；input 无 accept", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    const input = within(dialog).getByLabelText("选择电子签名文件")
+    expect(input).not.toHaveAttribute("accept")
+    expect(input).not.toHaveAttribute("multiple")
+
+    const first = new File(["测试-第一张签名内容"], "签名一（测试）.txt", { type: "text/plain" })
+    await user.upload(input, first)
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(within(dialog).getByText("签名一（测试）.txt")).toBeInTheDocument()
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    const second = new File(["测试-第二张签名内容"], "签名二（测试）.bin", {
+      type: "application/octet-stream",
+    })
+    await user.upload(input, second)
+    await waitFor(() => {
+      expect(within(dialog).getByText("签名二（测试）.bin")).toBeInTheDocument()
+    })
+    expect(within(dialog).getAllByAltText("电子签名预览")).toHaveLength(1)
+    expect(within(dialog).queryByText("签名一（测试）.txt")).not.toBeInTheDocument()
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    // 删除待上传的一张：不入库、不调用接口。
+    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
+  })
+
+  it("正向：点保存后才上传，成功后提示资料与签名已保存", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    const input = within(dialog).getByLabelText("选择电子签名文件")
+    await user.upload(
+      input,
+      new File(["测试-任意内容都可以"], "任意扩展名（测试）.weird", { type: "text/plain" }),
+    )
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.uploadSignature).toHaveBeenCalledWith("m-user", expect.any(File))
+    })
+    expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
+    })
+    expect(screen.getByText("成员资料与电子签名已保存。")).toBeInTheDocument()
+    expect(harness.list).toHaveBeenCalledTimes(2)
+  })
+
+  it("反向：签名上传失败时资料仍已保存，对话框保留并提示明确错误", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.uploadSignature.mockResolvedValue({
+      ok: false,
+      error: { message: "电子签名上传失败（测试）", code: "INVALID_REQUEST" },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await user.upload(
+      within(dialog).getByLabelText("选择电子签名文件"),
+      new File(["测试-失败签名"], "失败（测试）.txt", { type: "text/plain" }),
+    )
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.uploadSignature).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.updateProfile).toHaveBeenCalledTimes(1)
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "资料已保存，但电子签名上传失败：电子签名上传失败（测试）",
+    )
+    expect(screen.getByRole("dialog", { name: "编辑成员资料" })).toBeInTheDocument()
+    expect(screen.queryByText("成员资料与电子签名已保存。")).not.toBeInTheDocument()
+    // 资料已经保存，列表回读一次确认页面不丢已保存内容。
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it("正向：已有签名通过带权限接口预览，删除后保存才调用 DELETE", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...MEMBER_ROW,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+        hasSignature: true,
+      },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    await waitFor(() => {
+      expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
+    })
+    expect(harness.getSignature).toHaveBeenCalledWith("m-user")
+
+    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
+    expect(harness.removeSignature).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.removeSignature).toHaveBeenCalledWith("m-user")
+    })
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
+    })
+    expect(screen.getByText("成员资料与电子签名已保存。")).toBeInTheDocument()
+  })
+
+  it("反向：锁定目标只有只读详情，没有签名上传/删除控件也不取预览", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = await renderPage({
+      items: [OWNER_ROW],
+      canManage: true,
+      viewer: { isOwner: false, canManage: true },
+    })
+    harness.get.mockResolvedValue({
+      ok: true,
+      data: {
+        ...OWNER_ROW,
+        idCardLast6: "123456",
+        updatedAt: "2026-01-01T08:00:00.000Z",
+        hasSignature: true,
+      },
+    })
+
+    await user.click(
+      screen.getByRole("button", { name: `查看 ${OWNER_ROW.name} 的资料` }),
+    )
+    const dialog = await screen.findByRole("dialog", { name: "成员详情" })
+    expect(within(dialog).queryByLabelText("选择电子签名文件")).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "上传电子签名" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "删除电子签名" })).not.toBeInTheDocument()
+    expect(harness.getSignature).not.toHaveBeenCalled()
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+    expect(harness.uploadSignature).not.toHaveBeenCalled()
   })
 })

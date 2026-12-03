@@ -96,6 +96,12 @@ model TenantMember {
   isOwner   Boolean  @default(false) @map("is_owner")
   partyId   String?  @map("party_id") @db.Uuid
   isActive  Boolean  @default(true) @map("is_active")
+  // F-95e 成员电子签名元数据：文件本体在本地存储，存储键由服务端生成，不返回前端。
+  signatureStorageKey  String?   @map("signature_storage_key")
+  signatureSizeBytes   BigInt?   @map("signature_size_bytes")
+  // 客户端声明的类型，仅用于读取时决定能否按位图输出，不参与上传校验。
+  signatureContentType String?   @map("signature_content_type")
+  signatureUpdatedAt   DateTime? @map("signature_updated_at") @db.Timestamptz(6)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 

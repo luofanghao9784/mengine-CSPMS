@@ -21,6 +21,7 @@ import { bumpTokenVersion } from './users.ts';
 const COMPANY_MEMBER_RANKED = `WITH ranked AS (
   SELECT m.id, m.tenant_id, m.user_id, m.kind, m.party_id, m.role_id,
          m.is_owner, m.is_active, m.created_at,
+         (m.signature_storage_key IS NOT NULL) AS has_signature,
          r.code AS role_code,
          u.display_name, u.phone, u.is_active AS user_is_active,
          u.id_card_last6, u.updated_at AS user_updated_at,
@@ -37,6 +38,8 @@ interface CompanyMemberRow {
   role_code: string | null;
   is_owner: boolean;
   is_active: boolean;
+  /** F-95e：成员是否有电子签名；只进详情，不进列表。 */
+  has_signature: boolean;
   created_at: Date;
   display_name: string;
   phone: string;
@@ -67,6 +70,8 @@ export interface CompanyMemberDetail extends CompanyMemberSummary {
   readonly idCardLast6: string | null;
   /** 取 `users.updated_at`，供资料编辑做并发校验。 */
   readonly updatedAt: string;
+  /** F-95e：是否已有电子签名；不返回存储键或文件内容。 */
+  readonly hasSignature: boolean;
 }
 
 export interface CompanyMemberListQuery {
@@ -125,6 +130,7 @@ function toDetail(
     ...toSummary(row, currentUserId),
     idCardLast6: canManage ? row.id_card_last6 : (redactIdCard(row.id_card_last6) ?? null),
     updatedAt: row.user_updated_at.toISOString(),
+    hasSignature: row.has_signature,
   };
 }
 
@@ -151,7 +157,8 @@ export async function listCompanyMembers(
   const rows = await db.query<CompanyMemberRow>(
     `${COMPANY_MEMBER_RANKED}
      SELECT id, user_id, role_code, is_owner, is_active, created_at,
-            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
+            display_name, phone, user_is_active, id_card_last6, user_updated_at,
+            has_signature, seq
      FROM ranked
      ${filterSql}
      ORDER BY seq
@@ -182,7 +189,8 @@ export async function findCompanyMemberDetail(
   const result = await db.query<CompanyMemberRow>(
     `${COMPANY_MEMBER_RANKED}
      SELECT id, user_id, role_code, is_owner, is_active, created_at,
-            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
+            display_name, phone, user_is_active, id_card_last6, user_updated_at,
+            has_signature, seq
      FROM ranked
      WHERE id = $2`,
     [scope.tenantId, memberId],
@@ -201,7 +209,8 @@ export async function findCompanyMemberProfile(
   const result = await db.query<CompanyMemberRow>(
     `${COMPANY_MEMBER_RANKED}
      SELECT id, user_id, role_code, is_owner, is_active, created_at,
-            display_name, phone, user_is_active, id_card_last6, user_updated_at, seq
+            display_name, phone, user_is_active, id_card_last6, user_updated_at,
+            has_signature, seq
      FROM ranked
      WHERE id = $2`,
     [scope.tenantId, memberId],

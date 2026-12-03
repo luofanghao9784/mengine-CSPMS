@@ -1628,6 +1628,7 @@ describe('F-35 公司成员管理接口', () => {
                 'canDelete',
                 'createdAt',
                 'employeeCode',
+                'hasSignature',
                 'id',
                 'idCardLast6',
                 'isOwner',

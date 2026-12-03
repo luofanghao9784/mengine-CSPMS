@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import multipart from '@fastify/multipart';
 import { z } from 'zod';
 
 import {
@@ -21,11 +22,18 @@ import {
   setCompanyMemberActive,
   setCompanyMemberRole,
   updateCompanyMemberProfile,
+  type CompanyMemberDetail,
   type CompanyMemberSummary,
 } from '../data/company-members.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import {
+  clearCompanyMemberSignature,
+  findCompanyMemberSignature,
+  setCompanyMemberSignature,
+  type CompanyMemberSignatureRecord,
+} from '../data/member-signatures.ts';
 import {
   addTenantMember,
   findRoleIdByCode,
@@ -39,6 +47,16 @@ import {
 } from '../data/users.ts';
 import type { ApiEnv } from '../env.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
+import {
+  createMemberSignatureStorageKey,
+  EmptyFileError,
+  FileTooLargeError,
+  readStoredFile,
+  removeStoredFile,
+  stageArchiveFile,
+  StoragePathError,
+  type StagedArchiveFile,
+} from '../files/storage.ts';
 import type { AppLogger } from '../logging.ts';
 import type { TenantScope } from '../permissions/scope.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
@@ -251,6 +269,82 @@ async function loadActorMember(
   return actor;
 }
 
+interface MemberProfileEditDenial {
+  readonly status: number;
+  readonly code: ErrorCode;
+  readonly message: string;
+}
+
+/**
+ * F-95e：「资料编辑」与签名上传/删除共用同一套目标规则，不复制、不放宽。
+ * 顺序与既有 PATCH /company/members/:memberId 完全一致：
+ * 主管理员 → 非主管理员改公司管理员 → 平台管理员/跨公司账号锁定。
+ */
+async function memberProfileEditDenial(
+  db: Db,
+  scope: TenantScope,
+  target: Pick<CompanyMemberDetail, 'id' | 'isOwner' | 'roleCode'>,
+  actor: { readonly isOwner: boolean },
+): Promise<MemberProfileEditDenial | null> {
+  if (target.isOwner) {
+    return {
+      status: 409,
+      code: ERROR_CODES.cannotModifyOwner,
+      message: '不能编辑主管理员的资料',
+    };
+  }
+  if (target.roleCode === 'company_admin' && !actor.isOwner) {
+    return {
+      status: 403,
+      code: ERROR_CODES.forbidden,
+      message: '只有主管理员能编辑公司管理员',
+    };
+  }
+
+  // 与 #149 重置锁定一致：改的是全局用户资料，平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
+  // 统一文案，不披露具体原因；本检查位于既有拒绝路径之后、任何写入之前。
+  const lockTarget = await findCompanyMemberPasswordResetTarget(db, scope, target.id);
+  if (lockTarget !== null && (lockTarget.isPlatformAdmin || lockTarget.hasOtherTenantMembership)) {
+    return {
+      status: 403,
+      code: ERROR_CODES.forbidden,
+      message: '该账号不能由公司管理员修改，请联系平台管理员',
+    };
+  }
+  return null;
+}
+
+/** 资料编辑与签名写操作共用的目标/操作者判定；拒绝时已发送响应并返回 null。 */
+async function authorizeProfileEdit(
+  db: Db,
+  scope: TenantScope,
+  memberId: string,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<{ readonly target: CompanyMemberDetail; readonly actorIsOwner: boolean } | null> {
+  const target = await findCompanyMemberProfile(
+    db,
+    scope,
+    memberId,
+    request.access!.userId,
+    true,
+  );
+  if (target === null) {
+    memberNotFound(reply, request.id);
+    return null;
+  }
+  const actor = await loadActorMember(db, scope, request, reply);
+  if (actor === null) {
+    return null;
+  }
+  const denial = await memberProfileEditDenial(db, scope, target, actor);
+  if (denial !== null) {
+    sendError(reply, request.id, denial.status, denial.code, denial.message);
+    return null;
+  }
+  return { target, actorIsOwner: actor.isOwner };
+}
+
 function memberResponse(member: CompanyMemberSummary) {
   return member;
 }
@@ -333,6 +427,107 @@ function memberDeleteFailureFromDataError(
     return { code: ERROR_CODES.cannotModifyOwner, message: '不能删除主管理员' };
   }
   return null;
+}
+
+function statusCodeOf(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null || !('statusCode' in error)) {
+    return undefined;
+  }
+  const code = (error as { statusCode?: unknown }).statusCode;
+  return typeof code === 'number' ? code : undefined;
+}
+
+function errorCodeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return undefined;
+  }
+  const code = (error as { code?: unknown }).code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * F-95e：签名上传只沿用存储基础设施错误口径，不做任何类型白名单或更小的业务大小上限。
+ * 413 来自现有 multipart/存储的 FILE_MAX_BYTES；空文件沿用 storage 的 EmptyFileError。
+ */
+function handleSignatureStorageError(
+  error: unknown,
+  reply: FastifyReply,
+  requestId: string,
+): boolean {
+  if (errorCodeOf(error) === 'FST_FILES_LIMIT') {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '一次只能上传一个文件');
+    return true;
+  }
+  if (error instanceof FileTooLargeError || statusCodeOf(error) === 413) {
+    sendError(reply, requestId, 413, ERROR_CODES.fileTooLarge, '文件超过大小上限');
+    return true;
+  }
+  if (error instanceof EmptyFileError) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '文件内容为空');
+    return true;
+  }
+  if (error instanceof StoragePathError) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    return true;
+  }
+  const clientStatus = statusCodeOf(error);
+  if (clientStatus !== undefined && clientStatus >= 400 && clientStatus < 500 && clientStatus !== 413) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    return true;
+  }
+  return false;
+}
+
+/** 读取时的执行安全兜底，不是上传校验：只有安全位图类声明类型才原样输出。 */
+const SIGNATURE_SAFE_BITMAP_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
+
+function declaredSignatureTypeIsSafe(contentType: string): boolean {
+  if (/[\r\n]/u.test(contentType)) {
+    return false;
+  }
+  const base = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
+  return SIGNATURE_SAFE_BITMAP_TYPES.has(base);
+}
+
+function sendSignatureHeaders(
+  reply: FastifyReply,
+  record: CompanyMemberSignatureRecord,
+  sizeBytes: number,
+): void {
+  const safeBitmap = declaredSignatureTypeIsSafe(record.contentType);
+  reply
+    .header('X-Content-Type-Options', 'nosniff')
+    .header('Content-Type', safeBitmap ? record.contentType : 'application/octet-stream')
+    .header('Content-Disposition', `${safeBitmap ? 'inline' : 'attachment'}; filename="signature"`)
+    .header('Content-Security-Policy', 'sandbox')
+    .header('Cache-Control', 'private, no-store')
+    .header('Content-Length', String(sizeBytes));
+}
+
+/** 清理旧/失败文件只记日志，不回滚已成功的数据库写入（沿用既有孤儿文件清理口径）。 */
+async function removeSignatureFile(
+  deps: CompanyMembersRoutesDeps,
+  request: FastifyRequest,
+  storageKey: string,
+  message: string,
+): Promise<void> {
+  try {
+    await removeStoredFile(deps.env.FILE_STORAGE_DIR, storageKey);
+  } catch (error) {
+    deps.logger.warn(
+      {
+        requestId: request.id,
+        errorName: error instanceof Error ? error.name : 'unknown',
+        errorCode: errorCodeOf(error),
+      },
+      message,
+    );
+  }
 }
 
 export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyMembersRoutesDeps): void {
@@ -494,6 +689,263 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
       }
     },
   );
+
+  // F-95e：成员电子签名。GET 用 view 权限，跨公司/不存在/无签名一律 404；
+  // 上传/删除与「资料编辑」共用同一套目标规则，拒绝时在读文件/写库之前返回。
+  app.get(
+    '/company/members/:memberId/signature',
+    { config: { access: { permission: 'company.member.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const record = await findCompanyMemberSignature(deps.db, scope, params.data.memberId);
+        if (record === null) {
+          memberNotFound(reply, request.id);
+          return;
+        }
+        let content: Buffer;
+        try {
+          content = await readStoredFile(deps.env.FILE_STORAGE_DIR, record.storageKey);
+        } catch (error) {
+          deps.logger.warn(
+            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+            'member signature missing on disk',
+          );
+          memberNotFound(reply, request.id);
+          return;
+        }
+        sendSignatureHeaders(reply, record, content.length);
+        reply.send(content);
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.delete(
+    '/company/members/:memberId/signature',
+    { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      if (deps.db === null) {
+        databaseUnavailable(reply, request.id);
+        return;
+      }
+      const scope = getScope(request, reply);
+      if (scope === null) {
+        return;
+      }
+      const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        invalidRequest(reply, request.id);
+        return;
+      }
+      try {
+        const authorized = await authorizeProfileEdit(
+          deps.db,
+          scope,
+          params.data.memberId,
+          request,
+          reply,
+        );
+        if (authorized === null) {
+          return;
+        }
+        const previousStorageKey = await clearCompanyMemberSignature(
+          deps.db,
+          scope,
+          params.data.memberId,
+        );
+        if (previousStorageKey !== null) {
+          await removeSignatureFile(deps, request, previousStorageKey, 'member signature deletion skipped');
+        }
+        reply
+          .type('application/json; charset=utf-8')
+          .send({ id: params.data.memberId, hasSignature: false });
+      } catch (error) {
+        if (await handleDbError(request, reply, deps, error)) {
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+
+  void app.register(async (signatureScope) => {
+    await signatureScope.register(multipart, {
+      limits: {
+        fileSize: deps.env.FILE_MAX_BYTES,
+        files: 1,
+        fields: 20,
+        fieldSize: 4096,
+        parts: 24,
+      },
+    });
+
+    signatureScope.put(
+      '/company/members/:memberId/signature',
+      { config: { access: { permission: 'company.member.manage', scope: 'tenant' } } },
+      async (request, reply) => {
+        if (deps.db === null) {
+          databaseUnavailable(reply, request.id);
+          return;
+        }
+        const scope = getScope(request, reply);
+        if (scope === null) {
+          return;
+        }
+        const params = z.object({ memberId: z.string().uuid() }).safeParse(request.params);
+        if (!params.success) {
+          invalidRequest(reply, request.id);
+          return;
+        }
+        if (!request.isMultipart()) {
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请使用 multipart 上传文件');
+          return;
+        }
+        if (request.access === undefined) {
+          throw new Error('缺少 request.access：路由应声明权限并由守卫校验');
+        }
+
+        let authorized;
+        try {
+          authorized = await authorizeProfileEdit(
+            deps.db,
+            scope,
+            params.data.memberId,
+            request,
+            reply,
+          );
+        } catch (error) {
+          if (await handleDbError(request, reply, deps, error)) {
+            return;
+          }
+          throw error;
+        }
+        if (authorized === null) {
+          return;
+        }
+
+        const storageKey = createMemberSignatureStorageKey(scope.tenantId);
+        let staged: StagedArchiveFile | undefined;
+        let committed = false;
+
+        try {
+          let contentType = 'application/octet-stream';
+          for await (const part of request.parts()) {
+            if (part.type !== 'file') {
+              continue;
+            }
+            if (staged !== undefined) {
+              part.file.resume();
+              sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '一次只能上传一个文件');
+              return;
+            }
+            // 客户端声明类型只记录，不做任何白名单/文件头校验；用户文件名也不进路径。
+            contentType = part.mimetype.length > 0 ? part.mimetype : 'application/octet-stream';
+            staged = await stageArchiveFile({
+              rootDir: deps.env.FILE_STORAGE_DIR,
+              storageKey,
+              stream: part.file,
+              maxBytes: deps.env.FILE_MAX_BYTES,
+            });
+            if (part.file.truncated) {
+              await staged.abort();
+              staged = undefined;
+              sendError(reply, request.id, 413, ERROR_CODES.fileTooLarge, '文件超过大小上限');
+              return;
+            }
+          }
+
+          if (staged === undefined) {
+            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请选择要上传的文件');
+            return;
+          }
+          const stagedFile = staged;
+          const sizeBytes = stagedFile.sizeBytes;
+
+          try {
+            await stagedFile.commit();
+          } catch (error) {
+            deps.logger.error(
+              {
+                requestId: request.id,
+                errorName: error instanceof Error ? error.name : 'unknown',
+                errorCode: errorCodeOf(error),
+              },
+              'member signature commit failed',
+            );
+            sendError(reply, request.id, 500, ERROR_CODES.internalError, '服务器内部错误');
+            return;
+          }
+          committed = true;
+
+          let outcome;
+          try {
+            outcome = await setCompanyMemberSignature(deps.db, scope, params.data.memberId, {
+              storageKey,
+              sizeBytes,
+              contentType,
+            });
+          } catch (error) {
+            // 数据库未写入：删除刚落盘的新文件，旧签名保持原样。
+            await removeSignatureFile(
+              deps,
+              request,
+              storageKey,
+              'member signature write failed cleanup skipped',
+            );
+            if (await handleDbError(request, reply, deps, error)) {
+              return;
+            }
+            throw error;
+          }
+
+          if (outcome.previousStorageKey !== null) {
+            await removeSignatureFile(
+              deps,
+              request,
+              outcome.previousStorageKey,
+              'member signature old file cleanup skipped',
+            );
+          }
+          reply
+            .type('application/json; charset=utf-8')
+            .send({ id: params.data.memberId, hasSignature: true });
+        } catch (error) {
+          if (handleSignatureStorageError(error, reply, request.id)) {
+            return;
+          }
+          throw error;
+        } finally {
+          if (staged !== undefined && !committed) {
+            try {
+              await staged.abort();
+            } catch (error) {
+              deps.logger.warn(
+                { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+                'member signature temp file cleanup failed',
+              );
+            }
+          }
+        }
+      },
+    );
+  });
 
   app.delete(
     '/company/members/:memberId',
@@ -768,43 +1220,17 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         return;
       }
       try {
-        const target = await findCompanyMemberProfile(
+        const authorized = await authorizeProfileEdit(
           deps.db,
           scope,
           params.data.memberId,
-          request.access!.userId,
-          true,
+          request,
+          reply,
         );
-        if (target === null) {
-          memberNotFound(reply, request.id);
+        if (authorized === null) {
           return;
         }
-        const actor = await loadActorMember(deps.db, scope, request, reply);
-        if (actor === null) {
-          return;
-        }
-        if (target.isOwner) {
-          sendError(reply, request.id, 409, ERROR_CODES.cannotModifyOwner, '不能编辑主管理员的资料');
-          return;
-        }
-        if (target.roleCode === 'company_admin' && !actor.isOwner) {
-          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能编辑公司管理员');
-          return;
-        }
-
-        // 与 #149 重置锁定一致：改的是全局用户资料，平台管理员或同时属于其他公司的账号只能由平台/命令行处理。
-        // 统一文案，不披露具体原因；本检查位于既有拒绝路径之后、任何写入之前。
-        const lockTarget = await findCompanyMemberPasswordResetTarget(deps.db, scope, params.data.memberId);
-        if (lockTarget !== null && (lockTarget.isPlatformAdmin || lockTarget.hasOtherTenantMembership)) {
-          sendError(
-            reply,
-            request.id,
-            403,
-            ERROR_CODES.forbidden,
-            '该账号不能由公司管理员修改，请联系平台管理员',
-          );
-          return;
-        }
+        const target = authorized.target;
 
         const input = body.data;
         const updated = await updateCompanyMemberProfile(
@@ -821,7 +1247,7 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
         );
         reply
           .type('application/json; charset=utf-8')
-          .send(withCanDelete(updated, { isOwner: actor.isOwner, canManage: true }));
+          .send(withCanDelete(updated, { isOwner: authorized.actorIsOwner, canManage: true }));
       } catch (error) {
         if (await handleDbError(request, reply, deps, error, { phoneConstraint: true })) {
           return;

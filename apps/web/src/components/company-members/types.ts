@@ -73,6 +73,8 @@ export interface CompanyMemberDetail extends CompanyMemberRow {
   /** 有管理权限时为 6 位明文；仅查看权限时为后端用公共函数脱敏后的值。 */
   idCardLast6: string | null
   updatedAt: string
+  /** F-95e：是否已有电子签名；不返回存储键或文件内容。 */
+  hasSignature: boolean
 }
 
 /** 资料编辑只提交姓名、新手机号、身份证后 6 位与详情里读到的 `updatedAt`。 */
@@ -105,6 +107,16 @@ export interface CompanyMemberBatchDeleteItem {
 
 export interface CompanyMembersBatchDeleteResult {
   results: CompanyMemberBatchDeleteItem[]
+}
+
+/** F-95e：上传/删除签名后只返回是否已有签名，不回传存储键或文件内容。 */
+export interface CompanyMemberSignatureState {
+  hasSignature: boolean
+}
+
+/** F-95e：签名预览通过带鉴权的 fetch 取 blob，令牌不放进 URL。 */
+export interface CompanyMemberSignatureBlob {
+  blob: Blob
 }
 
 export interface CompanyMembersApi {
@@ -142,5 +154,20 @@ export interface CompanyMembersApi {
   >
   batchDelete(ids: string[]): Promise<
     { ok: true; data: CompanyMembersBatchDeleteResult } | { ok: false; error: { message: string } }
+  >
+  /** F-95e：上传/替换电子签名；任意文件类型与大小由后端/基础设施决定，前端不做校验。 */
+  uploadSignature(memberId: string, file: File): Promise<
+    | { ok: true; data: CompanyMemberSignatureState }
+    | { ok: false; error: CompanyMemberApiError }
+  >
+  /** F-95e：清空电子签名。 */
+  removeSignature(memberId: string): Promise<
+    | { ok: true; data: CompanyMemberSignatureState }
+    | { ok: false; error: CompanyMemberApiError }
+  >
+  /** F-95e：带权限读取签名内容用于预览。 */
+  getSignature(memberId: string): Promise<
+    | { ok: true; data: CompanyMemberSignatureBlob }
+    | { ok: false; error: CompanyMemberApiError }
   >
 }

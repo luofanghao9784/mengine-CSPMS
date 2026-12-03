@@ -64,6 +64,11 @@ export function createKnowledgeStorageKey(tenantId: string): string {
   return `${tenantId}/kb/${randomUUID()}`;
 }
 
+/** F-95e 公司成员电子签名存储键：`<tenantId>/sig/<随机 UUID>`；用户文件名不进路径。 */
+export function createMemberSignatureStorageKey(tenantId: string): string {
+  return `${tenantId}/sig/${randomUUID()}`;
+}
+
 export interface StageArchiveFileInput {
   readonly rootDir: string;
   readonly storageKey: string;

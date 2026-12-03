@@ -206,11 +206,11 @@ function demoMembersApi(): CompanyMembersApi {
     }),
     get: async () => ({
       ok: true,
-      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z" },
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false },
     }),
     updateProfile: async () => ({
       ok: true,
-      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z" },
+      data: { ...row, idCardLast6: "123456", updatedAt: "2026-01-01T08:00:00.000Z", hasSignature: false },
     }),
     create: async () => ({ ok: true, data: row }),
     setRole: async () => ({ ok: true, data: row }),
@@ -221,6 +221,9 @@ function demoMembersApi(): CompanyMembersApi {
       ok: true,
       data: { results: ids.map((id) => ({ id, ok: true })) },
     }),
+    uploadSignature: async () => ({ ok: true, data: { hasSignature: true } }),
+    removeSignature: async () => ({ ok: true, data: { hasSignature: false } }),
+    getSignature: async () => ({ ok: true, data: { blob: new Blob([]) } }),
   }
 }
 
