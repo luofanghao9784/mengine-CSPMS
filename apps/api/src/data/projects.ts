@@ -186,6 +186,24 @@ const ACTIVE_PROJECT_MEMBER_WHERE = `
           AND tm.is_active = TRUE
           AND u.is_active = TRUE`;
 
+/**
+ * 项目可见条件（列表/详情/电子章共用）：公司管理员可见本公司全部项目；
+ * 其余有查看权限的角色只能看到本人作为在职项目成员的项目。
+ * 参数固定为 $3 = 是否公司管理员、$4 = 当前用户 ID，查询须使用 `p` 别名。
+ */
+const PROJECT_VISIBLE_TO_MEMBER = `
+    (
+      $3::boolean OR EXISTS (
+        SELECT 1
+        FROM project_members pm
+        INNER JOIN tenant_members tm
+          ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
+        INNER JOIN users u ON u.id = tm.user_id
+        WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
+          AND tm.user_id = $4
+      )
+    )`;
+
 const PROJECT_MEMBER_COUNT_LATERAL = `
      LEFT JOIN LATERAL (
        SELECT COUNT(*)::int AS member_count
@@ -368,21 +386,34 @@ export async function getProjectDetail(
      ) members ON TRUE
      WHERE p.tenant_id = $1
        AND p.id = $2
-       AND (
-         $3::boolean OR EXISTS (
-           SELECT 1
-           FROM project_members pm
-           INNER JOIN tenant_members tm
-             ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
-           INNER JOIN users u ON u.id = tm.user_id
-           WHERE ${ACTIVE_PROJECT_MEMBER_WHERE}
-             AND tm.user_id = $4
-         )
-       )`,
+       AND ${PROJECT_VISIBLE_TO_MEMBER}`,
     [scope.tenantId, projectId, isCompanyAdminVisibility(visibility), visibility.userId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toProjectDetail(row);
+}
+
+/**
+ * 项目是否对当前成员可见，与 `getProjectDetail` 使用同一条件。
+ * 电子章读写在查章前先调用本函数：非在册、不存在、他公司一律按 404 处理，不泄露存在性。
+ */
+export async function isProjectVisible(
+  db: Db,
+  scope: TenantScope,
+  projectId: string,
+  visibility: ProjectListVisibility,
+): Promise<boolean> {
+  const result = await db.query<{ visible: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM projects p
+       WHERE p.tenant_id = $1
+         AND p.id = $2
+         AND ${PROJECT_VISIBLE_TO_MEMBER}
+     ) AS visible`,
+    [scope.tenantId, projectId, isCompanyAdminVisibility(visibility), visibility.userId],
+  );
+  return result.rows[0]?.visible === true;
 }
 
 /**

@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/pr
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
+import { TENANT_ROLE_PERMISSIONS } from '@mengine/shared';
 import type { QueryResultRow } from 'pg';
 import { describe, expect, it } from 'vitest';
 
@@ -30,6 +31,8 @@ import {
   DEFAULT_FILE_MAX_BYTES,
   type ApiEnv,
 } from '../env.ts';
+import { isProjectVisible } from '../data/projects.ts';
+import { tScope } from '../data/test-scope.ts';
 import { setUserActive } from '../data/users.ts';
 import { type AccessFixture, loginToken, seedAccessFixture } from './access-test-seed.ts';
 
@@ -913,6 +916,165 @@ describe('F-96e 项目电子章接口', () => {
           expect(afterMeta).toEqual(baselineMeta);
           expect(await listSealFiles(storageDir, fixture.tenantA.tenantId)).toEqual(baselineFiles);
           expect(await listTempFiles(storageDir)).toEqual([]);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '验收 F-96e 电子章可见性：普通/只读只能读写本人在册项目；管理员可读本公司全部；非在册/他公司 404',
+      async () => {
+        await withHarness('seal_visibility', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const ownerHeaders = headersFor(fixture.tenantA.tenantId, ownerToken);
+          const memberProjectId = fixture.tenantA.projectAId;
+          const otherProjectId = fixture.tenantA.projectBId;
+
+          // 两个项目都放上电子章，才能证明「非在册 404」不是因为没有章。
+          for (const projectId of [memberProjectId, otherProjectId]) {
+            const uploaded = await uploadSeal(
+              app,
+              fixture.tenantA.tenantId,
+              ownerToken,
+              projectId,
+              {
+                fileName: '可见性基线（测试）.txt',
+                content: Buffer.from(`测试-可见性基线-${projectId}（测试）`),
+                contentType: 'text/plain',
+              },
+            );
+            expect(uploaded.statusCode).toBe(200);
+          }
+
+          const readSeal = (headers: Record<string, string>, projectId: string) =>
+            app.inject({
+              method: 'GET',
+              url: `/company/projects/${projectId}/seal`,
+              headers,
+            });
+
+          // 只读成员在册项目甲可读；项目乙仅有章但本人不在册，按不存在处理。
+          const readonlyToken = await loginToken(app, fixture.users.readonlyInspector.phone);
+          const readonlyHeaders = headersFor(fixture.tenantA.tenantId, readonlyToken);
+          expect((await readSeal(readonlyHeaders, memberProjectId)).statusCode).toBe(200);
+          const readonlyNonMember = await readSeal(readonlyHeaders, otherProjectId);
+          expect(readonlyNonMember.statusCode).toBe(404);
+          expect(readonlyNonMember.json<{ code: string }>().code).toBe('PROJECT_NOT_FOUND');
+
+          // 普通成员同样：在册项目可读，非在册项目 404。
+          const plainToken = await loginToken(app, fixture.users.plainUser.phone);
+          const plainHeaders = headersFor(fixture.tenantA.tenantId, plainToken);
+          expect((await readSeal(plainHeaders, memberProjectId)).statusCode).toBe(200);
+          const plainNonMember = await readSeal(plainHeaders, otherProjectId);
+          expect(plainNonMember.statusCode).toBe(404);
+          expect(plainNonMember.json<{ code: string }>().code).toBe('PROJECT_NOT_FOUND');
+
+          // 公司管理员可读本公司两个项目。
+          expect((await readSeal(ownerHeaders, memberProjectId)).statusCode).toBe(200);
+          expect((await readSeal(ownerHeaders, otherProjectId)).statusCode).toBe(200);
+
+          // 当前权限目录里只有 company_admin 有 manage；普通/只读不会进入写路由（403）。
+          // 写路由在通过 manage 守卫后仍先走同一可见条件，这里直接断言该条件：
+          // 非在册为 false（路由按 404），在册为 true，管理员对本公司两个项目均为 true。
+          const tenantScope = tScope(fixture.tenantA.tenantId);
+          const readonlyVisibility = {
+            userId: fixture.users.readonlyInspector.id,
+            kind: 'staff' as const,
+            roleCode: 'company_readonly',
+          };
+          expect(await isProjectVisible(appDb, tenantScope, memberProjectId, readonlyVisibility)).toBe(
+            true,
+          );
+          expect(await isProjectVisible(appDb, tenantScope, otherProjectId, readonlyVisibility)).toBe(
+            false,
+          );
+
+          const plainVisibility = {
+            userId: fixture.users.plainUser.id,
+            kind: 'staff' as const,
+            roleCode: 'company_user',
+          };
+          expect(await isProjectVisible(appDb, tenantScope, memberProjectId, plainVisibility)).toBe(
+            true,
+          );
+          expect(await isProjectVisible(appDb, tenantScope, otherProjectId, plainVisibility)).toBe(
+            false,
+          );
+
+          const adminVisibility = {
+            userId: fixture.tenantA.ownerUserId,
+            kind: 'staff' as const,
+            roleCode: 'company_admin',
+          };
+          expect(await isProjectVisible(appDb, tenantScope, memberProjectId, adminVisibility)).toBe(
+            true,
+          );
+          expect(await isProjectVisible(appDb, tenantScope, otherProjectId, adminVisibility)).toBe(
+            true,
+          );
+
+          // 当前权限目录只有公司管理员有 manage。这里仅在测试进程内临时给普通用户角色补上
+          // manage，模拟「非管理员但拥有 manage」的调用者，验证 PUT/DELETE 也先做可见性判断：
+          // 非在册项目 404，在册项目可写可删。断言结束立即还原，不写入任何共享源码。
+          const mutableRolePermissions = TENANT_ROLE_PERMISSIONS as unknown as Record<
+            string,
+            readonly string[]
+          >;
+          const originalUserPermissions = mutableRolePermissions.company_user ?? [];
+          try {
+            mutableRolePermissions.company_user = [
+              ...originalUserPermissions,
+              'company.project.manage',
+            ];
+            const managerToken = await loginToken(app, fixture.users.plainUser.phone);
+            const managerHeaders = headersFor(fixture.tenantA.tenantId, managerToken);
+
+            const nonMemberUpload = await uploadSeal(
+              app,
+              fixture.tenantA.tenantId,
+              managerToken,
+              otherProjectId,
+              {
+                fileName: '非在册上传（测试）.txt',
+                content: Buffer.from('测试-非在册上传（测试）'),
+                contentType: 'text/plain',
+              },
+            );
+            expect(nonMemberUpload.statusCode).toBe(404);
+            expect(nonMemberUpload.json<{ code: string }>().code).toBe('PROJECT_NOT_FOUND');
+            const nonMemberDelete = await app.inject({
+              method: 'DELETE',
+              url: `/company/projects/${otherProjectId}/seal`,
+              headers: managerHeaders,
+            });
+            expect(nonMemberDelete.statusCode).toBe(404);
+            expect(nonMemberDelete.json<{ code: string }>().code).toBe('PROJECT_NOT_FOUND');
+
+            const memberUpload = await uploadSeal(
+              app,
+              fixture.tenantA.tenantId,
+              managerToken,
+              memberProjectId,
+              {
+                fileName: '在册替换（测试）.txt',
+                content: Buffer.from('测试-在册替换（测试）'),
+                contentType: 'text/plain',
+              },
+            );
+            expect(memberUpload.statusCode).toBe(200);
+            expect(memberUpload.json<{ hasSeal: boolean }>().hasSeal).toBe(true);
+            const memberDelete = await app.inject({
+              method: 'DELETE',
+              url: `/company/projects/${memberProjectId}/seal`,
+              headers: managerHeaders,
+            });
+            expect(memberDelete.statusCode).toBe(200);
+          } finally {
+            mutableRolePermissions.company_user = originalUserPermissions;
+          }
+
+          // 非在册项目的电子章没有被写路径改动，管理员仍可读。
+          expect((await readSeal(ownerHeaders, otherProjectId)).statusCode).toBe(200);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,

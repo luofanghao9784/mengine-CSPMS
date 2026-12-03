@@ -13,6 +13,8 @@ import {
   setProjectSeal,
   type ProjectSealRecord,
 } from '../data/project-seals.ts';
+import { isProjectVisible, type ProjectListVisibility } from '../data/projects.ts';
+import { findTenantMemberById } from '../data/tenant-members.ts';
 import type { ApiEnv } from '../env.ts';
 import {
   EmptyFileError,
@@ -26,7 +28,7 @@ import {
 } from '../files/storage.ts';
 import { ERROR_CODES, type ErrorCode, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
-import { scopeFromAccess } from '../permissions/scope.ts';
+import { scopeFromAccess, type TenantScope } from '../permissions/scope.ts';
 
 /**
  * F-96e 项目电子章接口。
@@ -233,6 +235,47 @@ function projectSealNotFound(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
 }
 
+/** 当前请求成员的项目可见范围；与项目列表/详情 GET 同口径。 */
+async function sealVisibilityFrom(
+  db: Db,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  scope: TenantScope,
+): Promise<ProjectListVisibility | null> {
+  const access = request.access;
+  if (access === undefined) {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  const member =
+    access.memberId === undefined ? null : await findTenantMemberById(db, scope, access.memberId);
+  if (member === null) {
+    sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+    return null;
+  }
+  return { userId: access.userId, kind: member.kind, roleCode: member.roleCode };
+}
+
+/**
+ * 电子章读取与写入前都先确认项目对当前成员可见：
+ * 非在册、不存在、他公司一律 404；已结束项目仍由数据层返回 409。
+ */
+async function ensureProjectVisible(
+  db: Db,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  scope: TenantScope,
+  projectId: string,
+): Promise<boolean> {
+  const visibility = await sealVisibilityFrom(db, request, reply, scope);
+  if (visibility === null) return false;
+  if (!(await isProjectVisible(db, scope, projectId, visibility))) {
+    projectSealNotFound(reply, request.id);
+    return false;
+  }
+  return true;
+}
+
 export function registerProjectSealRoutes(
   app: FastifyInstance,
   deps: ProjectSealRoutesDeps,
@@ -251,6 +294,9 @@ export function registerProjectSealRoutes(
         return;
       }
       try {
+        if (!(await ensureProjectVisible(deps.db, request, reply, scope, projectId))) {
+          return;
+        }
         const record = await findProjectSeal(deps.db, scope, projectId);
         if (record === null) {
           projectSealNotFound(reply, request.id);
@@ -292,6 +338,9 @@ export function registerProjectSealRoutes(
         return;
       }
       try {
+        if (!(await ensureProjectVisible(deps.db, request, reply, scope, projectId))) {
+          return;
+        }
         const previousStorageKey = await clearProjectSeal(deps.db, scope, projectId);
         if (previousStorageKey !== null) {
           await removeSealFile(deps, request, previousStorageKey, 'project seal deletion skipped');
@@ -348,6 +397,9 @@ export function registerProjectSealRoutes(
         let committed = false;
 
         try {
+          if (!(await ensureProjectVisible(deps.db, request, reply, scope, projectId))) {
+            return;
+          }
           let contentType = 'application/octet-stream';
           for await (const part of request.parts()) {
             if (part.type !== 'file') {
@@ -434,6 +486,9 @@ export function registerProjectSealRoutes(
             .send({ id: projectId, hasSeal: true });
         } catch (error) {
           if (handleSealStorageError(error, reply, request.id)) {
+            return;
+          }
+          if (isDatabaseUnavailable(error, request, reply, deps)) {
             return;
           }
           throw error;

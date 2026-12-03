@@ -100,6 +100,17 @@ const defaultApi: CompanyProjectsApi = {
 const PAGE_SIZE = 10
 const ALL_STATUS_VALUE = "__all__"
 
+/**
+ * F-96e：只有声明为安全位图的电子章才允许内联预览（缩略图与新窗口）。
+ * 其余内容仍可选择、替换、保存，但不把本地 blob 或接口返回的 blob 当同源文档打开。
+ */
+const INLINE_SEAL_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+function canInlineSealPreview(contentType: string): boolean {
+  const base = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
+  return INLINE_SEAL_IMAGE_TYPES.has(base)
+}
+
 type Feedback = { kind: "success" | "error"; message: string }
 
 type EditorState = {
@@ -161,6 +172,7 @@ export function CompanyProjectsPage({
   const [sealFileUrl, setSealFileUrl] = useState<string | null>(null)
   const [sealExistingUrl, setSealExistingUrl] = useState<string | null>(null)
   const [sealExistingError, setSealExistingError] = useState<string | undefined>()
+  const [sealExistingNonInline, setSealExistingNonInline] = useState(false)
   const [sealRemoveExisting, setSealRemoveExisting] = useState(false)
   const sealInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -219,12 +231,13 @@ export function CompanyProjectsPage({
     setSealFileUrl(null)
     setSealExistingUrl(null)
     setSealExistingError(undefined)
+    setSealExistingNonInline(false)
     setSealRemoveExisting(false)
   }
 
-  /** 待上传文件的本地预览；替换/关闭时释放旧 object URL。 */
+  /** 待上传文件的本地预览；只有安全位图才创建 object URL，替换/关闭时释放。 */
   useEffect(() => {
-    if (sealFile === null) {
+    if (sealFile === null || !canInlineSealPreview(sealFile.type)) {
       setSealFileUrl(null)
       return
     }
@@ -248,18 +261,25 @@ export function CompanyProjectsPage({
     ) {
       setSealExistingUrl(null)
       setSealExistingError(undefined)
+      setSealExistingNonInline(false)
       return
     }
     let active = true
     let createdUrl: string | null = null
     setSealExistingUrl(null)
     setSealExistingError(undefined)
+    setSealExistingNonInline(false)
     void api
       .getCompanyProjectSeal(sealProjectId)
       .then((result) => {
         if (!active) return
         if (!result.ok) {
           setSealExistingError(result.error.message || "电子章预览加载失败")
+          return
+        }
+        // 后端对非位图按 octet-stream + attachment 返回，前端同样不把它当文档打开。
+        if (!canInlineSealPreview(result.data.blob.type)) {
+          setSealExistingNonInline(true)
           return
         }
         createdUrl = URL.createObjectURL(result.data.blob)
@@ -368,6 +388,39 @@ export function CompanyProjectsPage({
     }
     setFeedback({ kind: "success", message: `项目「${project.name}」已删除` })
     refresh()
+  }
+
+  /**
+   * 列表行的只读预览入口：不依赖 manage 权限，也不依赖项目是否可编辑。
+   * 点击时才做鉴权 GET；只有安全位图才用同源 object URL 打开新窗口。
+   */
+  const previewSeal = async (project: CompanyProject) => {
+    try {
+      const result = await api.getCompanyProjectSeal(project.id)
+      if (!result.ok) {
+        setFeedback({
+          kind: "error",
+          message: `电子章预览失败：${result.error.message || "请稍后重试"}`,
+        })
+        return
+      }
+      if (!canInlineSealPreview(result.data.blob.type)) {
+        setFeedback({
+          kind: "error",
+          message: "该电子章不是可内联预览的图片格式，无法在页面中预览。",
+        })
+        return
+      }
+      const url = URL.createObjectURL(result.data.blob)
+      window.open(url, "_blank", "noopener,noreferrer")
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (error) {
+      setFeedback({
+        kind: "error",
+        message:
+          error instanceof Error ? `电子章预览失败：${error.message}` : "电子章预览失败，请稍后重试",
+      })
+    }
   }
 
   const runBatchClose = async (ids: ReadonlySet<string>) => {
@@ -569,6 +622,12 @@ export function CompanyProjectsPage({
         header: "操作",
         render: (row) => (
           <div className="flex flex-wrap items-center gap-1">
+            {/* 只读预览入口：只看列表行的 hasSeal，不依赖 manage 权限或项目可编辑状态。 */}
+            {row.hasSeal ? (
+              <Button size="sm" variant="ghost" onClick={() => void previewSeal(row)}>
+                预览电子章
+              </Button>
+            ) : null}
             {canManage && row.status !== "closed" ? (
               <>
                 <Button size="sm" variant="ghost" onClick={() => setStaffProject(row)}>
@@ -836,6 +895,16 @@ export function CompanyProjectsPage({
                 </div>
                 {sealFile !== null ? (
                   <p className="text-xs text-muted-foreground">{sealFile.name}</p>
+                ) : null}
+                {sealFile !== null && !canInlineSealPreview(sealFile.type) ? (
+                  <p className="text-xs text-muted-foreground">
+                    该文件不是可内联预览的图片格式，保存后按附件下载。
+                  </p>
+                ) : null}
+                {sealFile === null && sealExistingNonInline && !sealRemoveExisting ? (
+                  <p className="text-xs text-muted-foreground">
+                    已有电子章不是可内联预览的图片格式，可删除或重新选择。
+                  </p>
                 ) : null}
                 {sealExistingError !== undefined ? (
                   <p role="status" className="text-xs text-muted-foreground">

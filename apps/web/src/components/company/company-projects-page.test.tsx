@@ -1007,4 +1007,149 @@ describe("公司项目管理页：项目电子章", () => {
     expect(api.uploadCompanyProjectSeal).not.toHaveBeenCalled()
     expect(api.removeCompanyProjectSeal).not.toHaveBeenCalled()
   })
+
+  it("选择 HTML 待上传文件：仍可保存上传，但不创建同源 blob，也不打开预览", async () => {
+    const { createObjectURL } = stubObjectUrls()
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    const file = new File(["<script>alert('测试')</script>"], "页面（测试）.html", {
+      type: "text/html",
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-非位图章（测试）")
+    chooseSealFile(dialog, file)
+
+    expect(within(dialog).getByText(file.name)).toBeInTheDocument()
+    expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: "预览电子章" }),
+    ).not.toBeInTheDocument()
+    expect(createObjectURL).not.toHaveBeenCalled()
+    expect(openSpy).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(api.uploadCompanyProjectSeal).toHaveBeenCalledWith(PENDING_PROJECT.id, file)
+    })
+    openSpy.mockRestore()
+  })
+
+  it("已保存的非位图回显：不创建 blob 预览，也不 window.open 同源文档", async () => {
+    const { createObjectURL } = stubObjectUrls()
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const api = createApi([projectWithSeal], {
+      sealBlob: new Blob(["测试-非位图内容（测试）"], { type: "application/octet-stream" }),
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
+    })
+
+    expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: "预览电子章" }),
+    ).not.toBeInTheDocument()
+    expect(within(dialog).getByText(/不是可内联预览的图片格式/u)).toBeInTheDocument()
+    expect(createObjectURL).not.toHaveBeenCalled()
+    expect(openSpy).not.toHaveBeenCalled()
+    openSpy.mockRestore()
+  })
+
+  it("只读成员可预览在册项目电子章，没有上传/编辑入口；无章行不显示预览入口", async () => {
+    const { createObjectURL } = stubObjectUrls()
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
+    const user = userEvent.setup()
+    const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
+    const projectWithoutSeal: CompanyProject = {
+      ...CLOSED_PROJECT,
+      hasSeal: false,
+      canDelete: false,
+    }
+    const api = createApi([projectWithSeal, projectWithoutSeal], {
+      sealBlob: new Blob(["测试-只读预览（测试）"], { type: "image/png" }),
+    })
+    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
+    })
+    const sealRow = screen.getByText(projectWithSeal.name).closest("tr")
+    const noSealRow = screen.getByText(projectWithoutSeal.name).closest("tr")
+    expect(sealRow).not.toBeNull()
+    expect(noSealRow).not.toBeNull()
+
+    expect(
+      within(noSealRow as HTMLElement).queryByRole("button", { name: "预览电子章" }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "添加项目" })).not.toBeInTheDocument()
+
+    await user.click(
+      within(sealRow as HTMLElement).getByRole("button", { name: "预览电子章" }),
+    )
+    await waitFor(() => {
+      expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
+    })
+    await waitFor(() => {
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringContaining("blob:测试电子章"),
+        "_blank",
+        "noopener,noreferrer",
+      )
+    })
+    openSpy.mockRestore()
+  })
+
+  it("已结束项目仍可预览已有电子章，但行内没有编辑入口", async () => {
+    const { createObjectURL } = stubObjectUrls()
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null)
+    const user = userEvent.setup()
+    const closedWithSeal: CompanyProject = { ...CLOSED_PROJECT, hasSeal: true }
+    const api = createApi([closedWithSeal], {
+      sealBlob: new Blob(["测试-已结束项目章（测试）"], { type: "image/png" }),
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(closedWithSeal.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(closedWithSeal.name).closest("tr")
+    expect(row).not.toBeNull()
+    expect(
+      within(row as HTMLElement).queryByRole("button", { name: "编辑" }),
+    ).not.toBeInTheDocument()
+
+    await user.click(
+      within(row as HTMLElement).getByRole("button", { name: "预览电子章" }),
+    )
+    await waitFor(() => {
+      expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(closedWithSeal.id)
+    })
+    await waitFor(() => {
+      expect(createObjectURL).toHaveBeenCalledTimes(1)
+      expect(openSpy).toHaveBeenCalledWith(
+        expect.stringContaining("blob:测试电子章"),
+        "_blank",
+        "noopener,noreferrer",
+      )
+    })
+    openSpy.mockRestore()
+  })
 })
