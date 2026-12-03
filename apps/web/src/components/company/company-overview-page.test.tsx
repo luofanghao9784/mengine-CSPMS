@@ -229,6 +229,64 @@ describe("公司首页项目总览：内容展示", () => {
     expect(screen.queryByText(/项指标待接入/u)).not.toBeInTheDocument()
   })
 
+  it("进度圈：百分比在圈正中放大显示，底轨与进度弧加粗，未填不是 0%", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const cards = document.querySelectorAll('[data-slot="overview-project"]')
+    const first = cards[0] as HTMLElement
+    const second = cards[1] as HTMLElement
+
+    const construction = within(first).getByText("建设进度").closest(
+      '[data-slot="overview-progress"]',
+    )
+    const ring = construction?.querySelector('[data-slot="overview-progress-ring"]')
+    expect(ring).not.toBeNull()
+
+    const track = construction?.querySelector('[data-slot="overview-progress-track"]')
+    expect(track).not.toBeNull()
+    expect(track).toHaveAttribute("stroke-width", "7")
+    // 底轨比旧版 4px 更粗，且浅色/深色都用了更明显的颜色。
+    expect(track?.getAttribute("class")).toContain("stroke-ink-200")
+    expect(track?.getAttribute("class")).toContain("dark:stroke-white/[0.16]")
+
+    const arc = construction?.querySelector('[data-slot="overview-progress-value"]')
+    expect(arc).not.toBeNull()
+    expect(arc).toHaveAttribute("stroke-width", "7")
+    expect(arc?.getAttribute("stroke-dasharray")).toBeTruthy()
+    expect(arc?.getAttribute("stroke-dashoffset")).toBeTruthy()
+
+    const center = ring?.querySelector('[data-slot="overview-progress-center"]')
+    expect(center).toHaveAttribute("data-has-value", "true")
+    expect(center).toHaveTextContent("54%")
+    expect(center?.querySelector("b")?.textContent).toBe("54")
+
+    // 0 是有效值：圈正中显示 0%，不是「未填」。
+    const secondConstruction = within(second).getByText("建设进度").closest(
+      '[data-slot="overview-progress"]',
+    )
+    const secondCenter = secondConstruction?.querySelector(
+      '[data-slot="overview-progress-center"]',
+    )
+    expect(secondCenter).toHaveAttribute("data-has-value", "true")
+    expect(secondCenter).toHaveTextContent("0%")
+    expect(secondCenter?.querySelector("b")?.textContent).toBe("0")
+    expect(secondConstruction?.querySelector('[data-slot="overview-progress-value"]')).not.toBeNull()
+
+    // 无数据：圈内显示「未填」占位，没有进度弧，也不冒充 0%。
+    const investment = within(first).getByText("投资进度").closest(
+      '[data-slot="overview-progress"]',
+    )
+    const investmentCenter = investment?.querySelector(
+      '[data-slot="overview-progress-center"]',
+    )
+    expect(investment).toHaveAttribute("data-has-value", "false")
+    expect(investmentCenter).toHaveAttribute("data-has-value", "false")
+    expect(investmentCenter).toHaveTextContent("未填")
+    expect(investmentCenter).not.toHaveTextContent("0%")
+    expect(investment?.querySelector('[data-slot="overview-progress-value"]')).toBeNull()
+  })
+
   it("无项目时显示空状态，筛选后为空也有用例", async () => {
     render(
       <CompanyOverviewPage
@@ -307,13 +365,18 @@ describe("公司首页项目总览：浅色氛围层", () => {
       expect(glow).toHaveAttribute("aria-hidden", "true")
     }
 
-    // 深色层原样保留：仍是 hidden dark:block + 两个光晕。
+    // 深色层原样保留：仍是 hidden dark:block + 两个光晕；本版让深色光晕也参与呼吸。
     const dark = document.querySelector('[data-slot="overview-backdrop"]')
     expect(dark).toHaveClass("hidden", "dark:block")
     expect(dark?.querySelectorAll(":scope > span")).toHaveLength(2)
+    const darkGlows = dark?.querySelectorAll('[data-slot="overview-backdrop-glow"]') ?? []
+    expect(darkGlows).toHaveLength(2)
+    for (const glow of darkGlows) {
+      expect(glow).toHaveClass("overview-ambience-breathe")
+    }
   })
 
-  it("减少动态效果：浅色光晕不挂呼吸动画类", async () => {
+  it("减少动态效果：浅色与深色光晕都不挂呼吸动画类", async () => {
     stubMatchMedia(true)
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
     await screen.findByText("测试-监理公司甲（演示）")
@@ -323,6 +386,12 @@ describe("公司首页项目总览：浅色氛围层", () => {
     )
     expect(right).not.toBeNull()
     expect(right).not.toHaveClass("overview-ambience-breathe")
+
+    const darkGlows = document.querySelectorAll('[data-slot="overview-backdrop-glow"]')
+    expect(darkGlows).toHaveLength(2)
+    for (const glow of darkGlows) {
+      expect(glow).not.toHaveClass("overview-ambience-breathe")
+    }
   })
 })
 
@@ -434,6 +503,212 @@ describe("公司首页项目总览：筛选与导航", () => {
       )
     })
     expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled()
+  })
+
+  it("点击头图「商议中」统计卡：按 negotiating 请求，分段与下拉同步，卡片选中", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const counts = screen.getByRole("region", { name: "项目状态计数" })
+    const negotiatingCard = within(counts).getByRole("button", { name: /商议中/u })
+    const totalCard = within(counts).getByRole("button", { name: /三态项目合计/u })
+    expect(negotiatingCard.tagName).toBe("BUTTON")
+    expect(negotiatingCard).toHaveAttribute("aria-pressed", "false")
+    expect(totalCard).toHaveAttribute("aria-pressed", "true")
+
+    await user.click(negotiatingCard)
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "negotiating", page: 1 }),
+      )
+    })
+
+    // 请求期间统计卡会切到骨架再重建，断言必须重新取当前节点。
+    const countsAfter = screen.getByRole("region", { name: "项目状态计数" })
+    expect(within(countsAfter).getByRole("button", { name: /商议中/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(within(countsAfter).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    )
+
+    const segments = screen.getByRole("group", { name: "项目状态快捷筛选" })
+    expect(within(segments).getByRole("button", { name: "商议中" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.getByRole("combobox", { name: "项目状态" })).toHaveTextContent("商议中")
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("status")).toBe("negotiating")
+    })
+  })
+
+  it("点击「三态项目合计」恢复全部：不再按单一状态请求，URL 去掉 status", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const counts = screen.getByRole("region", { name: "项目状态计数" })
+    const closingCard = within(counts).getByRole("button", { name: /结束申请中/u })
+
+    await user.click(closingCard)
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "closing", page: 1 }),
+      )
+    })
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("status")).toBe("closing")
+    })
+
+    const countsAfterClosing = screen.getByRole("region", { name: "项目状态计数" })
+    const totalCard = within(countsAfterClosing).getByRole("button", { name: /三态项目合计/u })
+    await user.click(totalCard)
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined, page: 1 }),
+      )
+    })
+
+    const countsAfterAll = screen.getByRole("region", { name: "项目状态计数" })
+    expect(within(countsAfterAll).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(within(countsAfterAll).getByRole("button", { name: /结束申请中/u })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    )
+
+    const segments = screen.getByRole("group", { name: "项目状态快捷筛选" })
+    expect(within(segments).getByRole("button", { name: "全部" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    expect(screen.getByRole("combobox", { name: "项目状态" })).toHaveTextContent("全部状态")
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).has("status")).toBe(false)
+    })
+  })
+
+  it("改分段按钮或状态下拉时，头图统计卡高亮同步变化", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const segments = screen.getByRole("group", { name: "项目状态快捷筛选" })
+
+    await user.click(within(segments).getByRole("button", { name: "进行中" }))
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "in_progress", page: 1 }),
+      )
+    })
+    const countsAfterSegment = screen.getByRole("region", { name: "项目状态计数" })
+    expect(
+      within(countsAfterSegment).getByRole("button", { name: /进行中/u }),
+    ).toHaveAttribute("aria-pressed", "true")
+    expect(
+      within(countsAfterSegment).getByRole("button", { name: /三态项目合计/u }),
+    ).toHaveAttribute("aria-pressed", "false")
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("status")).toBe("in_progress")
+    })
+
+    const trigger = screen.getByRole("combobox", { name: "项目状态" })
+    trigger.focus()
+    await user.keyboard("{Enter}")
+    await user.keyboard("{ArrowDown}")
+    await user.keyboard("{Enter}")
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "closing", page: 1 }),
+      )
+    })
+    const countsAfterSelect = screen.getByRole("region", { name: "项目状态计数" })
+    expect(
+      within(countsAfterSelect).getByRole("button", { name: /结束申请中/u }),
+    ).toHaveAttribute("aria-pressed", "true")
+    expect(
+      within(countsAfterSelect).getByRole("button", { name: /进行中/u }),
+    ).toHaveAttribute("aria-pressed", "false")
+    await waitFor(() => {
+      expect(new URLSearchParams(window.location.search).get("status")).toBe("closing")
+    })
+  })
+
+  it("统计卡可用键盘 Enter/Space 激活，并带 aria-pressed 选中语义", async () => {
+    const user = userEvent.setup()
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const counts = screen.getByRole("region", { name: "项目状态计数" })
+    const cards = within(counts).getAllByRole("button")
+    expect(cards).toHaveLength(4)
+    for (const card of cards) {
+      expect(card.tagName).toBe("BUTTON")
+      expect(card).toHaveAttribute("aria-pressed")
+    }
+
+    const negotiatingCard = within(counts).getByRole("button", { name: /商议中/u })
+    negotiatingCard.focus()
+    expect(negotiatingCard).toHaveFocus()
+    await user.keyboard("{Enter}")
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: "negotiating", page: 1 }),
+      )
+    })
+    const countsAfterEnter = screen.getByRole("region", { name: "项目状态计数" })
+    expect(within(countsAfterEnter).getByRole("button", { name: /商议中/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+
+    const totalCard = within(countsAfterEnter).getByRole("button", { name: /三态项目合计/u })
+    totalCard.focus()
+    expect(totalCard).toHaveFocus()
+    await user.keyboard(" ")
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: undefined, page: 1 }),
+      )
+    })
+    const countsAfterSpace = screen.getByRole("region", { name: "项目状态计数" })
+    expect(within(countsAfterSpace).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+  })
+
+  it("从 URL 的 status 参数初始化筛选并高亮对应统计卡", async () => {
+    window.history.pushState({}, "", "/company/overview?status=in_progress")
+    const api = createApi(() => success(overviewData()))
+    render(<CompanyOverviewPage api={api} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    await waitFor(() => {
+      expect(api.listCompanyOverview).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "in_progress", page: 1 }),
+      )
+    })
+    const counts = screen.getByRole("region", { name: "项目状态计数" })
+    expect(within(counts).getByRole("button", { name: /进行中/u })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    const segments = screen.getByRole("group", { name: "项目状态快捷筛选" })
+    expect(within(segments).getByRole("button", { name: "进行中" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
   })
 
   it("名称搜索与状态筛选都会带给接口，并回到第一页", async () => {
