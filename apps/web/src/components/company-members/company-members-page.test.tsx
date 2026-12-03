@@ -218,7 +218,26 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
 
   it("正向：主管理员的新增/改角色下拉来自角色接口，可提交公司管理员", async () => {
     const user = userEvent.setup()
-    await renderPage({ items: [MEMBER_ROW], canManage: true })
+    const apiRoles = [
+      { code: "company_admin", name: "（测试）接口公司管理员", assignable: true },
+      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
+      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
+      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
+    ] as const
+    const assignableNames = ["（测试）接口公司管理员", "（测试）接口普通用户", "（测试）接口只读用户"]
+    const harness = await renderPage({
+      items: [MEMBER_ROW],
+      canManage: true,
+      roles: [...apiRoles],
+    })
+
+    const expectAssignableOptions = async () => {
+      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+      expect(names).toEqual(assignableNames)
+      expect(screen.queryByRole("option", { name: "（测试）接口特殊用户" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "特殊用户" })).not.toBeInTheDocument()
+    }
 
     const row = screen.getByText("测试-普通成员（演示）").closest("tr")
     await user.click(
@@ -226,22 +245,54 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
         name: "修改 测试-普通成员（演示） 的角色",
       }),
     )
-    expect(await screen.findByRole("option", { name: "公司管理员" })).toBeInTheDocument()
-    await user.keyboard("{Escape}")
+    await expectAssignableOptions()
+    await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
+    await waitFor(() => {
+      expect(harness.setRole).toHaveBeenCalledWith("m-user", "company_admin")
+    })
+    expect(harness.setRole).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole("button", { name: "添加账号" }))
     const ownerCreateDialog = await screen.findByRole("dialog", { name: "添加账号" })
     await user.click(within(ownerCreateDialog).getByLabelText(/^员工角色/))
-    expect(await screen.findByRole("option", { name: "公司管理员" })).toBeInTheDocument()
+    await expectAssignableOptions()
+    await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
+    await user.type(within(ownerCreateDialog).getByLabelText(/^电话/), "19900000011")
+    await user.type(within(ownerCreateDialog).getByLabelText(/^姓名/), "测试-新管理员（测试）")
+    await user.click(within(ownerCreateDialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(harness.create).toHaveBeenCalledWith({
+        phone: "19900000011",
+        name: "测试-新管理员（测试）",
+        roleCode: "company_admin",
+        isActive: true,
+      })
+    })
+    expect(harness.create).toHaveBeenCalledTimes(1)
   })
 
   it("反向：非主管理员的新增/改角色下拉不出现公司管理员", async () => {
     const user = userEvent.setup()
+    const apiRoles = [
+      { code: "company_admin", name: "（测试）接口公司管理员", assignable: false },
+      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
+      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
+      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
+    ] as const
+    const assignableNames = ["（测试）接口普通用户", "（测试）接口只读用户"]
     await renderPage({
       items: [MEMBER_ROW],
       canManage: true,
       viewer: { isOwner: false, canManage: true },
+      roles: [...apiRoles],
     })
+
+    const expectAssignableOptions = async () => {
+      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+      expect(names).toEqual(assignableNames)
+      expect(screen.queryByRole("option", { name: "（测试）接口公司管理员" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    }
 
     const row = screen.getByText("测试-普通成员（演示）").closest("tr")
     await user.click(
@@ -249,15 +300,13 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
         name: "修改 测试-普通成员（演示） 的角色",
       }),
     )
-    expect(await screen.findByRole("option", { name: "普通用户" })).toBeInTheDocument()
-    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    await expectAssignableOptions()
     await user.keyboard("{Escape}")
 
     await user.click(screen.getByRole("button", { name: "添加账号" }))
     const createDialog = await screen.findByRole("dialog", { name: "添加账号" })
     await user.click(within(createDialog).getByLabelText(/^员工角色/))
-    expect(await screen.findByRole("option", { name: "普通用户" })).toBeInTheDocument()
-    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    await expectAssignableOptions()
   })
 
   it("正向：角色筛选项使用接口返回的名称", async () => {
