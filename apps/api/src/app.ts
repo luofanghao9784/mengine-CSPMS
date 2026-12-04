@@ -34,6 +34,7 @@ import { registerPlatformRoutes } from './routes/platform.ts';
 import { registerPlatformProjectApprovalRoutes } from './routes/platform-project-approvals.ts';
 import { registerPlatformTenantRoutes } from './routes/platform-tenants.ts';
 import { registerPlatformUserRoutes } from './routes/platform-users.ts';
+import { registerPlatformUserCreateRoutes } from './routes/platform-user-create.ts';
 import { registerPlatformUserResetRoutes } from './routes/platform-user-reset.ts';
 import { registerPlatformUserStateRoutes } from './routes/platform-user-state.ts';
 import { registerProjectHomeRoutes } from './routes/project-home.ts';
@@ -285,6 +286,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPlatformHomeStatsRoutes(app, { db: appDb, logger });
   registerPlatformTenantRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformUserRoutes(app, { db: appDb, logger });
+  registerPlatformUserCreateRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformUserResetRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformUserStateRoutes(app, { db: appDb, logger });
   registerPlatformProjectApprovalRoutes(app, { db: appDb, logger });
