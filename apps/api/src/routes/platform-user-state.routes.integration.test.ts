@@ -444,6 +444,11 @@ describe('F-91-4 平台成员启停与软删除', () => {
       });
     }
 
+    /**
+     * 「进入某公司工作区」的探活必须用真实公司接口：仓库没有注册 `GET /projects`，
+     * 未挂载路径会被 Fastify 直接返回 404，不能据此判断成员关系是否可用。
+     * 真实接口是 `GET /company/projects`（scope: tenant），守卫对无可用归属返回 403。
+     */
     async function projectsOf(
       h: Harness,
       token: string,
@@ -451,7 +456,7 @@ describe('F-91-4 平台成员启停与软删除', () => {
     ): Promise<InjectResponse> {
       return h.app.inject({
         method: 'GET',
-        url: '/projects',
+        url: '/company/projects',
         headers: authHeaders(token, tenantId),
       });
     }
@@ -763,7 +768,16 @@ describe('F-91-4 平台成员启停与软删除', () => {
           // 日志不出现口令、摘要、版本或目标明文手机号。
           const logs = h.logs.join('');
           expect(logs).not.toContain(ACCESS_TEST_PASSWORD);
-          expect(logs).not.toMatch(/password_hash|token_version|must_change_password/iu);
+          // 吊销旧会话后 401 日志会带产品定义的诊断码 authFailureCode=TOKEN_VERSION_MISMATCH
+          // （见 session/authenticate.ts：只写失败原因，不含令牌或版本值），它不是泄漏
+          // token_version 列名；先剔除这个固定诊断码，其余任何命中仍判失败。
+          const withoutAuthFailureCode = logs.replaceAll(
+            '"authFailureCode":"TOKEN_VERSION_MISMATCH"',
+            '',
+          );
+          expect(withoutAuthFailureCode).not.toMatch(
+            /password_hash|token_version|must_change_password/iu,
+          );
           for (const target of [
             extra.deactivateTarget,
             extra.deleteTarget,
