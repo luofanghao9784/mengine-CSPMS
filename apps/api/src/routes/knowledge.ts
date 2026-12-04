@@ -55,11 +55,12 @@ import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
-  ARCHIVE_EXTENSION_MIME,
-  archiveHeaderMatches,
   defaultArchiveFileName,
   isArchivePreviewable,
-  normalizeArchiveExtension,
+  KNOWLEDGE_EXTENSION_MIME,
+  KNOWLEDGE_FILE_ALLOWED_MESSAGE,
+  knowledgeFileContentMatches,
+  normalizeKnowledgeExtension,
 } from '../files/file-types.ts';
 import {
   createKnowledgeStorageKey,
@@ -825,14 +826,14 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
           return;
         }
 
-        const extension = normalizeArchiveExtension(originalName);
+        const extension = normalizeKnowledgeExtension(originalName);
         if (extension === null) {
           sendError(
             reply,
             request.id,
             400,
             ERROR_CODES.fileTypeNotAllowed,
-            '只允许上传 rar、zip、doc、docx、pdf、jpg 文件',
+            KNOWLEDGE_FILE_ALLOWED_MESSAGE,
           );
           return;
         }
@@ -863,8 +864,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
           };
         }
 
-        const head = await stagedFile.readHead(8);
-        if (!archiveHeaderMatches(extension, head)) {
+        if (!(await knowledgeFileContentMatches(extension, stagedFile))) {
           sendError(reply, request.id, 400, ERROR_CODES.fileTypeNotAllowed, '文件内容与扩展名不符');
           return;
         }
@@ -874,7 +874,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
           fileName,
           originalName,
           extension,
-          mimeType: ARCHIVE_EXTENSION_MIME[extension],
+          mimeType: KNOWLEDGE_EXTENSION_MIME[extension],
           sizeBytes: stagedFile.sizeBytes,
           sha256: stagedFile.sha256,
           storageKey,

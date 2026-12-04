@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from "react"
 import { Upload } from "lucide-react"
 
-import { validateArchiveFile } from "@/components/archive/archive-upload-dialog"
+import {
+  KNOWLEDGE_ACCEPT_ATTRIBUTE,
+  KNOWLEDGE_ALLOWED_EXTENSION_LIST,
+  validateKnowledgeFile,
+} from "@/components/knowledge/knowledge-file-types"
 import type { KnowledgeFileItem, KnowledgeFolderNode } from "@/components/knowledge/types"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,7 +28,7 @@ import {
 
 import type { PlatformKnowledgeApi } from "./platform-knowledge-api"
 
-const ACCEPT_ATTRIBUTE = ".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
+const ACCEPT_ATTRIBUTE = KNOWLEDGE_ACCEPT_ATTRIBUTE
 
 export interface PlatformKnowledgeUploadDialogProps {
   readonly open: boolean
@@ -83,7 +87,7 @@ export function PlatformKnowledgeUploadDialog({
       setError(undefined)
       return
     }
-    const validation = validateArchiveFile(next)
+    const validation = validateKnowledgeFile(next)
     setError(validation)
     if (validation === undefined) setFileName(fileNameWithoutExtension(next.name))
   }
@@ -93,7 +97,7 @@ export function PlatformKnowledgeUploadDialog({
       setError("请选择要上传的文件")
       return
     }
-    const fileError = validateArchiveFile(file)
+    const fileError = validateKnowledgeFile(file)
     if (fileError !== undefined) {
       setError(fileError)
       return
@@ -173,7 +177,7 @@ export function PlatformKnowledgeUploadDialog({
               onChange={(event) => handleFileChange(event.target.files?.[0] ?? null)}
             />
             <p className="text-xs text-muted-foreground">
-              允许 rar、zip、doc、docx、pdf、jpg，单个不超过 50 MiB。
+              允许 {KNOWLEDGE_ALLOWED_EXTENSION_LIST}，单个不超过 50 MiB。
             </p>
           </div>
 

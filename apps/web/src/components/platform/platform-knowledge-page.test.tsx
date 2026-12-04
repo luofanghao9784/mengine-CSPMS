@@ -7,6 +7,7 @@ import type {
   KnowledgeFilesList,
   KnowledgeFolderList,
 } from "@/components/knowledge/types"
+import { KNOWLEDGE_ACCEPT_ATTRIBUTE } from "@/components/knowledge/knowledge-file-types"
 
 import { PlatformKnowledgePage } from "./platform-knowledge-page"
 import type { PlatformKnowledgeApi, PlatformKnowledgeFilesParams } from "./platform-knowledge-api"
@@ -214,7 +215,8 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
-    expect(within(dialog).getByLabelText("文件")).toBeInTheDocument()
+    const fileInput = within(dialog).getByLabelText("文件")
+    expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
     expect(within(dialog).getByLabelText("文件名")).toBeInTheDocument()
     expect(within(dialog).queryByLabelText("公开方式")).not.toBeInTheDocument()
 
