@@ -1368,7 +1368,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           <DialogHeader>
             <DialogTitle>删除成员</DialogTitle>
             <DialogDescription>
-              {`确认删除「${pendingDelete?.name ?? ""}」？删除后该账号在本公司停用、现有登录立即失效，` +
+              {`确定要删除吗？将删除成员「${pendingDelete?.name ?? ""}」：删除后该账号在本公司停用、现有登录立即失效，` +
                 "并从全部项目移出；此操作不可撤销。"}
             </DialogDescription>
           </DialogHeader>

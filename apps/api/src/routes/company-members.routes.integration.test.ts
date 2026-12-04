@@ -554,7 +554,10 @@ describe('F-35 公司成员管理接口', () => {
             },
           });
           expect(denied.statusCode).toBe(403);
-          expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+          expect(denied.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
+          });
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -1319,7 +1322,10 @@ describe('F-35 公司成员管理接口', () => {
             payload: { roleCode: 'company_user' },
           });
           expect(peerRole.statusCode).toBe(403);
-          expect(peerRole.json<{ code: string }>().code).toBe('FORBIDDEN');
+          expect(peerRole.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
+          });
 
           const peerDeactivate = await app.inject({
             method: 'POST',
@@ -1875,7 +1881,10 @@ describe('F-35 公司成员管理接口', () => {
                 payload,
               });
               expect(invalid.statusCode).toBe(400);
-              expect(invalid.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+              expect(invalid.json<{ code: string; message: string }>()).toMatchObject({
+                code: 'INVALID_REQUEST',
+                message: '有字段未填写或格式错误！',
+              });
             }
 
             const roleAttempt = await app.inject({
@@ -2031,7 +2040,10 @@ describe('F-35 公司成员管理接口', () => {
               payload: { name: '演示-副管理员改管理员（测试）' },
             });
             expect(nonOwnerEditsAdmin.statusCode).toBe(403);
-            expect(nonOwnerEditsAdmin.json<{ code: string }>().code).toBe('FORBIDDEN');
+            expect(nonOwnerEditsAdmin.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'FORBIDDEN',
+              message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
+            });
 
             const nonOwnerEditsOwner = await app.inject({
               method: 'PATCH',
@@ -2727,7 +2739,10 @@ describe('F-35 公司成员管理接口', () => {
             headers: nonOwnerHeaders,
           });
           expect(deleteAdmin.statusCode).toBe(403);
-          expect(deleteAdmin.json<{ code: string }>().code).toBe('FORBIDDEN');
+          expect(deleteAdmin.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'FORBIDDEN',
+            message: '仅主管理员（首个公司管理员）可删除公司管理员',
+          });
           const safetyRow = await appDb.query<{ is_active: boolean }>(
             `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
             [fixture.tenantA.tenantId, safetyMemberId],
@@ -2768,7 +2783,7 @@ describe('F-35 公司成员管理接口', () => {
             results: { id: string; ok: boolean; code?: string; message?: string }[];
           }>();
           expect(batchBody.results).toEqual([
-            { id: safetyMemberId, ok: false, code: 'FORBIDDEN', message: '只有主管理员能删除公司管理员' },
+            { id: safetyMemberId, ok: false, code: 'FORBIDDEN', message: '仅主管理员（首个公司管理员）可删除公司管理员' },
             { id: readonlyMemberId, ok: true },
           ]);
 

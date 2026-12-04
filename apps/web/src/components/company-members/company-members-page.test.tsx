@@ -965,6 +965,8 @@ describe("CompanyMembersPage 删除与批量删除", () => {
 
     await user.click(screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }))
     const dialog = await screen.findByRole("dialog", { name: "删除成员" })
+    expect(dialog).toHaveTextContent("确定要删除吗？")
+    expect(dialog).toHaveTextContent(`将删除成员「${MEMBER_ROW.name}」`)
     expect(dialog).toHaveTextContent("现有登录立即失效")
     expect(dialog).toHaveTextContent("从全部项目移出")
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
