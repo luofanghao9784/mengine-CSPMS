@@ -134,7 +134,7 @@ function sendError(
 }
 
 function invalidRequest(reply: FastifyReply, requestId: string): void {
-  sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+  sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
 }
 
 function memberNotFound(reply: FastifyReply, requestId: string): void {
@@ -297,7 +297,7 @@ async function memberProfileEditDenial(
     return {
       status: 403,
       code: ERROR_CODES.forbidden,
-      message: '只有主管理员能编辑公司管理员',
+      message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
     };
   }
 
@@ -356,7 +356,7 @@ function ensureRoleAssignable(
   actorIsOwner: boolean,
 ): boolean {
   if (roleCode === 'company_admin' && !actorIsOwner) {
-    sendError(reply, requestId, 403, ERROR_CODES.forbidden, '只有主管理员能指定公司管理员');
+    sendError(reply, requestId, 403, ERROR_CODES.forbidden, '仅主管理员（首个公司管理员）可创建/修改公司管理员');
     return false;
   }
   return true;
@@ -391,7 +391,7 @@ function memberDeleteDenial(
     return { status: 409, code: ERROR_CODES.cannotModifyOwner, message: '不能删除主管理员' };
   }
   if (target.roleCode === 'company_admin' && !viewer.isOwner) {
-    return { status: 403, code: ERROR_CODES.forbidden, message: '只有主管理员能删除公司管理员' };
+    return { status: 403, code: ERROR_CODES.forbidden, message: '仅主管理员（首个公司管理员）可删除公司管理员' };
   }
   if (target.status !== 'active') {
     return {
@@ -1200,7 +1200,7 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           return;
         }
         if (target.roleCode === 'company_admin' && !actor.isOwner) {
-          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '只有主管理员能修改公司管理员');
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '仅主管理员（首个公司管理员）可创建/修改公司管理员');
           return;
         }
         if (!ensureRoleAssignable(reply, request.id, body.data.roleCode, actor.isOwner)) {

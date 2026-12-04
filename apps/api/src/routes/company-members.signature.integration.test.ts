@@ -918,7 +918,7 @@ describe('F-95e 公司成员电子签名接口', () => {
           expect(nonOwnerUpload.statusCode).toBe(403);
           expect(nonOwnerUpload.json<{ code: string; message: string }>()).toMatchObject({
             code: 'FORBIDDEN',
-            message: '只有主管理员能编辑公司管理员',
+            message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
           });
           const nonOwnerDelete = await app.inject({
             method: 'DELETE',
