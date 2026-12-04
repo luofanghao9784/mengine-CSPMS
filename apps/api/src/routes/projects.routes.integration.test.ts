@@ -136,6 +136,8 @@ async function advanceTo(
 interface SetupOptions {
   /** 仅包装交给应用的数据库，测试夹具仍用真实连接。 */
   readonly wrapAppDb?: (db: Db) => Db;
+  /** 捕获应用日志，用于断言错误响应/日志不泄露 SQL 与堆栈。 */
+  readonly logSink?: { readonly write: (chunk: string) => void };
 }
 
 async function setup(
@@ -149,7 +151,7 @@ async function setup(
   const handle = buildApp({
     env: BASE_ENV,
     db: options.wrapAppDb === undefined ? db : options.wrapAppDb(db),
-    sink: { write: () => {} },
+    sink: options.logSink ?? { write: () => {} },
   });
   await handle.app.ready();
 
@@ -448,6 +450,8 @@ interface ProjectDetailBody {
   /** 按当前请求者权限与该行状态计算的可操作标记。 */
   canClose: boolean;
   canDelete: boolean;
+  /** 使用费用（整数分）；仅持有 `company.project.manage` 的账号返回该键。 */
+  cost?: number | null;
   members: {
     id: string;
     memberId: string;
@@ -1322,9 +1326,10 @@ describe('F-33 公司项目管理接口', () => {
         );
         expect(body.members.every((member) => member.id.length > 0)).toBe(true);
 
-        // 尚无数据库字段的费用、电子章、监理费不返回 0 或假值。
+        // 管理员详情返回使用费用（未填为 null）；尚无数据库字段的监理费等不返回 0 或假值。
+        expect(body).toHaveProperty('cost');
+        expect(body.cost).toBeNull();
         for (const key of [
-          'cost',
           'electronicSeal',
           'seal',
           'supervisionFee',
@@ -1454,6 +1459,290 @@ describe('F-33 公司项目管理接口', () => {
           startDate: stored.startDate,
           endDate: stored.endDate,
         });
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收11b：使用费用按整数分读写；PATCH 省略不清零、null 才清空；仅管理员详情返回 cost', async () => {
+      const logLines: string[] = [];
+      const ctx = await setup(config, 'cost', {
+        logSink: { write: (chunk) => logLines.push(chunk) },
+      });
+      try {
+        const {
+          tenantAId,
+          tenantBId,
+          projectPendingId,
+          plainToken,
+          readonlyToken,
+          externalToken,
+          adminBToken,
+          plainMemberId,
+          adminAMemberId,
+        } = ctx.fixture;
+        const headers = auth(ctx.fixture.adminAToken, tenantAId);
+        const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
+        const specialUser = await createUser(ctx.db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-费用特殊用户（演示）',
+          passwordHash,
+        });
+        const specialMember = await addTenantMember(ctx.db, tScope(tenantAId), {
+          userId: specialUser.id,
+          kind: 'staff',
+          roleId: await findRoleIdByCode(ctx.db, 'company_special'),
+        });
+        await addProjectMember(ctx.db, pScope(tenantAId, projectPendingId), {
+          tenantMemberId: specialMember.id,
+          position: 'inspector',
+        });
+        const specialToken = await loginToken(ctx.app, specialUser.phone);
+        const getDetail = (token: string | null, tenantId: string, projectId: string) =>
+          ctx.app.inject({
+            method: 'GET',
+            url: projectPath(projectId),
+            headers: token === null ? { 'x-tenant-id': tenantId } : auth(token, tenantId),
+          });
+        const storedCost = async (projectId: string): Promise<string | null> => {
+          const result = await ctx.db.query<{ cost: string | null }>(
+            `SELECT cost::text AS cost FROM projects WHERE tenant_id = $1 AND id = $2`,
+            [tenantAId, projectId],
+          );
+          return result.rows[0]?.cost ?? null;
+        };
+
+        // 新建带费用：详情回读相同分值，库中为元、两位小数（无浮点误差）。
+        const created = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: {
+            name: '演示项目-费用二十九分（测试）',
+            startDate: '2026-07-01',
+            cost: 29,
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const createdId = created.json<{ id: string }>().id;
+        const createdDetail = await getDetail(ctx.fixture.adminAToken, tenantAId, createdId);
+        expect(createdDetail.statusCode).toBe(200);
+        expect(createdDetail.json<ProjectDetailBody>().cost).toBe(29);
+        expect(await storedCost(createdId)).toBe('0.29');
+
+        const createdLarge = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: {
+            name: '演示项目-费用千位（测试）',
+            startDate: '2026-07-02',
+            cost: 123450,
+          },
+        });
+        expect(createdLarge.statusCode).toBe(201);
+        const createdLargeId = createdLarge.json<{ id: string }>().id;
+        expect(
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, createdLargeId)).json<ProjectDetailBody>()
+            .cost,
+        ).toBe(123450);
+        expect(await storedCost(createdLargeId)).toBe('1234.50');
+
+        // 上限 999,999,999,999 分（9,999,999,999.99 元）可写入；超上限 400。
+        const maxCreated = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: {
+            name: '演示项目-费用上限（测试）',
+            startDate: '2026-07-03',
+            cost: 999_999_999_999,
+          },
+        });
+        expect(maxCreated.statusCode).toBe(201);
+        expect(await storedCost(maxCreated.json<{ id: string }>().id)).toBe('9999999999.99');
+
+        // 编辑改费用：回读新值。
+        const patched = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers,
+          payload: { cost: 123450 },
+        });
+        expect(patched.statusCode).toBe(200);
+        expect(
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+            .cost,
+        ).toBe(123450);
+        expect(await storedCost(projectPendingId)).toBe('1234.50');
+
+        // 有意不同于立达：PATCH 不带 cost 时保留已有费用，不清零。
+        const renameOnly = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers,
+          payload: { name: '演示项目-只改名不清费用（测试）' },
+        });
+        expect(renameOnly.statusCode).toBe(200);
+        expect(await storedCost(projectPendingId)).toBe('1234.50');
+        expect(
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+            .cost,
+        ).toBe(123450);
+
+        // 显式 null 才清空；0 是合法值，不等于未填。
+        const cleared = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers,
+          payload: { cost: null },
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(await storedCost(projectPendingId)).toBeNull();
+        const clearedDetail = await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId);
+        expect(clearedDetail.json<ProjectDetailBody>()).toHaveProperty('cost');
+        expect(clearedDetail.json<ProjectDetailBody>().cost).toBeNull();
+
+        const zeroed = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers,
+          payload: { cost: 0 },
+        });
+        expect(zeroed.statusCode).toBe(200);
+        expect(await storedCost(projectPendingId)).toBe('0.00');
+        expect(
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+            .cost,
+        ).toBe(0);
+
+        // 负数、小数分、字符串、超上限一律 400，且错误响应不含 SQL/堆栈。
+        const invalidCosts: readonly unknown[] = [-1, 1.5, '100', 1_000_000_000_000, true];
+        for (const cost of invalidCosts) {
+          const invalid = await ctx.app.inject({
+            method: 'PATCH',
+            url: projectPath(projectPendingId),
+            headers,
+            payload: { cost },
+          });
+          expect(invalid.statusCode).toBe(400);
+          expect(invalid.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+          const text = invalid.body.toLowerCase();
+          expect(text).not.toContain('stack');
+          expect(text).not.toContain('select');
+          expect(text).not.toContain('postgres');
+        }
+        const invalidCreate = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers,
+          payload: { name: '演示项目-费用非法新建（测试）', startDate: '2026-07-04', cost: -1 },
+        });
+        expect(invalidCreate.statusCode).toBe(400);
+        expect(await storedCost(projectPendingId)).toBe('0.00');
+        const logText = logLines.join('').toLowerCase();
+        expect(logText).not.toContain('stack');
+        expect(logText).not.toContain('select');
+        expect(logText).not.toContain('postgres');
+
+        // 列表不返回 cost。
+        const listed = await listBody(ctx.app, ctx.fixture.adminAToken, tenantAId, '?pageSize=50');
+        expect(listed.items.length).toBeGreaterThan(0);
+        for (const item of listed.items) {
+          expect(item).not.toHaveProperty('cost');
+        }
+
+        // 非主管理员（公司管理员角色，is_owner=false）也可读写使用费用。
+        const secondAdminUser = await createUser(ctx.db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-费用非主管理员（演示）',
+          passwordHash,
+        });
+        const secondAdminMember = await addTenantMember(ctx.db, tScope(tenantAId), {
+          userId: secondAdminUser.id,
+          kind: 'staff',
+          roleId: await findRoleIdByCode(ctx.db, 'company_user'),
+        });
+        await promoteMemberToCompanyAdmin(
+          ctx.db,
+          tScope(tenantAId),
+          adminAMemberId,
+          secondAdminMember.id,
+        );
+        const secondAdminToken = await loginToken(ctx.app, secondAdminUser.phone);
+        const secondAdminPatch = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(createdLargeId),
+          headers: auth(secondAdminToken, tenantAId),
+          payload: { cost: 29 },
+        });
+        expect(secondAdminPatch.statusCode).toBe(200);
+        expect(
+          (await getDetail(secondAdminToken, tenantAId, createdLargeId)).json<ProjectDetailBody>()
+            .cost,
+        ).toBe(29);
+        expect(await storedCost(createdLargeId)).toBe('0.29');
+
+        // 权限双向：非管理员详情无 cost 键；特殊/普通/只读/外部写费用 403；未登录 401。
+        for (const token of [plainToken, readonlyToken, specialToken]) {
+          const detail = await getDetail(token, tenantAId, projectPendingId);
+          expect(detail.statusCode).toBe(200);
+          expect(detail.json()).not.toHaveProperty('cost');
+        }
+        for (const token of [plainToken, readonlyToken, specialToken, externalToken]) {
+          const denied = await ctx.app.inject({
+            method: 'PATCH',
+            url: projectPath(projectPendingId),
+            headers: auth(token, tenantAId),
+            payload: { cost: 1 },
+          });
+          expect(denied.statusCode).toBe(403);
+          expect(denied.json()).toMatchObject({ code: 'FORBIDDEN' });
+        }
+        const unauthenticated = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers: { 'x-tenant-id': tenantAId },
+          payload: { cost: 1 },
+        });
+        expect(unauthenticated.statusCode).toBe(401);
+        expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+
+        // 他公司项目 404；用别家租户头 403。
+        const crossTenant = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers: auth(adminBToken, tenantBId),
+          payload: { cost: 1 },
+        });
+        expect(crossTenant.statusCode).toBe(404);
+        expect(crossTenant.json()).toMatchObject({ code: 'PROJECT_NOT_FOUND' });
+        const wrongTenant = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers: auth(ctx.fixture.adminAToken, tenantBId),
+          payload: { cost: 1 },
+        });
+        expect(wrongTenant.statusCode).toBe(403);
+        expect(await storedCost(projectPendingId)).toBe('0.00');
+
+        // 停用用户已发令牌立即 401，费用不变。
+        const plainUser = await ctx.db.query<{ user_id: string }>(
+          `SELECT user_id FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
+          [tenantAId, plainMemberId],
+        );
+        const plainUserId = plainUser.rows[0]?.user_id;
+        if (plainUserId === undefined) throw new Error('测试夹具缺少普通用户');
+        await setUserActive(ctx.db, plainUserId, false);
+        const stopped = await ctx.app.inject({
+          method: 'PATCH',
+          url: projectPath(projectPendingId),
+          headers: auth(plainToken, tenantAId),
+          payload: { cost: 1 },
+        });
+        expect(stopped.statusCode).toBe(401);
+        expect(stopped.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
+        expect(await storedCost(projectPendingId)).toBe('0.00');
       } finally {
         await ctx.close();
       }

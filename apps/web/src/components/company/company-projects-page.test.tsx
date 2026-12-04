@@ -81,6 +81,8 @@ type CreateApiOptions = {
   candidates?: ChiefCandidate[]
   staff?: Record<string, ProjectStaffMember[]>
   sealBlob?: Blob
+  /** 项目详情接口返回的使用费用（整数分）；未列出按 null。 */
+  costs?: Record<string, number | null>
 }
 
 function createApi(
@@ -114,6 +116,21 @@ function createApi(
         ok: true,
         data: { members: candidates },
       }),
+    ),
+    getCompanyProject: vi.fn(
+      async (
+        projectId: string,
+      ): ReturnType<CompanyProjectsApi["getCompanyProject"]> => {
+        const project = items.find((item) => item.id === projectId) ?? PENDING_PROJECT
+        return {
+          ok: true,
+          data: {
+            ...project,
+            memberCount: memberCounts.get(project.id) ?? project.memberCount,
+            cost: options.costs?.[projectId] ?? null,
+          },
+        }
+      },
     ),
     createCompanyProject: vi.fn(
       async (): ReturnType<CompanyProjectsApi["createCompanyProject"]> => ({
@@ -282,6 +299,9 @@ describe("公司项目管理页：双向权限", () => {
     expect(screen.queryByRole("button", { name: "申请结束" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "重新启动" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    // 无管理权限时弹窗不出现，也就没有使用费用输入，且不会请求详情回显费用。
+    expect(screen.queryByLabelText(/使用费用/)).not.toBeInTheDocument()
+    expect(api.getCompanyProject).not.toHaveBeenCalled()
   })
 
   it("（测试）非主管理员即使有 delete 权限也看不到行内删除，批量删除入口不出现", async () => {
@@ -780,6 +800,184 @@ function chooseSealFile(dialog: HTMLElement, file: File): void {
     target: { files: [file] },
   })
 }
+
+describe("公司项目管理页：使用费用", () => {
+  const permissions = new Set([
+    "company.project.view",
+    "company.project.manage",
+    "company.project.delete",
+  ])
+
+  it("新建按元录入：0.29 提交 29 分，1234.5 提交 123450 分", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const firstDialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(firstDialog, "演示项目-费用二十九（测试）")
+    fireEvent.change(within(firstDialog).getByLabelText(/使用费用/), {
+      target: { value: "0.29" },
+    })
+    await user.click(within(firstDialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.createCompanyProject).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ cost: 29 }),
+    )
+
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const secondDialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(secondDialog, "演示项目-费用千位（测试）")
+    fireEvent.change(within(secondDialog).getByLabelText(/使用费用/), {
+      target: { value: "1234.5" },
+    })
+    await user.click(within(secondDialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(2)
+    })
+    expect(api.createCompanyProject).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ cost: 123450 }),
+    )
+  })
+
+  it("新建不填费用：请求不带 cost", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-费用留空（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    const payload = vi.mocked(api.createCompanyProject).mock.calls[0]?.[0]
+    expect(payload).not.toHaveProperty("cost")
+  })
+
+  it("超过 2 位小数、负数、非数字：行内报错且不提交", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT])
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "添加项目" }))
+    const dialog = screen.getByRole("dialog", { name: "添加项目" })
+    fillRequiredProjectFields(dialog, "演示项目-费用非法（测试）")
+    const costInput = within(dialog).getByLabelText(/使用费用/)
+
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ["1.234", "使用费用应为数字，最多 2 位小数"],
+      ["-1", "使用费用不能为负数"],
+      ["abc", "使用费用应为数字，最多 2 位小数"],
+    ]
+    for (const [value, message] of cases) {
+      fireEvent.change(costInput, { target: { value } })
+      await user.click(within(dialog).getByRole("button", { name: "保存" }))
+      expect(await within(dialog).findByText(message)).toBeInTheDocument()
+      expect(costInput).toHaveAttribute("aria-invalid", "true")
+      expect(api.createCompanyProject).not.toHaveBeenCalled()
+    }
+  })
+
+  it("编辑回显 123450 分为 1234.5；未改费用时 PATCH 不带 cost", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT], {
+      costs: { [PENDING_PROJECT.id]: 123450 },
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByLabelText(/使用费用/)).toHaveValue("1234.5")
+    })
+
+    fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
+      target: { value: "演示项目-只改名保留费用（测试）" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    const patch = vi.mocked(api.updateCompanyProject).mock.calls[0]?.[1]
+    expect(patch).toEqual({ name: "演示项目-只改名保留费用（测试）" })
+  })
+
+  it("编辑改费用提交整数分；清空费用时 PATCH 显式传 null", async () => {
+    const user = userEvent.setup()
+    const api = createApi([PENDING_PROJECT], {
+      costs: { [PENDING_PROJECT.id]: 29 },
+    })
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
+    })
+    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const dialog = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(dialog).getByLabelText(/使用费用/)).toHaveValue("0.29")
+    })
+    fireEvent.change(within(dialog).getByLabelText(/使用费用/), {
+      target: { value: "1234.5" },
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(1)
+    })
+    expect(api.updateCompanyProject).toHaveBeenNthCalledWith(
+      1,
+      PENDING_PROJECT.id,
+      { cost: 123450 },
+    )
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const reopened = screen.getByRole("dialog", { name: "编辑项目" })
+    await waitFor(() => {
+      expect(within(reopened).getByLabelText(/使用费用/)).toHaveValue("0.29")
+    })
+    fireEvent.change(within(reopened).getByLabelText(/使用费用/), {
+      target: { value: "" },
+    })
+    await user.click(within(reopened).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(api.updateCompanyProject).toHaveBeenCalledTimes(2)
+    })
+    expect(api.updateCompanyProject).toHaveBeenNthCalledWith(
+      2,
+      PENDING_PROJECT.id,
+      { cost: null },
+    )
+  })
+})
 
 describe("公司项目管理页：单条操作确认与空态文案", () => {
   const permissions = new Set([
