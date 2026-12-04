@@ -180,8 +180,14 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      "上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。",
+    )
     const fileInput = within(dialog).getByLabelText("文件")
     expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认上传" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请选择文件")
 
     fireEvent.change(fileInput, {
       target: { files: [new File(["演示（测试）"], "演示-表格（测试）.xlsx")] },
@@ -256,6 +262,12 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
       )
     })
     expect(screen.getByLabelText("开始日期")).toHaveValue("")
+  })
+
+  it("列表空态标题为暂无数据，补充说明保留", async () => {
+    renderCompany(createApi([]))
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.getByText("当前目录与查询条件下没有知识库文件。")).toBeInTheDocument()
   })
 
   it("日期格式化与 0 下载量显示", () => {

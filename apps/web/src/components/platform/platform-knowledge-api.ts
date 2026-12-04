@@ -76,7 +76,7 @@ export function parsePlatformKnowledgeFileName(header: string | null): string | 
   return /filename="([^"]+)"/iu.exec(header)?.[1]
 }
 
-async function errorMessage(response: Response): Promise<string> {
+async function errorMessage(response: Response, fallback: string): Promise<string> {
   try {
     const payload: unknown = await response.json()
     if (typeof payload === "object" && payload !== null && "message" in payload) {
@@ -86,7 +86,7 @@ async function errorMessage(response: Response): Promise<string> {
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
   }
-  return response.statusText.length > 0 ? response.statusText : "请求失败"
+  return response.statusText.length > 0 ? response.statusText : fallback
 }
 
 /**
@@ -138,7 +138,8 @@ export function createPlatformKnowledgeApi(
     })
     if (!response.ok) {
       if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
-      return { ok: false, error: { message: await errorMessage(response) } }
+      const fallback = action === "download" ? "下载失败！" : "请求失败"
+      return { ok: false, error: { message: await errorMessage(response, fallback) } }
     }
     return { ok: true, blob: await response.blob() }
   }
@@ -167,7 +168,7 @@ export function createPlatformKnowledgeApi(
       })
       if (!response.ok) {
         if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
-        return { ok: false, error: { message: await errorMessage(response) } }
+        return { ok: false, error: { message: await errorMessage(response, "上传失败") } }
       }
       return { ok: true, data: (await response.json()) as KnowledgeFileItem }
     },
@@ -177,9 +178,10 @@ export function createPlatformKnowledgeApi(
 
     remove: async (fileId) => {
       const result = await request<undefined>(filePath(fileId), { method: "DELETE" })
-      return result.ok
-        ? { ok: true, data: null }
-        : { ok: false, error: { message: result.error.message } }
+      if (result.ok) return { ok: true, data: null }
+      const message =
+        result.error.message === "请求失败" ? "删除失败" : result.error.message
+      return { ok: false, error: { message } }
     },
   }
 }
