@@ -419,6 +419,21 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
 })
 
 describe("CompanyMembersPage 新增、重置与停用确认", () => {
+  it("反向：新增成员姓名为空时提示立达文案，不发创建请求", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await user.type(within(dialog).getByLabelText(/^电话/), "19900000031")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(
+      await within(dialog).findByText("用户添加失败,真实姓名未输入！"),
+    ).toBeInTheDocument()
+    expect(harness.create).not.toHaveBeenCalled()
+  })
+
   it("正向：新增只填电话与姓名；初始口令由系统生成并只展示一次", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
