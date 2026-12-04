@@ -15,6 +15,11 @@ describe("登录错误文案", () => {
     expect(formatLoginErrorMessage(error)).toBe("账号已停用，请联系公司管理员")
   })
 
+  it("403 NO_WORKSPACE → 未关联公司或项目", () => {
+    const error = new ApiError("x", { code: "NO_WORKSPACE", status: 403, requestId: "r2b" })
+    expect(formatLoginErrorMessage(error)).toBe("当前账号未关联公司或项目，无法登录，请联系管理员")
+  })
+
   it("429：分钟数由 Retry-After 换算", () => {
     const error = new ApiError("x", {
       code: "LOGIN_RATE_LIMITED",

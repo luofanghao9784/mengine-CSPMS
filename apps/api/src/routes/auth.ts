@@ -12,7 +12,7 @@ const DUMMY_LOGIN_PASSWORD_HASH =
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
 import { createAuthSession, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
-import { isLoginBlockedByDisabledTenants } from '../data/tenant-access.ts';
+import { isLoginBlockedByDisabledTenants, isLoginBlockedByNoWorkspace } from '../data/tenant-access.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
 import { createTokenService, type TokenService } from '../auth/token.ts';
@@ -290,6 +290,31 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         .code(403)
         .type('application/json; charset=utf-8')
         .send(buildErrorBody(ERROR_CODES.tenantDisabled, '所属公司已停用，请联系平台管理员', request.id));
+      return;
+    }
+
+    // PC-3：口令已通过，但账号从未关联任何公司或项目，不签发令牌、不落空工作区。
+    // 与 F-88 门闸同位置：在 clearLoginFailuresForPhone 之前，失败计数既不清除也不增加。
+    let noWorkspaceBlocked;
+    try {
+      noWorkspaceBlocked = await isLoginBlockedByNoWorkspace(db, user.id);
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (noWorkspaceBlocked) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(
+            ERROR_CODES.noWorkspace,
+            '当前账号未关联公司或项目，无法登录，请联系管理员',
+            request.id,
+          ),
+        );
       return;
     }
 

@@ -8,6 +8,9 @@ export function formatLoginErrorMessage(error: ApiError | NetworkError): string 
   if (error.status === 401) {
     return "未能获取您的权限信息，请确认用户名或密码是否正确"
   }
+  if (error.code === "NO_WORKSPACE") {
+    return "当前账号未关联公司或项目，无法登录，请联系管理员"
+  }
   if (error.status === 403) {
     return "账号已停用，请联系公司管理员"
   }

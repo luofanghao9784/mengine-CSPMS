@@ -140,3 +140,34 @@ export async function isLoginBlockedByDisabledTenants(db: Db, userId: string): P
     row.has_disabled_tenant_membership
   );
 }
+
+/**
+ * 登录门闸：非平台管理员既无任何公司成员记录、也无任何项目成员记录时拒绝登录。
+ *
+ * 成员记录包含已停用行（与 F-88「只停用成员的账号保持原登录行为」同口径），
+ * 因此只有从未被任何公司或项目关联过的账号会被拦截。
+ */
+export async function isLoginBlockedByNoWorkspace(db: Db, userId: string): Promise<boolean> {
+  const result = await db.query<{
+    is_platform_admin: boolean;
+    has_tenant_membership: boolean;
+    has_project_membership: boolean;
+  }>(
+    `SELECT u.is_platform_admin,
+            EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = u.id) AS has_tenant_membership,
+            EXISTS (
+              SELECT 1 FROM project_members pm
+              INNER JOIN tenant_members tm
+                ON tm.id = pm.tenant_member_id AND tm.tenant_id = pm.tenant_id
+              WHERE tm.user_id = u.id
+            ) AS has_project_membership
+     FROM users u
+     WHERE u.id = $1`,
+    [userId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return false;
+  }
+  return !row.is_platform_admin && !row.has_tenant_membership && !row.has_project_membership;
+}

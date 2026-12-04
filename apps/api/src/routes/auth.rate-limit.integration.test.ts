@@ -74,6 +74,63 @@ function stripRequestId(body: Record<string, unknown>): Record<string, unknown> 
   return rest;
 }
 
+/** PC-3：给运行期新建的测试账号补一条公司成员关系，避免被「无任何关系」门闸拦截。 */
+async function grantCompanyMembership(
+  db: ReturnType<typeof createDb>,
+  userId: string,
+): Promise<void> {
+  const role = await db.query<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'company_user' LIMIT 1`,
+  );
+  const roleId = role.rows[0]?.id;
+  if (roleId === undefined) {
+    throw new Error('测试-登录成员关系准备失败：缺少 company_user 角色');
+  }
+  const tenant = await db.query<{ id: string }>(
+    `INSERT INTO tenants (name) VALUES ('测试-登录成员关系（演示）') RETURNING id`,
+  );
+  const tenantId = tenant.rows[0]?.id;
+  if (tenantId === undefined) {
+    throw new Error('测试-登录成员关系准备失败：公司未创建');
+  }
+  await db.query(
+    `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
+     VALUES ($1, $2, 'staff', $3)`,
+    [tenantId, userId, roleId],
+  );
+}
+
+/** PC-3：给本文件既有用例的普通业务账号补公司成员关系，避免被「无任何关系」门闸拦截。 */
+async function grantDefaultCompanyMemberships(dbUrl: string): Promise<void> {
+  const db = createDb(dbUrl);
+  try {
+    const role = await db.query<{ id: string }>(
+      `SELECT id FROM roles WHERE code = 'company_user' LIMIT 1`,
+    );
+    const roleId = role.rows[0]?.id;
+    if (roleId === undefined) {
+      throw new Error('测试-登录默认归属准备失败：缺少 company_user 角色');
+    }
+    const tenant = await db.query<{ id: string }>(
+      `INSERT INTO tenants (name) VALUES ('测试-登录默认归属（演示）') RETURNING id`,
+    );
+    const tenantId = tenant.rows[0]?.id;
+    if (tenantId === undefined) {
+      throw new Error('测试-登录默认归属准备失败：公司未创建');
+    }
+    await db.query(
+      `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
+       SELECT $1, u.id, 'staff', $2
+       FROM users u
+       WHERE u.is_platform_admin = FALSE
+         AND NOT EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = u.id)`,
+      [tenantId, roleId],
+    );
+  } finally {
+    await db.close();
+  }
+}
+
 afterEach(() => {
   setLoginRateLimitNowForTests(null, 'test');
   vi.restoreAllMocks();
@@ -103,6 +160,7 @@ describe('F-19 登录限流', () => {
       await handle.app.ready();
       try {
         await setup(url, phone, phone2);
+        await grantDefaultCompanyMemberships(url);
         await run({ app: handle.app, db, phone, phone2 });
       } finally {
         await handle.app.close();
@@ -674,11 +732,12 @@ describe('F-19 登录限流', () => {
             ];
             const hash = await hashPassword(TEST_PASSWORD);
             for (const [index, extraPhone] of extraPhones.entries()) {
-              await createUser(db, {
+              const extraUser = await createUser(db, {
                 phone: extraPhone,
                 displayName: `测试-改密IP丙${index + 1}（演示）`,
                 passwordHash: hash,
               });
+              await grantCompanyMembership(db, extraUser.id);
             }
 
             const tokens: string[] = [];
