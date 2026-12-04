@@ -141,9 +141,16 @@ const ONE_TIME_PASSWORD_PATTERN =
 
 const FORCED_PASSWORD_NEW = '测试-新口令-F91-2-仅用例';
 
-function createPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+/**
+ * 目标公司必须显式传入真实种子公司的 ID：这里不再提供占位 UUID 默认值，
+ * 避免漏传时把「公司不存在」误当成创建逻辑问题。
+ */
+function createPayload(
+  tenantId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
-    tenantId: '00000000-0000-4000-8000-000000000001',
+    tenantId,
     phone: nextUniqueTestPhone(),
     name: '测试-F91-2-新用户（测试）',
     roleCode: 'company_user',
@@ -324,7 +331,11 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const attemptName = '测试-F91-2-新用户（测试）';
           const before = await countRows(h);
 
-          const response = await createUserRequest(h, token, createPayload({ phone, name: attemptName }));
+          const response = await createUserRequest(
+            h,
+            token,
+            createPayload(h.fixture.tenantA.tenantId, { phone, name: attemptName }),
+          );
           expect(response.statusCode).toBe(201);
           const body = response.json<CreateBody>();
           expect(body.temporaryPassword).toBeDefined();
@@ -502,7 +513,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const response = await createUserRequest(
             h,
             token,
-            createPayload({
+            createPayload(h.fixture.tenantA.tenantId, {
               phone,
               name,
               roleCode: 'company_special',
@@ -631,8 +642,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
             const response = await createUserRequest(
               h,
               token,
-              createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              createPayload(h.fixture.tenantA.tenantId, {
                 phone: item.phone,
                 name: attemptName,
               }),
@@ -660,8 +670,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
             createUserRequest(
               h,
               token,
-              createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              createPayload(h.fixture.tenantA.tenantId, {
                 phone: concurrentPhone,
                 name: '测试-F91-2-并发撞号甲（测试）',
               }),
@@ -669,8 +678,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
             createUserRequest(
               h,
               token,
-              createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              createPayload(h.fixture.tenantA.tenantId, {
                 phone: concurrentPhone,
                 name: '测试-F91-2-并发撞号乙（测试）',
               }),
@@ -710,8 +718,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
               createUserRequest(
                 h,
                 token,
-                createPayload({
-                  tenantId: h.fixture.tenantA.tenantId,
+                createPayload(h.fixture.tenantA.tenantId, {
                   phone: freshPhone,
                   name,
                 }),
@@ -754,8 +761,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const inactive = await createUserRequest(
             h,
             token,
-            createPayload({
-              tenantId: inactiveTenant.id,
+            createPayload(inactiveTenant.id, {
               phone: inactivePhone,
               name: '测试-F91-2-停用公司用户（测试）',
             }),
@@ -771,8 +777,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const missing = await createUserRequest(
             h,
             token,
-            createPayload({
-              tenantId: missingTenantId,
+            createPayload(missingTenantId, {
               phone: missingPhone,
               name: '测试-F91-2-不存在公司用户（测试）',
             }),
@@ -787,8 +792,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const nonUuid = await createUserRequest(
             h,
             token,
-            createPayload({
-              tenantId: 'not-a-uuid',
+            createPayload('not-a-uuid', {
               phone: badPhone,
               name: '测试-F91-2-非UUID公司用户（测试）',
             }),
@@ -825,8 +829,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const creating = createUserRequest(
             h,
             token,
-            createPayload({
-              tenantId: concurrentTenant.id,
+            createPayload(concurrentTenant.id, {
               phone: interleavedPhone,
               name: '测试-F91-2-交错创建用户（测试）',
             }),
@@ -854,44 +857,39 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const invalidCases: { label: string; payload: Record<string, unknown> }[] = [
             {
               label: '平台标记',
-              payload: createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              payload: createPayload(h.fixture.tenantA.tenantId, {
                 phone,
                 isPlatformAdmin: true,
               }),
             },
             {
               label: 'owner',
-              payload: createPayload({ tenantId: h.fixture.tenantA.tenantId, phone, isOwner: true }),
+              payload: createPayload(h.fixture.tenantA.tenantId, { phone, isOwner: true }),
             },
             {
               label: '口令',
-              payload: createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              payload: createPayload(h.fixture.tenantA.tenantId, {
                 phone,
                 password: '测试-不该接收的口令',
               }),
             },
             {
               label: 'company_admin 角色',
-              payload: createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              payload: createPayload(h.fixture.tenantA.tenantId, {
                 phone,
                 roleCode: 'company_admin',
               }),
             },
             {
               label: '证件尾号不足',
-              payload: createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              payload: createPayload(h.fixture.tenantA.tenantId, {
                 phone,
                 idCardLast6: '12345',
               }),
             },
             {
               label: '手机号内部空格',
-              payload: createPayload({
-                tenantId: h.fixture.tenantA.tenantId,
+              payload: createPayload(h.fixture.tenantA.tenantId, {
                 phone: `${phone.slice(0, 4)} ${phone.slice(4)}`,
               }),
             },
@@ -904,7 +902,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           }
 
           for (const name of [undefined, '', '   ']) {
-            const body = createPayload({ tenantId: h.fixture.tenantA.tenantId, phone });
+            const body = createPayload(h.fixture.tenantA.tenantId, { phone });
             if (name === undefined) {
               delete body.name;
             } else {
@@ -952,7 +950,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           const anonymous = await createUserRequest(
             h,
             null,
-            createPayload({ tenantId: h.fixture.tenantA.tenantId, phone }),
+            createPayload(h.fixture.tenantA.tenantId, { phone }),
           );
           expect(anonymous.statusCode).toBe(401);
 
@@ -971,7 +969,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
             const denied = await createUserRequest(
               h,
               deniedToken,
-              createPayload({ tenantId: h.fixture.tenantA.tenantId, phone }),
+              createPayload(h.fixture.tenantA.tenantId, { phone }),
               h.fixture.tenantA.tenantId,
             );
             expect(denied.statusCode, label).toBe(403);
