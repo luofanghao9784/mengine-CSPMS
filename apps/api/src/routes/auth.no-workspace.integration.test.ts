@@ -356,19 +356,22 @@ describe('PC-3 登录无工作区门闸', () => {
     );
 
     it(
-      '仅有项目成员记录（对应公司成员行已停用）：可登录，不被新门闸拦截',
+      '公司成员行启用且有项目成员行：可登录，不被新门闸拦截',
       async () => {
         await withHarness(
           'project_member_only',
           async (db, phone) => {
-            const userId = await createTestUser(db, phone, '测试-仅项目成员（演示）');
+            const userId = await createTestUser(db, phone, '测试-有项目成员行（演示）');
             const tenantId = await createTenant(db, '测试-PC3-项目公司（演示）');
             const memberId = await addStaffMembership(db, {
               tenantId,
               userId,
               roleCode: 'company_user',
-              isActive: false,
             });
+            // 库结构上 project_members.tenant_member_id 外键指向 tenant_members，且
+            // validate_project_member 触发器禁止给已停用公司成员挂项目行，所以
+            // 「仅有项目成员、无公司成员」的账号无法构造；本用例只验证有项目成员行
+            // 的启用账号不被新门闸拦截，门闸里的 project_members 条件是对异常数据的防御。
             await addProjectMembership(db, { tenantId, tenantMemberId: memberId });
           },
           async ({ app, phone }) => {
