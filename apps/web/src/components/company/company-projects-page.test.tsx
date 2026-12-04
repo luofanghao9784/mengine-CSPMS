@@ -531,7 +531,7 @@ describe("公司项目管理页：普通人员维护", () => {
     await user.click(
       within(dialog).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
     )
-    const confirm = screen.getByRole("dialog", { name: "移出人员？" })
+    const confirm = screen.getByRole("dialog", { name: "确定要删除此人员吗？" })
     await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
     await waitFor(() => {
       expect(api.removeProjectStaffMember).toHaveBeenCalledWith(
@@ -660,7 +660,7 @@ describe("公司项目管理页：普通人员维护", () => {
     await user.click(
       within(reopened).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
     )
-    const confirm = screen.getByRole("dialog", { name: "移出人员？" })
+    const confirm = screen.getByRole("dialog", { name: "确定要删除此人员吗？" })
     await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
     await waitFor(() => {
       expect(api.removeProjectStaffMember).toHaveBeenCalledWith(project.id, STAFF_INSPECTOR.id)
@@ -780,6 +780,38 @@ function chooseSealFile(dialog: HTMLElement, file: File): void {
     target: { files: [file] },
   })
 }
+
+describe("公司项目管理页：单条操作确认与空态文案", () => {
+  const permissions = new Set([
+    "company.project.view",
+    "company.project.manage",
+    "company.project.delete",
+  ])
+
+  it("单条删除后提示「删除成功」", async () => {
+    const user = userEvent.setup()
+    const api = createApi()
+    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+
+    const row = (await screen.findByText(CLOSED_PROJECT.name)).closest("tr")
+    expect(row).not.toBeNull()
+    await user.click(within(row as HTMLElement).getByRole("button", { name: "删除" }))
+
+    await waitFor(() => {
+      expect(api.deleteCompanyProject).toHaveBeenCalledWith(CLOSED_PROJECT.id)
+    })
+    expect(await screen.findByText("删除成功")).toBeInTheDocument()
+  })
+
+  it("列表为空时标题为「暂无数据」，补充说明保留", async () => {
+    render(<CompanyProjectsPage permissions={permissions} api={createApi([])} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(
+      screen.getByText("当前筛选条件下没有项目，可调整筛选或新建项目。"),
+    ).toBeInTheDocument()
+  })
+})
 
 describe("公司项目管理页：项目电子章", () => {
   const permissions = new Set([

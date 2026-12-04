@@ -120,6 +120,16 @@ beforeEach(() => {
 })
 
 describe("F-51 施工人员管理页面列表", () => {
+  it("列表为空时标题为「暂无数据」，补充说明保留", async () => {
+    const harness = createApi([])
+    render(<WorkersPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} api={harness.api} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(
+      screen.getByText("当前筛选条件下没有施工人员，可以调整筛选条件后重试。"),
+    ).toBeInTheDocument()
+  })
+
   it("验收 1：列顺序与立达一致，手机号脱敏、未知值显示 —、分页显示总条数", async () => {
     await renderPage({ items: [ROW, ROW_SECOND], permissions: VIEW_PERMISSIONS })
 

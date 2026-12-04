@@ -286,4 +286,17 @@ describe("F-36 参建单位页面", () => {
       expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority")
     })
   })
+
+  it("列表为空时标题为「暂无数据」，补充说明保留", async () => {
+    vi.mocked(listCompanyParties).mockResolvedValue({
+      ok: true,
+      data: { items: [], total: 0, page: 1, pageSize: 10 },
+    })
+    render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(
+      screen.getByText("当前分类或筛选条件下没有单位，可以调整条件后重试。"),
+    ).toBeInTheDocument()
+  })
 })

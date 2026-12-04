@@ -15,6 +15,7 @@ export const PROJECT_STATUS_ERROR_CODES = {
   transitionNotAllowed: 'TRANSITION_NOT_ALLOWED',
   permissionDenied: 'PERMISSION_DENIED',
   staleStatus: 'STALE_STATUS',
+  alreadyClosed: 'ALREADY_CLOSED',
   deleteNotAllowed: 'PROJECT_DELETE_NOT_ALLOWED',
 } as const;
 
@@ -134,6 +135,13 @@ export async function transitionProjectStatus(
       );
     }
 
+    if (
+      fromStatus === 'closed' &&
+      (input.toStatus === 'closed' || input.toStatus === 'closing')
+    ) {
+      throw new ProjectStatusError(PROJECT_STATUS_ERROR_CODES.alreadyClosed, '项目已结束');
+    }
+
     const actor = await lockTenantMemberForUpdate(tx, scope, input.actorMemberId);
     if (actor === null || !actor.isActive) {
       throw new ProjectStatusError(PROJECT_STATUS_ERROR_CODES.permissionDenied, '操作者不是本租户有效成员');
@@ -228,14 +236,14 @@ export async function deleteProject(
     if (actor.isOwner !== true) {
       throw new ProjectStatusError(
         PROJECT_STATUS_ERROR_CODES.permissionDenied,
-        '仅主管理员可以删除项目',
+        '仅公司主管理员可删除项目',
       );
     }
 
     if (locked.status !== 'closed') {
       throw new ProjectStatusError(
         PROJECT_STATUS_ERROR_CODES.deleteNotAllowed,
-        '只有已结束的项目可以删除',
+        '仅已结束的项目可删除',
       );
     }
 

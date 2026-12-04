@@ -212,8 +212,11 @@ function handleProjectError(
       case PROJECT_STATUS_ERROR_CODES.staleStatus:
         sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '项目当前状态已变化');
         return true;
+      case PROJECT_STATUS_ERROR_CODES.alreadyClosed:
+        sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '项目已结束');
+        return true;
       case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
-        sendError(reply, requestId, 409, ERROR_CODES.projectDeleteNotAllowed, '只有已结束的项目可以删除');
+        sendError(reply, requestId, 409, ERROR_CODES.projectDeleteNotAllowed, '仅已结束的项目可删除');
         return true;
       case PROJECT_STATUS_ERROR_CODES.permissionDenied:
         sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
@@ -281,9 +284,9 @@ function batchDeleteFailure(error: ProjectStatusError): BatchItemFailure | null 
     case PROJECT_STATUS_ERROR_CODES.projectNotFound:
       return { code: error.code, message: '项目不存在' };
     case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
-      return { code: error.code, message: '只有已结束的项目可以删除' };
+      return { code: error.code, message: '仅已结束的项目可删除' };
     case PROJECT_STATUS_ERROR_CODES.permissionDenied:
-      return { code: error.code, message: '无权访问' };
+      return { code: error.code, message: '仅公司主管理员可删除项目' };
     default:
       return null;
   }
@@ -320,7 +323,7 @@ function parseParam(
 ): string | null {
   const parsed = projectIdParamSchema.safeParse(request.params);
   if (!parsed.success) {
-    sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
     return null;
   }
   return parsed.data.projectId;
@@ -362,7 +365,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = listQuerySchema.safeParse(request.query);
       if (!parsed.success) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
       const access = request.access;
@@ -460,7 +463,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = parseBody(createBodySchema, request.body);
       if (!parsed.ok) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
       const body = parsed.data;
@@ -497,7 +500,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = parseBody(updateBodySchema, request.body);
       if (!parsed.ok) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
 
@@ -528,7 +531,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = parseBody(batchCloseBodySchema, request.body);
       if (!parsed.ok) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
       const access = request.access;
@@ -562,7 +565,9 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
               message:
                 error.code === PROJECT_STATUS_ERROR_CODES.projectNotFound
                   ? '项目不存在'
-                  : `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
+                  : error.code === PROJECT_STATUS_ERROR_CODES.alreadyClosed
+                    ? '项目已结束'
+                    : `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
             });
           }
         }
@@ -584,7 +589,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = parseBody(batchDeleteBodySchema, request.body);
       if (!parsed.ok) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
       const access = request.access;
@@ -601,7 +606,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
         const member = await findTenantMemberById(db, scope, access.memberId);
         // PC-1：批量删除与单条一致，仅本租户主管理员可操作；整批在进入逐项处理前拒绝。
         if (member === null || member.isOwner !== true) {
-          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '仅公司主管理员可删除项目');
           return;
         }
 
@@ -639,7 +644,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       const parsed = parseBody(transitionBodySchema, request.body);
       if (!parsed.ok) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
         return;
       }
       const access = request.access;
@@ -700,6 +705,13 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
         });
         reply.code(204).send();
       } catch (error) {
+        if (
+          error instanceof ProjectStatusError &&
+          error.code === PROJECT_STATUS_ERROR_CODES.permissionDenied
+        ) {
+          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '仅公司主管理员可删除项目');
+          return;
+        }
         if (handleProjectError(error, reply, request.id)) return;
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
         throw error;

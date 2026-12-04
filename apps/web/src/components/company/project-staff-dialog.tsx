@@ -426,7 +426,7 @@ export function ProjectStaffDialog({
       >
         <DialogContent showCloseButton={false} className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>移出人员？</DialogTitle>
+            <DialogTitle>确定要删除此人员吗？</DialogTitle>
             <DialogDescription>
               确认将「{pendingRemove?.name ?? ""}」移出本项目的普通人员名单？移出后需重新添加才能恢复。
             </DialogDescription>

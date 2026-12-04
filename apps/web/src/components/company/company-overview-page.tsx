@@ -521,7 +521,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
             {loadState === "empty" ? (
               <EmptyState
-                title="暂无项目"
+                title="暂无商议中/进行中/结束申请的项目"
                 description="当前筛选条件下没有可见的三态项目，可调整筛选后重试。"
                 actionLabel={hasFilters ? "清除筛选" : undefined}
                 onAction={hasFilters ? clearFilters : undefined}

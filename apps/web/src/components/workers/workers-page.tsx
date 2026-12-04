@@ -426,7 +426,7 @@ export function WorkersPage({ permissions, projects, api: injectedApi }: Workers
         onSelectedIdsChange={setSelectedIds}
         errorDescription={loadError}
         onRetry={reload}
-        emptyTitle="暂无施工人员"
+        emptyTitle="暂无数据"
         emptyDescription="当前筛选条件下没有施工人员，可以调整筛选条件后重试。"
       />
 

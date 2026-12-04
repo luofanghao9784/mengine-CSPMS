@@ -394,6 +394,18 @@ describe('F-36 参建单位接口', () => {
         expect(badCredit.statusCode).toBe(400);
         expect(badCredit.json<{ code: string }>().code).toBe('INVALID_REQUEST');
 
+        const blankName = await handle.app.inject({
+          method: 'POST',
+          url: '/company/parties',
+          headers: adminHeaders,
+          payload: { type: 'owner', name: '   ' },
+        });
+        expect(blankName.statusCode).toBe(400);
+        expect(blankName.json<{ code: string; message: string }>()).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
+
         const crossProject = await handle.app.inject({
           method: 'POST',
           url: '/company/parties',
@@ -720,6 +732,7 @@ describe('F-36 参建单位接口', () => {
         });
         expect(crossPatch.statusCode).toBe(404);
         expect(crossPatch.json<{ code: string }>().code).toBe('NOT_FOUND');
+        expect(crossPatch.json<{ message: string }>().message).toBe('该单位不存在');
 
         const crossDelete = await handle.app.inject({
           method: 'DELETE',
@@ -727,6 +740,7 @@ describe('F-36 参建单位接口', () => {
           headers: adminHeaders,
         });
         expect(crossDelete.statusCode).toBe(404);
+        expect(crossDelete.json<{ message: string }>().message).toBe('该单位不存在');
 
         const unchanged = await db.query<{ name: string; is_active: boolean }>(
           `SELECT name, is_active FROM parties WHERE tenant_id = $1 AND id = $2`,

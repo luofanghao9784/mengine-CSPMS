@@ -865,6 +865,22 @@ describe('F-33 公司项目管理接口', () => {
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({ fromStatus: 'pending_approval', toStatus: 'negotiating' });
 
+        // C3：对已结束项目再次发起「结束」，沿用 409 与错误码，只把 message 对齐立达。
+        const alreadyClosed = await ctx.app.inject({
+          method: 'POST',
+          url: `${projectPath(ctx.fixture.projectClosedId)}/transitions`,
+          headers,
+          payload: { to: 'closed' },
+        });
+        expect(alreadyClosed.statusCode).toBe(409);
+        expect(alreadyClosed.json()).toMatchObject({
+          code: 'TRANSITION_NOT_ALLOWED',
+          message: '项目已结束',
+        });
+        expect(
+          await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectClosedId),
+        ).not.toBeNull();
+
         const restart = await ctx.app.inject({
           method: 'POST',
           url: `${projectPath(ctx.fixture.projectClosedId)}/transitions`,
@@ -941,17 +957,31 @@ describe('F-33 公司项目管理接口', () => {
           method: 'POST',
           url: '/company/projects/batch-close',
           headers,
-          payload: { ids: [ctx.fixture.projectInProgressId, ctx.fixture.projectPendingId] },
+          payload: {
+            ids: [
+              ctx.fixture.projectInProgressId,
+              ctx.fixture.projectPendingId,
+              ctx.fixture.projectClosedId,
+            ],
+          },
         });
         expect(response.statusCode).toBe(200);
         const body = response.json<{
-          results: { id: string; ok: boolean; status?: string; code?: string }[];
+          results: { id: string; ok: boolean; status?: string; code?: string; message?: string }[];
         }>();
-        expect(body.results).toHaveLength(2);
+        expect(body.results).toHaveLength(3);
         const ok = body.results.find((item) => item.id === ctx.fixture.projectInProgressId);
         const failed = body.results.find((item) => item.id === ctx.fixture.projectPendingId);
+        const alreadyClosed = body.results.find(
+          (item) => item.id === ctx.fixture.projectClosedId,
+        );
         expect(ok).toMatchObject({ ok: true, status: 'closing' });
         expect(failed).toMatchObject({ ok: false, code: 'TRANSITION_NOT_ALLOWED' });
+        expect(alreadyClosed).toMatchObject({
+          ok: false,
+          code: 'TRANSITION_NOT_ALLOWED',
+          message: '项目已结束',
+        });
 
         const events = await listProjectStatusEvents(
           ctx.db,
@@ -967,7 +997,10 @@ describe('F-33 公司项目管理接口', () => {
           payload: { ids: Array.from({ length: 51 }, () => randomUUID()) },
         });
         expect(tooMany.statusCode).toBe(400);
-        expect(tooMany.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+        expect(tooMany.json()).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
       } finally {
         await ctx.close();
       }
@@ -991,7 +1024,10 @@ describe('F-33 公司项目管理接口', () => {
           headers,
         });
         expect(notClosed.statusCode).toBe(409);
-        expect(notClosed.json()).toMatchObject({ code: 'PROJECT_DELETE_NOT_ALLOWED' });
+        expect(notClosed.json()).toMatchObject({
+          code: 'PROJECT_DELETE_NOT_ALLOWED',
+          message: '仅已结束的项目可删除',
+        });
         expect(
           await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId),
         ).not.toBeNull();
@@ -1688,7 +1724,7 @@ describe('F-33 公司项目管理接口', () => {
         expect(body.results.find((item) => item.id === projectInProgressId)).toMatchObject({
           ok: false,
           code: 'PROJECT_DELETE_NOT_ALLOWED',
-          message: '只有已结束的项目可以删除',
+          message: '仅已结束的项目可删除',
         });
         expect(body.results.find((item) => item.id === tenantBProjectId)).toMatchObject({
           ok: false,
@@ -1713,7 +1749,10 @@ describe('F-33 公司项目管理接口', () => {
           payload: { ids: Array.from({ length: 51 }, () => randomUUID()) },
         });
         expect(tooMany.statusCode).toBe(400);
-        expect(tooMany.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+        expect(tooMany.json()).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
 
         const badBody = await ctx.app.inject({
           method: 'POST',
@@ -1722,7 +1761,10 @@ describe('F-33 公司项目管理接口', () => {
           payload: { ids: [projectInProgressId], extra: true },
         });
         expect(badBody.statusCode).toBe(400);
-        expect(badBody.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+        expect(badBody.json()).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
       } finally {
         await ctx.close();
       }
@@ -1757,7 +1799,7 @@ describe('F-33 公司项目管理接口', () => {
             payload: { ids: [projectClosedId] },
           });
           expect(denied.statusCode).toBe(403);
-          expect(denied.json()).toMatchObject({ code: 'FORBIDDEN' });
+          expect(denied.json()).toMatchObject({ code: 'FORBIDDEN', message: '无权访问' });
         }
 
         // 非主管理员（公司管理员角色、is_owner=false）拥有 company.project.delete，
@@ -1809,7 +1851,10 @@ describe('F-33 公司项目管理接口', () => {
           headers: auth(secondAdminToken, tenantAId),
         });
         expect(singleDelete.statusCode).toBe(403);
-        expect(singleDelete.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(singleDelete.json()).toMatchObject({
+          code: 'FORBIDDEN',
+          message: '仅公司主管理员可删除项目',
+        });
         expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).not.toBeNull();
 
         const extraClosed = await createProject(ctx.db, tScope(tenantAId), {
@@ -1825,7 +1870,10 @@ describe('F-33 公司项目管理接口', () => {
           payload: { ids: [projectClosedId, extraClosed.id] },
         });
         expect(batchDelete.statusCode).toBe(403);
-        expect(batchDelete.json()).toMatchObject({ code: 'FORBIDDEN' });
+        expect(batchDelete.json()).toMatchObject({
+          code: 'FORBIDDEN',
+          message: '仅公司主管理员可删除项目',
+        });
         expect(await findProjectById(ctx.db, tScope(tenantAId), projectClosedId)).not.toBeNull();
         expect(await findProjectById(ctx.db, tScope(tenantAId), extraClosed.id)).not.toBeNull();
       } finally {

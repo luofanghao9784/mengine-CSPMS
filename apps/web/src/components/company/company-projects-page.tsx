@@ -419,7 +419,7 @@ export function CompanyProjectsPage({
       setFeedback({ kind: "error", message: mutationErrorMessage(result.error) })
       return
     }
-    setFeedback({ kind: "success", message: `项目「${project.name}」已删除` })
+    setFeedback({ kind: "success", message: "删除成功" })
     refresh()
   }
 
@@ -859,7 +859,7 @@ export function CompanyProjectsPage({
         errorTitle="项目列表加载失败"
         errorDescription={loadError ?? "请稍后重试。"}
         onRetry={refresh}
-        emptyTitle="暂无项目"
+        emptyTitle="暂无数据"
         emptyDescription="当前筛选条件下没有项目，可调整筛选或新建项目。"
       />
 
