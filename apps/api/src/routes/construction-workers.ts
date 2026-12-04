@@ -124,7 +124,7 @@ function sendError(
   reply.code(status).type('application/json; charset=utf-8').send(buildErrorBody(code, message, requestId));
 }
 
-function invalidRequest(reply: FastifyReply, requestId: string, message = '请求不合法'): void {
+function invalidRequest(reply: FastifyReply, requestId: string, message = '有字段未填写或格式错误！'): void {
   sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, message);
 }
 

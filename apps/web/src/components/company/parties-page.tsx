@@ -419,7 +419,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
               </div>
             }
             onRetry={refresh}
-            emptyTitle="暂无参建单位"
+            emptyTitle="暂无数据"
             emptyDescription="当前分类或筛选条件下没有单位，可以调整条件后重试。"
             errorDescription="参建单位列表暂时无法显示，请稍后重试。"
           />

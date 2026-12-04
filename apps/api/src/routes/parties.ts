@@ -180,7 +180,7 @@ function parseOrReply<T>(
 ): T | undefined {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
     return undefined;
   }
   return parsed.data;
@@ -372,7 +372,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
         return;
       }
       if (updated === 'not-found' || updated === null) {
-        sendError(reply, request.id, 404, ERROR_CODES.notFound, '参建单位不存在');
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '该单位不存在');
         return;
       }
       if ('error' in updated) {
@@ -402,7 +402,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
       }
 
       if (result === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.notFound, '参建单位不存在');
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '该单位不存在');
         return;
       }
       if (result === 'in-use') {

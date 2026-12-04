@@ -299,7 +299,7 @@ describe("公司首页项目总览：内容展示", () => {
         )}
       />,
     )
-    expect(await screen.findByText("暂无项目")).toBeInTheDocument()
+    expect(await screen.findByText("暂无商议中/进行中/结束申请的项目")).toBeInTheDocument()
     expect(
       screen.getByText("当前筛选条件下没有可见的三态项目，可调整筛选后重试。"),
     ).toBeInTheDocument()

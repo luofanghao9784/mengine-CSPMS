@@ -409,6 +409,9 @@ describe('F-51 施工人员花名册接口', () => {
           });
           expect(response.statusCode).toBe(400);
           expect(response.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+          expect(response.json<{ message: string }>().message).toBe(
+            '有字段未填写或格式错误！',
+          );
         }
 
         const reversedDates = await handle.app.inject({
