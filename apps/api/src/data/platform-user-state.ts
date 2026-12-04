@@ -178,9 +178,13 @@ function errorFor(code: PlatformUserStateErrorCode): PlatformUserStateError {
 /**
  * 固定加锁顺序：先锁用户行，再锁目标成员行，之后才读其他成员关系与公司状态。
  * 同一用户的并发启停因此在用户行上串行，不会各自按旧的剩余归属做判断。
+ *
+ * F-91-5 编辑接口需要在**自己的编辑事务**里复用同一套启停写入（`Db.transaction` 不支持
+ * 嵌套），因此把事务回调体抽成本函数；下面的三个既有导出入口只负责开启事务，行为、
+ * SQL、加锁顺序、错误码与既有测试都不变。
  */
-async function mutatePlatformUserState(
-  db: Db,
+export async function applyPlatformUserStateInTransaction(
+  tx: Db,
   scope: PlatformAdminScope,
   memberId: string,
   input: PlatformUserStateMutationInput,
@@ -188,128 +192,137 @@ async function mutatePlatformUserState(
   // 平台范围覆盖全部公司；范围参数只声明调用来源，不参与目标筛选。
   void scope;
 
-  return db.transaction(async (tx) => {
-    // 只取 user_id，不加锁；随后按固定顺序先锁用户行。
-    const owner = await tx.query<{ user_id: string }>(
-      'SELECT user_id FROM tenant_members WHERE id = $1',
-      [memberId],
+  // 只取 user_id，不加锁；随后按固定顺序先锁用户行。
+  const owner = await tx.query<{ user_id: string }>(
+    'SELECT user_id FROM tenant_members WHERE id = $1',
+    [memberId],
+  );
+  const ownerRow = owner.rows[0];
+  if (ownerRow === undefined) {
+    throw errorFor('memberNotFound');
+  }
+
+  const lockedUser = await tx.query<{ id: string }>(
+    'SELECT id FROM users WHERE id = $1 FOR UPDATE',
+    [ownerRow.user_id],
+  );
+  if (lockedUser.rows[0] === undefined) {
+    throw errorFor('memberNotFound');
+  }
+
+  // 锁成员行并重读最新状态（角色、成员/用户/公司启用、其他公司管理员关系）。
+  const target = await tx.query<PlatformStateTargetRow>(
+    `SELECT m.id AS member_id, m.user_id, m.tenant_id, m.kind, m.party_id, m.is_owner,
+            m.is_active AS member_active, u.is_active AS user_active, u.is_platform_admin,
+            t.is_active AS tenant_active, r.code AS role_code,
+            EXISTS (
+              SELECT 1
+              FROM tenant_members om
+              LEFT JOIN roles orl ON orl.id = om.role_id
+              WHERE om.user_id = m.user_id
+                AND om.id <> m.id
+                AND (om.is_owner = TRUE OR orl.code = 'company_admin')
+            ) AS admin_in_other_company
+     FROM tenant_members m
+     INNER JOIN users u ON u.id = m.user_id
+     INNER JOIN tenants t ON t.id = m.tenant_id
+     LEFT JOIN roles r ON r.id = m.role_id
+     WHERE m.id = $1
+     FOR UPDATE OF m`,
+    [memberId],
+  );
+  const row = target.rows[0];
+  if (row === undefined) {
+    throw errorFor('memberNotFound');
+  }
+
+  const decision = decidePlatformMemberState({
+    action: input.action,
+    target: {
+      inRoster:
+        row.kind === 'staff' && row.party_id === null && !row.is_platform_admin,
+      roleCode: row.role_code,
+      isOwner: row.is_owner,
+      memberActive: row.member_active,
+      userActive: row.user_active,
+      tenantActive: row.tenant_active,
+      adminInOtherCompany: row.admin_in_other_company,
+    },
+    confirmEnableAccount: input.confirmEnableAccount,
+  });
+  if (decision.kind === 'reject') {
+    throw errorFor(decision.code);
+  }
+
+  if (decision.action === 'deactivate') {
+    const updated = await tx.query<{ id: string }>(
+      `UPDATE tenant_members SET is_active = FALSE
+       WHERE tenant_id = $1 AND id = $2 AND is_active = TRUE
+       RETURNING id`,
+      [row.tenant_id, memberId],
     );
-    const ownerRow = owner.rows[0];
-    if (ownerRow === undefined) {
-      throw errorFor('memberNotFound');
+    if (updated.rows[0] === undefined) {
+      throw errorFor('memberInactive');
     }
-
-    const lockedUser = await tx.query<{ id: string }>(
-      'SELECT id FROM users WHERE id = $1 FOR UPDATE',
-      [ownerRow.user_id],
+    await tx.query(
+      `UPDATE project_members SET is_active = FALSE
+       WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
+      [row.tenant_id, memberId],
     );
-    if (lockedUser.rows[0] === undefined) {
-      throw errorFor('memberNotFound');
-    }
 
-    // 锁成员行并重读最新状态（角色、成员/用户/公司启用、其他公司管理员关系）。
-    const target = await tx.query<PlatformStateTargetRow>(
-      `SELECT m.id AS member_id, m.user_id, m.tenant_id, m.kind, m.party_id, m.is_owner,
-              m.is_active AS member_active, u.is_active AS user_active, u.is_platform_admin,
-              t.is_active AS tenant_active, r.code AS role_code,
-              EXISTS (
-                SELECT 1
-                FROM tenant_members om
-                LEFT JOIN roles orl ON orl.id = om.role_id
-                WHERE om.user_id = m.user_id
-                  AND om.id <> m.id
-                  AND (om.is_owner = TRUE OR orl.code = 'company_admin')
-              ) AS admin_in_other_company
-       FROM tenant_members m
-       INNER JOIN users u ON u.id = m.user_id
-       INNER JOIN tenants t ON t.id = m.tenant_id
-       LEFT JOIN roles r ON r.id = m.role_id
-       WHERE m.id = $1
-       FOR UPDATE OF m`,
-      [memberId],
-    );
-    const row = target.rows[0];
-    if (row === undefined) {
-      throw errorFor('memberNotFound');
-    }
-
-    const decision = decidePlatformMemberState({
-      action: input.action,
-      target: {
-        inRoster:
-          row.kind === 'staff' && row.party_id === null && !row.is_platform_admin,
-        roleCode: row.role_code,
-        isOwner: row.is_owner,
-        memberActive: row.member_active,
-        userActive: row.user_active,
-        tenantActive: row.tenant_active,
-        adminInOtherCompany: row.admin_in_other_company,
-      },
-      confirmEnableAccount: input.confirmEnableAccount,
-    });
-    if (decision.kind === 'reject') {
-      throw errorFor(decision.code);
-    }
-
-    if (decision.action === 'deactivate') {
-      const updated = await tx.query<{ id: string }>(
-        `UPDATE tenant_members SET is_active = FALSE
-         WHERE tenant_id = $1 AND id = $2 AND is_active = TRUE
-         RETURNING id`,
-        [row.tenant_id, memberId],
-      );
-      if (updated.rows[0] === undefined) {
-        throw errorFor('memberInactive');
-      }
-      await tx.query(
-        `UPDATE project_members SET is_active = FALSE
-         WHERE tenant_id = $1 AND tenant_member_id = $2 AND is_active = TRUE`,
-        [row.tenant_id, memberId],
-      );
-
-      const remaining = await tx.query<{
-        member_active: boolean;
-        tenant_active: boolean;
-      }>(
-        `SELECT tm.is_active AS member_active, t.is_active AS tenant_active
-         FROM tenant_members tm
-         INNER JOIN tenants t ON t.id = tm.tenant_id
-         WHERE tm.user_id = $1`,
-        [row.user_id],
-      );
-      if (
-        !hasUsableMembership(
-          remaining.rows.map((item) => ({
-            memberActive: item.member_active,
-            tenantActive: item.tenant_active,
-          })),
-        )
-      ) {
-        await tx.query('UPDATE users SET is_active = FALSE WHERE id = $1', [row.user_id]);
-      }
-    } else {
-      if (decision.changeMember) {
-        await tx.query(
-          `UPDATE tenant_members SET is_active = TRUE
-           WHERE tenant_id = $1 AND id = $2`,
-          [row.tenant_id, memberId],
-        );
-      }
-      if (decision.changeUser) {
-        await tx.query('UPDATE users SET is_active = TRUE WHERE id = $1', [row.user_id]);
-      }
-    }
-
-    // 真实状态转换才走到这里：同一事务内只递增一次版本并吊销全部会话。
-    await bumpTokenVersion(tx, row.user_id);
-    await revokeAllAuthSessionsForUser(tx, row.user_id);
-
-    const account = await tx.query<{ is_active: boolean }>(
-      'SELECT is_active FROM users WHERE id = $1',
+    const remaining = await tx.query<{
+      member_active: boolean;
+      tenant_active: boolean;
+    }>(
+      `SELECT tm.is_active AS member_active, t.is_active AS tenant_active
+       FROM tenant_members tm
+       INNER JOIN tenants t ON t.id = tm.tenant_id
+       WHERE tm.user_id = $1`,
       [row.user_id],
     );
-    return { accountDisabled: account.rows[0]?.is_active !== true };
-  });
+    if (
+      !hasUsableMembership(
+        remaining.rows.map((item) => ({
+          memberActive: item.member_active,
+          tenantActive: item.tenant_active,
+        })),
+      )
+    ) {
+      await tx.query('UPDATE users SET is_active = FALSE WHERE id = $1', [row.user_id]);
+    }
+  } else {
+    if (decision.changeMember) {
+      await tx.query(
+        `UPDATE tenant_members SET is_active = TRUE
+         WHERE tenant_id = $1 AND id = $2`,
+        [row.tenant_id, memberId],
+      );
+    }
+    if (decision.changeUser) {
+      await tx.query('UPDATE users SET is_active = TRUE WHERE id = $1', [row.user_id]);
+    }
+  }
+
+  // 真实状态转换才走到这里：同一事务内只递增一次版本并吊销全部会话。
+  await bumpTokenVersion(tx, row.user_id);
+  await revokeAllAuthSessionsForUser(tx, row.user_id);
+
+  const account = await tx.query<{ is_active: boolean }>(
+    'SELECT is_active FROM users WHERE id = $1',
+    [row.user_id],
+  );
+  return { accountDisabled: account.rows[0]?.is_active !== true };
+}
+
+async function mutatePlatformUserState(
+  db: Db,
+  scope: PlatformAdminScope,
+  memberId: string,
+  input: PlatformUserStateMutationInput,
+): Promise<PlatformUserStateResult> {
+  return db.transaction((tx) =>
+    applyPlatformUserStateInTransaction(tx, scope, memberId, input),
+  );
 }
 
 /** 启用本成员关系；账号被全局停用时必须显式确认后才一并启用。 */
