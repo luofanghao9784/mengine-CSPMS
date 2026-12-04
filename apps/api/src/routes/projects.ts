@@ -278,6 +278,23 @@ interface BatchItemFailure {
   readonly message: string;
 }
 
+/**
+ * 批量结束单项失败的口径：对外不暴露内部 `ALREADY_CLOSED`，
+ * 已结束与普通非法转换统一返回 `TRANSITION_NOT_ALLOWED`。
+ */
+function batchCloseFailure(error: ProjectStatusError): BatchItemFailure {
+  if (error.code === PROJECT_STATUS_ERROR_CODES.projectNotFound) {
+    return { code: error.code, message: '项目不存在' };
+  }
+  if (error.code === PROJECT_STATUS_ERROR_CODES.alreadyClosed) {
+    return { code: PROJECT_STATUS_ERROR_CODES.transitionNotAllowed, message: '项目已结束' };
+  }
+  return {
+    code: error.code,
+    message: `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
+  };
+}
+
 /** 批量删除单项失败的口径：与单条删除一致，不泄露他公司/不存在项目。 */
 function batchDeleteFailure(error: ProjectStatusError): BatchItemFailure | null {
   switch (error.code) {
@@ -558,17 +575,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
             results.push({ id, ok: true, status: project.status });
           } catch (error) {
             if (!(error instanceof ProjectStatusError)) throw error;
-            results.push({
-              id,
-              ok: false,
-              code: error.code,
-              message:
-                error.code === PROJECT_STATUS_ERROR_CODES.projectNotFound
-                  ? '项目不存在'
-                  : error.code === PROJECT_STATUS_ERROR_CODES.alreadyClosed
-                    ? '项目已结束'
-                    : `当前状态不可结束（目标：${STATUS_LABELS[BATCH_CLOSE_TARGET]}）`,
-            });
+            results.push({ id, ok: false, ...batchCloseFailure(error) });
           }
         }
         reply.type('application/json; charset=utf-8').send({ results });
