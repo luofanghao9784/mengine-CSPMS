@@ -657,6 +657,41 @@ describe("公司首页项目总览：监理费进度款", () => {
   })
 })
 
+describe("公司首页项目总览：切换公司（租户）", () => {
+  const MANAGE = new Set(["company.project.manage"])
+  const READONLY = new Set(["company.project.view"])
+
+  it("租户 ID 变化后重新取数，上一家的项目与编辑入口不再显示", async () => {
+    let tenantId = "tenant-a"
+    const list = vi.fn(async () =>
+      tenantId === "tenant-a"
+        ? success(overviewData([PROJECT_A]))
+        : success({
+            ...overviewData([{ ...PROJECT_B, supervisionFeeProgress: "7654321.5" }]),
+            tenant: { id: "tenant-b", name: "测试-监理公司乙（演示）" },
+          }),
+    )
+    const api = { listCompanyOverview: list }
+    const { rerender } = render(
+      <CompanyOverviewPage api={api} permissions={MANAGE} tenantId="tenant-a" />,
+    )
+
+    expect(await screen.findByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("点击修改")).toBeInTheDocument()
+
+    tenantId = "tenant-b"
+    rerender(<CompanyOverviewPage api={api} permissions={READONLY} tenantId="tenant-b" />)
+
+    expect(await screen.findByText("演示项目-乙（测试）")).toBeInTheDocument()
+    expect(screen.getByText("测试-监理公司乙（演示）")).toBeInTheDocument()
+    expect(screen.queryByText("演示项目-甲（测试）")).not.toBeInTheDocument()
+    expect(screen.getByText("7,654,321.5")).toBeInTheDocument()
+    expect(screen.queryByText("点击修改")).not.toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe("公司首页项目总览：装饰层不拦截指针", () => {
   it("正向（回归）：点阵包裹层、光晕与渐变线全部 pointer-events-none 且 aria-hidden", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)

@@ -206,10 +206,13 @@ function OverviewPager({
 export function CompanyOverviewPage({
   api = defaultApi,
   permissions = EMPTY_PERMISSIONS,
+  tenantId,
 }: {
   api?: CompanyOverviewPageApi
   /** 当前账号在本公司的权限集；仅 `company.project.manage` 显示修改入口。 */
   permissions?: ReadonlySet<string>
+  /** 当前租户 ID；变化时丢弃上一家数据并重新取数，避免数据与权限错配。 */
+  tenantId?: string | null
 }) {
   const pathname = usePathname()
   const reducedMotion = useReducedMotion()
@@ -226,6 +229,7 @@ export function CompanyOverviewPage({
   const [loadState, setLoadState] = useState<LoadState>("loading")
   const [loadError, setLoadError] = useState<string | undefined>()
   const [refreshKey, setRefreshKey] = useState(0)
+  const previousTenantRef = useRef(tenantId)
 
   /** 状态筛选的唯一入口：统计卡、分段按钮与下拉都走这里，保证 URL 与分页一起复位。 */
   const applyStatus = (next: string) => {
@@ -248,6 +252,11 @@ export function CompanyOverviewPage({
 
   useEffect(() => {
     let active = true
+    // 租户变化时不能保留上一家的 data：编辑态与卡片都必须在重新取数前丢掉。
+    if (previousTenantRef.current !== tenantId) {
+      previousTenantRef.current = tenantId
+      setData(null)
+    }
     setLoadState("loading")
     setLoadError(undefined)
     void Promise.resolve()
@@ -282,7 +291,7 @@ export function CompanyOverviewPage({
     return () => {
       active = false
     }
-  }, [api, page, appliedQ, statusFilter, refreshKey])
+  }, [api, tenantId, page, appliedQ, statusFilter, refreshKey])
 
   const hasFilters = appliedQ.length > 0 || statusFilter !== ALL_STATUS_VALUE
 
