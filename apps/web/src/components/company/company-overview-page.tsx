@@ -31,6 +31,10 @@ import {
   type CompanyOverviewQuery,
   type OverviewProjectStatus,
 } from "@/lib/api/company-overview"
+import {
+  updateSupervisionFeeProgress,
+  type UpdateSupervisionFeeProgress,
+} from "@/lib/api/company-projects"
 import type { ApiResult } from "@/lib/api/client"
 
 import { OverviewHero } from "./overview-hero"
@@ -39,9 +43,16 @@ import "./overview.css"
 
 export type CompanyOverviewPageApi = {
   listCompanyOverview: (query: CompanyOverviewQuery) => Promise<ApiResult<CompanyOverview>>
+  /** 测试可注入；生产走默认 PATCH 接口。 */
+  updateSupervisionFeeProgress?: UpdateSupervisionFeeProgress
 }
 
-const defaultApi: CompanyOverviewPageApi = { listCompanyOverview }
+const defaultApi: CompanyOverviewPageApi = {
+  listCompanyOverview,
+  updateSupervisionFeeProgress,
+}
+
+const EMPTY_PERMISSIONS: ReadonlySet<string> = new Set()
 
 const PAGE_SIZE = 6
 const ALL_STATUS_VALUE = "__all__"
@@ -192,9 +203,21 @@ function OverviewPager({
   )
 }
 
-export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOverviewPageApi }) {
+export function CompanyOverviewPage({
+  api = defaultApi,
+  permissions = EMPTY_PERMISSIONS,
+  tenantId,
+}: {
+  api?: CompanyOverviewPageApi
+  /** 当前账号在本公司的权限集；仅 `company.project.manage` 显示修改入口。 */
+  permissions?: ReadonlySet<string>
+  /** 当前租户 ID；变化时丢弃上一家数据并重新取数，避免数据与权限错配。 */
+  tenantId?: string | null
+}) {
   const pathname = usePathname()
   const reducedMotion = useReducedMotion()
+  const canManage = permissions.has("company.project.manage")
+  const updateFeeProgress = api.updateSupervisionFeeProgress ?? updateSupervisionFeeProgress
 
   const [page, setPage] = useState(1)
   const [nameInput, setNameInput] = useState("")
@@ -206,6 +229,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
   const [loadState, setLoadState] = useState<LoadState>("loading")
   const [loadError, setLoadError] = useState<string | undefined>()
   const [refreshKey, setRefreshKey] = useState(0)
+  const previousTenantRef = useRef(tenantId)
 
   /** 状态筛选的唯一入口：统计卡、分段按钮与下拉都走这里，保证 URL 与分页一起复位。 */
   const applyStatus = (next: string) => {
@@ -228,6 +252,11 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
 
   useEffect(() => {
     let active = true
+    // 租户变化时不能保留上一家的 data：编辑态与卡片都必须在重新取数前丢掉。
+    if (previousTenantRef.current !== tenantId) {
+      previousTenantRef.current = tenantId
+      setData(null)
+    }
     setLoadState("loading")
     setLoadError(undefined)
     void Promise.resolve()
@@ -262,7 +291,7 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
     return () => {
       active = false
     }
-  }, [api, page, appliedQ, statusFilter, refreshKey])
+  }, [api, tenantId, page, appliedQ, statusFilter, refreshKey])
 
   const hasFilters = appliedQ.length > 0 || statusFilter !== ALL_STATUS_VALUE
 
@@ -538,6 +567,8 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                     pathname={pathname}
                     reducedMotion={reducedMotion}
                     index={index}
+                    canManage={canManage}
+                    updateSupervisionFeeProgress={updateFeeProgress}
                   />
                 ))}
               </section>

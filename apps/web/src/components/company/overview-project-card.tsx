@@ -1,4 +1,11 @@
-import { type CSSProperties, type MouseEvent, type ReactNode } from "react"
+import {
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 import {
   Banknote,
   Bell,
@@ -13,14 +20,22 @@ import { cn } from "cn"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { MOTION_STAGGER_MS, SpotlightCard, motionVars } from "@/components/motion"
+import { Input } from "@/components/ui/input"
 import {
   OVERVIEW_PROJECT_STATUS_LABELS,
   type CompanyOverviewProject,
 } from "@/lib/api/company-overview"
+import type { UpdateSupervisionFeeProgress } from "@/lib/api/company-projects"
 
 import { navigateToProjectHome } from "@/app/project-navigation"
 
 import { buildSparkline } from "./overview-hero"
+import {
+  formatSupervisionFeeProgress,
+  parseSupervisionFeeProgressInput,
+  supervisionFeeProgressEquals,
+  supervisionFeeProgressInputValue,
+} from "./supervision-fee-progress"
 
 export const POSITION_LABELS: Record<string, string> = {
   chief_supervisor: "总监",
@@ -36,6 +51,9 @@ export type OverviewProjectCardProps = {
   reducedMotion: boolean
   /** 网格中的位置，用于错开入场时间 */
   index: number
+  /** 持有 `company.project.manage` 的管理员才显示「点击修改」。 */
+  canManage: boolean
+  updateSupervisionFeeProgress: UpdateSupervisionFeeProgress
 }
 
 function shouldUseInAppNavigation(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -214,7 +232,7 @@ function EmptyTrack() {
 
 /**
  * 无数据来源的指标：版式与设计稿一致，数字位显示「—」，旁边标「待接入」。
- * 监理日志、安全日志、监理合同金额、监理费进度款在仓库里没有对应字段/模块。
+ * 监理日志、安全日志、监理合同金额在仓库里没有对应字段/模块。
  */
 function PendingMetric({
   metric,
@@ -223,7 +241,7 @@ function PendingMetric({
   sub,
   track,
 }: {
-  metric: "supervisionLog" | "safetyLog" | "contractAmount" | "feeProgress"
+  metric: "supervisionLog" | "safetyLog" | "contractAmount"
   label: string
   icon: typeof NotebookPen
   sub?: string
@@ -249,11 +267,189 @@ function PendingMetric({
   )
 }
 
+function mutationErrorMessage(error: { readonly message: string }): string {
+  return error.message.length > 0 ? error.message : "操作失败，请稍后重试"
+}
+
+/**
+ * 监理费进度款：真实值按千分位显示，管理员可在卡片内「点击修改」。
+ * 显示与保存都用十进制字符串；输入非法时只给行内提示，不发请求。
+ */
+function SupervisionFeeProgressMetric({
+  project,
+  canManage,
+  updateSupervisionFeeProgress,
+}: {
+  project: CompanyOverviewProject
+  canManage: boolean
+  updateSupervisionFeeProgress: UpdateSupervisionFeeProgress
+}) {
+  const [value, setValue] = useState<string | null>(project.supervisionFeeProgress)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState("")
+  const [error, setError] = useState<string | undefined>()
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const skipBlurRef = useRef(false)
+
+  useEffect(() => {
+    setValue(project.supervisionFeeProgress)
+  }, [project.supervisionFeeProgress])
+
+  const beginEdit = () => {
+    if (!canManage || savingRef.current) return
+    skipBlurRef.current = false
+    setDraft(supervisionFeeProgressInputValue(value))
+    setError(undefined)
+    setEditing(true)
+  }
+
+  // 关闭输入框会让已聚焦的 input 卸载并触发 blur；先标记跳过，避免同一次操作再发一次请求。
+  const stopEditing = () => {
+    skipBlurRef.current = true
+    setEditing(false)
+  }
+
+  const cancelEdit = () => {
+    stopEditing()
+    setDraft("")
+    setError(undefined)
+  }
+
+  const commit = async () => {
+    // 同步防重入：Enter、失焦与重复回车可能在同一个更新周期内触发。
+    if (savingRef.current) return
+    const parsed = parseSupervisionFeeProgressInput(draft)
+    if (!parsed.ok) {
+      setError(parsed.message)
+      return
+    }
+    if (supervisionFeeProgressEquals(parsed.value, value)) {
+      stopEditing()
+      setDraft("")
+      setError(undefined)
+      return
+    }
+    const previous = value
+    // 空输入与 0 同形；当前非 0 时按 0 提交，不发 null。
+    const payload = parsed.value === "0" ? "0.00" : parsed.value
+    savingRef.current = true
+    setSaving(true)
+    setError(undefined)
+    try {
+      const result = await updateSupervisionFeeProgress(project.id, {
+        supervisionFeeProgress: payload,
+      })
+      if (!result.ok) {
+        setValue(previous)
+        setError(mutationErrorMessage(result.error))
+        stopEditing()
+        return
+      }
+      setValue(result.data.supervisionFeeProgress)
+      stopEditing()
+      setDraft("")
+      setError(undefined)
+    } catch (caught: unknown) {
+      setValue(previous)
+      setError(
+        caught instanceof Error && caught.message.length > 0
+          ? caught.message
+          : "操作失败，请稍后重试",
+      )
+      stopEditing()
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      data-slot="overview-metric"
+      data-metric="feeProgress"
+      role={canManage && !editing ? "button" : undefined}
+      tabIndex={canManage && !editing ? 0 : undefined}
+      aria-label={canManage && !editing ? "修改监理费进度款" : undefined}
+      className={cn(
+        "rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]",
+        canManage && !editing ? "cursor-pointer" : undefined,
+      )}
+      onClick={() => {
+        if (!editing) beginEdit()
+      }}
+      onKeyDown={(event) => {
+        if (!editing && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault()
+          beginEdit()
+        }
+      }}
+    >
+      <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
+        <Wallet aria-hidden="true" className="size-[13px] shrink-0" />
+        监理费进度款
+        {canManage && !editing ? (
+          <em className="ml-auto text-[11px] not-italic text-brand-700 opacity-80 dark:text-brand-300">
+            点击修改
+          </em>
+        ) : null}
+      </span>
+      {editing ? (
+        <div className="mt-0.5">
+          <Input
+            aria-label="监理费进度款"
+            aria-invalid={error !== undefined}
+            autoFocus
+            inputMode="decimal"
+            value={draft}
+            disabled={saving}
+            className="h-7 border-brand-500 px-1.5 text-[13px] font-semibold tracking-[-0.01em] tnum dark:bg-ink-900/40"
+            onChange={(event) => {
+              setDraft(event.target.value)
+              if (error !== undefined) setError(undefined)
+            }}
+            onBlur={() => {
+              if (skipBlurRef.current) {
+                skipBlurRef.current = false
+                return
+              }
+              void commit()
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault()
+                void commit()
+              } else if (event.key === "Escape") {
+                event.preventDefault()
+                cancelEdit()
+              }
+            }}
+          />
+        </div>
+      ) : (
+        <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
+          <span data-slot="overview-fee-progress-value">
+            {formatSupervisionFeeProgress(value)}
+          </span>
+          <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">元</small>
+        </div>
+      )}
+      {error === undefined ? null : (
+        <p role="alert" className="mt-1 text-[11px] leading-[1.4] text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function OverviewProjectCard({
   project,
   pathname,
   reducedMotion,
   index,
+  canManage,
+  updateSupervisionFeeProgress,
 }: OverviewProjectCardProps) {
   const statusLabel = OVERVIEW_PROJECT_STATUS_LABELS[project.status]
   const inProgress = project.status === "in_progress"
@@ -472,7 +668,11 @@ export function OverviewProjectCard({
         </div>
 
         <PendingMetric metric="contractAmount" label="监理合同金额" icon={Banknote} track={false} />
-        <PendingMetric metric="feeProgress" label="监理费进度款" icon={Wallet} track />
+        <SupervisionFeeProgressMetric
+          project={project}
+          canManage={canManage}
+          updateSupervisionFeeProgress={updateSupervisionFeeProgress}
+        />
 
         <div
           data-slot="overview-metric"

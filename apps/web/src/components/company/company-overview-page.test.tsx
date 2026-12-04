@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -45,7 +45,7 @@ const PROJECT_A: CompanyOverviewProject = {
   supervisionLog: null,
   safetyLog: null,
   contractAmount: null,
-  feeProgress: null,
+  supervisionFeeProgress: "1234567.5",
 }
 
 const PROJECT_B: CompanyOverviewProject = {
@@ -97,6 +97,23 @@ function overviewData(projects: CompanyOverviewProject[] = [PROJECT_A, PROJECT_B
 
 function success(data: CompanyOverview): ApiResult<CompanyOverview> {
   return { ok: true, data }
+}
+
+type FeeProgressResult = { supervisionFeeProgress: string | null }
+
+function feeProgressSuccess(value: string | null): ApiResult<FeeProgressResult> {
+  return { ok: true, data: { supervisionFeeProgress: value } }
+}
+
+function feeProgressError(message: string, status: number): ApiResult<FeeProgressResult> {
+  return {
+    ok: false,
+    error: new ApiError(message, {
+      code: status === 400 ? "INVALID_REQUEST" : "FORBIDDEN",
+      status,
+      requestId: `req-demo-${status}`,
+    }),
+  }
 }
 
 function createApi(
@@ -212,6 +229,14 @@ describe("公司首页项目总览：内容展示", () => {
     expect(within(first).getByText("监理合同金额")).toBeInTheDocument()
     expect(within(first).getByText("监理费进度款")).toBeInTheDocument()
 
+    const feeProgress = first.querySelector('[data-metric="feeProgress"]')
+    expect(feeProgress?.textContent).toContain("1,234,567.5")
+    expect(feeProgress?.textContent).toContain("元")
+    expect(feeProgress?.textContent).not.toContain("待接入")
+    expect(feeProgress?.getAttribute("class")).toContain(
+      "dark:hover:bg-[rgba(229,103,26,0.08)]",
+    )
+
     // 0 也是有效值：不能被当成空值显示成「—」。
     const secondHazards = second.querySelector('[data-metric="hazards"]')
     expect(secondHazards?.textContent).toContain("0")
@@ -303,6 +328,367 @@ describe("公司首页项目总览：内容展示", () => {
     expect(
       screen.getByText("当前筛选条件下没有可见的三态项目，可调整筛选后重试。"),
     ).toBeInTheDocument()
+  })
+})
+
+describe("公司首页项目总览：监理费进度款", () => {
+  const MANAGE = new Set(["company.project.manage"])
+  const READONLY = new Set(["company.project.view"])
+
+  function feeMetric(container: ParentNode = document): HTMLElement {
+    const metric = container.querySelector('[data-metric="feeProgress"]')
+    expect(metric).not.toBeNull()
+    return metric as HTMLElement
+  }
+
+  it("显示千分位金额、单位元，不再出现该指标的「待接入」", async () => {
+    render(<CompanyOverviewPage api={createApi(() => success(overviewData([PROJECT_A])))} />)
+    await screen.findByText("演示项目-甲（测试）")
+
+    const metric = feeMetric()
+    expect(within(metric).getByText("1,234,567.5")).toBeInTheDocument()
+    expect(metric.textContent).toContain("元")
+    expect(metric.textContent).not.toContain("待接入")
+    expect(metric.getAttribute("class")).toContain(
+      "dark:hover:bg-[rgba(229,103,26,0.08)]",
+    )
+  })
+
+  it("未填（null）显示 0；1234.50 显示 1,234.5", async () => {
+    const { unmount } = render(
+      <CompanyOverviewPage
+        api={createApi(() =>
+          success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: null }])),
+        )}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+    expect(within(feeMetric()).getByText("0")).toBeInTheDocument()
+    expect(feeMetric().textContent).not.toContain("待接入")
+    unmount()
+
+    render(
+      <CompanyOverviewPage
+        api={createApi(() =>
+          success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: "1234.50" }])),
+        )}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+    expect(within(feeMetric()).getByText("1,234.5")).toBeInTheDocument()
+  })
+
+  it("管理员点击修改后回车保存，PATCH 十进制字符串并立即回显", async () => {
+    const user = userEvent.setup()
+    const update = vi.fn(async () => feeProgressSuccess("7654321.50"))
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    const metric = feeMetric()
+    expect(within(metric).getByText("点击修改")).toBeInTheDocument()
+    await user.click(within(metric).getByText("点击修改"))
+
+    const input = within(metric).getByRole("textbox", { name: "监理费进度款" })
+    expect(input).toHaveValue("1234567.5")
+    await user.clear(input)
+    await user.type(input, "7654321.5{Enter}")
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith(PROJECT_A.id, {
+        supervisionFeeProgress: "7654321.5",
+      })
+    })
+    await waitFor(() => {
+      expect(within(metric).getByText("7,654,321.5")).toBeInTheDocument()
+    })
+    expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
+    // 回车保存后输入框卸载会触发 blur，不能因此再发一次 PATCH。
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it("值没变时不发请求（含显示 0 时再保存 0）", async () => {
+    const user = userEvent.setup()
+    const update = vi.fn(async () => feeProgressSuccess("0.00"))
+    const { unmount } = render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    const metric = feeMetric()
+    await user.click(within(metric).getByText("点击修改"))
+    await user.keyboard("{Enter}")
+    expect(update).not.toHaveBeenCalled()
+    expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
+    unmount()
+
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() =>
+            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: null }])),
+          ),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    expect(input).toHaveValue("0")
+    await user.type(input, "0{Enter}")
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it("空输入按 0 处理：当前非 0 时提交 0.00，当前已是 0 时不请求", async () => {
+    const user = userEvent.setup()
+    const update = vi.fn(async () => feeProgressSuccess("0.00"))
+    const { unmount } = render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    await user.clear(input)
+    await user.keyboard("{Enter}")
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith(PROJECT_A.id, { supervisionFeeProgress: "0.00" })
+    })
+    await waitFor(() => {
+      expect(within(feeMetric()).getByText("0")).toBeInTheDocument()
+    })
+    expect(within(feeMetric()).queryByRole("textbox")).not.toBeInTheDocument()
+    // 空输入提交 0.00 同样会关闭输入框并触发 blur，也只应请求一次。
+    expect(update).toHaveBeenCalledTimes(1)
+    unmount()
+
+    const zeroUpdate = vi.fn(async () => feeProgressSuccess("0.00"))
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() =>
+            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: null }])),
+          ),
+          updateSupervisionFeeProgress: zeroUpdate,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const zeroInput = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    await user.clear(zeroInput)
+    await user.keyboard("{Enter}")
+    expect(zeroUpdate).not.toHaveBeenCalled()
+  })
+
+  it("非法输入给行内提示且不请求；Esc 取消并清掉错误", async () => {
+    const user = userEvent.setup()
+    const update = vi.fn(async () => feeProgressSuccess("1"))
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    for (const invalid of ["1.234", "-1", "abc", ".5", "5.", "1e3", "   ", "1000000000000"]) {
+      await user.click(within(feeMetric()).getByText("点击修改"))
+      const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+      await user.clear(input)
+      await user.type(input, invalid)
+      await user.keyboard("{Enter}")
+      const alert = within(feeMetric()).getByRole("alert")
+      expect(alert.textContent).toMatch(/请输入有效金额|金额不能超过/u)
+      expect(update).not.toHaveBeenCalled()
+      await user.keyboard("{Escape}")
+      expect(within(feeMetric()).queryByRole("alert")).not.toBeInTheDocument()
+      expect(within(feeMetric()).getByText("1,234,567.5")).toBeInTheDocument()
+    }
+  })
+
+  it("保存失败回滚显示并给出错误提示（403 / 400）", async () => {
+    const user = userEvent.setup()
+    for (const status of [403, 400]) {
+      const update = vi.fn(async () => feeProgressError("保存失败（测试）", status))
+      const { unmount } = render(
+        <CompanyOverviewPage
+          permissions={MANAGE}
+          api={{
+            ...createApi(() => success(overviewData([PROJECT_A]))),
+            updateSupervisionFeeProgress: update,
+          }}
+        />,
+      )
+      await screen.findByText("演示项目-甲（测试）")
+
+      await user.click(within(feeMetric()).getByText("点击修改"))
+      const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+      await user.clear(input)
+      await user.type(input, "99{Enter}")
+      await waitFor(() => {
+        expect(within(feeMetric()).getByRole("alert")).toHaveTextContent("保存失败（测试）")
+      })
+      expect(within(feeMetric()).getByText("1,234,567.5")).toBeInTheDocument()
+      expect(update).toHaveBeenCalledTimes(1)
+      unmount()
+    }
+  })
+
+  it("保存中忽略再次提交", async () => {
+    const user = userEvent.setup()
+    let resolveUpdate: ((result: ApiResult<FeeProgressResult>) => void) | undefined
+    const pending = new Promise<ApiResult<FeeProgressResult>>((resolve) => {
+      resolveUpdate = resolve
+    })
+    const update = vi.fn(() => pending)
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    await user.clear(input)
+    await user.type(input, "5")
+    fireEvent.keyDown(input, { key: "Enter" })
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(input).toBeDisabled()
+
+    await act(async () => {
+      resolveUpdate?.(feeProgressSuccess("5.00"))
+      await pending
+    })
+    await waitFor(() => {
+      expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
+    })
+  })
+
+  it("回车保存期间随后失焦也只请求一次", async () => {
+    const user = userEvent.setup()
+    let resolveUpdate: ((result: ApiResult<FeeProgressResult>) => void) | undefined
+    const pending = new Promise<ApiResult<FeeProgressResult>>((resolve) => {
+      resolveUpdate = resolve
+    })
+    const update = vi.fn(() => pending)
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    await user.clear(input)
+    await user.type(input, "5")
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(update).toHaveBeenCalledTimes(1)
+
+    // 请求未完成时的失焦不能绕开防重入再发一次。
+    fireEvent.blur(input)
+    expect(update).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveUpdate?.(feeProgressSuccess("5.00"))
+      await pending
+    })
+    await waitFor(() => {
+      expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
+  it("非管理员（普通/只读权限集）没有「点击修改」，点击不会进入输入态", async () => {
+    const user = userEvent.setup()
+    for (const permissions of [new Set<string>(), READONLY]) {
+      const { unmount } = render(
+        <CompanyOverviewPage
+          permissions={permissions}
+          api={createApi(() => success(overviewData([PROJECT_A])))}
+        />,
+      )
+      await screen.findByText("演示项目-甲（测试）")
+
+      const metric = feeMetric()
+      expect(within(metric).queryByText("点击修改")).not.toBeInTheDocument()
+      expect(metric.getAttribute("class")).not.toContain("cursor-pointer")
+      await user.click(metric)
+      expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
+      expect(within(metric).getByText("1,234,567.5")).toBeInTheDocument()
+      unmount()
+    }
+  })
+})
+
+describe("公司首页项目总览：切换公司（租户）", () => {
+  const MANAGE = new Set(["company.project.manage"])
+  const READONLY = new Set(["company.project.view"])
+
+  it("租户 ID 变化后重新取数，上一家的项目与编辑入口不再显示", async () => {
+    let tenantId = "tenant-a"
+    const list = vi.fn(async () =>
+      tenantId === "tenant-a"
+        ? success(overviewData([PROJECT_A]))
+        : success({
+            ...overviewData([{ ...PROJECT_B, supervisionFeeProgress: "7654321.5" }]),
+            tenant: { id: "tenant-b", name: "测试-监理公司乙（演示）" },
+          }),
+    )
+    const api = { listCompanyOverview: list }
+    const { rerender } = render(
+      <CompanyOverviewPage api={api} permissions={MANAGE} tenantId="tenant-a" />,
+    )
+
+    expect(await screen.findByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("点击修改")).toBeInTheDocument()
+
+    tenantId = "tenant-b"
+    rerender(<CompanyOverviewPage api={api} permissions={READONLY} tenantId="tenant-b" />)
+
+    expect(await screen.findByText("演示项目-乙（测试）")).toBeInTheDocument()
+    expect(screen.getByText("测试-监理公司乙（演示）")).toBeInTheDocument()
+    expect(screen.queryByText("演示项目-甲（测试）")).not.toBeInTheDocument()
+    expect(screen.getByText("7,654,321.5")).toBeInTheDocument()
+    expect(screen.queryByText("点击修改")).not.toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(2)
   })
 })
 

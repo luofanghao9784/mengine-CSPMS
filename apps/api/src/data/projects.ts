@@ -528,15 +528,13 @@ export async function isProjectVisible(
  * 公司首页项目总览仍无数据来源的指标键；顺序即前端展示顺序。
  * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」；
  * 监理合同金额仍无字段/模块，保持「待接入」。
- * 监理费进度款已有真实字段 `supervision_fee_progress`，新字段为 `supervisionFeeProgress`；
- * 但既有卡片仍读 `feeProgress`，本任务保留该待接入键（值为 null）由前端子任务一并替换。
+ * 监理费进度款已接入真实字段 `supervisionFeeProgress`，不再列入待接入键。
  * 危大工程、事件处理、施工人数已接入真实数据（F-82），不再列入待接入键。
  */
 export const OVERVIEW_PENDING_METRIC_KEYS = [
   'supervisionLog',
   'safetyLog',
   'contractAmount',
-  'feeProgress',
 ] as const;
 
 export type OverviewPendingMetricKey = (typeof OVERVIEW_PENDING_METRIC_KEYS)[number];
@@ -548,7 +546,6 @@ const OVERVIEW_PENDING_METRICS: OverviewPendingMetrics = {
   supervisionLog: null,
   safetyLog: null,
   contractAmount: null,
-  feeProgress: null,
 };
 
 /** 危大工程：项目下全部条目与进行中（立达 status=1）条目数。 */

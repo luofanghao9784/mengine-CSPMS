@@ -95,7 +95,6 @@ interface TestContext {
 interface OverviewProjectBody {
   readonly id: string;
   readonly supervisionFeeProgress: string | null;
-  readonly feeProgress: null;
   readonly contractAmount: null;
   readonly pendingMetrics: readonly string[];
 }
@@ -331,7 +330,7 @@ describe('F-96g3 监理费进度款更新接口与总览读出', () => {
   registerDatabaseSuite('监理费进度款更新与总览', (database: DatabaseSuite) => {
     const { config } = database;
 
-    it('验收1：合法值保存后总览回读一致；上限按列定义；既有待接入字段不变', async () => {
+    it('验收1：合法值保存后总览回读一致；上限按列定义；合同金额仍待接入', async () => {
       const ctx = await setup(config, 'values');
       try {
         const { tenantAId, adminAToken, projectInProgressId, projectWithoutValueId } = ctx.fixture;
@@ -393,11 +392,12 @@ describe('F-96g3 监理费进度款更新接口与总览读出', () => {
         );
         expect(projectCard(adminBody, projectWithoutValueId)?.supervisionFeeProgress).toBeNull();
 
-        // 既有「待接入」口径保留：feeProgress 仍为 null，contractAmount 仍为 null。
+        // 监理费进度款已接入：不再有待接入的 feeProgress 键；合同金额仍待接入。
         const card = projectCard(adminBody, projectInProgressId);
-        expect(card?.feeProgress).toBeNull();
+        expect(card?.supervisionFeeProgress).toBe('999999999999.99');
+        expect(card).not.toHaveProperty('feeProgress');
         expect(card?.contractAmount).toBeNull();
-        expect(card?.pendingMetrics).toContain('feeProgress');
+        expect(card?.pendingMetrics).not.toContain('feeProgress');
       } finally {
         await ctx.close();
       }

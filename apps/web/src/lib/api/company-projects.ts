@@ -197,6 +197,30 @@ export function updateCompanyProject(
   })
 }
 
+/** 监理费进度款：入参为十进制字符串（空值按 0 处理，可传 "0.00"）。 */
+export type UpdateSupervisionFeeProgressInput = {
+  supervisionFeeProgress: string
+}
+
+export type SupervisionFeeProgressResult = {
+  supervisionFeeProgress: string | null
+}
+
+export type UpdateSupervisionFeeProgress = (
+  projectId: string,
+  input: UpdateSupervisionFeeProgressInput,
+) => Promise<ApiResult<SupervisionFeeProgressResult>>
+
+export function updateSupervisionFeeProgress(
+  projectId: string,
+  input: UpdateSupervisionFeeProgressInput,
+): Promise<ApiResult<SupervisionFeeProgressResult>> {
+  return apiRequest<SupervisionFeeProgressResult>(
+    `/company/projects/${encodeURIComponent(projectId)}/supervision-fee-progress`,
+    { method: "PATCH", body: input },
+  )
+}
+
 export function transitionCompanyProject(
   projectId: string,
   input: ProjectTransitionInput,

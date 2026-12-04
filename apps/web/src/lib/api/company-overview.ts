@@ -5,7 +5,6 @@ export const OVERVIEW_METRIC_KEYS = [
   "supervisionLog",
   "safetyLog",
   "contractAmount",
-  "feeProgress",
 ] as const
 
 export type OverviewMetricKey = (typeof OVERVIEW_METRIC_KEYS)[number]
@@ -78,6 +77,8 @@ export type CompanyOverviewProject = {
   constructionProgress: string | null
   /** 投资完成比例，与项目首页同口径。 */
   investmentProgress: string | null
+  /** 监理费进度款（元，两位小数文本；未填为 null）。所有可见账号只读，仅管理员可改。 */
+  supervisionFeeProgress: string | null
   /** 危大工程条目数与在施数（真实数据）。 */
   hazards: OverviewProjectHazards
   /** 事件已处理 / 待办数（真实数据）。 */

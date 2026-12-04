@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { unknownAccessSource } from "./access-source"
@@ -29,72 +29,137 @@ import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { HazardsApi } from "@/components/hazards/types"
 import type { MonthlyReportsApi } from "@/components/monthly-reports/types"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
-import { OVERVIEW_METRIC_KEYS } from "@/lib/api/company-overview"
+import { OVERVIEW_METRIC_KEYS, type CompanyOverview } from "@/lib/api/company-overview"
+import type { ApiResult } from "@/lib/api/client"
 
-function demoOverviewApi(): CompanyOverviewPageApi {
+type DemoOverviewOverrides = {
+  tenantId?: string
+  tenantName?: string
+  projectId?: string
+  projectName?: string
+  supervisionFeeProgress?: string | null
+}
+
+function demoOverviewResult(overrides: DemoOverviewOverrides = {}): ApiResult<CompanyOverview> {
   return {
-    listCompanyOverview: async () => ({
-      ok: true,
-      data: {
-        tenant: { id: "demo-tenant-01", name: "测试-监理公司（演示）" },
-        counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
-        trend: {
-          points: [
-            {
-              date: "2026-07-01",
-              negotiating: 0,
-              inProgress: 1,
-              closing: 0,
-              total: 1,
-            },
-            {
-              date: "2026-07-08",
-              negotiating: 1,
-              inProgress: 1,
-              closing: 0,
-              total: 2,
-            },
-          ],
-          delta: { negotiating: 1, inProgress: 0, closing: 0, total: 1 },
-        },
-        projects: [
+    ok: true,
+    data: {
+      tenant: {
+        id: overrides.tenantId ?? "demo-tenant-01",
+        name: overrides.tenantName ?? "测试-监理公司（演示）",
+      },
+      counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+      trend: {
+        points: [
           {
-            id: "demo-pid-001",
-            code: "P-01",
-            name: "测试-监理项目甲（演示）",
-            status: "in_progress",
-            startDate: "2026-01-01",
-            endDate: null,
-            daysSinceStart: 12,
-            memberCount: 2,
-            chiefSupervisor: {
-              memberId: "demo-member-01",
-              displayName: "测试-总监（演示）",
-            },
-            positions: [{ position: "chief_supervisor", displayName: "测试-总监（演示）" }],
-            partyCount: 1,
-            pendingMetrics: [...OVERVIEW_METRIC_KEYS],
-            siteLocation: null,
-            constructionProgress: null,
-            investmentProgress: null,
-            hazards: { total: 0, active: 0 },
-            events: { handled: 0, pending: 0 },
-            workers: {
-              count: 0,
-              trend: Array.from({ length: 12 }, () => 0),
-            },
-            supervisionLog: null,
-            safetyLog: null,
-            contractAmount: null,
-            feeProgress: null,
+            date: "2026-07-01",
+            negotiating: 0,
+            inProgress: 1,
+            closing: 0,
+            total: 1,
+          },
+          {
+            date: "2026-07-08",
+            negotiating: 1,
+            inProgress: 1,
+            closing: 0,
+            total: 2,
           },
         ],
-        total: 1,
-        page: 1,
-        pageSize: 10,
+        delta: { negotiating: 1, inProgress: 0, closing: 0, total: 1 },
       },
-    }),
+      projects: [
+        {
+          id: overrides.projectId ?? "demo-pid-001",
+          code: "P-01",
+          name: overrides.projectName ?? "测试-监理项目甲（演示）",
+          status: "in_progress",
+          startDate: "2026-01-01",
+          endDate: null,
+          daysSinceStart: 12,
+          memberCount: 2,
+          chiefSupervisor: {
+            memberId: "demo-member-01",
+            displayName: "测试-总监（演示）",
+          },
+          positions: [{ position: "chief_supervisor", displayName: "测试-总监（演示）" }],
+          partyCount: 1,
+          pendingMetrics: [...OVERVIEW_METRIC_KEYS],
+          siteLocation: null,
+          constructionProgress: null,
+          investmentProgress: null,
+          hazards: { total: 0, active: 0 },
+          events: { handled: 0, pending: 0 },
+          workers: {
+            count: 0,
+            trend: Array.from({ length: 12 }, () => 0),
+          },
+          supervisionLog: null,
+          safetyLog: null,
+          contractAmount: null,
+          supervisionFeeProgress:
+            overrides.supervisionFeeProgress === undefined
+              ? null
+              : overrides.supervisionFeeProgress,
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 10,
+    },
   }
+}
+
+function demoOverviewApi(overrides: DemoOverviewOverrides = {}): CompanyOverviewPageApi {
+  return {
+    listCompanyOverview: async () => demoOverviewResult(overrides),
+  }
+}
+
+/**
+ * 用状态模拟会话里的当前公司：切公司只更新 AccessSource，路径仍是 /company/overview。
+ * 甲公司的权限额外带 company.project.manage（可编辑），乙公司没有（只读）。
+ */
+function TenantSwitchingOverviewApp({
+  overviewApi,
+  onTenantChange,
+}: {
+  overviewApi: CompanyOverviewPageApi
+  onTenantChange: (tenantId: string) => void
+}) {
+  const [tenantId, setTenantId] = useState<string>("demo-tenant-01")
+  const accessSource = useMemo(() => {
+    const manage = tenantId === "demo-tenant-01"
+    const base = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      currentTenantId: tenantId,
+      companyPermissions: manage
+        ? [...DEMO_COMPANY_ADMIN.companyPermissions, "company.project.manage"]
+        : ["company.overview.view", "company.project.view"],
+    })
+    const workspace = base.workspace
+    return {
+      ...base,
+      workspace:
+        workspace === null || workspace === undefined
+          ? workspace
+          : {
+              ...workspace,
+              setCurrentTenantId: (next: string) => {
+                onTenantChange(next)
+                setTenantId(next)
+              },
+            },
+    }
+  }, [onTenantChange, tenantId])
+
+  return (
+    <AppRouter
+      accessSource={accessSource}
+      initialPathname="/company/overview"
+      companyOverviewApi={overviewApi}
+    />
+  )
 }
 
 function demoPlatformUsersApi(): PlatformUserStatsApi {
@@ -664,6 +729,67 @@ describe("公司管理员（演示）", () => {
     })
     expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
     expect(within(screen.getByRole("main")).getByText("测试-监理公司（演示）")).toBeInTheDocument()
+  })
+
+  it("同路径切换公司：卡片、监理费进度款与编辑入口一起切换", async () => {
+    const user = userEvent.setup()
+    const TENANT_A_ID = "demo-tenant-01"
+    const TENANT_B_ID = "demo-tenant-02"
+    let activeTenantId = TENANT_A_ID
+    const list = vi.fn(async () =>
+      activeTenantId === TENANT_A_ID
+        ? demoOverviewResult({
+            tenantId: TENANT_A_ID,
+            tenantName: "测试-监理公司（演示）",
+            projectId: "demo-pid-a",
+            projectName: "测试-甲公司项目（演示）",
+            supervisionFeeProgress: "1234567.5",
+          })
+        : demoOverviewResult({
+            tenantId: TENANT_B_ID,
+            tenantName: "测试-第二公司（演示）",
+            projectId: "demo-pid-b",
+            projectName: "测试-乙公司项目（演示）",
+            supervisionFeeProgress: "7654321.5",
+          }),
+    )
+
+    window.history.pushState({}, "", "/company/overview")
+    render(
+      <TenantSwitchingOverviewApp
+        overviewApi={{ listCompanyOverview: list }}
+        onTenantChange={(tenantId) => {
+          activeTenantId = tenantId
+        }}
+      />,
+    )
+
+    expect(await screen.findByText("测试-甲公司项目（演示）")).toBeInTheDocument()
+    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("点击修改")).toBeInTheDocument()
+
+    // 甲 → 乙：路径仍是 /company/overview。
+    await user.click(within(rail()).getByRole("button", { name: "测试-监理公司（演示）" }))
+    await user.click(await screen.findByRole("option", { name: "测试-第二公司（演示）" }))
+
+    expect(await screen.findByText("测试-乙公司项目（演示）")).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/company/overview")
+    expect(screen.queryByText("测试-甲公司项目（演示）")).not.toBeInTheDocument()
+    expect(screen.getByText("7,654,321.5")).toBeInTheDocument()
+    // 乙公司没有 company.project.manage：数据与权限必须同时切到乙。
+    expect(screen.queryByText("点击修改")).not.toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(2)
+
+    // 再切回甲：反向用例，编辑入口随甲公司的权限恢复。
+    await user.click(within(rail()).getByRole("button", { name: "测试-第二公司（演示）" }))
+    await user.click(await screen.findByRole("option", { name: "测试-监理公司（演示）" }))
+
+    expect(await screen.findByText("测试-甲公司项目（演示）")).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/company/overview")
+    expect(screen.queryByText("测试-乙公司项目（演示）")).not.toBeInTheDocument()
+    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("点击修改")).toBeInTheDocument()
+    expect(list).toHaveBeenCalledTimes(3)
   })
 })
 

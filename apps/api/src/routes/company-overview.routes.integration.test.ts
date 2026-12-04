@@ -87,7 +87,7 @@ interface OverviewProjectBody {
   readonly investmentProgress: string | null;
   readonly contractAmount: null;
   readonly constructionProgress: string | null;
-  readonly feeProgress: null;
+  readonly supervisionFeeProgress: string | null;
 }
 
 interface OverviewTrendPointBody {
@@ -1092,7 +1092,9 @@ describe('F-34 公司首页项目总览接口', () => {
           expect(project.workers.count).toBe(0);
           expect(project.workers.trend).toEqual(Array.from({ length: 12 }, () => 0));
           expect(project.contractAmount).toBeNull();
-          expect(project.feeProgress).toBeNull();
+          expect(project).not.toHaveProperty('feeProgress');
+          expect(project.pendingMetrics).not.toContain('feeProgress');
+          expect(project.supervisionFeeProgress).toBeNull();
           expect(Number.isInteger(project.daysSinceStart)).toBe(true);
           expect(project.daysSinceStart).toBeGreaterThanOrEqual(0);
         }
