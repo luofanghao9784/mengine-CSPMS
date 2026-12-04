@@ -103,12 +103,29 @@ describe("平台用户信息统计页", () => {
     expect(within(customerTop as HTMLElement).getByText(/PC-19/)).toBeInTheDocument()
   })
 
-  it("无数据时各统计块显示空态，不出现编造的 0 值卡片内容", async () => {
+  it("无数据时各统计块显示「暂无数据」空态并保留说明，不出现编造的 0 值卡片内容", async () => {
     render(<PlatformUserStatsPage api={createApi(() => success(EMPTY_STATS))} />)
 
-    expect(await screen.findByText("暂无公司账户数据")).toBeInTheDocument()
-    expect(screen.getByText("暂无用户数据")).toBeInTheDocument()
-    expect(screen.getByText("暂无客户分布数据")).toBeInTheDocument()
+    expect(await screen.findAllByText("暂无数据")).toHaveLength(3)
+
+    const accounts = document.querySelector('[data-slot="platform-user-accounts"]') as HTMLElement
+    expect(within(accounts).getByText("暂无数据")).toBeInTheDocument()
+    expect(
+      within(accounts).getByText("平台上还没有监理公司、建设、施工或主管单位账号。"),
+    ).toBeInTheDocument()
+
+    const usage = document.querySelector('[data-slot="platform-user-usage"]') as HTMLElement
+    expect(within(usage).getByText("暂无数据")).toBeInTheDocument()
+    expect(within(usage).getByText("平台还没有任何用户账号。")).toBeInTheDocument()
+
+    const customerTop = document.querySelector(
+      '[data-slot="platform-user-customer-top"]',
+    ) as HTMLElement
+    expect(within(customerTop).getByText("暂无数据")).toBeInTheDocument()
+    expect(
+      within(customerTop).getByText("平台上还没有监理公司账号，无法生成客户分布 TOP 列表。"),
+    ).toBeInTheDocument()
+
     expect(screen.queryAllByText("总平台账号")).toHaveLength(0)
   })
 

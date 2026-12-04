@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
 import type { ApiResult } from "@/lib/api/client"
-import { ApiError } from "@/lib/api/errors"
+import { ApiError, NetworkError } from "@/lib/api/errors"
 
 import {
   PLATFORM_STATUS_LABELS,
@@ -231,6 +231,82 @@ describe("平台项目审批队列", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("项目当前状态已变化")
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
   })
+
+  it("提交失败且服务端未返回说明时显示「提交失败」", async () => {
+    const user = userEvent.setup()
+    const { api } = createApi({ new: [PENDING_ROW] })
+    const failing: PlatformProjectsApi = {
+      ...api,
+      decide: vi.fn().mockResolvedValue({
+        ok: false,
+        error: new NetworkError("", "offline"),
+      }),
+    }
+    render(<PlatformProjectQueuePage queue="new" api={failing} />)
+
+    await waitFor(() => {
+      expect(screen.getByText("测试-待审批项目（演示）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "审核" }))
+    await screen.findByRole("dialog")
+    await user.click(screen.getByRole("button", { name: "同意" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("提交失败")
+    expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  it("详情加载失败且服务端未返回说明时显示「获取详情失败」", async () => {
+    const user = userEvent.setup()
+    const { api } = createApi({ new: [PENDING_ROW] })
+    const failing: PlatformProjectsApi = {
+      ...api,
+      getProject: vi.fn().mockResolvedValue({
+        ok: false,
+        error: new NetworkError("", "offline"),
+      }),
+    }
+    render(<PlatformProjectQueuePage queue="new" api={failing} />)
+
+    await waitFor(() => {
+      expect(screen.getByText("测试-待审批项目（演示）")).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: "审核" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("获取详情失败")
+  })
+
+  it("申请列表加载失败时标题为「加载失败」，后端说明照常显示并可重试", async () => {
+    const user = userEvent.setup()
+    const listQueue = vi.fn().mockResolvedValue({
+      ok: false,
+      error: new ApiError("平台申请列表暂不可用", {
+        code: "DATABASE_UNAVAILABLE",
+        status: 503,
+        requestId: "测试-请求编号",
+      }),
+    })
+    const api: PlatformProjectsApi = {
+      listQueue,
+      listProjects: vi.fn(),
+      getProject: vi.fn(),
+      decide: vi.fn(),
+    }
+    render(<PlatformProjectQueuePage queue="new" api={api} />)
+
+    const alert = await screen.findByRole("alert")
+    expect(within(alert).getByText("加载失败")).toBeInTheDocument()
+    expect(alert).toHaveTextContent("平台申请列表暂不可用")
+    await user.click(within(alert).getByRole("button", { name: "重试" }))
+    await waitFor(() => expect(listQueue).toHaveBeenCalledTimes(2))
+  })
+
+  it("申请列表为空时显示「暂无数据」并保留场景说明", async () => {
+    const { api } = createApi()
+    render(<PlatformProjectQueuePage queue="new" api={api} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.getByText("当前没有新增项目申请。")).toBeInTheDocument()
+  })
 })
 
 describe("全系统项目管理", () => {
@@ -280,6 +356,35 @@ describe("全系统项目管理", () => {
     expect(within(dialog).queryByRole("button", { name: "商议" })).not.toBeInTheDocument()
   })
 
+  it("项目详情加载失败且服务端未返回说明时显示「获取详情失败」", async () => {
+    const user = userEvent.setup()
+    const { api } = createApi()
+    const failing: PlatformProjectsApi = {
+      ...api,
+      getProject: vi.fn().mockResolvedValue({
+        ok: false,
+        error: new NetworkError("", "offline"),
+      }),
+    }
+    render(<PlatformProjectsPage api={failing} />)
+
+    await waitFor(() => {
+      expect(screen.getByText("测试-已结束项目（演示）")).toBeInTheDocument()
+    })
+    const row = screen.getByText("测试-已结束项目（演示）").closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: "审核" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("获取详情失败")
+  })
+
+  it("项目列表为空时显示「暂无数据」并保留筛选说明", async () => {
+    const { api } = createApi({}, [])
+    render(<PlatformProjectsPage api={api} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.getByText("当前筛选条件下没有项目。")).toBeInTheDocument()
+  })
+
   it("列表加载失败显示错误态与重试", async () => {
     const user = userEvent.setup()
     const listProjects = vi
@@ -300,8 +405,9 @@ describe("全系统项目管理", () => {
     }
     render(<PlatformProjectsPage api={api} />)
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("项目列表加载失败")
-    expect(screen.getByRole("alert")).toHaveTextContent("平台项目列表暂不可用")
+    const alert = await screen.findByRole("alert")
+    expect(within(alert).getByText("加载失败")).toBeInTheDocument()
+    expect(alert).toHaveTextContent("平台项目列表暂不可用")
     await user.click(screen.getByRole("button", { name: "重试" }))
     await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(2))
   })

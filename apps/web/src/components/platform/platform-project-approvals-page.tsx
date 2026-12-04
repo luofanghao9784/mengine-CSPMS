@@ -162,8 +162,11 @@ export function createPlatformProjectsApi(
   }
 }
 
-function errorMessage(error: ApiError | NetworkError): string {
-  return error.message.length > 0 ? error.message : "操作失败，请稍后重试"
+function errorMessage(
+  error: ApiError | NetworkError,
+  fallback = "操作失败，请稍后重试",
+): string {
+  return error.message.length > 0 ? error.message : fallback
 }
 
 function formatDateTime(value: string): string {
@@ -271,7 +274,12 @@ export function PlatformProjectQueuePage({
       setDetailState(
         result.ok
           ? { open: true, loading: false, detail: result.data, error: undefined }
-          : { open: true, loading: false, detail: null, error: errorMessage(result.error) },
+          : {
+              open: true,
+              loading: false,
+              detail: null,
+              error: errorMessage(result.error, "获取详情失败"),
+            },
       )
     },
     [api],
@@ -289,7 +297,10 @@ export function PlatformProjectQueuePage({
       const result = await api.decide(detail.id, { queue, action })
       setDeciding(false)
       if (!result.ok) {
-        setDetailState((current) => ({ ...current, error: errorMessage(result.error) }))
+        setDetailState((current) => ({
+          ...current,
+          error: errorMessage(result.error, "提交失败"),
+        }))
         return
       }
       setFeedback({
@@ -353,10 +364,10 @@ export function PlatformProjectQueuePage({
         columns={columns}
         rows={items}
         pagination={{ total, page, pageSize, onPageChange: setPage }}
-        errorTitle="申请列表加载失败"
+        errorTitle="加载失败"
         errorDescription={loadError ?? "请稍后重试。"}
         onRetry={refresh}
-        emptyTitle="暂无申请"
+        emptyTitle="暂无数据"
         emptyDescription={`当前没有${PLATFORM_APPROVAL_QUEUE_TITLES[queue]}。`}
       />
 
@@ -483,7 +494,12 @@ export function PlatformProjectsPage({ api: injectedApi, pageSize = 10 }: Platfo
       setDetailState(
         result.ok
           ? { open: true, loading: false, detail: result.data, error: undefined }
-          : { open: true, loading: false, detail: null, error: errorMessage(result.error) },
+          : {
+              open: true,
+              loading: false,
+              detail: null,
+              error: errorMessage(result.error, "获取详情失败"),
+            },
       )
     },
     [api],
@@ -569,10 +585,10 @@ export function PlatformProjectsPage({ api: injectedApi, pageSize = 10 }: Platfo
         rows={items}
         pagination={{ total, page, pageSize, onPageChange: setPage }}
         filters={filters}
-        errorTitle="项目列表加载失败"
+        errorTitle="加载失败"
         errorDescription={loadError ?? "请稍后重试。"}
         onRetry={refresh}
-        emptyTitle="暂无项目"
+        emptyTitle="暂无数据"
         emptyDescription="当前筛选条件下没有项目。"
       />
 

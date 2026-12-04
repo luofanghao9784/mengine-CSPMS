@@ -380,7 +380,7 @@ export function PlatformTenantAccountsPage({
         filters={toolbar}
         errorDescription={loadError}
         onRetry={reload}
-        emptyTitle="暂无监理公司"
+        emptyTitle="暂无数据"
         emptyDescription="尚未开通监理公司，或当前数据已被清理。"
         selectable
         selectedIds={selectedIds}
@@ -481,7 +481,7 @@ export function PlatformTenantAccountsPage({
           <DialogHeader>
             <DialogTitle>删除公司</DialogTitle>
             <DialogDescription>
-              已选择 {selectedIds.size} 家公司。仅公司下没有未结束项目时可以删除；删除后公司数据不可恢复，成员会话立即失效。
+              确定要删除吗？已选择 {selectedIds.size} 家公司。仅公司下没有未结束项目时可以删除；删除后公司数据不可恢复，成员会话立即失效。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

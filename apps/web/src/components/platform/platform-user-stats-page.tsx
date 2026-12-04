@@ -75,7 +75,7 @@ function AccountCountsCard({ counts }: { counts: PlatformAccountCounts }) {
       <CardContent>
         {counts.total === 0 ? (
           <EmptyState
-            title="暂无公司账户数据"
+            title="暂无数据"
             description="平台上还没有监理公司、建设、施工或主管单位账号。"
           />
         ) : (
@@ -141,7 +141,7 @@ function UsageCard({
       </CardHeader>
       <CardContent>
         {totalUserCount === 0 ? (
-          <EmptyState title="暂无用户数据" description="平台还没有任何用户账号。" />
+          <EmptyState title="暂无数据" description="平台还没有任何用户账号。" />
         ) : (
           <>
             <dl className="grid grid-cols-2 gap-3">
@@ -209,7 +209,7 @@ function CustomerTopCard({ rows }: { rows: readonly PlatformTenantUserCount[] })
       <CardContent>
         {rows.length === 0 ? (
           <EmptyState
-            title="暂无客户分布数据"
+            title="暂无数据"
             description="平台上还没有监理公司账号，无法生成客户分布 TOP 列表。"
           />
         ) : (
