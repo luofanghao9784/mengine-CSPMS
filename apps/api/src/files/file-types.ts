@@ -110,6 +110,14 @@ export const KNOWLEDGE_FILE_ALLOWED_MESSAGE = `只允许上传 ${KNOWLEDGE_FILE_
 const OLE_HEADER = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] as const;
 const ZIP_HEADER = [0x50, 0x4b, 0x03, 0x04] as const;
 
+// OLE 复合文档扇区标记（MS-CFB）：目录链里出现 DIFSECT/FATSECT 视为畸形。
+const OLE_END_OF_CHAIN = 0xfffffffe;
+const OLE_FREE_SECTOR = 0xffffffff;
+const OLE_DIFAT_SECTOR = 0xfffffffc;
+const OLE_FAT_SECTOR = 0xfffffffd;
+// 目录条目总数硬上限，避免目录链过长时把校验成本放大到文件大小之外。
+const OLE_MAX_DIRECTORY_ENTRIES = 65_536;
+
 const KNOWLEDGE_FIXED_HEADERS: Readonly<
   Partial<Record<KnowledgeFileExtension, readonly number[]>>
 > = {
@@ -240,7 +248,13 @@ const OLE_STREAM_BY_EXTENSION: Readonly<Record<'doc' | 'xls' | 'ppt', readonly s
   ppt: ['PowerPoint Document'],
 };
 
-/** 解析 OLE 复合文档的目录流名称；结构不完整时返回 null。 */
+/**
+ * 解析 OLE 复合文档的目录流名称；结构不完整或畸形时返回 null。
+ *
+ * 扇区号一律相对文件内「头扇区之后」的扇区计算，硬上限由实际 Buffer 长度
+ * 推算（maxSectors），不依赖文件声明值或外部配置。FAT 引用必须唯一且落在
+ * 文件内，避免重复 DIFAT 引用把 FAT 展开成远大于文件的数组。
+ */
 function readOleStreamNames(content: Buffer): ReadonlySet<string> | null {
   if (content.length < 512 || !startsWithBytes(content, OLE_HEADER)) return null;
 
@@ -249,46 +263,88 @@ function readOleStreamNames(content: Buffer): ReadonlySet<string> | null {
   const sectorSize = 1 << sectorShift;
   if (content.length < sectorSize * 2) return null;
 
-  const fatSectorIds: number[] = [];
-  for (let index = 0; index < 109; index += 1) {
-    const sectorId = content.readUInt32LE(0x4c + index * 4);
-    if (sectorId >= 0xfffffffe) break;
-    fatSectorIds.push(sectorId);
+  // 头扇区之外的完整扇区数；任何扇区号都必须严格小于该值。
+  const maxSectors = Math.floor(content.length / sectorSize) - 1;
+  if (maxSectors < 1) return null;
+  const perSector = sectorSize / 4;
+
+  const fatSectorCount = content.readUInt32LE(0x2c);
+  if (fatSectorCount > maxSectors) return null;
+
+  const directoryStart = content.readUInt32LE(0x30);
+  if (directoryStart >= maxSectors) return null;
+
+  const difatStart = content.readUInt32LE(0x44);
+  const difatSectorCount = content.readUInt32LE(0x48);
+  if (difatSectorCount > maxSectors) return null;
+  const hasDifatChain = difatStart !== OLE_END_OF_CHAIN && difatStart !== OLE_FREE_SECTOR;
+  if (hasDifatChain) {
+    if (difatStart >= maxSectors) return null;
+  } else if (difatSectorCount !== 0) {
+    // 声明了 DIFAT 扇区数却没有起始扇区，头部与文件不符。
+    return null;
   }
 
-  const perSector = sectorSize / 4;
-  let difatSector = content.readUInt32LE(0x44);
+  // 头部 109 个 DIFAT 槽与 DIFAT 链共享同一个唯一集合。
+  const fatSectorIds = new Set<number>();
+  const addFatSectorId = (sectorId: number): boolean => {
+    if (sectorId >= maxSectors || fatSectorIds.has(sectorId)) return false;
+    fatSectorIds.add(sectorId);
+    return fatSectorIds.size <= maxSectors;
+  };
+
+  for (let index = 0; index < 109; index += 1) {
+    const sectorId = content.readUInt32LE(0x4c + index * 4);
+    if (sectorId >= OLE_END_OF_CHAIN) break;
+    if (!addFatSectorId(sectorId)) return null;
+  }
+
   const seenDifat = new Set<number>();
-  while (difatSector !== 0xfffffffe && difatSector !== 0xffffffff) {
+  let difatSector = difatStart;
+  while (difatSector !== OLE_END_OF_CHAIN && difatSector !== OLE_FREE_SECTOR) {
+    if (difatSector >= maxSectors) return null;
     if (seenDifat.has(difatSector)) return null;
     seenDifat.add(difatSector);
+    // DIFAT 链长度不得超过文件实际扇区数。
+    if (seenDifat.size > maxSectors) return null;
     const start = sectorSize + difatSector * sectorSize;
     if (start + sectorSize > content.length) return null;
     for (let index = 0; index < perSector - 1; index += 1) {
       const sectorId = content.readUInt32LE(start + index * 4);
-      if (sectorId >= 0xfffffffe) break;
-      fatSectorIds.push(sectorId);
+      if (sectorId >= OLE_END_OF_CHAIN) break;
+      if (!addFatSectorId(sectorId)) return null;
     }
     difatSector = content.readUInt32LE(start + (perSector - 1) * 4);
   }
 
-  const fat: number[] = [];
+  if (fatSectorIds.size === 0) return null;
+
+  // 唯一性 + 文件内范围已经保证 FAT 总长度不超过 content.length / 4。
+  const fat = new Uint32Array(fatSectorIds.size * perSector);
+  let fatIndex = 0;
   for (const sectorId of fatSectorIds) {
     const start = sectorSize + sectorId * sectorSize;
     if (start + sectorSize > content.length) return null;
     for (let index = 0; index < perSector; index += 1) {
-      fat.push(content.readUInt32LE(start + index * 4));
+      fat[fatIndex] = content.readUInt32LE(start + index * 4);
+      fatIndex += 1;
     }
   }
-  if (fat.length === 0) return null;
 
   const names = new Set<string>();
-  let directorySector = content.readUInt32LE(0x30);
+  const entriesPerSector = sectorSize / 128;
   const seenDirectorySectors = new Set<number>();
-  while (directorySector !== 0xfffffffe && directorySector !== 0xffffffff) {
+  let directorySector = directoryStart;
+  let directoryEntries = 0;
+  while (directorySector !== OLE_END_OF_CHAIN && directorySector !== OLE_FREE_SECTOR) {
+    if (directorySector >= maxSectors) return null;
+    if (directorySector >= fat.length) return null;
     if (seenDirectorySectors.has(directorySector)) return null;
     seenDirectorySectors.add(directorySector);
-    if (directorySector >= fat.length) return null;
+    // 目录链长度与目录条目总数都设硬上限。
+    if (seenDirectorySectors.size > maxSectors) return null;
+    directoryEntries += entriesPerSector;
+    if (directoryEntries > OLE_MAX_DIRECTORY_ENTRIES) return null;
     const start = sectorSize + directorySector * sectorSize;
     if (start + sectorSize > content.length) return null;
     for (let offset = 0; offset + 128 <= sectorSize; offset += 128) {
@@ -300,7 +356,10 @@ function readOleStreamNames(content: Buffer): ReadonlySet<string> | null {
       }
       names.add(content.toString('utf16le', entryStart, entryStart + nameLength - 2));
     }
-    directorySector = fat[directorySector] ?? 0xfffffffe;
+    const nextSector = fat[directorySector] ?? OLE_END_OF_CHAIN;
+    // 目录链中不允许出现 DIFSECT/FATSECT 等保留标记。
+    if (nextSector === OLE_DIFAT_SECTOR || nextSector === OLE_FAT_SECTOR) return null;
+    directorySector = nextSector;
   }
   return names;
 }
@@ -309,9 +368,14 @@ function oleContentMatches(
   extension: 'doc' | 'xls' | 'ppt',
   content: Buffer,
 ): boolean {
-  const names = readOleStreamNames(content);
-  if (names === null) return false;
-  return OLE_STREAM_BY_EXTENSION[extension].some((name) => names.has(name));
+  try {
+    const names = readOleStreamNames(content);
+    if (names === null) return false;
+    return OLE_STREAM_BY_EXTENSION[extension].some((name) => names.has(name));
+  } catch {
+    // 畸形 OLE 文件的解析异常（如 Buffer 越界 RangeError）按「内容与扩展名不符」处理。
+    return false;
+  }
 }
 
 /** 只按文件头/包结构判断扩展名是否匹配；dxf、txt 需要传入足够的开头内容。 */
@@ -357,6 +421,7 @@ export async function knowledgeFileContentMatches(
   if (!knowledgeFileMagicMatches(extension, head)) return false;
 
   if (extension === 'doc' || extension === 'xls' || extension === 'ppt') {
+    // 解析异常由 oleContentMatches 内部处理；readHead 的读盘错误应继续向上抛。
     return oleContentMatches(extension, await source.readHead(source.sizeBytes));
   }
   if (extension === 'docx' || extension === 'xlsx' || extension === 'pptx') {

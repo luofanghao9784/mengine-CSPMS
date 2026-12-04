@@ -94,6 +94,76 @@ function makeOleContent(streamNames: readonly string[]): Buffer {
   return content;
 }
 
+const TEST_SECTOR_SIZE = 512;
+const TEST_END_OF_CHAIN = 0xfffffffe;
+const TEST_FREE_SECTOR = 0xffffffff;
+const TEST_DIFAT_SECTOR = 0xfffffffc;
+const TEST_FAT_SECTOR = 0xfffffffd;
+
+/** 生成带合法 OLE 头的最小扇区骨架；FAT 扇区 0、目录扇区 1，其余为测试字节。 */
+function makeOleSectors(sectorCount: number): Buffer {
+  const content = Buffer.alloc(TEST_SECTOR_SIZE * sectorCount);
+  OLE_HEADER.copy(content, 0);
+  content.writeUInt16LE(0x003e, 0x18);
+  content.writeUInt16LE(0x0003, 0x1a);
+  content.writeUInt16LE(0xfffe, 0x1c);
+  content.writeUInt16LE(9, 0x1e);
+  content.writeUInt16LE(6, 0x20);
+  content.writeUInt32LE(1, 0x2c);
+  content.writeUInt32LE(1, 0x30);
+  content.writeUInt32LE(4096, 0x38);
+  content.writeUInt32LE(TEST_END_OF_CHAIN, 0x3c);
+  content.writeUInt32LE(0, 0x40);
+  content.writeUInt32LE(TEST_END_OF_CHAIN, 0x44);
+  content.writeUInt32LE(0, 0x48);
+  for (let index = 0; index < 109; index += 1) {
+    content.writeUInt32LE(TEST_FREE_SECTOR, 0x4c + index * 4);
+  }
+  content.writeUInt32LE(0, 0x4c);
+
+  // FAT 扇区 0 默认全空闲，并标记自身与目录链结束。
+  for (let offset = 0; offset < TEST_SECTOR_SIZE; offset += 4) {
+    content.writeUInt32LE(TEST_FREE_SECTOR, TEST_SECTOR_SIZE + offset);
+  }
+  content.writeUInt32LE(TEST_FAT_SECTOR, TEST_SECTOR_SIZE);
+  content.writeUInt32LE(TEST_END_OF_CHAIN, TEST_SECTOR_SIZE + 4);
+  return content;
+}
+
+function writeSectorEntry(
+  content: Buffer,
+  sectorId: number,
+  index: number,
+  value: number,
+): void {
+  content.writeUInt32LE(
+    value,
+    TEST_SECTOR_SIZE + sectorId * TEST_SECTOR_SIZE + index * 4,
+  );
+}
+
+function writeDirectoryEntry(
+  content: Buffer,
+  sectorId: number,
+  index: number,
+  name: string,
+  objectType: number,
+): void {
+  const entryOffset =
+    TEST_SECTOR_SIZE + sectorId * TEST_SECTOR_SIZE + index * 128;
+  const nameLength = (name.length + 1) * 2;
+  content.writeUInt16LE(nameLength, entryOffset + 64);
+  content.writeUInt8(objectType, entryOffset + 66);
+  content.write(name, entryOffset, 'utf16le');
+}
+
+/** 把整个扇区填成指定值，便于构造 DIFAT/FAT 链。 */
+function fillOleSector(content: Buffer, sectorId: number, value: number): void {
+  for (let index = 0; index < TEST_SECTOR_SIZE / 4; index += 1) {
+    writeSectorEntry(content, sectorId, index, value);
+  }
+}
+
 async function makeZipContent(entries: Readonly<Record<string, string>>): Promise<Buffer> {
   const zip = new ZipFile();
   for (const [name, value] of Object.entries(entries)) {
@@ -268,6 +338,15 @@ describe('F-98b 扩展名白名单但内容不符时拒绝', () => {
     await expect(knowledgeFileContentMatches('doc', source(ppt))).resolves.toBe(false);
   });
 
+  it('xls 同时接受 Workbook 与 Book 两种流名', async () => {
+    await expect(
+      knowledgeFileContentMatches('xls', source(makeOleContent(['Workbook']))),
+    ).resolves.toBe(true);
+    await expect(
+      knowledgeFileContentMatches('xls', source(makeOleContent(['Book']))),
+    ).resolves.toBe(true);
+  });
+
   it('txt 拒绝 NUL 与明显二进制文件头', async () => {
     await expect(
       knowledgeFileContentMatches('txt', source(Buffer.from([0x41, 0x00, 0x42]))),
@@ -296,6 +375,150 @@ describe('F-98b 扩展名白名单但内容不符时拒绝', () => {
     await expect(
       knowledgeFileContentMatches('dxf', source(Buffer.from('0\nTEXT\n演示（测试）\n', 'utf8'))),
     ).resolves.toBe(false);
+  });
+});
+
+describe('F-98b OLE 畸形结构拒绝且不拖垮解析', () => {
+  it('DIFAT 链成环（A→B→A）时拒绝', async () => {
+    const content = makeOleSectors(5);
+    content.writeUInt32LE(3, 0x30); // 目录扇区 3
+    content.writeUInt32LE(1, 0x44); // DIFAT 起始扇区 1
+    content.writeUInt32LE(2, 0x48); // 声明 2 个 DIFAT 扇区
+    fillOleSector(content, 1, TEST_FREE_SECTOR);
+    fillOleSector(content, 2, TEST_FREE_SECTOR);
+    writeSectorEntry(content, 1, 127, 2); // 1 → 2
+    writeSectorEntry(content, 2, 127, 1); // 2 → 1
+    writeSectorEntry(content, 0, 3, TEST_END_OF_CHAIN);
+    writeDirectoryEntry(content, 3, 0, 'Root Entry', 5);
+    writeDirectoryEntry(content, 3, 1, 'WordDocument', 2);
+
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(false);
+  });
+
+  it('合法 DIFAT 链引用唯一 FAT 扇区时仍通过', async () => {
+    const content = makeOleSectors(4);
+    content.writeUInt32LE(2, 0x30); // 目录扇区 2
+    content.writeUInt32LE(1, 0x44); // DIFAT 起始扇区 1
+    content.writeUInt32LE(1, 0x48);
+    content.writeUInt32LE(TEST_FREE_SECTOR, 0x4c); // 头部不提供 FAT 引用
+    fillOleSector(content, 1, TEST_FREE_SECTOR);
+    writeSectorEntry(content, 1, 0, 0); // DIFAT 指向唯一的 FAT 扇区 0
+    writeSectorEntry(content, 1, 127, TEST_END_OF_CHAIN);
+    writeSectorEntry(content, 0, 2, TEST_END_OF_CHAIN);
+    writeDirectoryEntry(content, 2, 0, 'Root Entry', 5);
+    writeDirectoryEntry(content, 2, 1, 'WordDocument', 2);
+
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(true);
+  });
+
+  it('头部 109 槽重复引用同一 FAT 扇区时拒绝', async () => {
+    const content = makeOleContent(['WordDocument']);
+    content.writeUInt32LE(0, 0x50); // 与 0x4c 的 FAT 扇区 0 重复
+
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(false);
+  });
+
+  it('DIFAT 扇区内重复引用同一 FAT 扇区时拒绝', async () => {
+    const content = makeOleSectors(4);
+    content.writeUInt32LE(2, 0x30); // 目录扇区 2
+    content.writeUInt32LE(1, 0x44); // DIFAT 起始扇区 1
+    content.writeUInt32LE(1, 0x48);
+    content.writeUInt32LE(TEST_FREE_SECTOR, 0x4c); // 头部不提供 FAT 引用
+    fillOleSector(content, 1, TEST_FREE_SECTOR);
+    writeSectorEntry(content, 1, 0, 0); // FAT 扇区 0
+    writeSectorEntry(content, 1, 1, 0); // 重复 FAT 扇区 0
+    writeSectorEntry(content, 1, 127, TEST_END_OF_CHAIN);
+    writeSectorEntry(content, 0, 2, TEST_END_OF_CHAIN);
+    writeDirectoryEntry(content, 2, 0, 'Root Entry', 5);
+
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(false);
+  });
+
+  it('大量 DIFAT 扇区各自重复 127 次引用时快速拒绝且不抛异常', async () => {
+    const difatSectorCount = 200;
+    const directorySector = difatSectorCount + 1;
+    const content = makeOleSectors(directorySector + 2);
+    content.writeUInt32LE(directorySector, 0x30);
+    content.writeUInt32LE(1, 0x44);
+    content.writeUInt32LE(difatSectorCount, 0x48);
+    content.writeUInt32LE(TEST_FREE_SECTOR, 0x4c);
+    for (let sector = 1; sector <= difatSectorCount; sector += 1) {
+      // 每个 DIFAT 扇区 127 个数据槽全部重复指向 FAT 扇区 0。
+      fillOleSector(content, sector, 0);
+      writeSectorEntry(
+        content,
+        sector,
+        127,
+        sector === difatSectorCount ? TEST_END_OF_CHAIN : sector + 1,
+      );
+    }
+    writeSectorEntry(content, 0, directorySector, TEST_END_OF_CHAIN);
+    writeDirectoryEntry(content, directorySector, 0, 'Root Entry', 5);
+
+    const startedAt = Date.now();
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(false);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
+  });
+
+  it('FAT 扇区号、DIFAT 起始扇区、目录起始扇区越界时拒绝且不抛异常', async () => {
+    const fatOutOfRange = makeOleSectors(3);
+    fatOutOfRange.writeUInt32LE(2, 0x4c); // maxSectors = 2
+    await expect(
+      knowledgeFileContentMatches('doc', source(fatOutOfRange)),
+    ).resolves.toBe(false);
+
+    const difatOutOfRange = makeOleSectors(3);
+    difatOutOfRange.writeUInt32LE(2, 0x44);
+    difatOutOfRange.writeUInt32LE(1, 0x48);
+    await expect(
+      knowledgeFileContentMatches('doc', source(difatOutOfRange)),
+    ).resolves.toBe(false);
+
+    const directoryOutOfRange = makeOleSectors(3);
+    directoryOutOfRange.writeUInt32LE(2, 0x30);
+    await expect(
+      knowledgeFileContentMatches('doc', source(directoryOutOfRange)),
+    ).resolves.toBe(false);
+  });
+
+  it('目录链成环时拒绝', async () => {
+    const content = makeOleSectors(4);
+    content.writeUInt32LE(1, 0x30);
+    writeSectorEntry(content, 0, 1, 2);
+    writeSectorEntry(content, 0, 2, 1);
+    writeDirectoryEntry(content, 1, 0, 'Root Entry', 5);
+    writeDirectoryEntry(content, 2, 0, 'WordDocument', 2);
+
+    await expect(knowledgeFileContentMatches('doc', source(content))).resolves.toBe(false);
+  });
+
+  it('目录链经过保留值 0xfffffffd / 0xfffffffc 时拒绝', async () => {
+    for (const reserved of [TEST_FAT_SECTOR, TEST_DIFAT_SECTOR]) {
+      const content = makeOleSectors(3);
+      content.writeUInt32LE(1, 0x30);
+      writeSectorEntry(content, 0, 1, reserved);
+      writeDirectoryEntry(content, 1, 0, 'Root Entry', 5);
+
+      await expect(
+        knowledgeFileContentMatches('doc', source(content)),
+      ).resolves.toBe(false);
+    }
+  });
+
+  it('合法 OLE 头后紧跟垃圾字节时 doc/xls/ppt 均拒绝且不抛异常', async () => {
+    const garbage = Buffer.alloc(2048);
+    for (let index = 0; index < garbage.length; index += 1) {
+      garbage[index] = (index * 37 + 11) & 0xff;
+    }
+    OLE_HEADER.copy(garbage, 0);
+    garbage.writeUInt16LE(9, 0x1e);
+
+    for (const extension of ['doc', 'xls', 'ppt'] as const) {
+      await expect(
+        knowledgeFileContentMatches(extension, source(garbage)),
+        extension,
+      ).resolves.toBe(false);
+    }
   });
 });
 
