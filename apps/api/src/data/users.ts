@@ -302,6 +302,13 @@ export interface ResetUserPasswordInput {
   readonly ipAddress: string | null;
   /** 默认 `password_reset`（管理员重置）；命令行显式传 `password_reset_cli`。 */
   readonly eventType?: 'password_reset' | 'password_reset_cli';
+  /**
+   * F-91-3：调用方在同一事务内复核目标资格（可选）。
+   *
+   * 在 `UPDATE users` 之前、与重置写入同一个事务里执行；回调抛错会让整个事务回滚，
+   * 不写口令、不吊销会话、不写审计。不传时本入口的行为与原实现完全一致。
+   */
+  readonly beforeReset?: (tx: Db) => Promise<void>;
 }
 
 /**
@@ -319,6 +326,11 @@ export async function resetUserPassword(
   const passwordHash = await hashPassword(temporaryPassword, input.passwordPolicy);
 
   await db.transaction(async (tx) => {
+    // 调用方的目标资格复核与重置写入必须同一事务：复核失败则本次重置零写入。
+    if (input.beforeReset !== undefined) {
+      await input.beforeReset(tx);
+    }
+
     const updated = await tx.query<{ id: string }>(
       `UPDATE users
        SET password_hash = $2, must_change_password = TRUE, token_version = token_version + 1
