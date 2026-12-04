@@ -338,7 +338,7 @@ export async function deleteKnowledgeFile(
     );
     const row = result.rows[0];
     if (row === undefined) {
-      throw new KnowledgeFileError(KNOWLEDGE_FILE_ERROR_CODES.notFound, '知识库文件不存在');
+      throw new KnowledgeFileError(KNOWLEDGE_FILE_ERROR_CODES.notFound, '文件不存在');
     }
     if (!actor.canManage && !(actor.canDeleteOwn && row.uploaded_by_user_id === actor.userId)) {
       throw new KnowledgeFileError(

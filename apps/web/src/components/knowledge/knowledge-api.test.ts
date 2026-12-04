@@ -135,6 +135,28 @@ describe("knowledge-api 直连文件请求的 401 会话闭环", () => {
     expect(getToken()).toBe(NEW_TOKEN)
   })
 
+  it("上传/下载/删除失败且响应无服务端 message 时使用场景兜底文案", async () => {
+    setToken(TOKEN, false)
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(null, { status: 500 }))
+    const api = createKnowledgeApi({ fetchImpl })
+
+    await expect(api.upload(COMPANY_SCOPE, new FormData())).resolves.toEqual({
+      ok: false,
+      error: { message: "上传失败" },
+    })
+    await expect(api.download(COMPANY_SCOPE, FILE_ID)).resolves.toEqual({
+      ok: false,
+      error: { message: "下载失败！" },
+    })
+
+    const request = vi.fn().mockResolvedValue({ ok: false, error: { message: "请求失败" } })
+    const removeApi = createKnowledgeApi({ request })
+    await expect(removeApi.remove(COMPANY_SCOPE, FILE_ID)).resolves.toEqual({
+      ok: false,
+      error: { message: "删除失败" },
+    })
+  })
+
   it("同一代次并发 401 只通知一次", async () => {
     setToken(TOKEN, false)
     const handler = captureHandler()

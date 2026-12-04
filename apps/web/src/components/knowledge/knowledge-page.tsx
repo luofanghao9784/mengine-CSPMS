@@ -383,7 +383,7 @@ export function KnowledgePage({
             columns={columns}
             rows={[...files]}
             pagination={{ page, pageSize: PAGE_SIZE, total, onPageChange: setPage }}
-            emptyTitle="暂无文件"
+            emptyTitle="暂无数据"
             emptyDescription="当前目录与查询条件下没有知识库文件。"
             onRetry={() => setRefreshToken((value) => value + 1)}
             filters={

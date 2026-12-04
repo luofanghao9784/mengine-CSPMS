@@ -94,7 +94,7 @@ export function PlatformKnowledgeUploadDialog({
 
   const handleSubmit = async () => {
     if (file === null) {
-      setError("请选择要上传的文件")
+      setError("请选择文件")
       return
     }
     const fileError = validateKnowledgeFile(file)
@@ -138,7 +138,7 @@ export function PlatformKnowledgeUploadDialog({
         <DialogHeader>
           <DialogTitle>文档上传</DialogTitle>
           <DialogDescription>
-            上传时间由系统记录，一次只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。
+            上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。
           </DialogDescription>
         </DialogHeader>
 

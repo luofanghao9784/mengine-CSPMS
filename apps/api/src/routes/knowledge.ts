@@ -142,7 +142,7 @@ function parseOrReply<T>(
 ): T | undefined {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
     return undefined;
   }
   return parsed.data;
@@ -201,18 +201,18 @@ function handleKnowledgeError(error: unknown, reply: FastifyReply, requestId: st
     return true;
   }
   if (error instanceof StoragePathError) {
-    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
     return true;
   }
   const clientStatus = statusCodeOf(error);
   if (clientStatus !== undefined && clientStatus >= 400 && clientStatus < 500) {
-    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
     return true;
   }
   if (!(error instanceof KnowledgeFileError)) return false;
   switch (error.code) {
     case KNOWLEDGE_FILE_ERROR_CODES.notFound:
-      sendError(reply, requestId, 404, ERROR_CODES.fileNotFound, '知识库文件不存在');
+      sendError(reply, requestId, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return true;
     case KNOWLEDGE_FILE_ERROR_CODES.forbidden:
       sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权删除该知识库文件');
@@ -456,7 +456,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     });
     if (result === undefined) return;
     if (result.kind === 'not-found') {
-      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '知识库文件不存在');
+      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return;
     }
     reply
@@ -495,7 +495,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     });
     if (loaded === undefined) return;
     if (loaded.kind === 'not-found') {
-      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '知识库文件不存在');
+      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return;
     }
     fileResponseHeaders(reply, loaded.file, 'attachment', loaded.content.length);
@@ -529,7 +529,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     });
     if (loaded === undefined) return;
     if (loaded.kind === 'not-found') {
-      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '知识库文件不存在');
+      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return;
     }
     if (loaded.kind === 'unsupported') {
@@ -782,7 +782,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
             if (part.type === 'file') {
               if (staged !== undefined) {
                 part.file.resume();
-                sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '一次只能上传一个文件');
+                sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '只能上传一个文件');
                 return;
               }
               originalName = part.filename;
@@ -817,7 +817,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         }
 
         if (staged === undefined || originalName === undefined) {
-          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请选择要上传的文件');
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请选择文件');
           return;
         }
         const stagedFile = staged;

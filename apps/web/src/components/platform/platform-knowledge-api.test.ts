@@ -115,6 +115,28 @@ describe("platform-knowledge-api", () => {
     expect(getToken()).toBeNull()
   })
 
+  it("上传/下载/删除失败且响应无服务端 message 时使用场景兜底文案", async () => {
+    setToken(TOKEN, false)
+    const fetchImpl = vi.fn().mockImplementation(async () => new Response(null, { status: 500 }))
+    const api = createPlatformKnowledgeApi({ fetchImpl })
+
+    await expect(api.upload(new FormData())).resolves.toEqual({
+      ok: false,
+      error: { message: "上传失败" },
+    })
+    await expect(api.download(FILE_ID)).resolves.toEqual({
+      ok: false,
+      error: { message: "下载失败！" },
+    })
+
+    const request = vi.fn().mockResolvedValue({ ok: false, error: { message: "请求失败" } })
+    const removeApi = createPlatformKnowledgeApi({ request })
+    await expect(removeApi.remove(FILE_ID)).resolves.toEqual({
+      ok: false,
+      error: { message: "删除失败" },
+    })
+  })
+
   it("Content-Disposition 文件名解析支持 RFC 5987 与 ASCII 回退", () => {
     expect(
       parsePlatformKnowledgeFileName("attachment; filename=\"demo.pdf\"; filename*=UTF-8''%E5%9B%BD%E6%A0%87.pdf"),

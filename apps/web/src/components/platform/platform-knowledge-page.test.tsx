@@ -215,10 +215,16 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(
+      "上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。",
+    )
     const fileInput = within(dialog).getByLabelText("文件")
     expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
     expect(within(dialog).getByLabelText("文件名")).toBeInTheDocument()
     expect(within(dialog).queryByLabelText("公开方式")).not.toBeInTheDocument()
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "上传" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请选择文件")
 
     const file = new File(["%PDF-1.4\n演示（测试）"], "演示-平台规范（测试）.pdf", {
       type: "application/pdf",
@@ -232,6 +238,12 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     expect(formData.get("folderCode")).toBe("kb270")
     expect(formData.get("fileName")).toBe("演示-平台规范（测试）")
     expect(formData.get("publication")).toBeNull()
+  })
+
+  it("列表空态标题为暂无数据，补充说明保留", async () => {
+    renderPage(createApi([]))
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.getByText("当前目录与查询条件下没有平台知识库文件。")).toBeInTheDocument()
   })
 
   it("目录加载失败显示错误，空列表显示空态", async () => {

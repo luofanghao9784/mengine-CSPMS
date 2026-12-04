@@ -97,7 +97,7 @@ interface MultipartFileInput {
 
 function buildMultipart(
   fields: readonly (readonly [string, string])[],
-  file: MultipartFileInput,
+  files: readonly MultipartFileInput[],
 ): { readonly payload: Buffer; readonly headers: Record<string, string> } {
   const boundary = `----mengine-f92-${randomUUID()}`;
   const chunks: Buffer[] = [];
@@ -109,15 +109,17 @@ function buildMultipart(
       ),
     );
   }
-  chunks.push(
-    Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n` +
-        `Content-Type: ${file.contentType ?? 'application/octet-stream'}\r\n\r\n`,
-      'utf8',
-    ),
-  );
-  chunks.push(file.content);
-  chunks.push(Buffer.from('\r\n'));
+  for (const file of files) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n` +
+          `Content-Type: ${file.contentType ?? 'application/octet-stream'}\r\n\r\n`,
+        'utf8',
+      ),
+    );
+    chunks.push(file.content);
+    chunks.push(Buffer.from('\r\n'));
+  }
   chunks.push(Buffer.from(`--${boundary}--\r\n`));
   return {
     payload: Buffer.concat(chunks),
@@ -146,10 +148,9 @@ async function upload(
   if (input.folderCode !== undefined) fields.push(['folderCode', input.folderCode]);
   if (input.publication !== undefined) fields.push(['publication', input.publication]);
   fields.push(['fileName', input.fileName ?? '演示-平台知识库文件（测试）']);
-  const multipart = buildMultipart(
-    fields,
+  const multipart = buildMultipart(fields, [
     input.file ?? { name: '演示-平台知识库文件（测试）.pdf', content: PDF_CONTENT },
-  );
+  ]);
   const response = await app.inject({
     method: 'POST',
     url: input.url,
@@ -346,6 +347,7 @@ describe('F-92 平台知识库', () => {
           headers: auth(token),
         });
         expect(deletedDetail.statusCode).toBe(404);
+        expect(json<{ message: string }>(deletedDetail).message).toBe('文件不存在');
         expect(await countPlatformFiles(db)).toBe(1);
       });
     });
@@ -402,6 +404,17 @@ describe('F-92 平台知识库', () => {
         expect(paged.statusCode).toBe(200);
         expect(json<{ total: number; items: unknown[] }>(paged).total).toBe(3);
         expect(json<{ items: unknown[] }>(paged).items).toHaveLength(1);
+
+        const invalidPage = await app.inject({
+          method: 'GET',
+          url: '/platform/knowledge/files?folder=kb270&page=0',
+          headers: auth(token),
+        });
+        expect(invalidPage.statusCode).toBe(400);
+        expect(json<{ code: string; message: string }>(invalidPage)).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
       });
     });
 
@@ -557,6 +570,25 @@ describe('F-92 平台知识库', () => {
         const token = await loginToken(app, fixture.users.platformAdmin.phone);
         const base = { token, url: '/platform/knowledge/files', folderCode: 'kb270' };
 
+        const missingFile = buildMultipart(
+          [
+            ['folderCode', 'kb270'],
+            ['fileName', '演示-平台未选择文件（测试）'],
+          ],
+          [],
+        );
+        const missingFileResponse = await app.inject({
+          method: 'POST',
+          url: base.url,
+          headers: { ...auth(token), ...missingFile.headers },
+          payload: missingFile.payload,
+        });
+        expect(missingFileResponse.statusCode).toBe(400);
+        expect(json<{ code: string; message: string }>(missingFileResponse)).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '请选择文件',
+        });
+
         const script = await upload(app, {
           ...base,
           file: { name: '演示-页面脚本（测试）.js', content: Buffer.from('alert("演示（测试）")', 'utf8') },
@@ -630,6 +662,7 @@ describe('F-92 平台知识库', () => {
           headers: auth(tokenB, tenantB),
         });
         expect(foreignDetail.statusCode).toBe(404);
+        expect(json<{ message: string }>(foreignDetail).message).toBe('文件不存在');
         const foreignDownload = await app.inject({
           method: 'GET',
           url: `/company/knowledge/files/${companyFileA}/download`,

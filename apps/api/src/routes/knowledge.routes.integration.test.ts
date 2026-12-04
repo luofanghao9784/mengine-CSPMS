@@ -87,7 +87,7 @@ interface MultipartFileInput {
 
 function buildMultipart(
   fields: readonly (readonly [string, string])[],
-  file: MultipartFileInput,
+  files: readonly MultipartFileInput[],
 ): { readonly payload: Buffer; readonly headers: Record<string, string> } {
   const boundary = `----mengine-f49-${randomUUID()}`;
   const chunks: Buffer[] = [];
@@ -99,15 +99,17 @@ function buildMultipart(
       ),
     );
   }
-  chunks.push(
-    Buffer.from(
-      `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n` +
-        `Content-Type: ${file.contentType ?? 'application/octet-stream'}\r\n\r\n`,
-      'utf8',
-    ),
-  );
-  chunks.push(file.content);
-  chunks.push(Buffer.from('\r\n'));
+  for (const file of files) {
+    chunks.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.name}"\r\n` +
+          `Content-Type: ${file.contentType ?? 'application/octet-stream'}\r\n\r\n`,
+        'utf8',
+      ),
+    );
+    chunks.push(file.content);
+    chunks.push(Buffer.from('\r\n'));
+  }
   chunks.push(Buffer.from(`--${boundary}--\r\n`));
   return {
     payload: Buffer.concat(chunks),
@@ -138,10 +140,9 @@ async function upload(
   if (input.publication !== undefined) fields.push(['publication', input.publication]);
   fields.push(['fileName', input.fileName ?? '演示-知识库文件（测试）']);
   for (const field of input.extraFields ?? []) fields.push(field);
-  const multipart = buildMultipart(
-    fields,
+  const multipart = buildMultipart(fields, [
     input.file ?? { name: '演示-知识库文件（测试）.pdf', content: PDF_CONTENT },
-  );
+  ]);
   const response = await app.inject({
     method: 'POST',
     url: input.url,
@@ -366,6 +367,17 @@ describe('F-49 公司知识库与规范查询', () => {
         expect(paged.statusCode).toBe(200);
         expect(json<{ total: number; page: number; items: unknown[] }>(paged).total).toBe(3);
         expect(json<{ items: unknown[] }>(paged).items).toHaveLength(1);
+
+        const invalidPage = await app.inject({
+          method: 'GET',
+          url: '/company/knowledge/files?folder=kb272&page=0',
+          headers: auth(ownerToken, tenantId),
+        });
+        expect(invalidPage.statusCode).toBe(400);
+        expect(json<{ code: string; message: string }>(invalidPage)).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '有字段未填写或格式错误！',
+        });
 
         const beforeDownload = await app.inject({
           method: 'GET',
@@ -694,18 +706,21 @@ describe('F-49 公司知识库与规范查询', () => {
             headers: auth(token, tenantId),
           });
           expect(detail.statusCode).toBe(404);
+          expect(json<{ message: string }>(detail).message).toBe('文件不存在');
           const download = await app.inject({
             method: 'GET',
             url: `/company/knowledge/files/${foreignId}/download`,
             headers: auth(token, tenantId),
           });
           expect(download.statusCode).toBe(404);
+          expect(json<{ message: string }>(download).message).toBe('文件不存在');
           const deleted = await app.inject({
             method: 'DELETE',
             url: `/company/knowledge/files/${foreignId}`,
             headers: auth(token, tenantId),
           });
           expect(deleted.statusCode).toBe(404);
+          expect(json<{ message: string }>(deleted).message).toBe('文件不存在');
         }
 
         const projectListA = await app.inject({
@@ -984,6 +999,26 @@ describe('F-49 公司知识库与规范查询', () => {
         const tenantId = fixture.tenantA.tenantId;
         const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
         const base = { token: ownerToken, tenantId, url: '/company/knowledge/files', folderCode: 'kb274' };
+
+        const missingFile = buildMultipart(
+          [
+            ['folderCode', 'kb274'],
+            ['publication', 'kb_normal'],
+            ['fileName', '演示-未选择文件（测试）'],
+          ],
+          [],
+        );
+        const missingFileResponse = await app.inject({
+          method: 'POST',
+          url: base.url,
+          headers: { ...auth(ownerToken, tenantId), ...missingFile.headers },
+          payload: missingFile.payload,
+        });
+        expect(missingFileResponse.statusCode).toBe(400);
+        expect(json<{ code: string; message: string }>(missingFileResponse)).toMatchObject({
+          code: 'INVALID_REQUEST',
+          message: '请选择文件',
+        });
 
         const rejected: readonly (readonly [string, string])[] = [
           ['演示-可执行程序（测试）.exe', 'MZ'],
