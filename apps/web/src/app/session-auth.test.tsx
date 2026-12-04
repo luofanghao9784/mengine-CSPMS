@@ -263,6 +263,7 @@ describe("F-23 登录与守卫", () => {
   it.each([
     [401, "INVALID_CREDENTIALS", "未能获取您的权限信息，请确认用户名或密码是否正确"],
     [403, "ACCOUNT_DISABLED", "账号已停用，请联系公司管理员"],
+    [403, "NO_WORKSPACE", "当前账号未关联公司或项目，无法登录，请联系管理员"],
   ])("登录失败 %i 显示对应文案", async (status, code, message) => {
     const fetchMock = vi
       .fn()

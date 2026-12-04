@@ -69,6 +69,58 @@ function stripRequestId(body: Record<string, unknown>): Record<string, unknown> 
   return rest;
 }
 
+/** PC-3：给指定测试账号补一条公司成员关系，避免被「无任何公司/项目关系」门闸拦截。 */
+async function grantCompanyMembership(
+  db: ReturnType<typeof createDb>,
+  userId: string,
+): Promise<void> {
+  const role = await db.query<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'company_user' LIMIT 1`,
+  );
+  const roleId = role.rows[0]?.id;
+  if (roleId === undefined) {
+    throw new Error('测试-登录成员关系准备失败：缺少 company_user 角色');
+  }
+  const tenant = await db.query<{ id: string }>(
+    `INSERT INTO tenants (name) VALUES ('测试-登录成员关系（演示）') RETURNING id`,
+  );
+  const tenantId = tenant.rows[0]?.id;
+  if (tenantId === undefined) {
+    throw new Error('测试-登录成员关系准备失败：公司未创建');
+  }
+  await db.query(
+    `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
+     VALUES ($1, $2, 'staff', $3)`,
+    [tenantId, userId, roleId],
+  );
+}
+
+/** PC-3：本文件既有用例代表普通业务账号，统一补公司成员关系；平台管理员保持无成员记录。 */
+async function grantDefaultCompanyMemberships(db: ReturnType<typeof createDb>): Promise<void> {
+  const role = await db.query<{ id: string }>(
+    `SELECT id FROM roles WHERE code = 'company_user' LIMIT 1`,
+  );
+  const roleId = role.rows[0]?.id;
+  if (roleId === undefined) {
+    throw new Error('测试-登录默认归属准备失败：缺少 company_user 角色');
+  }
+  const tenant = await db.query<{ id: string }>(
+    `INSERT INTO tenants (name) VALUES ('测试-登录默认归属（演示）') RETURNING id`,
+  );
+  const tenantId = tenant.rows[0]?.id;
+  if (tenantId === undefined) {
+    throw new Error('测试-登录默认归属准备失败：公司未创建');
+  }
+  await db.query(
+    `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id)
+     SELECT $1, u.id, 'staff', $2
+     FROM users u
+     WHERE u.is_platform_admin = FALSE
+       AND NOT EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = u.id)`,
+    [tenantId, roleId],
+  );
+}
+
 afterEach(() => {
   setLoginRateLimitNowForTests(null, 'test');
 });
@@ -101,6 +153,7 @@ describe('F-18a 鉴权路由', () => {
       await handle.app.ready();
       try {
         await setup(url, phone);
+        await grantDefaultCompanyMemberships(db);
         await run({
           app: handle.app,
           db,
@@ -251,6 +304,7 @@ describe('F-18a 鉴权路由', () => {
             displayName: '测试-另一用户（演示）',
             passwordHash: otherHash,
           });
+          await grantCompanyMembership(db, otherUser.id);
 
           const loginA1 = await app.inject({
             method: 'POST',
@@ -666,6 +720,7 @@ describe('F-18a 鉴权路由', () => {
             displayName: '测试-另一用户（演示）',
             passwordHash: await hashPassword(TEST_PASSWORD),
           });
+          await grantCompanyMembership(db, otherUser.id);
 
           const loginA1 = await app.inject({
             method: 'POST',
