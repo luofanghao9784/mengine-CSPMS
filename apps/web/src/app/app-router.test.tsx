@@ -86,7 +86,7 @@ function demoOverviewApi(): CompanyOverviewPageApi {
             supervisionLog: null,
             safetyLog: null,
             contractAmount: null,
-            feeProgress: null,
+            supervisionFeeProgress: null,
           },
         ],
         total: 1,

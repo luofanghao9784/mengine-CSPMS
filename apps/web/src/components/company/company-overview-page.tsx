@@ -31,6 +31,10 @@ import {
   type CompanyOverviewQuery,
   type OverviewProjectStatus,
 } from "@/lib/api/company-overview"
+import {
+  updateSupervisionFeeProgress,
+  type UpdateSupervisionFeeProgress,
+} from "@/lib/api/company-projects"
 import type { ApiResult } from "@/lib/api/client"
 
 import { OverviewHero } from "./overview-hero"
@@ -39,9 +43,16 @@ import "./overview.css"
 
 export type CompanyOverviewPageApi = {
   listCompanyOverview: (query: CompanyOverviewQuery) => Promise<ApiResult<CompanyOverview>>
+  /** 测试可注入；生产走默认 PATCH 接口。 */
+  updateSupervisionFeeProgress?: UpdateSupervisionFeeProgress
 }
 
-const defaultApi: CompanyOverviewPageApi = { listCompanyOverview }
+const defaultApi: CompanyOverviewPageApi = {
+  listCompanyOverview,
+  updateSupervisionFeeProgress,
+}
+
+const EMPTY_PERMISSIONS: ReadonlySet<string> = new Set()
 
 const PAGE_SIZE = 6
 const ALL_STATUS_VALUE = "__all__"
@@ -192,9 +203,18 @@ function OverviewPager({
   )
 }
 
-export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOverviewPageApi }) {
+export function CompanyOverviewPage({
+  api = defaultApi,
+  permissions = EMPTY_PERMISSIONS,
+}: {
+  api?: CompanyOverviewPageApi
+  /** 当前账号在本公司的权限集；仅 `company.project.manage` 显示修改入口。 */
+  permissions?: ReadonlySet<string>
+}) {
   const pathname = usePathname()
   const reducedMotion = useReducedMotion()
+  const canManage = permissions.has("company.project.manage")
+  const updateFeeProgress = api.updateSupervisionFeeProgress ?? updateSupervisionFeeProgress
 
   const [page, setPage] = useState(1)
   const [nameInput, setNameInput] = useState("")
@@ -538,6 +558,8 @@ export function CompanyOverviewPage({ api = defaultApi }: { api?: CompanyOvervie
                     pathname={pathname}
                     reducedMotion={reducedMotion}
                     index={index}
+                    canManage={canManage}
+                    updateSupervisionFeeProgress={updateFeeProgress}
                   />
                 ))}
               </section>

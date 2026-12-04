@@ -492,7 +492,7 @@ function renderCompanyPage(
     return <ForbiddenPage backPath={accessSource.landingPath} />
   }
   if (section === "overview") {
-    return <CompanyOverviewPage api={companyOverviewApi} />
+    return <CompanyOverviewPage api={companyOverviewApi} permissions={perms} />
   }
   if (section === "projects") {
     return <CompanyProjectsPage permissions={perms} />
