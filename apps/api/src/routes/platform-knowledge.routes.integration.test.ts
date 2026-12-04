@@ -552,17 +552,27 @@ describe('F-92 平台知识库', () => {
       });
     });
 
-    it('验收 4：平台上传沿用文件类型白名单与文件头校验，不放宽', async () => {
+    it('验收 4：平台上传采用知识库白名单并保留文件头/包结构校验', async () => {
       await withHarness('file_types', async ({ app, fixture }) => {
         const token = await loginToken(app, fixture.users.platformAdmin.phone);
         const base = { token, url: '/platform/knowledge/files', folderCode: 'kb270' };
 
-        const text = await upload(app, {
+        const script = await upload(app, {
           ...base,
-          file: { name: '演示-脚本（测试）.txt', content: Buffer.from('演示文本（测试）', 'utf8') },
+          file: { name: '演示-页面脚本（测试）.js', content: Buffer.from('alert("演示（测试）")', 'utf8') },
         });
-        expect(text.statusCode).toBe(400);
-        expect(text.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+        expect(script.statusCode).toBe(400);
+        expect(script.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+
+        const html = await upload(app, {
+          ...base,
+          file: {
+            name: '演示-网页（测试）.html',
+            content: Buffer.from('<html><body>演示（测试）</body></html>', 'utf8'),
+          },
+        });
+        expect(html.statusCode).toBe(400);
+        expect(html.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
 
         const executable = await upload(app, {
           ...base,
@@ -578,6 +588,12 @@ describe('F-92 平台知识库', () => {
         expect(fakePdf.statusCode).toBe(400);
         expect(fakePdf.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
         expect(fakePdf.body.message).toBe('文件内容与扩展名不符');
+
+        const text = await upload(app, {
+          ...base,
+          file: { name: '演示-平台文本（测试）.txt', content: Buffer.from('演示文本（测试）', 'utf8') },
+        });
+        expect(text.statusCode).toBe(201);
 
         const empty = await upload(app, {
           ...base,

@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { KnowledgePage, formatKnowledgeDateTime } from "./knowledge-page"
+import {
+  KNOWLEDGE_ACCEPT_ATTRIBUTE,
+  KNOWLEDGE_ALLOWED_MESSAGE,
+} from "./knowledge-file-types"
 import type {
   KnowledgeApi,
   KnowledgeFileItem,
@@ -176,6 +180,19 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
+    const fileInput = within(dialog).getByLabelText("文件")
+    expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
+
+    fireEvent.change(fileInput, {
+      target: { files: [new File(["演示（测试）"], "演示-表格（测试）.xlsx")] },
+    })
+    expect(within(dialog).getByLabelText("文件名")).toHaveValue("演示-表格（测试）")
+
+    fireEvent.change(fileInput, {
+      target: { files: [new File(["MZ"], "演示-程序（测试）.exe")] },
+    })
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(KNOWLEDGE_ALLOWED_MESSAGE)
+
     fireEvent.click(within(dialog).getByLabelText("归档路径"))
     expect(await screen.findByRole("option", { name: "平台知识库（国标）（平台维护，只读）" })).toHaveAttribute(
       "aria-disabled",

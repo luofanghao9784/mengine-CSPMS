@@ -979,7 +979,7 @@ describe('F-49 公司知识库与规范查询', () => {
       });
     });
 
-    it('验收 8：公司端上传拒绝白名单外类型与扩展名/文件头不符，白名单不放宽', async () => {
+    it('验收 8：公司端上传放宽到新增 Office/图片/txt/CAD，仍拒绝白名单外类型与内容不符', async () => {
       await withHarness('company_file_types', async ({ app, db, fixture }) => {
         const tenantId = fixture.tenantA.tenantId;
         const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
@@ -989,15 +989,11 @@ describe('F-49 公司知识库与规范查询', () => {
           ['演示-可执行程序（测试）.exe', 'MZ'],
           ['演示-批处理脚本（测试）.bat', '@echo off'],
           ['演示-Shell脚本（测试）.sh', '#!/bin/sh'],
+          ['演示-PowerShell脚本（测试）.ps1', 'Write-Host 演示（测试）'],
           ['演示-网页（测试）.html', '<html><body>演示（测试）</body></html>'],
           ['演示-页面脚本（测试）.js', 'alert("演示（测试）")'],
           ['演示-矢量图（测试）.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>'],
-          ['演示-纯文本（测试）.txt', '演示文本（测试）'],
-          ['演示-旧表格（测试）.xls', '演示表格（测试）'],
-          ['演示-新表格（测试）.xlsx', '演示表格（测试）'],
-          ['演示-幻灯片（测试）.ppt', '演示幻灯片（测试）'],
-          ['演示-图片（测试）.png', '演示图片（测试）'],
-          ['演示-图纸（测试）.dwg', '演示图纸（测试）'],
+          ['演示-打包程序（测试）.jar', '演示（测试）'],
         ];
         for (const [name, content] of rejected) {
           const result = await upload(app, {
@@ -1024,11 +1020,49 @@ describe('F-49 公司知识库与规范查询', () => {
         expect(fakeJpg.statusCode).toBe(400);
         expect(fakeJpg.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
         expect(fakeJpg.body.message).toBe('文件内容与扩展名不符');
+
+        const fakeXlsx = await upload(app, {
+          ...base,
+          file: {
+            name: '演示-伪装表格（测试）.xlsx',
+            content: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('演示（测试）')]),
+          },
+        });
+        expect(fakeXlsx.statusCode).toBe(400);
+        expect(fakeXlsx.body.code).toBe('FILE_TYPE_NOT_ALLOWED');
+        expect(fakeXlsx.body.message).toBe('文件内容与扩展名不符');
         expect(await countKnowledgeFiles(db, tenantId)).toBe(0);
+
+        const allowed: readonly (readonly [string, Buffer])[] = [
+          ['演示-纯文本（测试）.txt', Buffer.from('演示文本（测试）\n第二行\n', 'utf8')],
+          [
+            '演示-图片（测试）.png',
+            Buffer.concat([
+              Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+              Buffer.from('演示图片（测试）', 'utf8'),
+            ]),
+          ],
+          ['演示-动图（测试）.gif', Buffer.from('GIF89a演示（测试）', 'ascii')],
+          ['演示-位图（测试）.bmp', Buffer.from('BM演示（测试）', 'ascii')],
+          ['演示-图纸（测试）.dwg', Buffer.from('AC1027演示图纸（测试）', 'ascii')],
+          [
+            '演示-图纸交换（测试）.dxf',
+            Buffer.from('0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n', 'utf8'),
+          ],
+          [
+            '演示-原始压缩包（测试）.zip',
+            Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('演示（测试）')]),
+          ],
+        ];
+        for (const [name, content] of allowed) {
+          const result = await upload(app, { ...base, file: { name, content } });
+          expect(result.statusCode, name).toBe(201);
+        }
+        expect(await countKnowledgeFiles(db, tenantId)).toBe(allowed.length);
 
         const realPdf = await upload(app, { ...base });
         expect(realPdf.statusCode).toBe(201);
-        expect(await countKnowledgeFiles(db, tenantId)).toBe(1);
+        expect(await countKnowledgeFiles(db, tenantId)).toBe(allowed.length + 1);
       });
     });
 
