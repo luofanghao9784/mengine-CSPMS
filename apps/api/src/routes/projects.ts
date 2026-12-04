@@ -13,6 +13,7 @@ import {
   transitionProjectStatus,
 } from '../data/project-status.ts';
 import {
+  PROJECT_COST_MAX_CENTS,
   createProjectWithGeneratedCode,
   findProjectById,
   getProjectDetail,
@@ -71,12 +72,19 @@ const listQuerySchema = z.object({
 
 const chiefIdSchema = z.string().uuid();
 
+/**
+ * 使用费用：整数分、非负，上限取 `projects.cost` 列 NUMERIC(12,2) 的最大值。
+ * 只接受 JSON 数字，字符串、负数、小数分都由 Zod 拒绝（400）。
+ */
+const costSchema = z.number().int().min(0).max(PROJECT_COST_MAX_CENTS);
+
 const createBodySchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     startDate: dateSchema,
     endDate: dateSchema.nullish(),
     chiefMemberId: chiefIdSchema.nullish(),
+    cost: costSchema.nullish(),
   })
   .strict();
 
@@ -86,6 +94,8 @@ const updateBodySchema = z
     startDate: dateSchema.optional(),
     endDate: dateSchema.nullable().optional(),
     chiefMemberId: chiefIdSchema.nullable().optional(),
+    /** 省略 = 不改；null = 清空。 */
+    cost: costSchema.nullable().optional(),
   })
   .strict();
 
@@ -450,11 +460,20 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
           return;
         }
-        const detail = await getProjectDetail(db, scope, projectId, {
-          userId: access.userId,
-          kind: member.kind,
-          roleCode: member.roleCode,
-        });
+        const detail = await getProjectDetail(
+          db,
+          scope,
+          projectId,
+          {
+            userId: access.userId,
+            kind: member.kind,
+            roleCode: member.roleCode,
+          },
+          {
+            // 使用费用只对持有 company.project.manage 的账号返回；其他账号响应不含 cost 键。
+            includeCost: access.permissions.includes('company.project.manage'),
+          },
+        );
         // 项目不存在、非在册成员、别家公司项目统一 404，不泄露项目存在性。
         if (detail === null) {
           sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
@@ -496,6 +515,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           startDate: body.startDate,
           endDate,
           chiefMemberId: body.chiefMemberId ?? null,
+          costCents: body.cost ?? null,
         });
         reply.code(201).type('application/json; charset=utf-8').send(serializeProject(project));
       } catch (error) {
@@ -528,6 +548,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           startDate: parsed.data.startDate,
           endDate: parsed.data.endDate,
           chiefMemberId: parsed.data.chiefMemberId,
+          costCents: parsed.data.cost,
         });
         reply.type('application/json; charset=utf-8').send(serializeProject(project));
       } catch (error) {

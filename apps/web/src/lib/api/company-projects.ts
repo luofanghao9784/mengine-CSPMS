@@ -54,6 +54,11 @@ export type CompanyProjectSummary = Omit<
   "memberCount" | "workerCount" | "chiefSupervisor" | "hasSeal" | "canClose" | "canDelete"
 >
 
+/** 项目详情：`cost`（整数分）仅对持有 `company.project.manage` 的账号返回。 */
+export type CompanyProjectDetail = CompanyProject & {
+  cost?: number | null
+}
+
 export type CompanyProjectList = {
   items: CompanyProject[]
   total: number
@@ -110,6 +115,8 @@ export type CreateCompanyProjectInput = {
   startDate: string
   endDate?: string | null
   chiefMemberId?: string | null
+  /** 使用费用（整数分）；不填时省略或传 null。 */
+  cost?: number | null
 }
 
 export type UpdateCompanyProjectInput = {
@@ -117,6 +124,8 @@ export type UpdateCompanyProjectInput = {
   startDate?: string
   endDate?: string | null
   chiefMemberId?: string | null
+  /** 省略表示不改；null 表示清空使用费用。 */
+  cost?: number | null
 }
 
 export type ProjectTransitionInput = {
@@ -161,6 +170,15 @@ export function listCompanyProjects(
 
 export function listChiefCandidates(): Promise<ApiResult<{ members: ChiefCandidate[] }>> {
   return apiRequest<{ members: ChiefCandidate[] }>("/company/projects/chief-candidates")
+}
+
+/** 项目详情：编辑弹窗回显使用费用（仅管理权限账号会拿到 `cost`）。 */
+export function getCompanyProject(
+  projectId: string,
+): Promise<ApiResult<CompanyProjectDetail>> {
+  return apiRequest<CompanyProjectDetail>(
+    `/company/projects/${encodeURIComponent(projectId)}`,
+  )
 }
 
 export function createCompanyProject(

@@ -23,6 +23,27 @@ interface ProjectRow {
   updated_at: Date;
 }
 
+/**
+ * 使用费用上限：`projects.cost` 列为 NUMERIC(12,2)，最大 9,999,999,999.99 元，
+ * 换算为整数分是 999,999,999,999（仍在 JS 安全整数范围内）。
+ */
+export const PROJECT_COST_MAX_CENTS = 999_999_999_999;
+
+/** 整数分 → 元（两位小数）字符串；纯字符串拼接，不经过浮点运算。 */
+export function projectCostCentsToNumeric(cents: number): string {
+  const text = String(cents).padStart(3, '0');
+  return `${text.slice(0, -2)}.${text.slice(-2)}`;
+}
+
+/** NUMERIC(12,2) 的文本（元）→ 整数分；纯字符串解析，不经过浮点运算。 */
+export function projectCostNumericToCents(value: string | null): number | null {
+  if (value === null) return null;
+  const [wholePart = '', fractionPart = ''] = value.split('.');
+  const whole = wholePart.replace(/^0+(?=\d)/u, '') || '0';
+  const fraction = fractionPart.padEnd(2, '0').slice(0, 2);
+  return Number(`${whole}${fraction}`);
+}
+
 function toProjectRecord(row: ProjectRow): ProjectRecord {
   return {
     id: row.id,
@@ -42,6 +63,8 @@ export interface CreateProjectInput {
   readonly name: string;
   readonly startDate: string;
   readonly endDate?: string | null;
+  /** 使用费用（整数分）；未提供或 null 时库中为 NULL。 */
+  readonly costCents?: number | null;
 }
 
 /** 新建项目状态固定为 `pending_approval`（F-16b 负责状态流转）。 */
@@ -51,10 +74,19 @@ export async function createProject(
   input: CreateProjectInput,
 ): Promise<ProjectRecord> {
   const result = await db.query<ProjectRow>(
-    `INSERT INTO projects (tenant_id, code, name, status, start_date, end_date)
-     VALUES ($1, $2, $3, 'pending_approval', $4, $5)
+    `INSERT INTO projects (tenant_id, code, name, status, start_date, end_date, cost)
+     VALUES ($1, $2, $3, 'pending_approval', $4, $5, $6)
      RETURNING id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at`,
-    [scope.tenantId, input.code, input.name, input.startDate, input.endDate ?? null],
+    [
+      scope.tenantId,
+      input.code,
+      input.name,
+      input.startDate,
+      input.endDate ?? null,
+      input.costCents === undefined || input.costCents === null
+        ? null
+        : projectCostCentsToNumeric(input.costCents),
+    ],
   );
   const row = result.rows[0];
   if (row === undefined) {
@@ -160,9 +192,11 @@ export interface ProjectMemberSummary {
   readonly position: ProjectPosition;
 }
 
-/** 公司项目详情：列表字段 + 在职成员只读列表；不含尚无数据库字段的费用、监理费等。 */
+/** 公司项目详情：列表字段 + 在职成员只读列表；费用仅对持有管理权限的请求者返回。 */
 export interface ProjectDetail extends ProjectListItem {
   readonly members: readonly ProjectMemberSummary[];
+  /** 使用费用（整数分，未填为 null）；仅 `company.project.manage` 持有者返回该键。 */
+  readonly cost?: number | null;
 }
 
 export interface ProjectListPage {
@@ -330,13 +364,15 @@ export async function listProjectsPage(
 
 interface ProjectDetailRow extends ProjectListRow {
   members: ProjectMemberSummary[] | null;
+  cost: string | null;
 }
 
-function toProjectDetail(row: ProjectDetailRow): ProjectDetail {
-  return {
+function toProjectDetail(row: ProjectDetailRow, includeCost: boolean): ProjectDetail {
+  const detail: ProjectDetail = {
     ...toProjectListItem(row),
     members: row.members ?? [],
   };
+  return includeCost ? { ...detail, cost: projectCostNumericToCents(row.cost) } : detail;
 }
 
 /**
@@ -344,17 +380,20 @@ function toProjectDetail(row: ProjectDetailRow): ProjectDetail {
  *
  * 可见范围与列表一致：公司管理员可见本公司全部项目；其余角色只能是项目在册成员，
  * 非在册项目与不存在、别家公司项目一律返回 null（路由按 404 处理，不泄露存在性）。
- * 费用、监理费等尚无数据库字段，不在此返回 0 或假值；电子章只返回布尔 `hasSeal`。
+ * 使用费用（整数分）仅在 `includeCost` 为 true（路由按 `company.project.manage` 判断）时返回，
+ * 其他请求者的响应不含 `cost` 键；电子章只返回布尔 `hasSeal`。
  */
 export async function getProjectDetail(
   db: Db,
   scope: TenantScope,
   projectId: string,
   visibility: ProjectListVisibility,
+  options: { readonly includeCost?: boolean } = {},
 ): Promise<ProjectDetail | null> {
   const result = await db.query<ProjectDetailRow>(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
             p.created_at, p.updated_at,
+            p.cost::text AS cost,
             (p.seal_storage_key IS NOT NULL) AS has_seal,
             COALESCE(mc.member_count, 0)::int AS member_count,
             COALESCE(wc.worker_count, 0)::int AS worker_count,
@@ -390,7 +429,7 @@ export async function getProjectDetail(
     [scope.tenantId, projectId, isCompanyAdminVisibility(visibility), visibility.userId],
   );
   const row = result.rows[0];
-  return row === undefined ? null : toProjectDetail(row);
+  return row === undefined ? null : toProjectDetail(row, options.includeCost === true);
 }
 
 /**
@@ -1078,6 +1117,7 @@ export interface CreateProjectWithChiefInput {
   readonly startDate: string;
   readonly endDate?: string | null;
   readonly chiefMemberId?: string | null;
+  readonly costCents?: number | null;
 }
 
 export interface UpdateProjectWithChiefInput {
@@ -1088,6 +1128,8 @@ export interface UpdateProjectWithChiefInput {
   readonly endDate?: string | null;
   /** `undefined` 表示不变；`null` 表示移除当前总监。 */
   readonly chiefMemberId?: string | null;
+  /** `undefined` 表示不变（不清零）；显式 `null` 才清空使用费用。 */
+  readonly costCents?: number | null;
 }
 
 async function assertActiveStaffMember(
@@ -1214,6 +1256,7 @@ export async function createProjectWithChief(
       name: input.name,
       startDate: input.startDate,
       endDate: input.endDate ?? null,
+      costCents: input.costCents,
     });
     if (input.chiefMemberId !== undefined && input.chiefMemberId !== null) {
       await setChiefInTransaction(tx, scope, project.id, input.chiefMemberId);
@@ -1227,6 +1270,7 @@ export interface CreateProjectWithGeneratedCodeInput {
   readonly startDate: string;
   readonly endDate?: string | null;
   readonly chiefMemberId?: string | null;
+  readonly costCents?: number | null;
 }
 
 /**
@@ -1281,12 +1325,20 @@ export async function updateProjectWithChief(
       throw new DataError(DATA_ERROR_CODES.invalidDateRange, '项目结束时间不能早于开始时间');
     }
 
+    // PATCH 未带 cost 时用 CASE 保留库中原值；显式 null 才清空（有意不同于立达「省略即清零」）。
+    const hasCost = input.costCents !== undefined;
+    const nextCostNumeric =
+      input.costCents === undefined || input.costCents === null
+        ? null
+        : projectCostCentsToNumeric(input.costCents);
+
     const updated = await tx.query<ProjectRow>(
       `UPDATE projects
-       SET name = $3, start_date = $4, end_date = $5
+       SET name = $3, start_date = $4, end_date = $5,
+           cost = CASE WHEN $6::boolean THEN $7::numeric ELSE cost END
        WHERE tenant_id = $1 AND id = $2
        RETURNING id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at`,
-      [scope.tenantId, input.projectId, nextName, nextStart, nextEnd],
+      [scope.tenantId, input.projectId, nextName, nextStart, nextEnd, hasCost, nextCostNumeric],
     );
     const updatedRow = updated.rows[0];
     if (updatedRow === undefined) {

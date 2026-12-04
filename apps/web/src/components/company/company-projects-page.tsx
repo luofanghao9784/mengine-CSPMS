@@ -37,6 +37,7 @@ import {
   batchDeleteCompanyProjects,
   createCompanyProject,
   deleteCompanyProject,
+  getCompanyProject,
   getCompanyProjectSeal,
   listChiefCandidates,
   listCompanyProjects,
@@ -61,6 +62,8 @@ import {
   PROJECT_STATUS_TRANSITIONS,
   chiefMemberIdFromValue,
   chiefValueFromMember,
+  formatProjectCostCents,
+  parseProjectCostInput,
   validateProjectForm,
   type ProjectFormValues,
 } from "./project-management"
@@ -74,6 +77,7 @@ export type CompanyProjectsApi = {
     status?: CompanyProjectStatus
   }) => Promise<ApiResult<CompanyProjectList>>
   listChiefCandidates: () => Promise<ApiResult<{ members: ChiefCandidate[] }>>
+  getCompanyProject: typeof getCompanyProject
   createCompanyProject: typeof createCompanyProject
   updateCompanyProject: typeof updateCompanyProject
   transitionCompanyProject: typeof transitionCompanyProject
@@ -92,6 +96,7 @@ export type CompanyProjectsApi = {
 const defaultApi: CompanyProjectsApi = {
   listCompanyProjects,
   listChiefCandidates,
+  getCompanyProject,
   createCompanyProject,
   updateCompanyProject,
   transitionCompanyProject,
@@ -126,6 +131,8 @@ type Feedback = { kind: "success" | "error"; message: string }
 type EditorState = {
   project: CompanyProject | null
   values: ProjectFormValues
+  /** 打开弹窗时的基准值：PATCH 只发与它不同的字段（含费用）。 */
+  initialValues: ProjectFormValues
 }
 
 function emptyValues(): ProjectFormValues {
@@ -134,6 +141,7 @@ function emptyValues(): ProjectFormValues {
     startDate: "",
     endDate: "",
     chiefMemberId: NO_CHIEF_VALUE,
+    cost: "",
   }
 }
 
@@ -143,6 +151,8 @@ function valuesFromProject(project: CompanyProject): ProjectFormValues {
     startDate: project.startDate,
     endDate: project.endDate ?? "",
     chiefMemberId: chiefValueFromMember(project.chiefSupervisor?.memberId),
+    // 列表接口不返回费用；打开编辑后由详情接口回填并与基准值一起更新。
+    cost: "",
   }
 }
 
@@ -164,6 +174,10 @@ function buildProjectPatch(
   if (endDate !== initialEndDate) patch.endDate = endDate
   if (current.chiefMemberId !== initial.chiefMemberId) {
     patch.chiefMemberId = chiefMemberIdFromValue(current.chiefMemberId)
+  }
+  if (current.cost !== initial.cost) {
+    const parsed = parseProjectCostInput(current.cost)
+    if (parsed.ok) patch.cost = parsed.cents
   }
   return patch
 }
@@ -203,6 +217,8 @@ export function CompanyProjectsPage({
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [formDirty, setFormDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
+  /** 使用费用输入的行内错误；非法时不提交。 */
+  const [costError, setCostError] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [staffProject, setStaffProject] = useState<CompanyProject | null>(null)
   /** 单条删除二次确认：立达仅对已结束项目提供行内删除，点击先弹确认。 */
@@ -371,16 +387,20 @@ export function CompanyProjectsPage({
 
   const openCreate = () => {
     resetSealState()
-    setEditor({ project: null, values: emptyValues() })
+    const initial = emptyValues()
+    setEditor({ project: null, values: initial, initialValues: initial })
     setFormDirty(false)
     setFormError(undefined)
+    setCostError(undefined)
   }
 
   const openEdit = (project: CompanyProject) => {
     resetSealState()
-    setEditor({ project, values: valuesFromProject(project) })
+    const initial = valuesFromProject(project)
+    setEditor({ project, values: initial, initialValues: initial })
     setFormDirty(false)
     setFormError(undefined)
+    setCostError(undefined)
   }
 
   const closeEditor = () => {
@@ -388,7 +408,35 @@ export function CompanyProjectsPage({
     setEditor(null)
     setFormDirty(false)
     setFormError(undefined)
+    setCostError(undefined)
   }
+
+  /** 列表不返回费用：打开编辑后按详情接口回显（分 → 元），同时更新 PATCH 基准值。 */
+  const editingProjectId = editor?.project?.id ?? null
+  useEffect(() => {
+    if (editingProjectId === null) return
+    let active = true
+    void api.getCompanyProject(editingProjectId).then((result) => {
+      if (!active || !result.ok) return
+      const cost =
+        result.data.cost === undefined || result.data.cost === null
+          ? ""
+          : formatProjectCostCents(result.data.cost)
+      setEditor((current) => {
+        if (current === null || current.project?.id !== editingProjectId) return current
+        // 用户已在详情返回前改过费用：不回填，避免覆盖输入。
+        if (current.values.cost !== current.initialValues.cost) return current
+        return {
+          ...current,
+          values: { ...current.values, cost },
+          initialValues: { ...current.initialValues, cost },
+        }
+      })
+    })
+    return () => {
+      active = false
+    }
+  }, [api, editingProjectId])
 
   const chooseSealFile = (file: File | null) => {
     if (savingRef.current || file === null) return
@@ -522,12 +570,19 @@ export function CompanyProjectsPage({
       startDate: values.startDate ?? "",
       endDate: values.endDate ?? "",
       chiefMemberId: values.chiefMemberId ?? NO_CHIEF_VALUE,
+      cost: values.cost ?? "",
     }
     const validationMessage = validateProjectForm(formValues)
     if (validationMessage !== null) {
       setFormError(validationMessage)
       return false
     }
+    const parsedCost = parseProjectCostInput(formValues.cost)
+    if (!parsedCost.ok) {
+      setCostError(parsedCost.message)
+      return false
+    }
+    setCostError(undefined)
 
     savingRef.current = true
     setSaving(true)
@@ -545,6 +600,7 @@ export function CompanyProjectsPage({
           startDate: formValues.startDate,
           endDate: formValues.endDate.length > 0 ? formValues.endDate : null,
           chiefMemberId: chiefMemberIdFromValue(formValues.chiefMemberId),
+          ...(parsedCost.cents === null ? {} : { cost: parsedCost.cents }),
         })
         if (!result.ok) {
           setFormError(mutationErrorMessage(result.error))
@@ -553,7 +609,7 @@ export function CompanyProjectsPage({
         projectId = result.data.id
       } else {
         // 编辑只发用户实际改过的字段；未改名称/日期/总监时完全不发 PATCH。
-        const patch = buildProjectPatch(valuesFromProject(editingProject), formValues)
+        const patch = buildProjectPatch(editor.initialValues, formValues)
         if (Object.keys(patch).length > 0) {
           const result = await api.updateCompanyProject(editingProject.id, patch)
           if (!result.ok) {
@@ -630,6 +686,12 @@ export function CompanyProjectsPage({
       { id: "startDate", groupId: "basic", label: "开始时间", type: "date", required: true },
       { id: "endDate", groupId: "basic", label: "结束时间", type: "date" },
       {
+        id: "cost",
+        groupId: "basic",
+        label: "使用费用（元）",
+        placeholder: "如：1234.50，最多 2 位小数",
+      },
+      {
         id: "chiefMemberId",
         groupId: "basic",
         label: "负责人（总监）",
@@ -643,6 +705,40 @@ export function CompanyProjectsPage({
   const editorValues: FormDialogValues = editor?.values ?? emptyValues()
   // 保存期间禁用字段的键盘交互；平时沿用 FormDialog 的内置控件。
   const renderProjectField: FormDialogProps["renderField"] = (field, { fieldId, invalid }) => {
+    if (field.id === "cost") {
+      return (
+        <div className="space-y-1.5">
+          <Input
+            id={fieldId}
+            type="text"
+            inputMode="decimal"
+            value={editorValues[field.id] ?? ""}
+            placeholder={field.placeholder}
+            disabled={saving}
+            aria-invalid={Boolean(costError) || invalid}
+            aria-describedby={costError ? `${fieldId}-cost-error` : undefined}
+            onChange={(event) => {
+              if (savingRef.current) return
+              setCostError(undefined)
+              setEditor((current) =>
+                current === null
+                  ? current
+                  : {
+                      ...current,
+                      values: { ...current.values, cost: event.target.value },
+                    },
+              )
+              setFormDirty(true)
+            }}
+          />
+          {costError ? (
+            <p id={`${fieldId}-cost-error`} role="alert" className="text-xs text-destructive">
+              {costError}
+            </p>
+          ) : null}
+        </div>
+      )
+    }
     if (!saving) return undefined
     const value = editorValues[field.id] ?? ""
     if (field.type === "select") {
@@ -914,7 +1010,7 @@ export function CompanyProjectsPage({
           formError ??
           (editor?.project === null
             ? "填写项目信息，创建后状态为待审批。"
-            : "修改项目名称、时间或负责人。")
+            : "修改项目名称、时间、负责人或使用费用。")
         }
         descriptionRole={formError ? "alert" : undefined}
         groups={formGroups}
