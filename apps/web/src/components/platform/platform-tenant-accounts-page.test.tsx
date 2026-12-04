@@ -114,6 +114,18 @@ describe("PlatformTenantAccountsPage 列表", () => {
       expect(harness.list).toHaveBeenCalledTimes(2)
     })
   })
+
+  it("列表为空时显示「暂无数据」并保留说明", async () => {
+    const harness = createHarness()
+    harness.list.mockResolvedValue({
+      ok: true,
+      data: { items: [], total: 0, page: 1, pageSize: 10 },
+    })
+    render(<PlatformTenantAccountsPage api={harness.api} />)
+
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(screen.getByText("尚未开通监理公司，或当前数据已被清理。")).toBeInTheDocument()
+  })
 })
 
 describe("PlatformTenantAccountsPage 添加", () => {
@@ -245,13 +257,14 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
 })
 
 describe("PlatformTenantAccountsPage 批量删除", () => {
-  it("勾选后可批量删除，确认对话框写明不可恢复；删除后清空勾选", async () => {
+  it("勾选后可批量删除，确认主句为「确定要删除吗？」且写明不可恢复；删除后清空勾选", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
     await user.click(screen.getByRole("checkbox", { name: "选择 t-1" }))
     await user.click(screen.getByRole("button", { name: "删除账号" }))
 
     expect(screen.getByRole("heading", { name: "删除公司" })).toBeInTheDocument()
+    expect(screen.getByText(/确定要删除吗？已选择 1 家公司/u)).toBeInTheDocument()
     expect(screen.getByText(/删除后公司数据不可恢复，成员会话立即失效/u)).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "确认删除" }))
 

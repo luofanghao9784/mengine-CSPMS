@@ -117,10 +117,13 @@ describe("平台价格统计页", () => {
     expect(within(rows[2] as HTMLElement).getByText("2026-12-31")).toBeInTheDocument()
   })
 
-  it("无项目时显示空态，汇总为 0 而不是假数字", async () => {
+  it("无项目时显示「暂无数据」空态并保留说明，汇总为 0 而不是假数字", async () => {
     render(<PlatformPriceStatsPage api={createApi(() => success(EMPTY_STATS))} />)
 
-    expect(await screen.findByText("暂无项目价目数据")).toBeInTheDocument()
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(
+      screen.getByText("平台上还没有项目，新增项目后再查看价目统计。"),
+    ).toBeInTheDocument()
     expect(
       within(screen.getByRole("region", { name: "项目总数" })).getByText("0"),
     ).toBeInTheDocument()

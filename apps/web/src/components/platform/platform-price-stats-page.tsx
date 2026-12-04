@@ -184,7 +184,7 @@ export function PlatformPriceStatsPage({ api = defaultApi }: { api?: PlatformPri
           errorTitle="统计加载失败"
           errorDescription={loadError ?? "请稍后重试"}
           onRetry={() => setRefreshKey((value) => value + 1)}
-          emptyTitle="暂无项目价目数据"
+          emptyTitle="暂无数据"
           emptyDescription="平台上还没有项目，新增项目后再查看价目统计。"
         />
       </div>
