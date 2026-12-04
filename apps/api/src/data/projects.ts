@@ -44,6 +44,75 @@ export function projectCostNumericToCents(value: string | null): number | null {
   return Number(`${whole}${fraction}`);
 }
 
+/**
+ * 监理费进度款上限：`projects.supervision_fee_progress` 列为 NUMERIC(14,2)，
+ * 精度 14、标度 2，即最多 12 位整数 + 2 位小数，最大 999999999999.99 元。
+ */
+export const SUPERVISION_FEE_PROGRESS_MAX = '999999999999.99';
+
+const SUPERVISION_FEE_PROGRESS_PATTERN = /^(\d+)(?:\.(\d{1,2}))?$/u;
+const [SUPERVISION_FEE_PROGRESS_MAX_WHOLE = '', SUPERVISION_FEE_PROGRESS_MAX_FRACTION = ''] =
+  SUPERVISION_FEE_PROGRESS_MAX.split('.');
+
+export type SupervisionFeeProgressParseResult =
+  | { readonly ok: true; readonly value: string | null }
+  | { readonly ok: false };
+
+const INVALID_SUPERVISION_FEE_PROGRESS: SupervisionFeeProgressParseResult = { ok: false };
+
+/** 拆分十进制文本并去掉整数前导零；小数位补齐到 2 位（只补不截断，调用方已保证 <=2 位）。 */
+function normalizeSupervisionFeeProgressParts(
+  wholePart: string,
+  fractionPart: string,
+): { readonly whole: string; readonly fraction: string } {
+  const stripped = wholePart.replace(/^0+(?=\d)/u, '');
+  return {
+    whole: stripped.length === 0 ? '0' : stripped,
+    fraction: fractionPart.padEnd(2, '0'),
+  };
+}
+
+/** 十进制文本 → 规范化两位小数字符串；仅用字符串比较上限，不经过浮点。 */
+function parseSupervisionFeeProgressText(text: string): SupervisionFeeProgressParseResult {
+  const match = SUPERVISION_FEE_PROGRESS_PATTERN.exec(text);
+  if (match === null) return INVALID_SUPERVISION_FEE_PROGRESS;
+  const { whole, fraction } = normalizeSupervisionFeeProgressParts(match[1] ?? '', match[2] ?? '');
+
+  if (whole.length > SUPERVISION_FEE_PROGRESS_MAX_WHOLE.length) {
+    return INVALID_SUPERVISION_FEE_PROGRESS;
+  }
+  if (whole.length === SUPERVISION_FEE_PROGRESS_MAX_WHOLE.length) {
+    if (whole > SUPERVISION_FEE_PROGRESS_MAX_WHOLE) return INVALID_SUPERVISION_FEE_PROGRESS;
+    if (
+      whole === SUPERVISION_FEE_PROGRESS_MAX_WHOLE &&
+      fraction > SUPERVISION_FEE_PROGRESS_MAX_FRACTION
+    ) {
+      return INVALID_SUPERVISION_FEE_PROGRESS;
+    }
+  }
+  return { ok: true, value: `${whole}.${fraction}` };
+}
+
+/**
+ * 解析监理费进度款输入（元）：字符串、JSON 数字或 null。
+ *
+ * - 只接受非负十进制、最多 2 位小数；`1e3`、`abc`、`.5`、`5.`、空串/空白、负数均非法。
+ * - 上限按列定义 NUMERIC(14,2) 为 999999999999.99 元。
+ * - `null` 表示清空；非法输入返回 `ok: false`，由路由统一回 400。
+ * - 数字输入先转成十进制文本再校验；路由会在 JSON 解析阶段优先传入原始数字文本，
+ *   以同时拒绝 `1e3` 这类指数写法并避免大数在 JS 数字上丢精度。
+ */
+export function parseSupervisionFeeProgress(value: unknown): SupervisionFeeProgressParseResult {
+  if (value === null) return { ok: true, value: null };
+  if (typeof value === 'string') return parseSupervisionFeeProgressText(value);
+  if (typeof value === 'number') {
+    // -0 在数值上等于 0，但作为输入仍按「负数写法」拒绝。
+    if (!Number.isFinite(value) || Object.is(value, -0)) return INVALID_SUPERVISION_FEE_PROGRESS;
+    return parseSupervisionFeeProgressText(value.toString());
+  }
+  return INVALID_SUPERVISION_FEE_PROGRESS;
+}
+
 function toProjectRecord(row: ProjectRow): ProjectRecord {
   return {
     id: row.id,
@@ -458,7 +527,9 @@ export async function isProjectVisible(
 /**
  * 公司首页项目总览仍无数据来源的指标键；顺序即前端展示顺序。
  * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」；
- * 监理合同金额、监理费进度款在仓库里没有对应字段/模块，同样保持「待接入」。
+ * 监理合同金额仍无字段/模块，保持「待接入」。
+ * 监理费进度款已有真实字段 `supervision_fee_progress`，新字段为 `supervisionFeeProgress`；
+ * 但既有卡片仍读 `feeProgress`，本任务保留该待接入键（值为 null）由前端子任务一并替换。
  * 危大工程、事件处理、施工人数已接入真实数据（F-82），不再列入待接入键。
  */
 export const OVERVIEW_PENDING_METRIC_KEYS = [
@@ -522,6 +593,11 @@ export type CompanyOverviewProject = {
   readonly constructionProgress: string | null;
   /** 投资完成比例，与项目首页 `computeInvestmentCompletionRatio` 同口径。 */
   readonly investmentProgress: string | null;
+  /**
+   * 监理费进度款（元，两位小数文本；未填为 null）。
+   * 所有能看到该项目的公司账号都可见，写入仅持有 `company.project.manage` 的账号。
+   */
+  readonly supervisionFeeProgress: string | null;
   /** 危大工程条目数与在施数（真实数据，无记录时为 0）。 */
   readonly hazards: OverviewProjectHazards;
   /** 事件已处理 / 待办数（真实数据，无记录时为 0）。 */
@@ -671,6 +747,7 @@ interface OverviewProjectRow extends ProjectRow {
   positions: OverviewProjectPosition[] | null;
   construction_site: string | null;
   building_installation_investment: string | null;
+  supervision_fee_progress: string | null;
 }
 
 function toCompanyOverviewProject(
@@ -709,6 +786,7 @@ function toCompanyOverviewProject(
       row.building_installation_investment,
       approvedValues.get(row.id) ?? '0.00',
     ),
+    supervisionFeeProgress: row.supervision_fee_progress,
     hazards: metrics.hazards.get(row.id) ?? { total: 0, active: 0 },
     events: metrics.events.get(row.id) ?? { handled: 0, pending: 0 },
     workers: metrics.workers.get(row.id) ?? {
@@ -977,7 +1055,8 @@ export async function getCompanyOverview(
             COALESCE(parties.party_count, 0)::int AS party_count,
             positions.positions,
             prof.construction_site,
-            prof.building_installation_investment
+            prof.building_installation_investment,
+            p.supervision_fee_progress::text AS supervision_fee_progress
      FROM projects p
      LEFT JOIN project_profiles prof
        ON prof.tenant_id = p.tenant_id AND prof.project_id = p.id
@@ -1349,5 +1428,48 @@ export async function updateProjectWithChief(
       await setChiefInTransaction(tx, scope, input.projectId, input.chiefMemberId);
     }
     return toProjectRecord(updatedRow);
+  });
+}
+
+/**
+ * 更新监理费进度款（元）。入参为已规范化、最多两位小数的十进制字符串，null 表示清空。
+ *
+ * 规则与 `updateProjectWithChief` 一致：项目不存在按 `DATA_PROJECT_NOT_FOUND`（路由 404），
+ * 已结束项目不可编辑（`DATA_PROJECT_CLOSED`，路由 409）。写入参数化 SQL 并强转 `$3::numeric`，
+ * 读取用 `supervision_fee_progress::text` 保留两位小数，全程不经过 JS 浮点换算。
+ */
+export async function updateSupervisionFeeProgress(
+  db: Db,
+  scope: TenantScope,
+  projectId: string,
+  value: string | null,
+): Promise<string | null> {
+  return db.transaction(async (tx) => {
+    const locked = await tx.query<{ status: ProjectStatus }>(
+      `SELECT status FROM projects
+       WHERE tenant_id = $1 AND id = $2
+       FOR UPDATE`,
+      [scope.tenantId, projectId],
+    );
+    const row = locked.rows[0];
+    if (row === undefined) {
+      throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
+    }
+    if (row.status === 'closed') {
+      throw new DataError(DATA_ERROR_CODES.projectClosed, '已结束项目不可编辑');
+    }
+
+    const updated = await tx.query<{ supervision_fee_progress: string | null }>(
+      `UPDATE projects
+       SET supervision_fee_progress = $3::numeric
+       WHERE tenant_id = $1 AND id = $2
+       RETURNING supervision_fee_progress::text AS supervision_fee_progress`,
+      [scope.tenantId, projectId, value],
+    );
+    const updatedRow = updated.rows[0];
+    if (updatedRow === undefined) {
+      throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
+    }
+    return updatedRow.supervision_fee_progress;
   });
 }

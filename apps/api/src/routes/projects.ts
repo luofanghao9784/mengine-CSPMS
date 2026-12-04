@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -18,7 +20,9 @@ import {
   findProjectById,
   getProjectDetail,
   listProjectsPage,
+  parseSupervisionFeeProgress,
   updateProjectWithChief,
+  updateSupervisionFeeProgress,
 } from '../data/projects.ts';
 import type { ProjectRecord, ProjectStatus } from '../data/types.ts';
 import {
@@ -96,6 +100,16 @@ const updateBodySchema = z
     chiefMemberId: chiefIdSchema.nullable().optional(),
     /** 省略 = 不改；null = 清空。 */
     cost: costSchema.nullable().optional(),
+  })
+  .strict();
+
+/**
+ * 监理费进度款：字符串/JSON 数字/null；严格单字段，缺字段或多字段均 400。
+ * 具体十进制校验在 `parseSupervisionFeeProgress` 中完成（字符串比较，无浮点换算）。
+ */
+const supervisionFeeProgressBodySchema = z
+  .object({
+    supervisionFeeProgress: z.union([z.string(), z.number(), z.null()]),
   })
   .strict();
 
@@ -281,6 +295,64 @@ function parseBody<T>(
 ): { readonly ok: true; readonly data: T } | { readonly ok: false } {
   const parsed = schema.safeParse(body);
   return parsed.success ? { ok: true, data: parsed.data } : { ok: false };
+}
+
+/**
+ * 记录监理费进度款在原始 JSON 里的数字字面量。
+ *
+ * `JSON.parse` 会把 `1e3` 变成 1000、把大数变成丢精度的 double，路由拿不到原写法。
+ * Node 22 的 `JSON.parse` 第三参数可在 reviver 里读到数字原文（`context.source`），
+ * 这里在 `preParsing` 阶段缓存原文，供解析函数同时拒绝指数写法并保住大数精度。
+ * 非数字（字符串/null）不缓存，直接使用正常解析后的 body。
+ */
+const SUPERVISION_FEE_PROGRESS_FIELD = 'supervisionFeeProgress';
+const rawSupervisionFeeProgressByRequest = new WeakMap<object, string>();
+
+const parseJsonWithSource = JSON.parse as (
+  text: string,
+  reviver: (key: string, value: unknown, context?: { readonly source?: string }) => unknown,
+) => unknown;
+
+function extractRawSupervisionFeeProgress(text: string): string | undefined {
+  let raw: string | undefined;
+  try {
+    parseJsonWithSource(text, (key, value, context) => {
+      if (key === SUPERVISION_FEE_PROGRESS_FIELD) {
+        raw =
+          typeof value === 'number' && typeof context?.source === 'string'
+            ? context.source
+            : undefined;
+      }
+      return value;
+    });
+  } catch (error) {
+    // 坏 JSON 仍按统一 400 处理，不把解析器内部信息暴露给客户端。
+    throw Object.assign(new Error('请求体不是合法 JSON'), { statusCode: 400, cause: error });
+  }
+  return raw;
+}
+
+/** 仅对 JSON 请求体缓存数字原文；返回重放流供 Fastify 正常解析。 */
+async function captureRawSupervisionFeeProgress(
+  request: FastifyRequest,
+  payload: Readable,
+): Promise<Readable> {
+  const contentType = request.headers['content-type'];
+  if (typeof contentType !== 'string' || !contentType.toLowerCase().includes('application/json')) {
+    return payload;
+  }
+  const chunks: Buffer[] = [];
+  for await (const chunk of payload) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  const raw = extractRawSupervisionFeeProgress(text);
+  if (raw === undefined) {
+    rawSupervisionFeeProgressByRequest.delete(request);
+  } else {
+    rawSupervisionFeeProgressByRequest.set(request, raw);
+  }
+  return Readable.from([Buffer.from(text, 'utf8')]);
 }
 
 interface BatchItemFailure {
@@ -551,6 +623,52 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           costCents: parsed.data.cost,
         });
         reply.type('application/json; charset=utf-8').send(serializeProject(project));
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    '/company/projects/:projectId/supervision-fee-progress',
+    {
+      config: { access: { permission: 'company.project.manage', scope: 'tenant' } },
+      preParsing: (request, _reply, payload) =>
+        captureRawSupervisionFeeProgress(request, payload as Readable),
+    },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (db === null || scope === null || projectId === null) return;
+
+      const parsed = parseBody(supervisionFeeProgressBodySchema, request.body);
+      if (!parsed.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
+        return;
+      }
+      // 数字输入优先用原始字面量，避免 `1e3` 被 JSON.parse 变成 1000、大数丢精度。
+      const rawNumber = rawSupervisionFeeProgressByRequest.get(request);
+      const parsedValue = parseSupervisionFeeProgress(
+        rawNumber === undefined ? parsed.data.supervisionFeeProgress : rawNumber,
+      );
+      if (!parsedValue.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
+        return;
+      }
+
+      try {
+        const supervisionFeeProgress = await updateSupervisionFeeProgress(
+          db,
+          scope,
+          projectId,
+          parsedValue.value,
+        );
+        reply
+          .type('application/json; charset=utf-8')
+          .send({ supervisionFeeProgress });
       } catch (error) {
         if (handleProjectError(error, reply, request.id)) return;
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
