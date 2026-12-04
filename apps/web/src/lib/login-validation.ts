@@ -23,18 +23,17 @@ export const PASSWORD_MIN_LENGTH = 6
 export const LOGIN_FIELDS: readonly LoginField[] = ["phone", "password"]
 
 export function validatePhone(phone: string): string | undefined {
-  if (phone.length === 0) {
-    return `请输入电话号（${PHONE_MIN_LENGTH}–${PHONE_MAX_LENGTH} 位，不能含空格）`
-  }
+  if (phone.length === 0) return "请输入电话号"
   if (/\s/u.test(phone)) return "电话号不能包含空格"
-  if (phone.length < PHONE_MIN_LENGTH) return `电话号至少 ${PHONE_MIN_LENGTH} 位`
-  if (phone.length > PHONE_MAX_LENGTH) return `电话号最多 ${PHONE_MAX_LENGTH} 位`
+  if (phone.length < PHONE_MIN_LENGTH || phone.length > PHONE_MAX_LENGTH) {
+    return `电话号长度在${PHONE_MIN_LENGTH}到${PHONE_MAX_LENGTH}个字符`
+  }
   return undefined
 }
 
 export function validatePassword(password: string): string | undefined {
-  if (password.length === 0) return `请输入密码（至少 ${PASSWORD_MIN_LENGTH} 位）`
-  if (password.length < PASSWORD_MIN_LENGTH) return `密码至少 ${PASSWORD_MIN_LENGTH} 位`
+  if (password.length === 0) return "请输入密码"
+  if (password.length < PASSWORD_MIN_LENGTH) return `密码长度至少${PASSWORD_MIN_LENGTH}位`
   return undefined
 }
 

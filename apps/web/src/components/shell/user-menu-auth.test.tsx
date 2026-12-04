@@ -434,6 +434,29 @@ describe("UserMenu 修改密码", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
   }
 
+  it("反向：三个必填项为空时分别提示对应文案，不发改密请求", async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
+      if (url.includes("/projects/") && url.includes("/access")) {
+        return Promise.resolve(jsonResponse(projectAccess))
+      }
+      return Promise.resolve(jsonResponse({}, 404))
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const user = userEvent.setup()
+    await mountProjectHome(fetchMock)
+    await openUserMenu(user)
+    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    const dialog = await screen.findByRole("dialog", { name: "修改密码" })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(within(dialog).getByText("请输入原密码")).toBeInTheDocument()
+    expect(within(dialog).getByText("请输入新密码")).toBeInTheDocument()
+    expect(within(dialog).getByText("请再次输入新密码")).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/change_password"))).toBe(false)
+  })
+
   it("正向：改密成功写提示、直接清本地会话并跳登录，不再请求登出接口", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
@@ -505,7 +528,7 @@ describe("UserMenu 修改密码", () => {
     const status = await screen.findByRole("status")
     expect(status).toHaveTextContent("密码已修改，请重新登录")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
     expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()
     expect(getToken()).toBeNull()
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
@@ -518,7 +541,7 @@ describe("UserMenu 修改密码", () => {
     await user.click(screen.getByRole("button", { name: "重置密码" }))
     expect(screen.getByRole("status")).toHaveTextContent("请联系管理员重置密码")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
     // 重置密码仍然只给固定指引，不发请求。
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/login"))).toHaveLength(0)
   })

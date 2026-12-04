@@ -5,9 +5,9 @@ import { ApiError, NetworkError } from "@/lib/api/errors"
 import { formatLoginErrorMessage } from "./login-errors"
 
 describe("登录错误文案", () => {
-  it("401 → 电话号或密码错误", () => {
+  it("401 → 未能获取您的权限信息，请确认用户名或密码是否正确", () => {
     const error = new ApiError("x", { code: "INVALID_CREDENTIALS", status: 401, requestId: "r1" })
-    expect(formatLoginErrorMessage(error)).toBe("电话号或密码错误")
+    expect(formatLoginErrorMessage(error)).toBe("未能获取您的权限信息，请确认用户名或密码是否正确")
   })
 
   it("403 → 账号已停用", () => {

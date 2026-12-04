@@ -17,9 +17,30 @@ const GROUPS: FormDialogGroup[] = [{ id: "password", title: "修改密码" }]
 
 const FIELDS: FormDialogField[] = [
   { id: "phone", groupId: "password", label: "电话号", required: true, type: "text" },
-  { id: "oldPassword", groupId: "password", label: "原密码", required: true, type: "password" },
-  { id: "newPassword", groupId: "password", label: "新密码", required: true, type: "password" },
-  { id: "confirmPassword", groupId: "password", label: "确认新密码", required: true, type: "password" },
+  {
+    id: "oldPassword",
+    groupId: "password",
+    label: "原密码",
+    required: true,
+    requiredMessage: "请输入原密码",
+    type: "password",
+  },
+  {
+    id: "newPassword",
+    groupId: "password",
+    label: "新密码",
+    required: true,
+    requiredMessage: "请输入新密码",
+    type: "password",
+  },
+  {
+    id: "confirmPassword",
+    groupId: "password",
+    label: "确认新密码",
+    required: true,
+    requiredMessage: "请再次输入新密码",
+    type: "password",
+  },
 ]
 
 const EMPTY_VALUES: FormDialogValues = {
@@ -29,7 +50,7 @@ const EMPTY_VALUES: FormDialogValues = {
   confirmPassword: "",
 }
 
-const SUCCESS_MESSAGE = "密码已修改，请用新密码登录"
+const SUCCESS_MESSAGE = "密码修改成功"
 
 function changePasswordErrorMessage(error: ApiError | NetworkError): string {
   if (error instanceof NetworkError) {

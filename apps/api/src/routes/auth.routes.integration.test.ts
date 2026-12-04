@@ -151,6 +151,47 @@ describe('F-18a 鉴权路由', () => {
     );
 
     it(
+      '登录与改密的请求体不合法 → 400 通用校验文案',
+      async () => {
+        await withUserHarness('invalid_body', async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            const hash = await hashPassword(TEST_PASSWORD);
+            await createUser(db, { phone, displayName: '测试-校验文案（演示）', passwordHash: hash });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, phone }) => {
+          const badLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone },
+          });
+          expect(badLogin.statusCode).toBe(400);
+          expect(badLogin.json<{ code: string; message: string }>().code).toBe('INVALID_REQUEST');
+          expect(badLogin.json<{ message: string }>().message).toBe('有字段未填写或格式错误！');
+
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          const token = login.json<{ token: string }>().token;
+          const badChange = await app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${token}` },
+            payload: {},
+          });
+          expect(badChange.statusCode).toBe(400);
+          expect(badChange.json<{ code: string; message: string }>().code).toBe('INVALID_REQUEST');
+          expect(badChange.json<{ message: string }>().message).toBe('有字段未填写或格式错误！');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       'remember=true 使用记住登录有效期；缺省或 false 使用普通有效期',
       async () => {
         await withUserHarness('login_remember', async (dbUrl, phone) => {
@@ -455,8 +496,14 @@ describe('F-18a 鉴权路由', () => {
           });
           expect(wrongPassword.statusCode).toBe(401);
           expect(unknownUser.statusCode).toBe(401);
-          expect(wrongPassword.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
-          expect(unknownUser.json<{ code: string }>().code).toBe('INVALID_CREDENTIALS');
+          expect(wrongPassword.json<{ code: string; message: string }>().code).toBe('INVALID_CREDENTIALS');
+          expect(unknownUser.json<{ code: string; message: string }>().code).toBe('INVALID_CREDENTIALS');
+          expect(wrongPassword.json<{ message: string }>().message).toBe(
+            '未能获取您的权限信息，请确认用户名或密码是否正确',
+          );
+          expect(unknownUser.json<{ message: string }>().message).toBe(
+            '未能获取您的权限信息，请确认用户名或密码是否正确',
+          );
           expect(stripRequestId(wrongPassword.json())).toEqual(stripRequestId(unknownUser.json()));
           expect(knownPhone).toBe(phone);
         });
@@ -1243,7 +1290,8 @@ describe('F-18a 鉴权路由', () => {
             headers: auth,
             payload: { oldPassword: TEST_PASSWORD, newPassword: TEST_PASSWORD_NEW, confirmPassword: '测试-不一致' },
           });
-          expect(mismatch.json<{ code: string }>().code).toBe('PASSWORD_CONFIRM_MISMATCH');
+          expect(mismatch.json<{ code: string; message: string }>().code).toBe('PASSWORD_CONFIRM_MISMATCH');
+          expect(mismatch.json<{ message: string }>().message).toBe('两次输入的密码不一致');
           const unchanged = await app.inject({
             method: 'POST',
             url: '/auth/change_password',

@@ -29,7 +29,7 @@ export function validateNewPasswordPolicy(newPassword: string): string | undefin
 /** 返回第一条不满足的校验文案；全部通过时返回 undefined。 */
 export function validatePasswordChange(values: PasswordChangeValues): string | undefined {
   if (values.newPassword !== values.confirmPassword) {
-    return "两次输入的新密码不一致"
+    return "两次输入的密码不一致"
   }
   if (values.oldPassword === values.newPassword) {
     return "新密码不能与当前密码相同"

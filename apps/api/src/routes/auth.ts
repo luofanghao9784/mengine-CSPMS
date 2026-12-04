@@ -53,7 +53,7 @@ const changePasswordBodySchema = z.object({
   confirmPassword: z.string().min(1).max(MAX_PASSWORD_CHARS),
 });
 
-const INVALID_CREDENTIALS_MESSAGE = '电话号或密码错误';
+const INVALID_CREDENTIALS_MESSAGE = '未能获取您的权限信息，请确认用户名或密码是否正确';
 const LOGIN_RATE_LIMITED_MESSAGE = '尝试次数过多，请稍后再试';
 const PASSWORD_CHANGE_RATE_LIMITED_MESSAGE = '修改密码尝试次数过多，请稍后再试';
 
@@ -154,7 +154,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       reply
         .code(400)
         .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '有字段未填写或格式错误！', request.id));
       return;
     }
 
@@ -330,7 +330,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       reply
         .code(400)
         .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '有字段未填写或格式错误！', request.id));
       return;
     }
 
@@ -340,7 +340,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       reply
         .code(400)
         .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.passwordConfirmMismatch, '两次输入的新密码不一致', request.id));
+        .send(buildErrorBody(ERROR_CODES.passwordConfirmMismatch, '两次输入的密码不一致', request.id));
       return;
     }
 
