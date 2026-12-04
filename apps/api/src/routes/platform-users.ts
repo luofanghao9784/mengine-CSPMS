@@ -37,14 +37,14 @@ const listQuerySchema = z.object({
 
 const memberIdSchema = z.object({ memberId: z.string().uuid() });
 
-function databaseUnavailable(reply: FastifyReply, requestId: string): void {
+export function databaseUnavailable(reply: FastifyReply, requestId: string): void {
   reply
     .code(503)
     .type('application/json; charset=utf-8')
     .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
 }
 
-function sendError(
+export function sendError(
   reply: FastifyReply,
   requestId: string,
   status: number,
@@ -54,16 +54,16 @@ function sendError(
   reply.code(status).type('application/json; charset=utf-8').send(buildErrorBody(code, message, requestId));
 }
 
-function forbidden(reply: FastifyReply, requestId: string): void {
+export function forbidden(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
 }
 
-function invalidRequest(reply: FastifyReply, requestId: string): void {
+export function invalidRequest(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '请求不合法');
 }
 
 /** 不存在、平台账号、外部单位成员、非 staff 行统一同一个 404，不泄露他公司资料。 */
-function memberNotFound(reply: FastifyReply, requestId: string): void {
+export function memberNotFound(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 404, ERROR_CODES.notFound, '成员不存在');
 }
 
@@ -71,7 +71,7 @@ function memberNotFound(reply: FastifyReply, requestId: string): void {
  * 处理函数内复核平台管理员身份。权限守卫已挡一次，这里再查一次，
  * 避免将来路由声明写漏时把平台只读接口暴露给公司账号。
  */
-async function requirePlatformAdmin(
+export async function requirePlatformAdmin(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: PlatformUsersRoutesDeps,
