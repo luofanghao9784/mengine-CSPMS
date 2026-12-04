@@ -503,12 +503,15 @@ describe('F-91-4 平台成员启停与软删除', () => {
             h.fixture.tenantA.tenantId,
             h.fixture.users.plainUser.id,
           );
+          // 旁路用户的「不变」快照必须取在其登录之后：登录本身会新增一个会话，
+          // 取在登录之前会把「0 → 1」误判成被停用操作波及。
+          const bystanderToken = await loginToken(h.app, h.fixture.users.plainUser.phone);
           const plainBefore = await stateOf(
             h.appDb,
             h.fixture.users.plainUser.id,
             plainMemberId,
           );
-          const bystanderToken = await loginToken(h.app, h.fixture.users.plainUser.phone);
+          expect(plainBefore.activeSessions).toBe(1);
 
           // 启停前：已启用成员再启用 → 409「该成员已启用」，零写入、不吊销。
           const deactivateBefore = await stateOf(
