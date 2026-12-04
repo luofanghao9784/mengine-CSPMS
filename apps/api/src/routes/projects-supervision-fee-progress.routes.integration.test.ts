@@ -28,10 +28,9 @@ import {
   addTenantMember,
   findRoleIdByCode,
   provisionTenantOwnerMember,
-  setTenantMemberActive,
 } from '../data/tenant-members.ts';
 import { createTenant } from '../data/tenants.ts';
-import { createUser } from '../data/users.ts';
+import { createUser, setUserActive } from '../data/users.ts';
 import type { ProjectStatus } from '../data/types.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
@@ -193,7 +192,7 @@ async function setup(
     kind: 'staff',
     roleId: specialRoleId,
   });
-  const inactiveMember = await addTenantMember(db, tScope(tenantA.id), {
+  await addTenantMember(db, tScope(tenantA.id), {
     userId: inactiveUser.id,
     kind: 'staff',
     roleId: userRoleId,
@@ -255,8 +254,8 @@ async function setup(
   const specialToken = await loginToken(handle.app, specialUser.phone);
   const externalToken = await loginToken(handle.app, externalUser.phone);
   const inactiveToken = await loginToken(handle.app, inactiveUser.phone);
-  // 令牌签发后再停用，验证已发令牌立即失效（而非登录被拒）。
-  await setTenantMemberActive(db, tScope(tenantA.id), inactiveMember.id, false);
+  // 登录签发令牌后再停用用户账号，验证已发令牌立即失效（而非登录被拒）。
+  await setUserActive(db, inactiveUser.id, false);
 
   return {
     schema,
