@@ -39,6 +39,7 @@ import {
   loginToken,
   seedAccessFixture,
 } from './access-test-seed.ts';
+import { findSensitiveLogLeak } from './platform-user-reset-log-guard.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -753,7 +754,9 @@ describe('F-91-3 平台重置公司管理员密码', () => {
           for (const secret of secrets) {
             expect(logsText, '日志不得含临时口令或新口令').not.toContain(secret);
           }
-          expect(logsText).not.toMatch(/password_hash|token_version|must_change_password/iu);
+          // 只看敏感字段名作为键/赋值左值或摘要形态；`TOKEN_VERSION_MISMATCH`
+          // 是既有认证失败日志码，不能被不区分大小写的子串匹配误判为泄露。
+          expect(findSensitiveLogLeak(logsText), '日志不得含凭据字段名或口令摘要').toBeNull();
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
