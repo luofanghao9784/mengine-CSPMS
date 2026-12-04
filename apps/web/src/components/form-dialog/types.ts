@@ -17,6 +17,8 @@ export type FormDialogField = {
   groupId: string
   label: string
   required?: boolean
+  /** 必填项为空时的提示；缺省用通用「请填写此项」。 */
+  requiredMessage?: string
   type?: FormDialogFieldType
   placeholder?: string
   /** `type` 为 `select` 时的选项。 */

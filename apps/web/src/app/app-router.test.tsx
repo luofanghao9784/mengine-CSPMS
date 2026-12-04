@@ -451,14 +451,14 @@ describe("匿名访问来源", () => {
     const status = await screen.findByRole("status")
     expect(status).toHaveTextContent("密码已修改，请重新登录")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
     // 一次性通知已被消费，刷新登录页不会重复展示。
     expect(window.sessionStorage.getItem(LOGIN_NOTICE_STORAGE_KEY)).toBeNull()
 
     await user.click(screen.getByRole("button", { name: "重置密码" }))
     expect(screen.getByRole("status")).toHaveTextContent("请联系管理员重置密码")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
   })
 
   it("一次性改密提示会清掉残留登录失败，提示与重置指引都不落错误位", async () => {
@@ -483,7 +483,7 @@ describe("匿名访问来源", () => {
     await user.type(screen.getByLabelText("电话号"), "00000000001")
     await user.type(screen.getByLabelText("密码"), "test-1234")
     await user.click(screen.getByRole("button", { name: /^登录$/u }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("电话号或密码错误")
+    expect(await screen.findByRole("alert")).toHaveTextContent("未能获取您的权限信息，请确认用户名或密码是否正确")
 
     // 模拟改密成功回登录页：写入一次性提示并重新进入登录路由，残留错误不得盖住普通提示。
     window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
@@ -493,7 +493,7 @@ describe("匿名访问来源", () => {
     const status = await screen.findByRole("status")
     expect(status).toHaveTextContent("密码已修改，请重新登录")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
-    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "重置密码" }))
     expect(screen.getByRole("status")).toHaveTextContent("请联系管理员重置密码")

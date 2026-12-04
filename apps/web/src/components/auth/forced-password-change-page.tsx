@@ -68,6 +68,19 @@ export function ForcedPasswordChangePage({
     event.preventDefault()
     if (pending) return
 
+    if (values.oldPassword.length === 0) {
+      setError("请输入原密码")
+      return
+    }
+    if (values.newPassword.length === 0) {
+      setError("请输入新密码")
+      return
+    }
+    if (values.confirmPassword.length === 0) {
+      setError("请再次输入新密码")
+      return
+    }
+
     const problem = validatePasswordChange(values)
     if (problem !== undefined) {
       setError(problem)

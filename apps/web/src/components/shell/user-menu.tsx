@@ -19,9 +19,30 @@ export interface UserMenuProps {
 const CHANGE_PASSWORD_GROUPS: FormDialogGroup[] = [{ id: "password", title: "修改密码" }]
 
 const CHANGE_PASSWORD_FIELDS: FormDialogField[] = [
-  { id: "oldPassword", groupId: "password", label: "当前密码", required: true, type: "password" },
-  { id: "newPassword", groupId: "password", label: "新密码", required: true, type: "password" },
-  { id: "confirmPassword", groupId: "password", label: "确认新密码", required: true, type: "password" },
+  {
+    id: "oldPassword",
+    groupId: "password",
+    label: "当前密码",
+    required: true,
+    requiredMessage: "请输入原密码",
+    type: "password",
+  },
+  {
+    id: "newPassword",
+    groupId: "password",
+    label: "新密码",
+    required: true,
+    requiredMessage: "请输入新密码",
+    type: "password",
+  },
+  {
+    id: "confirmPassword",
+    groupId: "password",
+    label: "确认新密码",
+    required: true,
+    requiredMessage: "请再次输入新密码",
+    type: "password",
+  },
 ]
 
 function initialsFromDisplayName(name: string): string {

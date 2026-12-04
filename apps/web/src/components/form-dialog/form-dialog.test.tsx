@@ -68,6 +68,14 @@ describe("validateFormDialogFields 必填", () => {
     const errors = validateFormDialogFields(fields, { title: "测试（演示）" })
     expect(errors.title).toBeUndefined()
   })
+
+  it("正向：字段提供 requiredMessage 时优先使用该文案", () => {
+    const errors = validateFormDialogFields(
+      [{ id: "title", groupId: "basic", label: "标题（演示）", required: true, requiredMessage: "请输入标题" }],
+      { title: "  " },
+    )
+    expect(errors.title).toBe("请输入标题")
+  })
 })
 
 describe("FormDialog 保存与暂存", () => {

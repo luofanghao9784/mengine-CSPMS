@@ -81,7 +81,7 @@ export function validateFormDialogFields(
     if (!field.required || field.type === "custom") continue
     const value = values[field.id]?.trim() ?? ""
     if (value.length === 0) {
-      errors[field.id] = "请填写此项"
+      errors[field.id] = field.requiredMessage ?? "请填写此项"
     }
   }
   return errors

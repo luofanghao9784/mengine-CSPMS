@@ -43,12 +43,12 @@ test.describe("登录通路冒烟", () => {
     }
   })
 
-  test("错误密码显示「电话号或密码错误」且留在登录页", async ({ page }) => {
+  test("错误密码显示统一登录失败文案且留在登录页", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)
     await submitLogin(page, owner.phone, "测试-错误口令（演示）")
 
     await expect(page).toHaveURL(/\/login/)
-    await expect(page.getByRole("alert")).toHaveText("电话号或密码错误")
+    await expect(page.getByRole("alert")).toHaveText("未能获取您的权限信息，请确认用户名或密码是否正确")
   })
 
   test("退出登录后回到登录页，后退为 about:blank 且再访受保护页须登录", async ({ page }) => {

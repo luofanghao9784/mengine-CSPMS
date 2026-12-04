@@ -91,7 +91,7 @@ describe("生产入口（会话接入）", () => {
     await user.type(screen.getByLabelText("密码"), FAKE_PASSWORD)
     await user.click(screen.getByRole("button", { name: /^登录$/u }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("电话号或密码错误")
+    expect(await screen.findByRole("alert")).toHaveTextContent("未能获取您的权限信息，请确认用户名或密码是否正确")
   })
 
   it("页面文案不含真实手机号与敏感格式", () => {

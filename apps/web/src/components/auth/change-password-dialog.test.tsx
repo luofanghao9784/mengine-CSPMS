@@ -54,6 +54,23 @@ async function fillForm(
 }
 
 describe("登录页修改密码弹窗", () => {
+  it("反向：三个密码必填项为空时分别提示对应文案，不发请求", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const user = userEvent.setup()
+    render(<ChangePasswordDialog open onOpenChange={() => {}} onSuccess={() => {}} />)
+
+    const dialog = await screen.findByRole("dialog", { name: "修改密码" })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(within(dialog).getByText("请输入原密码")).toBeInTheDocument()
+    expect(within(dialog).getByText("请输入新密码")).toBeInTheDocument()
+    expect(within(dialog).getByText("请再次输入新密码")).toBeInTheDocument()
+    // 电话号不在 A12–A14 范围，仍用通用必填提示。
+    expect(within(dialog).getByText("请填写此项")).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it("反向：新密码不满足策略时只提示，不发任何请求", async () => {
     const fetchMock = vi.fn()
     vi.stubGlobal("fetch", fetchMock)
@@ -76,7 +93,7 @@ describe("登录页修改密码弹窗", () => {
     const dialog = await fillForm(user, { confirmPassword: "test-other-1234" })
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("两次输入的新密码不一致")
+    expect(await screen.findByRole("alert")).toHaveTextContent("两次输入的密码不一致")
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -107,7 +124,7 @@ describe("登录页修改密码弹窗", () => {
     const dialog = await fillForm(user)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("密码已修改，请用新密码登录"))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith("密码修改成功"))
 
     const calls = fetchMock.mock.calls
     const loginCall = calls.find((call) => String(call[0]).includes("/auth/login"))
@@ -137,7 +154,7 @@ describe("登录页修改密码弹窗", () => {
       if (url.includes("/auth/login")) {
         return Promise.resolve(
           jsonResponse(
-            { code: "INVALID_CREDENTIALS", message: "电话号或密码错误", requestId: "req-cp-401" },
+            { code: "INVALID_CREDENTIALS", message: "未能获取您的权限信息，请确认用户名或密码是否正确", requestId: "req-cp-401" },
             401,
           ),
         )
@@ -152,7 +169,9 @@ describe("登录页修改密码弹窗", () => {
     const dialog = await fillForm(user)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("电话号或密码错误")
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "未能获取您的权限信息，请确认用户名或密码是否正确",
+    )
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/change_password"))).toHaveLength(0)
     expect(onSuccess).not.toHaveBeenCalled()
   })

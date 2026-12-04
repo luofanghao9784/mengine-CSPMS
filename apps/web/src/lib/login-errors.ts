@@ -6,7 +6,7 @@ export function formatLoginErrorMessage(error: ApiError | NetworkError): string 
     return "网络异常，请稍后重试"
   }
   if (error.status === 401) {
-    return "电话号或密码错误"
+    return "未能获取您的权限信息，请确认用户名或密码是否正确"
   }
   if (error.status === 403) {
     return "账号已停用，请联系公司管理员"

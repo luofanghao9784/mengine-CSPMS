@@ -191,7 +191,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
       reply
         .code(statusCode)
         .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+        .send(buildErrorBody(ERROR_CODES.invalidRequest, '有字段未填写或格式错误！', request.id));
       return;
     }
 

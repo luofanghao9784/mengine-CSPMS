@@ -70,6 +70,27 @@ describe("ForcedPasswordChangePage 强制改密", () => {
     vi.unstubAllGlobals()
   })
 
+  it("反向：三个必填项为空时依次提示对应文案，不调用提交", async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    renderPage({ onSubmit, onChanged: () => {} })
+
+    const submit = () => user.click(screen.getByRole("button", { name: "修改密码" }))
+
+    await submit()
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入原密码")
+
+    await user.type(screen.getByLabelText("原密码"), OLD)
+    await submit()
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入新密码")
+
+    await user.type(screen.getByLabelText("新密码"), NEW)
+    await submit()
+    expect(screen.getByRole("alert")).toHaveTextContent("请再次输入新密码")
+
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
   it("反向：新密码少于 8 位与两次不一致都在前端拦截，不调用提交", async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
@@ -87,7 +108,7 @@ describe("ForcedPasswordChangePage 强制改密", () => {
     await user.clear(screen.getByLabelText("确认新密码"))
     await user.type(screen.getByLabelText("确认新密码"), "测试-不一致")
     await user.click(screen.getByRole("button", { name: "修改密码" }))
-    expect(screen.getByRole("alert")).toHaveTextContent("两次输入的新密码不一致")
+    expect(screen.getByRole("alert")).toHaveTextContent("两次输入的密码不一致")
     expect(onSubmit).not.toHaveBeenCalled()
   })
 

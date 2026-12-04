@@ -324,6 +324,7 @@ describe('请求体与坏输入', () => {
     expect(response.statusCode).toBe(400);
     const body = response.json<{ code: string; message: string; requestId: string }>();
     expect(body.code).toBe('INVALID_REQUEST');
+    expect(body.message).toBe('有字段未填写或格式错误！');
     expect(body.requestId).toBe('bad-json-01');
   });
 

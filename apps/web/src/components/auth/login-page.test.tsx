@@ -59,8 +59,8 @@ describe("校验：空值、过短、过长、含空格各有提示，合法值�
     await user.type(passwordBox(), "test1")
     await user.click(submitButton())
 
-    expect(await screen.findByText("电话号至少 3 位")).toBeInTheDocument()
-    expect(screen.getByText("密码至少 6 位")).toBeInTheDocument()
+    expect(await screen.findByText("电话号长度在3到20个字符")).toBeInTheDocument()
+    expect(screen.getByText("密码长度至少6位")).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -73,7 +73,7 @@ describe("校验：空值、过短、过长、含空格各有提示，合法值�
     await user.type(passwordBox(), FAKE_PASSWORD)
     await user.click(submitButton())
 
-    expect(await screen.findByText("电话号最多 20 位")).toBeInTheDocument()
+    expect(await screen.findByText("电话号长度在3到20个字符")).toBeInTheDocument()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -405,10 +405,10 @@ describe("F-94f 登录页忘记密码入口与提示", () => {
   })
 
   it("正向：普通提示占用错误提示同一格位，不显示为错误", () => {
-    renderPage({ notice: "密码已修改，请用新密码登录" })
+    renderPage({ notice: "密码修改成功" })
 
     const status = screen.getByRole("status")
-    expect(status).toHaveTextContent("密码已修改，请用新密码登录")
+    expect(status).toHaveTextContent("密码修改成功")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.getByText("使用公司分配的账号登录")).toHaveClass("invisible")
   })
