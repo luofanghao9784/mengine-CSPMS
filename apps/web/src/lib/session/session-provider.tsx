@@ -186,6 +186,16 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
     [establishSession],
   )
 
+  /**
+   * 清本地会话现场并回到未登录：主动登出与改密成功共用。
+   * 先同步清租户与令牌，确保后续请求不再携带已吊销的旧令牌。
+   */
+  const clearLocalSession = useCallback(() => {
+    void clearToken()
+    clearProjectCache()
+    clearSession()
+  }, [clearSession])
+
   const logout = useCallback(async () => {
     logoutInProgressRef.current = true
     try {
@@ -195,12 +205,19 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       })
       void result
     } finally {
-      void clearToken()
-      clearProjectCache()
-      clearSession()
+      clearLocalSession()
       logoutInProgressRef.current = false
     }
-  }, [clearSession])
+  }, [clearLocalSession])
+
+  /**
+   * F-94g：主动改密成功后服务端已吊销全部旧会话。
+   * 此时再调 `/auth/logout` 必然 401，会把本次退出卷进登录失败通道；
+   * 这里只清本地令牌与会话状态，由调用方展示改密成功提示并回登录页。
+   */
+  const clearSessionAfterPasswordChange = useCallback(() => {
+    clearLocalSession()
+  }, [clearLocalSession])
 
   const dismissRememberHint = useCallback(() => {
     clearRememberPersistHint()
@@ -216,11 +233,13 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
       setCurrentTenantId,
       login,
       applyIssuedToken,
+      clearSessionAfterPasswordChange,
       logout,
       refreshMe,
     }),
     [
       applyIssuedToken,
+      clearSessionAfterPasswordChange,
       currentTenant,
       dismissRememberHint,
       login,

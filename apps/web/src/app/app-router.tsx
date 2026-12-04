@@ -263,6 +263,9 @@ export function AppRouter({
     if (match.kind !== "login") return
     const notice = consumeLoginNotice()
     if (notice !== undefined) {
+      // 一次性提示（改密成功 / 会话过期）走普通提示位；清掉可能残留的登录失败文案，
+      // 避免错误位盖住提示，导致「重置密码」的固定指引也显示不出来。
+      setLoginError(undefined)
       setLoginNotice(notice)
     }
   }, [match.kind, pathname])

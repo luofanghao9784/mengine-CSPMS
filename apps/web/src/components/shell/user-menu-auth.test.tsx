@@ -434,7 +434,7 @@ describe("UserMenu 修改密码", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
   }
 
-  it("正向：改密成功写提示、登出并跳登录，后续无旧 Authorization", async () => {
+  it("正向：改密成功写提示、直接清本地会话并跳登录，不再请求登出接口", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
       if (url.includes("/auth/change_password")) return Promise.resolve(new Response(null, { status: 204 }))
@@ -464,14 +464,19 @@ describe("UserMenu 修改密码", () => {
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/change_password"))).toBe(true)
+    // 后端改密 204 已吊销全部旧会话：前端不再发必然 401 的 /auth/logout。
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/logout"))).toHaveLength(0)
 
     await apiRequest("/auth/me")
-    const logoutIndex = fetchMock.mock.calls.findIndex((call) => String(call[0]).includes("/auth/logout"))
-    const tail = fetchMock.mock.calls.slice(logoutIndex + 1)
+    const changeIndex = fetchMock.mock.calls.findIndex((call) =>
+      String(call[0]).includes("/auth/change_password"),
+    )
+    const tail = fetchMock.mock.calls.slice(changeIndex + 1)
     expect(tail.some((call) => authorizationFromCall(call)?.includes(DEMO_TOKEN))).toBe(false)
   })
 
-  it("正向：改密成功后登出接口 401，登录页提示仍是「密码已修改，请重新登录」", async () => {
+  it("正向：改密成功 → 回登录页 → 点重置密码，始终走普通提示且不出现登录失败", async () => {
+    // 即使登出接口被误发并返回 401，也不能再写成登录失败；本用例断言它根本没有被请求。
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
       if (url.includes("/auth/change_password")) return Promise.resolve(new Response(null, { status: 204 }))
@@ -497,10 +502,25 @@ describe("UserMenu 修改密码", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/login")
     })
-    expect(await screen.findByText("密码已修改，请重新登录")).toBeInTheDocument()
+    const status = await screen.findByRole("status")
+    expect(status).toHaveTextContent("密码已修改，请重新登录")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
     expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()
     expect(getToken()).toBeNull()
-    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/auth/logout"))).toBe(true)
+    expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/logout"))).toHaveLength(0)
+    // 改密后没有新的登录提交。
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/login"))).toHaveLength(0)
+    expect(window.sessionStorage.getItem(LOGIN_NOTICE_STORAGE_KEY)).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "重置密码" }))
+    expect(screen.getByRole("status")).toHaveTextContent("请联系管理员重置密码")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(screen.queryByText("电话号或密码错误")).not.toBeInTheDocument()
+    // 重置密码仍然只给固定指引，不发请求。
+    expect(fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/login"))).toHaveLength(0)
   })
 
   it("正向：改密接口 401 时清会话、带 returnTo 回登录且不循环", async () => {
@@ -626,7 +646,7 @@ describe("UserMenu 修改密码", () => {
     expect(window.location.pathname).toBe(`/projects/${PID}/home`)
   })
 
-  it("反向：改密成功会调用 logout，失败则不会", async () => {
+  it("反向：改密失败不调用登出接口", async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url.includes("/auth/me")) return Promise.resolve(jsonResponse(companyAdminMe))
       if (url.includes("/auth/change_password")) {

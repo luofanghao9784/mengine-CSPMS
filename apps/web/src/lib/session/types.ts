@@ -23,6 +23,11 @@ export interface SessionContextValue {
   readonly login: (phone: string, password: string, remember: boolean) => Promise<ApiError | NetworkError | null>
   /** F-94：应用强制改密后服务端重新签发的令牌，沿用当前令牌的存储位置并刷新 `/auth/me`。 */
   readonly applyIssuedToken: (token: string) => Promise<ApiError | NetworkError | null>
+  /**
+   * F-94g：主动改密成功后服务端已吊销全部旧会话，本地直接丢弃会话现场。
+   * 不再调用必然返回 401 的 `/auth/logout`，避免 401 污染登录页的提示通道。
+   */
+  readonly clearSessionAfterPasswordChange: () => void
   readonly logout: () => Promise<void>
   readonly refreshMe: () => Promise<void>
 }
