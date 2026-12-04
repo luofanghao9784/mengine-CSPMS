@@ -82,52 +82,6 @@ export type EditPlatformUserOutcome =
   | { readonly kind: PlatformUserEditRefusalCode }
   | { readonly kind: 'stateRejected'; readonly code: PlatformUserStateErrorCode };
 
-export interface PlatformUserEditCurrentState {
-  /** 用户行 `users.updated_at`。 */
-  readonly updatedAt: Date;
-  /** 成员关系当前角色；无角色时传 `null`。 */
-  readonly roleCode: string | null;
-  /** 该行当前是否整体可用（成员、公司、账号均启用）。 */
-  readonly active: boolean;
-}
-
-export interface PlatformUserEditConflictInput {
-  readonly expectedUpdatedAt: string;
-  readonly rowSnapshot: PlatformUserEditRowSnapshot;
-  readonly current: PlatformUserEditCurrentState;
-}
-
-/**
- * 纯判定：资料版本或成员关系快照与当前值不一致即为旧弹窗。
- *
- * 时间按毫秒比较（`toISOString()` 只有毫秒精度，数据库列是微秒），与公司端
- * `updateCompanyMemberProfile` 的 `expectedUpdatedAt` 口径一致。不返回当前值。
- */
-export function platformUserEditHasConflict(input: PlatformUserEditConflictInput): boolean {
-  if (new Date(input.expectedUpdatedAt).getTime() !== input.current.updatedAt.getTime()) {
-    return true;
-  }
-  if (input.rowSnapshot.roleCode !== (input.current.roleCode ?? '')) {
-    return true;
-  }
-  return input.rowSnapshot.active !== input.current.active;
-}
-
-export interface PlatformUserEditGlobalEffectInput {
-  /** 本次是否真的改动了姓名/手机号/证件尾号（提交相同值不算改动）。 */
-  readonly profileChanged: boolean;
-  /** 除本行外该用户是否还有任意其他成员关系（含停用、外部）。 */
-  readonly hasOtherMemberships: boolean;
-  readonly acknowledged: boolean;
-}
-
-/** 纯判定：多公司用户改全局资料而未显式确认，必须拒绝且零写入。 */
-export function platformUserEditNeedsGlobalConfirmation(
-  input: PlatformUserEditGlobalEffectInput,
-): boolean {
-  return input.profileChanged && input.hasOtherMemberships && !input.acknowledged;
-}
-
 function isUniqueViolationError(error: unknown): error is {
   readonly code: '23505';
   readonly constraint?: unknown;
@@ -346,6 +300,52 @@ async function editInTransaction(
     [row.user_id],
   );
   return { kind: 'updated', accountDisabled: account.rows[0]?.is_active !== true };
+}
+
+export interface PlatformUserEditCurrentState {
+  /** 用户行 `users.updated_at`。 */
+  readonly updatedAt: Date;
+  /** 成员关系当前角色；无角色时传 `null`。 */
+  readonly roleCode: string | null;
+  /** 该行当前是否整体可用（成员、公司、账号均启用）。 */
+  readonly active: boolean;
+}
+
+export interface PlatformUserEditConflictInput {
+  readonly expectedUpdatedAt: string;
+  readonly rowSnapshot: PlatformUserEditRowSnapshot;
+  readonly current: PlatformUserEditCurrentState;
+}
+
+/**
+ * 纯判定：资料版本或成员关系快照与当前值不一致即为旧弹窗。
+ *
+ * 时间按毫秒比较（`toISOString()` 只有毫秒精度，数据库列是微秒），与公司端
+ * `updateCompanyMemberProfile` 的 `expectedUpdatedAt` 口径一致。不返回当前值。
+ */
+export function platformUserEditHasConflict(input: PlatformUserEditConflictInput): boolean {
+  if (new Date(input.expectedUpdatedAt).getTime() !== input.current.updatedAt.getTime()) {
+    return true;
+  }
+  if (input.rowSnapshot.roleCode !== (input.current.roleCode ?? '')) {
+    return true;
+  }
+  return input.rowSnapshot.active !== input.current.active;
+}
+
+export interface PlatformUserEditGlobalEffectInput {
+  /** 本次是否真的改动了姓名/手机号/证件尾号（提交相同值不算改动）。 */
+  readonly profileChanged: boolean;
+  /** 除本行外该用户是否还有任意其他成员关系（含停用、外部）。 */
+  readonly hasOtherMemberships: boolean;
+  readonly acknowledged: boolean;
+}
+
+/** 纯判定：多公司用户改全局资料而未显式确认，必须拒绝且零写入。 */
+export function platformUserEditNeedsGlobalConfirmation(
+  input: PlatformUserEditGlobalEffectInput,
+): boolean {
+  return input.profileChanged && input.hasOtherMemberships && !input.acknowledged;
 }
 
 /**
