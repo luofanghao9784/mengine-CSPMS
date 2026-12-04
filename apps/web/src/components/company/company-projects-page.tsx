@@ -834,7 +834,7 @@ export function CompanyProjectsPage({
             variant: "default",
             visible: canManage,
             requireConfirm: true,
-            confirmTitle: "结束所选项目？",
+            confirmTitle: "确定要结束吗？",
             confirmDescription: `将结束 ${closeableSelectedIds.length} 个项目，跳过 ${closeSkippedCount} 个不可结束项目。不符合状态的项目会单独返回失败。`,
             confirmLabel: "确认结束",
             onAction: (ids) => void runBatchClose(ids),

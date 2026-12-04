@@ -334,7 +334,7 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
     await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
     await user.click(screen.getByRole("button", { name: "结束项目" }))
 
-    const dialog = screen.getByRole("dialog", { name: "结束所选项目？" })
+    const dialog = screen.getByRole("dialog", { name: "确定要结束吗？" })
     expect(within(dialog).getByText(/将结束 1 个项目，跳过 1 个不可结束项目/u)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "确认结束" }))
 
@@ -355,7 +355,7 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
 
     await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
     await user.click(screen.getByRole("button", { name: "结束项目" }))
-    const dialog = screen.getByRole("dialog", { name: "结束所选项目？" })
+    const dialog = screen.getByRole("dialog", { name: "确定要结束吗？" })
     expect(within(dialog).getByText(/将结束 0 个项目，跳过 1 个不可结束项目/u)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "确认结束" }))
 
