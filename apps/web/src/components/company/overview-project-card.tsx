@@ -304,9 +304,14 @@ function SupervisionFeeProgressMetric({
     setEditing(true)
   }
 
-  const cancelEdit = () => {
+  // 关闭输入框会让已聚焦的 input 卸载并触发 blur；先标记跳过，避免同一次操作再发一次请求。
+  const stopEditing = () => {
     skipBlurRef.current = true
     setEditing(false)
+  }
+
+  const cancelEdit = () => {
+    stopEditing()
     setDraft("")
     setError(undefined)
   }
@@ -320,7 +325,7 @@ function SupervisionFeeProgressMetric({
       return
     }
     if (supervisionFeeProgressEquals(parsed.value, value)) {
-      setEditing(false)
+      stopEditing()
       setDraft("")
       setError(undefined)
       return
@@ -338,11 +343,11 @@ function SupervisionFeeProgressMetric({
       if (!result.ok) {
         setValue(previous)
         setError(mutationErrorMessage(result.error))
-        setEditing(false)
+        stopEditing()
         return
       }
       setValue(result.data.supervisionFeeProgress)
-      setEditing(false)
+      stopEditing()
       setDraft("")
       setError(undefined)
     } catch (caught: unknown) {
@@ -352,7 +357,7 @@ function SupervisionFeeProgressMetric({
           ? caught.message
           : "操作失败，请稍后重试",
       )
-      setEditing(false)
+      stopEditing()
     } finally {
       savingRef.current = false
       setSaving(false)

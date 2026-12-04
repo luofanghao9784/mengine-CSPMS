@@ -410,6 +410,8 @@ describe("公司首页项目总览：监理费进度款", () => {
       expect(within(metric).getByText("7,654,321.5")).toBeInTheDocument()
     })
     expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
+    // 回车保存后输入框卸载会触发 blur，不能因此再发一次 PATCH。
+    expect(update).toHaveBeenCalledTimes(1)
   })
 
   it("值没变时不发请求（含显示 0 时再保存 0）", async () => {
@@ -476,6 +478,9 @@ describe("公司首页项目总览：监理费进度款", () => {
     await waitFor(() => {
       expect(within(feeMetric()).getByText("0")).toBeInTheDocument()
     })
+    expect(within(feeMetric()).queryByRole("textbox")).not.toBeInTheDocument()
+    // 空输入提交 0.00 同样会关闭输入框并触发 blur，也只应请求一次。
+    expect(update).toHaveBeenCalledTimes(1)
     unmount()
 
     const zeroUpdate = vi.fn(async () => feeProgressSuccess("0.00"))
@@ -589,6 +594,45 @@ describe("公司首页项目总览：监理费进度款", () => {
     await waitFor(() => {
       expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
     })
+  })
+
+  it("回车保存期间随后失焦也只请求一次", async () => {
+    const user = userEvent.setup()
+    let resolveUpdate: ((result: ApiResult<FeeProgressResult>) => void) | undefined
+    const pending = new Promise<ApiResult<FeeProgressResult>>((resolve) => {
+      resolveUpdate = resolve
+    })
+    const update = vi.fn(() => pending)
+    render(
+      <CompanyOverviewPage
+        permissions={MANAGE}
+        api={{
+          ...createApi(() => success(overviewData([PROJECT_A]))),
+          updateSupervisionFeeProgress: update,
+        }}
+      />,
+    )
+    await screen.findByText("演示项目-甲（测试）")
+
+    await user.click(within(feeMetric()).getByText("点击修改"))
+    const input = within(feeMetric()).getByRole("textbox", { name: "监理费进度款" })
+    await user.clear(input)
+    await user.type(input, "5")
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(update).toHaveBeenCalledTimes(1)
+
+    // 请求未完成时的失焦不能绕开防重入再发一次。
+    fireEvent.blur(input)
+    expect(update).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveUpdate?.(feeProgressSuccess("5.00"))
+      await pending
+    })
+    await waitFor(() => {
+      expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
+    })
+    expect(update).toHaveBeenCalledTimes(1)
   })
 
   it("非管理员（普通/只读权限集）没有「点击修改」，点击不会进入输入态", async () => {
