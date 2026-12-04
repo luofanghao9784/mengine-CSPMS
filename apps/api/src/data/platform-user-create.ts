@@ -2,7 +2,7 @@ import type { Db } from './db.ts';
 import type { PlatformAdminScope } from './platform-scope.ts';
 import { PLATFORM_USER_EDITABLE_ROLE_CODES } from './platform-user-policy.ts';
 import { findRoleIdByCode } from './tenant-members.ts';
-import { createUser } from './users.ts';
+import { createUser, setUserActive } from './users.ts';
 
 /**
  * F-91-2 平台管理员在选定公司创建全新用户的数据写入。
@@ -12,6 +12,7 @@ import { createUser } from './users.ts';
  * `PlatformAdminScope` 声明调用来源，并在同一事务里：
  *   1. 锁目标公司行并复核存在且启用；
  *   2. 创建全新 `users`（必须改密、不接收请求里的口令/平台标记/owner）；
+ *      选停用时同一事务把新账号也写成停用，避免「成员停用但账号仍可登录」；
  *   3. 写姓名之外的证件尾号；
  *   4. 直接写入该公司的 `staff` 成员关系（固定非主管理员、`party_id NULL`）。
  *
@@ -28,7 +29,10 @@ export interface CreatePlatformUserInput {
   readonly roleCode: PlatformCreatableRoleCode;
   /** 可选的身份证后 6 位；`null` 表示不保存。 */
   readonly idCardLast6: string | null;
-  /** 成员关系是否启用；用户账号仍为启用，登录后由成员停用拦截进入该公司。 */
+  /**
+   * 成员关系是否启用。停用时成员关系与账号在同一事务内一起停用：
+   * 新账号只有这一条成员关系，等价于「没有任何其他可用归属」，账号不可登录。
+   */
   readonly isActive: boolean;
   /** 已哈希的一次性口令；明文只在路由层生成并一次性返回，不得进入本层。 */
   readonly passwordHash: string;
@@ -103,6 +107,12 @@ export async function createPlatformUser(
           user.id,
           input.idCardLast6,
         ]);
+      }
+
+      // 选停用创建时，新账号只有下面这一条成员关系且随创建停用，等价于没有可用归属；
+      // 无可用归属时账号一并停用，登录等认证闸门只看 users.is_active。
+      if (!input.isActive) {
+        await setUserActive(tx, user.id, false);
       }
 
       const inserted = await tx.query<{ id: string }>(

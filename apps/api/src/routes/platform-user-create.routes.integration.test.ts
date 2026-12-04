@@ -2,7 +2,8 @@
  * F-91-2 平台管理员在选定公司创建全新用户（`POST /platform/users`）集成用例。
  *
  * 覆盖：新号成功且恰有一条指定公司成员关系、角色/证件/强制改密、一次性口令只回一次、
- * 用临时口令登录后的三路由放行与越界拦截；启用与停用成员两种创建；
+ * 用临时口令登录后的三路由放行与越界拦截；启用创建与停用创建（成员和账号同时停用，
+ * 账号不能登录、改密或读 `/auth/me`）；
  * 同公司/他公司/停用账号/平台账号占用同号与并发撞号的统一冲突及零副作用；
  * 停用/不存在/非 UUID 公司、创建期间公司停用的拒绝与零写入；
  * 多余字段与 `company_admin` 角色 400；平台管理员正向、其余账号 403、未登录 401。
@@ -10,11 +11,15 @@
  * 本机没有测试库时由 `registerDatabaseSuite` 明确跳过，不在用例里写 skip。
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { TENANT_ROLE_DISPLAY_NAMES, redactPhone } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
+import { createTokenService } from '../auth/token.ts';
+import { createAuthSession } from '../data/auth-sessions.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
 import { createTenant } from '../data/tenants.ts';
@@ -221,6 +226,7 @@ async function userByPhone(
   display_name: string;
   is_active: boolean;
   is_platform_admin: boolean;
+  token_version: number;
   must_change_password: boolean;
   id_card_last6: string | null;
 } | null> {
@@ -229,11 +235,12 @@ async function userByPhone(
     display_name: string;
     is_active: boolean;
     is_platform_admin: boolean;
+    token_version: number;
     must_change_password: boolean;
     id_card_last6: string | null;
   }>(
     `SELECT id, display_name, is_active, is_platform_admin,
-            must_change_password, id_card_last6
+            token_version, must_change_password, id_card_last6
      FROM users WHERE phone = $1`,
     [phone],
   );
@@ -503,7 +510,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
     );
 
     it(
-      '选停用创建：成员停用、用户启用；账号可认证但不能进入该公司',
+      '选停用创建：成员与账号同时停用、一次性口令仍返回；账号不能登录、改密或读 /auth/me',
       async () => {
         await withHarness('platform_user_create_inactive', async (h) => {
           const token = await platformToken(h.app, h.fixture);
@@ -531,9 +538,10 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
 
           const created = await userByPhone(h, phone);
           expect(created).not.toBeNull();
-          expect(created!.is_active).toBe(true);
+          expect(created!.is_active).toBe(false);
           expect(created!.must_change_password).toBe(true);
           expect(created!.id_card_last6).toBe('654321');
+          expect(created!.is_platform_admin).toBe(false);
           const memberships = await membershipsForUser(h, created!.id);
           expect(memberships).toHaveLength(1);
           expect(memberships[0]).toMatchObject({
@@ -543,56 +551,80 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
             is_active: false,
           });
 
-          // 实际表现：账号本身可认证（成员记录存在，公司仍启用），但没有任何可用工作区；
-          // 因此能登录并完成强制改密，却不能进入所选公司。
+          // 账号已停用：登录被现网 ACCOUNT_DISABLED 闸门拒绝，不签发令牌、不落服务端会话。
           const signedIn = await login(h.app, phone, body.temporaryPassword!);
-          expect(signedIn.statusCode).toBe(200);
-          expect(signedIn.body.mustChangePassword).toBe(true);
-          const tempToken = signedIn.body.token!;
+          expect(signedIn.statusCode).toBe(403);
+          expect(signedIn.body.code).toBe('ACCOUNT_DISABLED');
+          expect(signedIn.body.message).toBe('账号已停用，请联系公司管理员');
+          expect(signedIn.body.token).toBeUndefined();
+          expect(signedIn.body.mustChangePassword).toBeUndefined();
+          const sessions = await h.appDb.query<{ total: number }>(
+            `SELECT COUNT(*)::int AS total FROM auth_sessions WHERE user_id = $1`,
+            [created!.id],
+          );
+          expect(sessions.rows[0]?.total).toBe(0);
 
-          const meBefore = await h.app.inject({
-            method: 'GET',
-            url: '/auth/me',
-            headers: { authorization: `Bearer ${tempToken}` },
-          });
-          expect(meBefore.statusCode).toBe(200);
-          const meBeforeBody = meBefore.json<{ tenants: { tenantId: string }[] }>();
-          expect(meBeforeBody.tenants).toHaveLength(0);
+          // 没有会话时，需要认证的路径直接拒绝。
+          const noTokenMe = await h.app.inject({ method: 'GET', url: '/auth/me' });
+          expect(noTokenMe.statusCode).toBe(401);
+          expect(noTokenMe.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
 
-          const changed = await h.app.inject({
+          const noTokenChange = await h.app.inject({
             method: 'POST',
             url: '/auth/change_password',
-            headers: { authorization: `Bearer ${tempToken}` },
             payload: {
               oldPassword: body.temporaryPassword!,
               newPassword: FORCED_PASSWORD_NEW,
               confirmPassword: FORCED_PASSWORD_NEW,
             },
           });
-          expect(changed.statusCode).toBe(200);
-          const changedToken = changed.json<{ token?: string }>().token!;
+          expect(noTokenChange.statusCode).toBe(401);
+          expect(noTokenChange.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
 
-          const companyAccess = await h.app.inject({
-            method: 'GET',
-            url: '/company/overview',
-            headers: {
-              authorization: `Bearer ${changedToken}`,
-              'x-tenant-id': h.fixture.tenantA.tenantId,
-            },
+          // 即便为同一停用账号构造服务端会话与合法令牌，鉴权闸门仍按 users.is_active 拒绝，
+          // /auth/me 与改密都返回 401「未认证」；不先让登录成功。
+          const sessionId = randomUUID();
+          await createAuthSession(h.appDb, {
+            id: sessionId,
+            userId: created!.id,
+            expiresAt: new Date(Date.now() + BASE_ENV.TOKEN_TTL_SECONDS * 1000),
           });
-          expect(companyAccess.statusCode).toBe(403);
-          expect(companyAccess.json<ErrorBody>().code).toBe('FORBIDDEN');
+          const tokenService = createTokenService({
+            secret: BASE_ENV.TOKEN_SECRET,
+            ttlSeconds: BASE_ENV.TOKEN_TTL_SECONDS,
+          });
+          const forged = await tokenService.sign(created!.id, {
+            tokenVersion: created!.token_version,
+            sessionId,
+          });
 
-          const meAfter = await h.app.inject({
+          const meWithSession = await h.app.inject({
             method: 'GET',
             url: '/auth/me',
-            headers: { authorization: `Bearer ${changedToken}` },
+            headers: { authorization: `Bearer ${forged.token}` },
           });
-          expect(meAfter.statusCode).toBe(200);
-          const meAfterBody = meAfter.json<{ tenants: { tenantId: string }[] }>();
-          expect(meAfterBody.tenants.some((tenant) => tenant.tenantId === h.fixture.tenantA.tenantId)).toBe(
-            false,
+          expect(meWithSession.statusCode).toBe(401);
+          expect(meWithSession.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
+
+          const changeWithSession = await h.app.inject({
+            method: 'POST',
+            url: '/auth/change_password',
+            headers: { authorization: `Bearer ${forged.token}` },
+            payload: {
+              oldPassword: body.temporaryPassword!,
+              newPassword: FORCED_PASSWORD_NEW,
+              confirmPassword: FORCED_PASSWORD_NEW,
+            },
+          });
+          expect(changeWithSession.statusCode).toBe(401);
+          expect(changeWithSession.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
+
+          const changeEvents = await h.appDb.query<{ total: number }>(
+            `SELECT COUNT(*)::int AS total FROM auth_events
+             WHERE target_user_id = $1 AND event_type = 'password_change'`,
+            [created!.id],
           );
+          expect(changeEvents.rows[0]?.total).toBe(0);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
