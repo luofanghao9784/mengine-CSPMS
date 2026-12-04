@@ -443,13 +443,13 @@ describe("匿名访问来源", () => {
 
   it("改密成功返回登录页按普通提示展示，点击重置密码后同一提示位显示联系管理员", async () => {
     const user = userEvent.setup()
-    window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
+    window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码修改成功")
     window.history.pushState({}, "", "/login")
     render(<AppRouter initialPathname="/login" />)
     act(() => intersection.intersectAll())
 
     const status = await screen.findByRole("status")
-    expect(status).toHaveTextContent("密码已修改，请重新登录")
+    expect(status).toHaveTextContent("密码修改成功")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
     // 一次性通知已被消费，刷新登录页不会重复展示。
@@ -486,12 +486,12 @@ describe("匿名访问来源", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("未能获取您的权限信息，请确认用户名或密码是否正确")
 
     // 模拟改密成功回登录页：写入一次性提示并重新进入登录路由，残留错误不得盖住普通提示。
-    window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码已修改，请重新登录")
+    window.sessionStorage.setItem(LOGIN_NOTICE_STORAGE_KEY, "密码修改成功")
     act(() => navigateTo("/nope"))
     act(() => navigateTo("/login"))
 
     const status = await screen.findByRole("status")
-    expect(status).toHaveTextContent("密码已修改，请重新登录")
+    expect(status).toHaveTextContent("密码修改成功")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
 

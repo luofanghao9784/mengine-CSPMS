@@ -63,7 +63,14 @@ const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
 
 const CREATE_FIELDS: FormDialogField[] = [
   { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "1990000xxxx" },
-  { id: "name", groupId: "account", label: "姓名", required: true, placeholder: "测试-成员" },
+  {
+    id: "name",
+    groupId: "account",
+    label: "姓名",
+    required: true,
+    requiredMessage: "用户添加失败,真实姓名未输入！",
+    placeholder: "测试-成员",
+  },
 ]
 
 const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "" }

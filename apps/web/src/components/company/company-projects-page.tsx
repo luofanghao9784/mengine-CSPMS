@@ -12,6 +12,14 @@ import type {
 } from "@/components/form-dialog"
 import { StatusTag } from "@/components/business/status-tag"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -197,6 +205,8 @@ export function CompanyProjectsPage({
   const [formError, setFormError] = useState<string | undefined>()
   const [saving, setSaving] = useState(false)
   const [staffProject, setStaffProject] = useState<CompanyProject | null>(null)
+  /** 单条删除二次确认：立达仅对已结束项目提供行内删除，点击先弹确认。 */
+  const [pendingDelete, setPendingDelete] = useState<CompanyProject | null>(null)
   /** F-96e 电子章：本地待上传文件优先，编辑时用带权限接口取已有章预览。 */
   const [sealFile, setSealFile] = useState<File | null>(null)
   const [sealFileUrl, setSealFileUrl] = useState<string | null>(null)
@@ -722,7 +732,7 @@ export function CompanyProjectsPage({
                 ))
               : null}
             {row.canDelete ? (
-              <Button size="sm" variant="destructive" onClick={() => void runDelete(row)}>
+              <Button size="sm" variant="destructive" onClick={() => setPendingDelete(row)}>
                 删除
               </Button>
             ) : null}
@@ -862,6 +872,37 @@ export function CompanyProjectsPage({
         emptyTitle="暂无数据"
         emptyDescription="当前筛选条件下没有项目，可调整筛选或新建项目。"
       />
+
+      <Dialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null)
+        }}
+      >
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>确定要删除此项目吗？删除后不可恢复</DialogTitle>
+            <DialogDescription>
+              {`项目「${pendingDelete?.name ?? ""}」将从列表中删除。`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPendingDelete(null)}>
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const project = pendingDelete
+                setPendingDelete(null)
+                if (project !== null) void runDelete(project)
+              }}
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <FormDialog
         open={editor !== null}

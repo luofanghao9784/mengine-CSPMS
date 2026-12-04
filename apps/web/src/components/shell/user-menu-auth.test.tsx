@@ -481,7 +481,7 @@ describe("UserMenu 修改密码", () => {
       expect(window.location.pathname).toBe("/login")
     })
     await waitFor(() => {
-      expect(screen.getByText("密码已修改，请重新登录")).toBeInTheDocument()
+      expect(screen.getByText("密码修改成功")).toBeInTheDocument()
     })
     expect(getToken()).toBeNull()
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
@@ -526,7 +526,7 @@ describe("UserMenu 修改密码", () => {
       expect(window.location.pathname).toBe("/login")
     })
     const status = await screen.findByRole("status")
-    expect(status).toHaveTextContent("密码已修改，请重新登录")
+    expect(status).toHaveTextContent("密码修改成功")
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(screen.queryByText("未能获取您的权限信息，请确认用户名或密码是否正确")).not.toBeInTheDocument()
     expect(screen.queryByText("登录已过期，请重新登录")).not.toBeInTheDocument()

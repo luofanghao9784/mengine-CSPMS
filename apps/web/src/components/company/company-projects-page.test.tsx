@@ -788,14 +788,33 @@ describe("公司项目管理页：单条操作确认与空态文案", () => {
     "company.project.delete",
   ])
 
-  it("单条删除后提示「删除成功」", async () => {
+  it("单条删除：取消不提交，确认后才调用并提示「删除成功」", async () => {
     const user = userEvent.setup()
     const api = createApi()
     render(<CompanyProjectsPage permissions={permissions} api={api} />)
 
     const row = (await screen.findByText(CLOSED_PROJECT.name)).closest("tr")
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "删除" }))
+    const deleteButton = within(row as HTMLElement).getByRole("button", { name: "删除" })
+    await user.click(deleteButton)
+
+    const confirm = await screen.findByRole("dialog", {
+      name: "确定要删除此项目吗？删除后不可恢复",
+    })
+    expect(within(confirm).getByText(`项目「${CLOSED_PROJECT.name}」将从列表中删除。`)).toBeInTheDocument()
+    await user.click(within(confirm).getByRole("button", { name: "取消" }))
+    expect(api.deleteCompanyProject).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "确定要删除此项目吗？删除后不可恢复" }),
+      ).not.toBeInTheDocument()
+    })
+
+    await user.click(deleteButton)
+    const reopened = await screen.findByRole("dialog", {
+      name: "确定要删除此项目吗？删除后不可恢复",
+    })
+    await user.click(within(reopened).getByRole("button", { name: "确认删除" }))
 
     await waitFor(() => {
       expect(api.deleteCompanyProject).toHaveBeenCalledWith(CLOSED_PROJECT.id)
