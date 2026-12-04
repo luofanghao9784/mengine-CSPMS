@@ -152,6 +152,8 @@ model Project {
   sealSizeBytes    BigInt?   @map("seal_size_bytes")
   sealContentType  String?   @map("seal_content_type")
   sealUpdatedAt    DateTime? @map("seal_updated_at") @db.Timestamptz(6)
+  /** F-96g2 监理费进度款（单位元，最多 2 位小数）：可空，非空时 >= 0；本任务只建列，业务代码不读写。 */
+  supervisionFeeProgress Decimal? @map("supervision_fee_progress") @db.Decimal(14, 2)
 
   tenant       Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   parties      ProjectParty[]
