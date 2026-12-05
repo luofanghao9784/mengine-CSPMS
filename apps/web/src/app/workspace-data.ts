@@ -1,5 +1,7 @@
 import type { ProjectSummary, TenantSummary } from "@/lib/api/types"
 
+import type { ProjectPermissionState } from "./access-source"
+
 export interface WorkspaceSwitchData {
   readonly tenants: readonly TenantSummary[]
   readonly projects: readonly ProjectSummary[]
@@ -7,6 +9,8 @@ export interface WorkspaceSwitchData {
   readonly primaryStaffTenantId: string | null
   readonly hasCompanyRole: boolean
   readonly setCurrentTenantId?: (tenantId: string) => void
+  /** 切换项目时按有效权限选可读入口；演示数据未注入时保留历史 `/home` 行为。 */
+  readonly readProjectPermissions?: (projectId: string) => ProjectPermissionState
 }
 
 export function isStaffTenant(tenant: TenantSummary): boolean {

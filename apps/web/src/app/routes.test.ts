@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { normalizePath } from "@/components/shell/shell-state"
 
-import { isValidProjectId, matchRoute } from "./routes"
+import { isValidProjectId, matchRoute, projectRootId } from "./routes"
 
 describe("matchRoute", () => {
   it("根路径返回 root", () => {
@@ -59,6 +59,16 @@ describe("matchRoute", () => {
   it("403 与未知顶级路径", () => {
     expect(matchRoute("/403")).toEqual({ kind: "forbidden" })
     expect(matchRoute("/nope")).toEqual({ kind: "not-found" })
+  })
+})
+
+describe("projectRootId", () => {
+  it("只识别无 section 的合法项目根", () => {
+    expect(projectRootId("/projects/demo-pid-001")).toBe("demo-pid-001")
+    expect(projectRootId("/projects/demo-pid-001/")).toBe("demo-pid-001")
+    expect(projectRootId("/projects/demo-pid-001/home")).toBeNull()
+    expect(projectRootId("/projects")).toBeNull()
+    expect(projectRootId("/projects/x")).toBeNull()
   })
 })
 

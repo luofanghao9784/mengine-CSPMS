@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/popover"
 
 import { logWorkspaceNavigationFailure } from "./workspace-log"
-import { navigateToCompanyOverview, navigateToProjectHome } from "./project-navigation"
+import { navigateToCompanyOverview, navigateToProjectHome, projectEntryNotice } from "./project-navigation"
 import { useShellSidebarRespondsToOpenRequest } from "@/components/shell/shell-sidebar-context"
 import {
   currentProjectIdFromPath,
@@ -54,6 +54,7 @@ export function WorkspaceSwitcher({
   const [layer, setLayer] = useState<WorkspaceSwitcherLayer>("company")
   const [search, setSearch] = useState("")
   const [showClosed, setShowClosed] = useState(false)
+  const [navigationNotice, setNavigationNotice] = useState<string | null>(null)
 
   const staff = useMemo(() => staffTenants(data.tenants), [data.tenants])
   const canShowCompanyLayer = staff.length > 0 && surfaceMode !== "projects-list"
@@ -100,6 +101,7 @@ export function WorkspaceSwitcher({
     setLayer(openRequest.layer)
     setOpen(true)
     setSearch("")
+    setNavigationNotice(null)
     onOpenRequestConsumed?.()
   }, [onOpenRequestConsumed, openRequest, respondsToOpenRequest])
 
@@ -119,15 +121,29 @@ export function WorkspaceSwitcher({
 
   const handleSelectProject = useCallback(
     async (projectId: string) => {
-      setOpen(false)
       setSearch("")
+      setNavigationNotice(null)
       try {
-        await navigateToProjectHome(projectId, pathname)
+        const outcome = await navigateToProjectHome(
+          projectId,
+          pathname,
+          data.readProjectPermissions,
+        )
+        const notice = projectEntryNotice(outcome)
+        if (outcome.kind === "ready" || outcome.kind === "blocked") {
+          setOpen(false)
+          return
+        }
+        // 不跳转时保留面板与明确提示，避免用户以为点击没生效。
+        setOpen(true)
+        setNavigationNotice(notice)
       } catch (cause: unknown) {
+        setOpen(true)
+        setNavigationNotice("项目切换失败，请稍后重试。")
         logWorkspaceNavigationFailure("切换项目失败", cause)
       }
     },
-    [pathname],
+    [data.readProjectPermissions, pathname],
   )
 
   const defaultLayer = (): WorkspaceSwitcherLayer => {
@@ -311,6 +327,15 @@ export function WorkspaceSwitcher({
                   切换公司…
                 </button>
               </div>
+            )}
+
+            {navigationNotice !== null && (
+              <p
+                role="status"
+                className="border-t px-2 py-2 text-xs leading-5 text-muted-foreground"
+              >
+                {navigationNotice}
+              </p>
             )}
           </PopoverContent>
         </PopoverPositioner>
