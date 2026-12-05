@@ -679,6 +679,95 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
   })
 
+  it("部分失败后列表刷新仍可删除的失败行保持勾选", async () => {
+    const user = userEvent.setup()
+    let listCalls = 0
+    const harness = await renderPage({
+      list: vi.fn().mockImplementation(async () => {
+        listCalls += 1
+        // 刷新后成功行已从列表消失，失败行仍是可删除的活跃成员（模拟瞬时失败）。
+        const items = listCalls === 1 ? [NORMAL_ROW, SECOND_ROW] : [SECOND_ROW]
+        return {
+          ok: true as const,
+          data: { items, total: items.length, page: 1, pageSize: 10 },
+        }
+      }),
+      batchDelete: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          results: [
+            { memberId: "m-1", ok: true },
+            { memberId: "m-3", ok: false, message: "删除失败，请稍后重试" },
+          ],
+        },
+      }),
+    })
+
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("button", { name: "删除选中" }))
+    await user.click(screen.getByRole("button", { name: "删除 2 项" }))
+    expect(await screen.findByText("批量删除结果：成功 1 项，失败 1 项。")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "关闭" }))
+
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.getByRole("checkbox", { name: "选择 m-3" })).toBeChecked()
+    expect(screen.queryByRole("checkbox", { name: "选择 m-1" })).not.toBeInTheDocument()
+    expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+  })
+
+  it("部分失败后失败行已不可删时不再勾选，工具条回到提示", async () => {
+    const user = userEvent.setup()
+    const inactiveSecond: PlatformUserRow = {
+      ...SECOND_ROW,
+      status: "inactive",
+      capabilities: {
+        ...SECOND_ROW.capabilities,
+        canDelete: false,
+        canEdit: false,
+        canToggle: false,
+      },
+    }
+    let listCalls = 0
+    const harness = await renderPage({
+      list: vi.fn().mockImplementation(async () => {
+        listCalls += 1
+        // 刷新后失败行仍在当前页，但已被停用/删除，不能再勾选重试。
+        const items = listCalls === 1 ? [NORMAL_ROW, SECOND_ROW] : [NORMAL_ROW, inactiveSecond]
+        return {
+          ok: true as const,
+          data: { items, total: items.length, page: 1, pageSize: 10 },
+        }
+      }),
+      batchDelete: vi.fn().mockResolvedValue({
+        ok: true,
+        data: {
+          results: [
+            { memberId: "m-1", ok: true },
+            { memberId: "m-3", ok: false, message: "该成员已停用或已删除" },
+          ],
+        },
+      }),
+    })
+
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("button", { name: "删除选中" }))
+    await user.click(screen.getByRole("button", { name: "删除 2 项" }))
+    expect(await screen.findByText("批量删除结果：成功 1 项，失败 1 项。")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "关闭" }))
+
+    await waitFor(() => {
+      expect(harness.list).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.getByRole("checkbox", { name: "选择 m-3" })).not.toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "选择 m-1" })).not.toBeChecked()
+    expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
+    expect(screen.queryByText("已选择 1 个")).not.toBeInTheDocument()
+  })
+
   it("编辑使已勾选行移出当前筛选后，批量删除只提交仍可见的勾选行", async () => {
     const user = userEvent.setup()
     let visibleRows: PlatformUserRow[] = [NORMAL_ROW, SECOND_ROW]

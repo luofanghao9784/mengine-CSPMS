@@ -360,9 +360,13 @@ test.describe("F-91-7 全系统用户管理", () => {
       await expect(batchDialog.getByText(/该成员已停用或已删除/u)).toBeVisible()
 
       await batchDialog.getByRole("button", { name: "关闭", exact: true }).click()
-      await expect(page.getByText("已选择 1 个", { exact: true })).toBeVisible()
-      await page.getByRole("button", { name: "取消选择", exact: true }).click()
+      // 乙已在页面外被软删，刷新后仍在名册但不可删除：勾选收敛只剔除不可选行，
+      // 因此乙不再勾选，工具条回到未选择提示，不能要求「已选择 1 个」。
+      const failedRow = rowByName(page, second.name)
+      await expect(failedRow.getByRole("checkbox")).not.toBeChecked()
+      await expect(failedRow.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true")
       await expect(page.getByText("勾选用户后可批量删除", { exact: true })).toBeVisible()
+      await expect(page.getByText(/已选择 \d+ 个/u)).toHaveCount(0)
 
       await clearNameFilter(page)
       await filterByName(page, "测试-乙主管理员（演示）")
