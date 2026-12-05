@@ -18,6 +18,7 @@ import type { ApiError } from "@/lib/api/errors"
 import {
   createCompanyParty,
   deleteCompanyParty,
+  getCompanyPartyDetail,
   listCompanyParties,
   updateCompanyParty,
   type PartyListItem,
@@ -217,11 +218,19 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setFormOpen(true)
   }
 
-  const openEdit = (row: PartyListItem) => {
-    setEditing(row)
-    setValues(valuesFromRow(row))
-    setSelectedProjectIds([...row.projectIds])
-    setFormActive(row.isActive)
+  const openEdit = async (row: PartyListItem) => {
+    setActionError(undefined)
+    // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
+    const result = await getCompanyPartyDetail(row.id, row.type)
+    if (!result.ok) {
+      setActionError(errorMessage(result.error))
+      return
+    }
+    const party = result.data.party
+    setEditing(party)
+    setValues(valuesFromRow(party))
+    setSelectedProjectIds([...party.projectIds])
+    setFormActive(party.isActive)
     setFormError(undefined)
     setDirty(false)
     setFormOpen(true)
@@ -247,15 +256,16 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
-    const payload = buildWritePayload(tab, formValues, selectedProjectIds, formActive, editing !== null)
+    const formType = editing?.type ?? tab
+    const payload = buildWritePayload(formType, formValues, selectedProjectIds, formActive, editing !== null)
     if (editing === null) {
-      const result = await createCompanyParty({ type: tab, ...payload })
+      const result = await createCompanyParty({ type: formType, ...payload })
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
       }
     } else {
-      const result = await updateCompanyParty(editing.id, payload)
+      const result = await updateCompanyParty(editing.id, editing.type, payload)
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
@@ -267,7 +277,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const handleToggleActive = async (row: PartyListItem, checked: boolean) => {
-    const result = await updateCompanyParty(row.id, { isActive: checked })
+    const result = await updateCompanyParty(row.id, row.type, { isActive: checked })
     if (!result.ok) {
       setActionError(errorMessage(result.error))
       return
@@ -279,7 +289,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const confirmDelete = async () => {
     if (deleteTarget === null) return
     setDeleting(true)
-    const result = await deleteCompanyParty(deleteTarget.id)
+    const result = await deleteCompanyParty(deleteTarget.id, deleteTarget.type)
     setDeleting(false)
     if (!result.ok) {
       setDeleteError(errorMessage(result.error))
@@ -339,7 +349,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
           )}
           {canManage ? (
             <>
-              <Button variant="ghost" size="sm" onClick={() => openEdit(row)}>
+              <Button variant="ghost" size="sm" onClick={() => void openEdit(row)}>
                 编辑
               </Button>
               <Button

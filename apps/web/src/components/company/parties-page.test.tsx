@@ -5,16 +5,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
   createCompanyParty,
   deleteCompanyParty,
+  getCompanyPartyDetail,
   listCompanyParties,
   updateCompanyParty,
   type PartyListItem,
 } from "@/lib/api/parties"
+import { ApiError } from "@/lib/api/errors"
 
 import { PartiesPage } from "./parties-page"
 
 vi.mock("@/lib/api/parties", () => ({
   listCompanyParties: vi.fn(),
   createCompanyParty: vi.fn(),
+  getCompanyPartyDetail: vi.fn(),
   updateCompanyParty: vi.fn(),
   deleteCompanyParty: vi.fn(),
 }))
@@ -76,6 +79,10 @@ beforeEach(() => {
   vi.mocked(listCompanyParties).mockImplementation(async ({ type }) => ({
     ok: true,
     data: { items: [ROWS[type]], total: 1, page: 1, pageSize: 10 },
+  }))
+  vi.mocked(getCompanyPartyDetail).mockImplementation(async (_partyId, type) => ({
+    ok: true,
+    data: { party: ROWS[type], legacyContact: null, accounts: [], projects: [] },
   }))
   vi.mocked(createCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
   vi.mocked(updateCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
@@ -277,7 +284,8 @@ describe("F-36 参建单位页面", () => {
     })
     const call = vi.mocked(updateCompanyParty).mock.calls[0]
     expect(call?.[0]).toBe("party-authority")
-    const payload = call?.[1]
+    expect(call?.[1]).toBe("authority")
+    const payload = call?.[2]
     expect(payload).not.toHaveProperty("type")
     expect(payload).not.toHaveProperty("contactPhone")
     expect(payload).toMatchObject({
@@ -312,7 +320,8 @@ describe("F-36 参建单位页面", () => {
     })
     const call = vi.mocked(updateCompanyParty).mock.calls[0]
     expect(call?.[0]).toBe("party-contractor")
-    const payload = call?.[1]
+    expect(call?.[1]).toBe("contractor")
+    const payload = call?.[2]
     expect(payload).not.toHaveProperty("type")
     expect(payload).toMatchObject({
       isActive: true,
@@ -331,8 +340,86 @@ describe("F-36 参建单位页面", () => {
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
     await waitFor(() => {
-      expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority")
+      expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority", "authority")
     })
+  })
+
+  it("编辑从详情回填真实资料、项目与启用状态，脱敏电话不回填", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+
+    const detailParty: PartyListItem = {
+      ...ROWS.contractor,
+      name: "测试-详情回填施工单位（测试）",
+      contactName: "测试-详情联系人（测试）",
+      contactPhone: "199****8888",
+      remark: "测试-详情备注（测试）",
+      isActive: true,
+      projectIds: [PROJECTS[1]!.id],
+      projectCount: 1,
+    }
+    vi.mocked(getCompanyPartyDetail).mockResolvedValue({
+      ok: true,
+      data: {
+        party: detailParty,
+        legacyContact: { name: "测试-详情联系人（测试）", phoneMasked: "199****8888" },
+        accounts: [],
+        projects: [{ id: PROJECTS[1]!.id, name: PROJECTS[1]!.name }],
+      },
+    })
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    expect(getCompanyPartyDetail).toHaveBeenCalledWith("party-contractor", "contractor")
+    expect(within(dialog).getByLabelText(/单位名称/)).toHaveValue("测试-详情回填施工单位（测试）")
+    expect(within(dialog).getByLabelText(/联系人/)).toHaveValue("测试-详情联系人（测试）")
+    expect(within(dialog).getByLabelText(/备注/)).toHaveValue("测试-详情备注（测试）")
+    // 详情只有脱敏电话；输入框保持为空，掩码不回填。
+    expect(within(dialog).getByLabelText(/联系电话/)).toHaveValue("")
+    // 启用状态与项目关联来自详情，而不是列表行（列表行停用且关联两个项目）。
+    expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeChecked()
+    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).not.toBeChecked()
+    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" })).toBeChecked()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const call = vi.mocked(updateCompanyParty).mock.calls[0]
+    expect(call?.[0]).toBe("party-contractor")
+    expect(call?.[1]).toBe("contractor")
+    const payload = call?.[2]
+    expect(payload).not.toHaveProperty("type")
+    expect(payload).not.toHaveProperty("contactPhone")
+    expect(payload).toMatchObject({
+      name: "测试-详情回填施工单位（测试）",
+      contactName: "测试-详情联系人（测试）",
+      remark: "测试-详情备注（测试）",
+      isActive: true,
+      projectIds: [PROJECTS[1]!.id],
+    })
+  })
+
+  it("详情加载失败（含 404）显示错误且不打开空表单", async () => {
+    const user = userEvent.setup()
+    vi.mocked(getCompanyPartyDetail).mockResolvedValue({
+      ok: false,
+      error: new ApiError("该单位不存在", {
+        code: "NOT_FOUND",
+        status: 404,
+        requestId: "req-detail-404",
+      }),
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+
+    expect(await screen.findByText("该单位不存在")).toBeInTheDocument()
+    expect(screen.queryByRole("dialog", { name: "编辑参建单位" })).not.toBeInTheDocument()
   })
 
   it("列表为空时标题为「暂无数据」，补充说明保留", async () => {

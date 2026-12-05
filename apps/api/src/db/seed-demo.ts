@@ -394,7 +394,7 @@ async function seedDemoData(
         partyId = party.id;
       } else {
         // 已有演示单位就地补齐联系人与地区，避免旧库升级后列表缺少演示字段。
-        await updateParty(db, tScope(tenantA.id), partyId, {
+        await updateParty(db, tScope(tenantA.id), partyId, def.type, {
           region: def.region,
           contactName: def.contactName,
           contactPhone: def.contactPhone,
