@@ -106,6 +106,32 @@ export interface PartyListItem extends PartyRecord {
   readonly workerCount: number;
 }
 
+/**
+ * F-97-6 单位详情里的「已开账号」：本租户未软删的外部成员。
+ * `phone` 是用户表原始号码，仅供路由用公共脱敏工具转成 `phoneMasked`，不得直接返回。
+ */
+export interface PartyDetailAccount {
+  readonly memberId: string;
+  readonly name: string;
+  readonly phone: string;
+  readonly isActive: boolean;
+  /** 访问位原样返回；NULL 表示历史账号沿用原外部角色权限。 */
+  readonly partyAccess: number | null;
+}
+
+/** F-97-6 单位详情里的项目关系：只含本租户现存项目。 */
+export interface PartyDetailProject {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** F-97-6 单位详情：单位资料、已开账号与项目关系分开返回。 */
+export interface PartyDetail {
+  readonly party: PartyListItem;
+  readonly accounts: readonly PartyDetailAccount[];
+  readonly projects: readonly PartyDetailProject[];
+}
+
 export type ProjectPosition =
   | 'chief_supervisor'
   | 'prof_supervisor'

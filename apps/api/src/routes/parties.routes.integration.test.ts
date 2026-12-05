@@ -3,12 +3,17 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { redactPhone } from '@mengine/shared';
 
 import { buildApp, type AppHandle } from '../app.ts';
+import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
+import { createProject } from '../data/projects.ts';
+import { findRoleIdByCode } from '../data/tenant-members.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
+import { createUser } from '../data/users.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   type DatabaseSuite,
@@ -65,6 +70,29 @@ interface PartyListBody {
   page: number;
   pageSize: number;
 }
+
+interface PartyDetailAccountBody {
+  memberId: string;
+  name: string;
+  phoneMasked: string | null;
+  isActive: boolean;
+  partyAccess: number | null;
+}
+
+interface PartyDetailProjectBody {
+  id: string;
+  name: string;
+}
+
+interface PartyDetailBody {
+  party: PartyBody;
+  legacyContact: { name: string | null; phoneMasked: string | null } | null;
+  accounts: PartyDetailAccountBody[];
+  projects: PartyDetailProjectBody[];
+}
+
+const PARTY_TYPES = ['authority', 'owner', 'contractor'] as const;
+type PartyTypeLiteral = (typeof PARTY_TYPES)[number];
 
 interface PartyTestContext {
   readonly db: Db;
@@ -506,7 +534,7 @@ describe('F-36 参建单位接口', () => {
 
         const userPatch = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=authority`,
           headers: userHeaders,
           payload: { name: '测试-无权限改名（演示）' },
         });
@@ -514,7 +542,7 @@ describe('F-36 参建单位接口', () => {
 
         const adminPatch = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=authority`,
           headers: adminHeaders,
           payload: { name: '测试-管理员改名（演示）' },
         });
@@ -523,7 +551,7 @@ describe('F-36 参建单位接口', () => {
 
         const userDelete = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=authority`,
           headers: userHeaders,
         });
         expect(userDelete.statusCode).toBe(403);
@@ -538,7 +566,7 @@ describe('F-36 参建单位接口', () => {
 
         const adminDelete = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=authority`,
           headers: adminHeaders,
         });
         expect(adminDelete.statusCode).toBe(204);
@@ -668,7 +696,7 @@ describe('F-36 参建单位接口', () => {
 
         const patched = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=contractor`,
           headers: adminHeaders,
           payload: {
             name: '测试-施工改名（演示）',
@@ -700,7 +728,7 @@ describe('F-36 参建单位接口', () => {
 
         const enabled = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=contractor`,
           headers: adminHeaders,
           payload: { isActive: true },
         });
@@ -709,7 +737,7 @@ describe('F-36 参建单位接口', () => {
 
         const keepPhone = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=contractor`,
           headers: adminHeaders,
           payload: { contactName: '测试-只改联系人（演示）' },
         });
@@ -723,7 +751,7 @@ describe('F-36 参建单位接口', () => {
 
         const clearPhone = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=contractor`,
           headers: adminHeaders,
           payload: { contactPhone: null },
         });
@@ -737,7 +765,7 @@ describe('F-36 参建单位接口', () => {
 
         const typeChange = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${created.id}`,
+          url: `/company/parties/${created.id}?type=contractor`,
           headers: adminHeaders,
           payload: { type: 'owner' },
         });
@@ -769,7 +797,7 @@ describe('F-36 参建单位接口', () => {
 
         const deleted = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${removable.id}`,
+          url: `/company/parties/${removable.id}?type=owner`,
           headers: adminHeaders,
         });
         expect(deleted.statusCode).toBe(204);
@@ -811,7 +839,7 @@ describe('F-36 参建单位接口', () => {
 
         const inUse = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${partyOwner.id}`,
+          url: `/company/parties/${partyOwner.id}?type=owner`,
           headers: adminHeaders,
         });
         expect(inUse.statusCode).toBe(409);
@@ -846,7 +874,7 @@ describe('F-36 参建单位接口', () => {
 
         const inUse = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${onlyContact.id}`,
+          url: `/company/parties/${onlyContact.id}?type=authority`,
           headers: adminHeaders,
         });
         expect(inUse.statusCode).toBe(409);
@@ -864,7 +892,7 @@ describe('F-36 参建单位接口', () => {
         });
         const deleted = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${noRefs.id}`,
+          url: `/company/parties/${noRefs.id}?type=authority`,
           headers: adminHeaders,
         });
         expect(deleted.statusCode).toBe(204);
@@ -891,7 +919,7 @@ describe('F-36 参建单位接口', () => {
 
         const crossPatch = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${partyB.id}`,
+          url: `/company/parties/${partyB.id}?type=owner`,
           headers: adminHeaders,
           payload: { name: '测试-甲公司越权改名（演示）' },
         });
@@ -901,11 +929,22 @@ describe('F-36 参建单位接口', () => {
 
         const crossDelete = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${partyB.id}`,
+          url: `/company/parties/${partyB.id}?type=owner`,
           headers: adminHeaders,
         });
         expect(crossDelete.statusCode).toBe(404);
         expect(crossDelete.json<{ message: string }>().message).toBe('该单位不存在');
+
+        const crossGet = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${partyB.id}?type=owner`,
+          headers: adminHeaders,
+        });
+        expect(crossGet.statusCode).toBe(404);
+        expect(crossGet.json<{ code: string; message: string }>()).toMatchObject({
+          code: 'NOT_FOUND',
+          message: '该单位不存在',
+        });
 
         const unchanged = await db.query<{ name: string; is_active: boolean }>(
           `SELECT name, is_active FROM parties WHERE tenant_id = $1 AND id = $2`,
@@ -916,12 +955,488 @@ describe('F-36 参建单位接口', () => {
 
         const ownPatch = await handle.app.inject({
           method: 'PATCH',
-          url: `/company/parties/${partyB.id}`,
+          url: `/company/parties/${partyB.id}?type=owner`,
           headers: adminBHeaders,
           payload: { name: '测试-乙公司单位改名（演示）' },
         });
         expect(ownPatch.statusCode).toBe(200);
         expect(ownPatch.json<PartyBody>().name).toBe('测试-乙公司单位改名（演示）');
+      });
+    });
+
+    it('F-97-6：三种 type 两两错配时详情/编辑/删除全部 404，数据行未变', async () => {
+      await withPartiesApp(database, 'strict_type', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+
+        const created: Record<PartyTypeLiteral, PartyBody> = {
+          authority: await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+            type: 'authority',
+            name: '测试-严格类型主管部门（测试）',
+          }),
+          owner: await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+            type: 'owner',
+            name: '测试-严格类型建设单位（测试）',
+            creditCode: VALID_CREDIT_CODE,
+          }),
+          contractor: await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+            type: 'contractor',
+            name: '测试-严格类型施工单位（测试）',
+          }),
+        };
+
+        for (const actual of PARTY_TYPES) {
+          const party = created[actual];
+          for (const expected of PARTY_TYPES.filter((type) => type !== actual)) {
+            const get = await handle.app.inject({
+              method: 'GET',
+              url: `/company/parties/${party.id}?type=${expected}`,
+              headers: adminHeaders,
+            });
+            expect(get.statusCode).toBe(404);
+            expect(get.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'NOT_FOUND',
+              message: '该单位不存在',
+            });
+
+            const patch = await handle.app.inject({
+              method: 'PATCH',
+              url: `/company/parties/${party.id}?type=${expected}`,
+              headers: adminHeaders,
+              payload: { name: '测试-错类型改名（测试）' },
+            });
+            expect(patch.statusCode).toBe(404);
+            expect(patch.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'NOT_FOUND',
+              message: '该单位不存在',
+            });
+
+            const remove = await handle.app.inject({
+              method: 'DELETE',
+              url: `/company/parties/${party.id}?type=${expected}`,
+              headers: adminHeaders,
+            });
+            expect(remove.statusCode).toBe(404);
+            expect(remove.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'NOT_FOUND',
+              message: '该单位不存在',
+            });
+
+            const row = await db.query<{ type: string; name: string; is_active: boolean }>(
+              `SELECT type, name, is_active FROM parties WHERE tenant_id = $1 AND id = $2`,
+              [tenantA.tenantId, party.id],
+            );
+            expect(row.rows).toHaveLength(1);
+            expect(row.rows[0]).toEqual({
+              type: actual,
+              name: party.name,
+              is_active: true,
+            });
+          }
+
+          const ownDetail = await handle.app.inject({
+            method: 'GET',
+            url: `/company/parties/${party.id}?type=${actual}`,
+            headers: adminHeaders,
+          });
+          expect(ownDetail.statusCode).toBe(200);
+          expect(ownDetail.json<PartyDetailBody>().party.type).toBe(actual);
+        }
+      });
+    });
+
+    it('F-97-6：已软删单位（deleted_at 非空）详情/编辑/删除一律 404 且行保留', async () => {
+      await withPartiesApp(database, 'soft_deleted', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+        const party = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-已软删单位（测试）',
+        });
+        await db.query(
+          `UPDATE parties SET deleted_at = now(), is_active = FALSE
+           WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, party.id],
+        );
+
+        for (const method of ['GET', 'PATCH', 'DELETE'] as const) {
+          const response = await handle.app.inject({
+            method,
+            url: `/company/parties/${party.id}?type=authority`,
+            headers: adminHeaders,
+            ...(method === 'PATCH' ? { payload: { name: '测试-软删后改名（测试）' } } : {}),
+          });
+          expect(response.statusCode).toBe(404);
+          expect(response.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'NOT_FOUND',
+            message: '该单位不存在',
+          });
+        }
+
+        const row = await db.query<{ name: string; deleted_at: Date | null }>(
+          `SELECT name, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, party.id],
+        );
+        expect(row.rows).toHaveLength(1);
+        expect(row.rows[0]?.name).toBe('测试-已软删单位（测试）');
+        expect(row.rows[0]?.deleted_at).not.toBeNull();
+      });
+    });
+
+    it('F-97-6：缺 type、非法 type、非 UUID 路径参数在查库前返回 400', async () => {
+      await withPartiesApp(database, 'type_required', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+        const party = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-类型必填单位（测试）',
+        });
+
+        const invalidQueries = ['', '?type=staff', '?type=owner&type=authority'];
+        for (const method of ['GET', 'PATCH', 'DELETE'] as const) {
+          for (const query of invalidQueries) {
+            const response = await handle.app.inject({
+              method,
+              url: `/company/parties/${party.id}${query}`,
+              headers: adminHeaders,
+              ...(method === 'PATCH' ? { payload: {} } : {}),
+            });
+            expect(response.statusCode).toBe(400);
+            expect(response.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'INVALID_REQUEST',
+              message: '有字段未填写或格式错误！',
+            });
+          }
+        }
+
+        for (const method of ['GET', 'PATCH', 'DELETE'] as const) {
+          const response = await handle.app.inject({
+            method,
+            url: '/company/parties/not-a-uuid?type=authority',
+            headers: adminHeaders,
+            ...(method === 'PATCH' ? { payload: {} } : {}),
+          });
+          expect(response.statusCode).toBe(400);
+          expect(response.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+        }
+
+        const row = await db.query<{ name: string }>(
+          `SELECT name FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, party.id],
+        );
+        expect(row.rows[0]?.name).toBe('测试-类型必填单位（测试）');
+      });
+    });
+
+    it('F-97-6：详情白名单、电话脱敏，区分历史联系人文字与已开账号', async () => {
+      await withPartiesApp(database, 'detail', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA, tenantB } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+
+        const legacyPhone = nextUniqueTestPhone();
+        const legacyOnly = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-仅旧文字联系人单位（测试）',
+          contactName: '测试-历史联系人（测试）',
+          contactPhone: legacyPhone,
+        });
+        const legacyDetail = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${legacyOnly.id}?type=authority`,
+          headers: adminHeaders,
+        });
+        expect(legacyDetail.statusCode).toBe(200);
+        const legacyBody = legacyDetail.json<PartyDetailBody>();
+        expect(legacyBody.accounts).toEqual([]);
+        expect(legacyBody.projects).toEqual([]);
+        expect(legacyBody.legacyContact).not.toBeNull();
+        expect(Object.keys(legacyBody.legacyContact ?? {}).sort()).toEqual(
+          ['name', 'phoneMasked'].sort(),
+        );
+        expect(legacyBody.legacyContact?.name).toBe('测试-历史联系人（测试）');
+        expect(legacyBody.legacyContact?.phoneMasked).toBe(redactPhone(legacyPhone));
+        expect(legacyBody.party.contactPhone).toBe(redactPhone(legacyPhone));
+        expect(legacyBody.party.contactPhone).not.toBe(legacyPhone);
+        expect(JSON.stringify(legacyBody)).not.toContain(legacyPhone);
+
+        const projectSecond = await createProject(db, tScope(tenantA.tenantId), {
+          code: '测试-PRJ-SORT-B',
+          name: '测试-B排序项目（测试）',
+          startDate: '2026-05-01',
+        });
+        const projectFirst = await createProject(db, tScope(tenantA.tenantId), {
+          code: '测试-PRJ-SORT-A',
+          name: '测试-A排序项目（测试）',
+          startDate: '2026-05-01',
+        });
+        const accounted = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'owner',
+          name: '测试-已开账号单位（测试）',
+          creditCode: VALID_CREDIT_CODE,
+        });
+        // 先挂 B 后挂 A，详情应按名称稳定排序为 A、B。
+        await linkPartyToProject(db, pScope(tenantA.tenantId, projectSecond.id), accounted.id);
+        await linkPartyToProject(db, pScope(tenantA.tenantId, projectFirst.id), accounted.id);
+
+        const earlyPhone = nextUniqueTestPhone();
+        const latePhone = nextUniqueTestPhone();
+        const earlyUser = await createUser(db, {
+          phone: earlyPhone,
+          displayName: '测试-早期账号（测试）',
+          passwordHash: 'test-hash',
+        });
+        const lateUser = await createUser(db, {
+          phone: latePhone,
+          displayName: '测试-后期账号（测试）',
+          passwordHash: 'test-hash',
+        });
+        // 故意先插创建时间晚的账号，验证按 tenant_members.created_at 稳定排序。
+        const lateMember = await db.query<{ id: string }>(
+          `INSERT INTO tenant_members
+             (tenant_id, user_id, kind, party_id, is_active, party_access, created_at)
+           VALUES ($1, $2, 'external', $3, TRUE, 5, '2026-01-02T00:00:00Z')
+           RETURNING id`,
+          [tenantA.tenantId, lateUser.id, accounted.id],
+        );
+        const earlyMember = await db.query<{ id: string }>(
+          `INSERT INTO tenant_members
+             (tenant_id, user_id, kind, party_id, is_active, party_access, created_at)
+           VALUES ($1, $2, 'external', $3, TRUE, NULL, '2026-01-01T00:00:00Z')
+           RETURNING id`,
+          [tenantA.tenantId, earlyUser.id, accounted.id],
+        );
+
+        const softDeletedUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-已软删账号（测试）',
+          passwordHash: 'test-hash',
+        });
+        await db.query(
+          `INSERT INTO tenant_members
+             (tenant_id, user_id, kind, party_id, is_active, party_access, deleted_at)
+           VALUES ($1, $2, 'external', $3, FALSE, 2, now())`,
+          [tenantA.tenantId, softDeletedUser.id, accounted.id],
+        );
+
+        const otherTenantParty = await createViaApi(handle, tokens.adminB, tenantB.tenantId, {
+          type: 'owner',
+          name: '测试-乙公司同类型单位（测试）',
+          creditCode: VALID_CREDIT_CODE,
+        });
+        const otherTenantUser = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-乙公司账号（测试）',
+          passwordHash: 'test-hash',
+        });
+        await db.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, kind, party_id)
+           VALUES ($1, $2, 'external', $3)`,
+          [tenantB.tenantId, otherTenantUser.id, otherTenantParty.id],
+        );
+
+        const detail = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${accounted.id}?type=owner`,
+          headers: adminHeaders,
+        });
+        expect(detail.statusCode).toBe(200);
+        const body = detail.json<PartyDetailBody>();
+
+        expect(Object.keys(body).sort()).toEqual(
+          ['accounts', 'legacyContact', 'party', 'projects'].sort(),
+        );
+        expect(Object.keys(body.party).sort()).toEqual(
+          [
+            'id',
+            'type',
+            'name',
+            'creditCode',
+            'region',
+            'contactName',
+            'contactPhone',
+            'remark',
+            'isActive',
+            'projectIds',
+            'projectCount',
+            'workerCount',
+          ].sort(),
+        );
+        expect(Object.keys(body.accounts[0] ?? {}).sort()).toEqual(
+          ['memberId', 'name', 'phoneMasked', 'isActive', 'partyAccess'].sort(),
+        );
+        expect(Object.keys(body.projects[0] ?? {}).sort()).toEqual(['id', 'name'].sort());
+
+        expect(body.party.id).toBe(accounted.id);
+        expect(body.party.type).toBe('owner');
+        expect(body.party.name).toBe('测试-已开账号单位（测试）');
+        expect(body.party.creditCode).toBe(VALID_CREDIT_CODE);
+        expect(body.party.contactPhone).toBeNull();
+        expect(body.party.isActive).toBe(true);
+        expect([...body.party.projectIds].sort()).toEqual([projectFirst.id, projectSecond.id].sort());
+        expect(body.party.projectCount).toBe(2);
+        expect(body.party.workerCount).toBe(0);
+        expect(body.legacyContact).toBeNull();
+
+        expect(body.accounts).toHaveLength(2);
+        expect(body.accounts.map((account) => account.memberId)).toEqual([
+          earlyMember.rows[0]?.id,
+          lateMember.rows[0]?.id,
+        ]);
+        expect(body.accounts[0]).toEqual({
+          memberId: earlyMember.rows[0]?.id,
+          name: '测试-早期账号（测试）',
+          phoneMasked: redactPhone(earlyPhone),
+          isActive: true,
+          partyAccess: null,
+        });
+        expect(body.accounts[1]).toEqual({
+          memberId: lateMember.rows[0]?.id,
+          name: '测试-后期账号（测试）',
+          phoneMasked: redactPhone(latePhone),
+          isActive: true,
+          partyAccess: 5,
+        });
+
+        expect(body.projects).toEqual([
+          { id: projectFirst.id, name: '测试-A排序项目（测试）' },
+          { id: projectSecond.id, name: '测试-B排序项目（测试）' },
+        ]);
+
+        const serialized = JSON.stringify(body);
+        for (const rawPhone of [earlyPhone, latePhone, legacyPhone]) {
+          expect(serialized).not.toContain(rawPhone);
+        }
+        for (const forbidden of [
+          'password',
+          'password_hash',
+          'passwordHash',
+          'token_version',
+          'tokenVersion',
+          'deleted_at',
+          'deletedAt',
+          'region_codes',
+          'regionCodes',
+          'userId',
+          'user_id',
+          'secret',
+        ]) {
+          expect(serialized).not.toContain(forbidden);
+        }
+        expect(serialized).not.toContain('测试-已软删账号（测试）');
+        expect(serialized).not.toContain('测试-乙公司账号（测试）');
+        expect(serialized).not.toContain(otherTenantParty.name);
+      });
+    });
+
+    it('F-97-6：详情/编辑/删除双向权限（主与非主管理员可用，其他角色与未登录拒绝）', async () => {
+      await withPartiesApp(database, 'detail_permission', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+
+        const party = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-权限矩阵单位（测试）',
+        });
+
+        const mainGet = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${party.id}?type=authority`,
+          headers: adminHeaders,
+        });
+        expect(mainGet.statusCode).toBe(200);
+
+        // 非主管理员：公司管理员角色、is_owner=false，权限与主管理员一致。
+        const secondAdmin = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-非主管理员（测试）',
+          passwordHash: await hashPassword('测试-口令-仅用例'),
+        });
+        const adminRoleId = await findRoleIdByCode(db, 'company_admin');
+        await db.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id, is_owner)
+           VALUES ($1, $2, 'staff', $3, FALSE)`,
+          [tenantA.tenantId, secondAdmin.id, adminRoleId],
+        );
+        const secondAdminToken = await loginToken(handle.app, secondAdmin.phone);
+        const secondAdminHeaders = headers(secondAdminToken, tenantA.tenantId);
+
+        const secondGet = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${party.id}?type=authority`,
+          headers: secondAdminHeaders,
+        });
+        expect(secondGet.statusCode).toBe(200);
+        const secondPatch = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${party.id}?type=authority`,
+          headers: secondAdminHeaders,
+          payload: { name: '测试-非主管理员改名（测试）' },
+        });
+        expect(secondPatch.statusCode).toBe(200);
+        expect(secondPatch.json<PartyBody>().name).toBe('测试-非主管理员改名（测试）');
+
+        const removable = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-非主管理员可删单位（测试）',
+        });
+        const secondDelete = await handle.app.inject({
+          method: 'DELETE',
+          url: `/company/parties/${removable.id}?type=authority`,
+          headers: secondAdminHeaders,
+        });
+        expect(secondDelete.statusCode).toBe(204);
+
+        const forbiddenTokens = {
+          special: await loginToken(handle.app, fixture.users.specialUser.phone),
+          plain: await loginToken(handle.app, fixture.users.plainUser.phone),
+          readonly: await loginToken(handle.app, fixture.users.readonlyInspector.phone),
+          external: await loginToken(handle.app, fixture.users.extOwner.phone),
+        };
+        for (const token of Object.values(forbiddenTokens)) {
+          const forbiddenHeaders = headers(token, tenantA.tenantId);
+          const get = await handle.app.inject({
+            method: 'GET',
+            url: `/company/parties/${party.id}?type=authority`,
+            headers: forbiddenHeaders,
+          });
+          expect(get.statusCode).toBe(403);
+          expect(get.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const patch = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}?type=authority`,
+            headers: forbiddenHeaders,
+            payload: { name: '测试-无权改名（测试）' },
+          });
+          expect(patch.statusCode).toBe(403);
+          expect(patch.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const remove = await handle.app.inject({
+            method: 'DELETE',
+            url: `/company/parties/${party.id}?type=authority`,
+            headers: forbiddenHeaders,
+          });
+          expect(remove.statusCode).toBe(403);
+          expect(remove.json<{ code: string }>().code).toBe('FORBIDDEN');
+        }
+
+        const afterForbidden = await db.query<{ name: string }>(
+          `SELECT name FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, party.id],
+        );
+        expect(afterForbidden.rows[0]?.name).toBe('测试-非主管理员改名（测试）');
+
+        const anonymousHeaders = { 'x-tenant-id': tenantA.tenantId };
+        for (const method of ['GET', 'PATCH', 'DELETE'] as const) {
+          const anonymous = await handle.app.inject({
+            method,
+            url: `/company/parties/${party.id}?type=authority`,
+            headers: anonymousHeaders,
+            ...(method === 'PATCH' ? { payload: { name: '测试-未登录改名（测试）' } } : {}),
+          });
+          expect(anonymous.statusCode).toBe(401);
+          expect(anonymous.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        }
       });
     });
   });

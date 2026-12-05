@@ -128,15 +128,27 @@ export async function unlinkPartyFromProject(
   );
 }
 
+/**
+ * 读取单个参建单位。
+ * - 带预期类型：严格按类型匹配且只认未软删，用于公司侧单资源接口；
+ * - 不带类型：保留原有「租户 + ID」语义，供施工人员、项目成员等内部查找使用。
+ */
 export async function findPartyById(
   db: Db,
   scope: TenantScope,
   partyId: string,
+  expectedType?: PartyType,
 ): Promise<PartyRecord | null> {
+  const params: unknown[] = [scope.tenantId, partyId];
+  const typeClause =
+    expectedType === undefined ? '' : ' AND type = $3 AND deleted_at IS NULL';
+  if (expectedType !== undefined) {
+    params.push(expectedType);
+  }
   const result = await db.query<PartyRow>(
     `SELECT ${PARTY_COLUMNS}
-     FROM parties WHERE tenant_id = $1 AND id = $2`,
-    [scope.tenantId, partyId],
+     FROM parties WHERE tenant_id = $1 AND id = $2${typeClause}`,
+    params,
   );
   const row = result.rows[0];
   return row === undefined ? null : toPartyRecord(row);
@@ -197,19 +209,20 @@ export async function listParties(
   };
 }
 
-/** 读取单个参建单位及其关联项目；跨公司一律返回 null。 */
+/** 读取单个参建单位及其关联项目；类型不符或跨公司一律返回 null。 */
 export async function findPartyWithProjects(
   db: Db,
   scope: TenantScope,
   partyId: string,
+  type: PartyType,
 ): Promise<PartyListItem | null> {
   const result = await db.query<PartyListRow>(
     `SELECT ${PARTY_LIST_COLUMNS}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
-     WHERE p.tenant_id = $1 AND p.id = $2
+     WHERE p.tenant_id = $1 AND p.id = $2 AND p.type = $3 AND p.deleted_at IS NULL
      GROUP BY p.id`,
-    [scope.tenantId, partyId],
+    [scope.tenantId, partyId, type],
   );
   const row = result.rows[0];
   return row === undefined ? null : toPartyListItem(row);
@@ -225,14 +238,15 @@ export interface UpdatePartyInput {
   readonly isActive?: boolean;
 }
 
-/** 更新参建单位资料；type 不在可更新字段内。跨公司返回 null。 */
+/** 更新参建单位资料；type 不在可更新字段内，写条件包含预期类型与未软删，跨公司返回 null。 */
 export async function updateParty(
   db: Db,
   scope: TenantScope,
   partyId: string,
+  type: PartyType,
   input: UpdatePartyInput,
 ): Promise<PartyRecord | null> {
-  const params: unknown[] = [scope.tenantId, partyId];
+  const params: unknown[] = [scope.tenantId, partyId, type];
   const assignments: string[] = [];
   const assign = (column: string, value: unknown): void => {
     params.push(value);
@@ -248,13 +262,13 @@ export async function updateParty(
   if (input.isActive !== undefined) assign('is_active', input.isActive);
 
   if (assignments.length === 0) {
-    return findPartyById(db, scope, partyId);
+    return findPartyById(db, scope, partyId, type);
   }
 
   const result = await db.query<PartyRow>(
     `UPDATE parties
      SET ${assignments.join(', ')}
-     WHERE tenant_id = $1 AND id = $2
+     WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL
      RETURNING ${PARTY_COLUMNS}`,
     params,
   );
@@ -310,17 +324,20 @@ function isForeignKeyViolation(error: unknown): boolean {
   );
 }
 
-/** 删除参建单位：有项目成员或外部联系人挂靠时返回 `in-use`，否则连同项目关联一起清理。 */
+/** 删除参建单位：类型不符视为不存在；有项目成员或外部联系人挂靠时返回 `in-use`，否则连同项目关联一起清理。 */
 export async function deleteParty(
   db: Db,
   scope: TenantScope,
   partyId: string,
+  type: PartyType,
 ): Promise<DeletePartyResult> {
   try {
     return await db.transaction(async (tx) => {
       const exists = await tx.query<{ id: string }>(
-        `SELECT id FROM parties WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
-        [scope.tenantId, partyId],
+        `SELECT id FROM parties
+         WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL
+         FOR UPDATE`,
+        [scope.tenantId, partyId, type],
       );
       if (exists.rows[0] === undefined) {
         return 'not-found';
@@ -348,10 +365,11 @@ export async function deleteParty(
         `DELETE FROM project_parties WHERE tenant_id = $1 AND party_id = $2`,
         [scope.tenantId, partyId],
       );
-      await tx.query(`DELETE FROM parties WHERE tenant_id = $1 AND id = $2`, [
-        scope.tenantId,
-        partyId,
-      ]);
+      await tx.query(
+        `DELETE FROM parties
+         WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL`,
+        [scope.tenantId, partyId, type],
+      );
       return 'deleted';
     });
   } catch (error) {

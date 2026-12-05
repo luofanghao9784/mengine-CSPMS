@@ -16,6 +16,7 @@ import {
   syncPartyProjects,
   updateParty,
 } from '../data/parties.ts';
+import { findPartyDetail } from '../data/party-detail.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
@@ -61,9 +62,45 @@ const listQuerySchema = z.object({
 
 const partyIdParamSchema = z.object({ partyId: z.string().uuid() });
 
+/** 单资源详情 / 编辑 / 删除必须显式带类型；不保留无类型别名。 */
+const partyTypeQuerySchema = z.object({ type: partyTypeSchema });
+
 /** 对外响应里的联系电话一律脱敏（前 3 后 4）。 */
 function presentParty(party: PartyListItem) {
   return { ...party, contactPhone: redactPhone(party.contactPhone) ?? null };
+}
+
+/** 详情里的单位资料只保留白名单字段，不返回租户内部列与时间戳。 */
+function presentPartyDetail(party: PartyListItem) {
+  return {
+    id: party.id,
+    type: party.type,
+    name: party.name,
+    creditCode: party.creditCode,
+    region: party.region,
+    contactName: party.contactName,
+    contactPhone: redactPhone(party.contactPhone) ?? null,
+    remark: party.remark,
+    isActive: party.isActive,
+    projectIds: [...party.projectIds],
+    projectCount: party.projectCount,
+    workerCount: party.workerCount,
+  };
+}
+
+/**
+ * 「历史联系人文字」：parties.contact_name / contact_phone 旧文字，不是账号。
+ * 两项都空返回 null；电话沿用公共脱敏工具。
+ */
+function presentLegacyContact(party: PartyListItem) {
+  const name =
+    party.contactName === null || party.contactName.length === 0 ? null : party.contactName;
+  const phone =
+    party.contactPhone === null || party.contactPhone.length === 0 ? null : party.contactPhone;
+  if (name === null && phone === null) {
+    return null;
+  }
+  return { name, phoneMasked: phone === null ? null : (redactPhone(phone) ?? null) };
 }
 
 export interface PartyRoutesDeps {
@@ -252,6 +289,46 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
     },
   );
 
+  app.get(
+    '/company/parties/:partyId',
+    { config: { access: { permission: 'company.party.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(partyIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) {
+        return;
+      }
+      const query = parseOrReply(partyTypeQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
+
+      const detail = await runWithDb(request, reply, async (db) => {
+        const scope = tenantScopeOf(request);
+        return findPartyDetail(db, scope, params.partyId, query.type);
+      });
+      if (detail === undefined) {
+        return;
+      }
+      if (detail === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '该单位不存在');
+        return;
+      }
+
+      reply.type('application/json; charset=utf-8').send({
+        party: presentPartyDetail(detail.party),
+        legacyContact: presentLegacyContact(detail.party),
+        accounts: detail.accounts.map((account) => ({
+          memberId: account.memberId,
+          name: account.name,
+          phoneMasked: redactPhone(account.phone) ?? null,
+          isActive: account.isActive,
+          partyAccess: account.partyAccess,
+        })),
+        projects: detail.projects.map((project) => ({ id: project.id, name: project.name })),
+      });
+    },
+  );
+
   app.post(
     '/company/parties',
     { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
@@ -295,7 +372,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             isActive: body.isActive ?? true,
           });
           await syncPartyProjects(tx, scope, party.id, projectIds);
-          return findPartyWithProjects(tx, scope, party.id);
+          return findPartyWithProjects(tx, scope, party.id, party.type);
         });
       });
       if (created === undefined) {
@@ -317,6 +394,10 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
       if (params === undefined) {
         return;
       }
+      const query = parseOrReply(partyTypeQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
       const body = parseOrReply(patchPartyBodySchema, request.body, reply, request.id);
       if (body === undefined) {
         return;
@@ -328,7 +409,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
 
       const updated = await runWithDb(request, reply, async (db) => {
         const scope = tenantScopeOf(request);
-        const existing = await findPartyById(db, scope, params.partyId);
+        const existing = await findPartyById(db, scope, params.partyId, query.type);
         if (existing === null) {
           return 'not-found' as const;
         }
@@ -352,7 +433,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
         }
 
         return db.transaction(async (tx) => {
-          await updateParty(tx, scope, params.partyId, {
+          const saved = await updateParty(tx, scope, params.partyId, query.type, {
             name: body.name,
             creditCode: body.creditCode === undefined ? undefined : creditCode,
             region: body.region === undefined ? undefined : normalized(body.region),
@@ -362,10 +443,14 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             remark: body.remark === undefined ? undefined : normalized(body.remark),
             isActive: body.isActive,
           });
+          // 预检之后类型/软删状态若有变化，写条件会拦下；此时不落项目变更。
+          if (saved === null) {
+            return null;
+          }
           if (body.projectIds !== undefined) {
             await syncPartyProjects(tx, scope, params.partyId, body.projectIds);
           }
-          return findPartyWithProjects(tx, scope, params.partyId);
+          return findPartyWithProjects(tx, scope, params.partyId, query.type);
         });
       });
       if (updated === undefined) {
@@ -392,10 +477,14 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
       if (params === undefined) {
         return;
       }
+      const query = parseOrReply(partyTypeQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
 
       const result = await runWithDb(request, reply, async (db) => {
         const scope = tenantScopeOf(request);
-        return deleteParty(db, scope, params.partyId);
+        return deleteParty(db, scope, params.partyId, query.type);
       });
       if (result === undefined) {
         return;

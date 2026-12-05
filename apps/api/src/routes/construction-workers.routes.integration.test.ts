@@ -680,7 +680,7 @@ describe('F-51 施工人员花名册接口', () => {
 
         const deleted = await handle.app.inject({
           method: 'DELETE',
-          url: `/company/parties/${contractor.id}`,
+          url: `/company/parties/${contractor.id}?type=contractor`,
           headers: headers(tokens.admin, tenantA.tenantId),
         });
         expect(deleted.statusCode).toBe(409);
