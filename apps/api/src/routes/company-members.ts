@@ -39,13 +39,13 @@ import {
   addTenantMember,
   findRoleIdByCode,
   findTenantMemberById,
-  userHasExternalMembership,
 } from '../data/tenant-members.ts';
 import {
   createUser,
   findUserByPhone,
   generateOneTimePassword,
   resetUserPassword,
+  userHasExternalMembership,
 } from '../data/users.ts';
 import type { ApiEnv } from '../env.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';

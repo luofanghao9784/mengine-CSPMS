@@ -10,10 +10,9 @@ import { decideReuseExistingUser } from '../data/member-rules.ts';
 import {
   findRoleIdByCode,
   provisionTenantOwnerMember,
-  userHasExternalMembership,
 } from '../data/tenant-members.ts';
 import { createTenant, findTenantByNameForUpdate, tenantHasActiveOwner } from '../data/tenants.ts';
-import { createUser, findUserByPhone } from '../data/users.ts';
+import { createUser, findUserByPhone, userHasExternalMembership } from '../data/users.ts';
 import {
   assertCredentialsFileOutsideRepo,
   assertCredentialsParentWritable,
