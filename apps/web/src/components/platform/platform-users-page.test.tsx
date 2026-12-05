@@ -59,6 +59,7 @@ const ADMIN_ROW: PlatformUserRow = {
 
 const NORMAL_DETAIL: PlatformUserDetail = {
   ...NORMAL_ROW,
+  memberActive: true,
   idCardLast6: "123456",
   updatedAt: "2026-01-01T09:00:00.000Z",
   companyCount: 1,
@@ -409,6 +410,20 @@ describe("PlatformUsersPage 添加用户", () => {
       },
     })
   })
+
+  it("创建时粘贴掩码手机号被拒绝，不调用 create", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage()
+    await user.click(screen.getByRole("button", { name: "添加用户" }))
+
+    await user.type(await screen.findByLabelText(/真实姓名/u), "测试-新用户（测试）")
+    await user.type(screen.getByLabelText(/登录手机号/u), "139****0001")
+    await user.click(await screen.findByRole("button", { name: TENANT_A.name }))
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    expect(await screen.findByText("请填写新手机号，不要提交掩码")).toBeInTheDocument()
+    expect(harness.create).not.toHaveBeenCalled()
+  })
 })
 
 describe("PlatformUsersPage 编辑用户", () => {
@@ -637,6 +652,66 @@ describe("PlatformUsersPage 编辑用户", () => {
     await waitFor(() => {
       expect(update).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it("公司停用但关系仍启用时，选「停用」保存必须提交 active:false，rowSnapshot 仍按整体状态", async () => {
+    const user = userEvent.setup()
+    const disabledTenantDetail: PlatformUserDetail = {
+      ...NORMAL_DETAIL,
+      status: "inactive",
+      memberActive: true,
+    }
+    const harness = await renderPage({
+      detail: vi.fn().mockResolvedValue({ ok: true, data: disabledTenantDetail }),
+    })
+    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+
+    const nameInput = await screen.findByLabelText(/真实姓名/u)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-停用关系（测试）")
+    await user.click(screen.getByRole("radio", { name: "停用" }))
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.update).toHaveBeenCalledTimes(1)
+    })
+    expect(harness.update).toHaveBeenCalledWith("m-1", {
+      name: "测试-停用关系（测试）",
+      active: false,
+      updatedAt: disabledTenantDetail.updatedAt,
+      rowSnapshot: { roleCode: "company_user", active: false },
+    })
+  })
+
+  it("公司停用且关系已停用时，只改姓名不误提交顶层 active", async () => {
+    const user = userEvent.setup()
+    const inactiveMemberDetail: PlatformUserDetail = {
+      ...NORMAL_DETAIL,
+      status: "inactive",
+      memberActive: false,
+    }
+    const harness = await renderPage({
+      detail: vi.fn().mockResolvedValue({ ok: true, data: inactiveMemberDetail }),
+    })
+    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+
+    const nameInput = await screen.findByLabelText(/真实姓名/u)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-只改姓名（测试）")
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.update).toHaveBeenCalledTimes(1)
+    })
+    const payload = harness.update.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(payload).toEqual({
+      name: "测试-只改姓名（测试）",
+      updatedAt: inactiveMemberDetail.updatedAt,
+      rowSnapshot: { roleCode: "company_user", active: false },
+    })
+    expect(payload).not.toHaveProperty("active")
   })
 })
 

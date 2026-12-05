@@ -42,6 +42,11 @@ export interface PlatformUserRow {
 
 /** 详情：在列表字段上增加证件尾号、用户资料版本与公司关系数。 */
 export interface PlatformUserDetail extends PlatformUserRow {
+  /**
+   * 本公司成员关系是否启用（只读）。与合成 `status` 不同：
+   * 公司停用但关系仍启用时为 `true`，编辑弹窗的「启用状态」以它为准。
+   */
+  memberActive: boolean
   idCardLast6: string | null
   updatedAt: string
   companyCount: number

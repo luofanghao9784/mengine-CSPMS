@@ -85,6 +85,7 @@ interface ItemBody {
 }
 
 interface DetailBody extends ItemBody {
+  readonly memberActive: boolean;
   readonly idCardLast6: string | null;
   readonly updatedAt: string;
   readonly companyCount: number;
@@ -124,7 +125,13 @@ const CAPABILITY_KEYS = [
   'canResetPassword',
 ] as const;
 
-const DETAIL_KEYS = [...LIST_ITEM_KEYS, 'idCardLast6', 'updatedAt', 'companyCount'] as const;
+const DETAIL_KEYS = [
+  ...LIST_ITEM_KEYS,
+  'memberActive',
+  'idCardLast6',
+  'updatedAt',
+  'companyCount',
+] as const;
 
 interface ExtraFixture {
   readonly sameName: {
@@ -281,11 +288,15 @@ function expectNoCredentialFields(value: unknown): void {
   const text = JSON.stringify(value);
   expect(text).not.toMatch(/password_hash|passwordHash|token_version|tokenVersion/iu);
   expect(text).not.toMatch(/must_change_password|mustChangePassword|is_platform_admin|isPlatformAdmin/iu);
+  // 内部三列原文不得出现在响应里；详情只用只读 `memberActive` 表达关系状态。
+  expect(text).not.toMatch(/member_is_active|user_is_active|tenant_is_active/iu);
 }
 
 function expectItemKeys(item: ItemBody): void {
   expect(Object.keys(item).sort()).toStrictEqual([...LIST_ITEM_KEYS].sort());
   expect(Object.keys(item.capabilities).sort()).toStrictEqual([...CAPABILITY_KEYS].sort());
+  // 列表不暴露关系状态：`memberActive` 只加在详情与回写。
+  expect(item).not.toHaveProperty('memberActive');
 }
 
 describe('F-91-1 平台用户名册与详情（只读）', () => {
@@ -505,6 +516,7 @@ describe('F-91-1 平台用户名册与详情（只读）', () => {
           expect(owner.roleName).toBe('公司管理员');
           expect(owner.isOwner).toBe(true);
           expect(owner.status).toBe('active');
+          expect(owner.memberActive).toBe(true);
           expect(owner.idCardLast6).toBe('654321');
           expect(owner.capabilities).toStrictEqual({
             canEdit: false,
@@ -543,9 +555,17 @@ describe('F-91-1 平台用户名册与详情（只读）', () => {
 
           const inactiveMember = (await getDetail(h, token, extra.inactiveMember.memberId)).json<DetailBody>();
           expect(inactiveMember.status).toBe('inactive');
+          // BE-3：关系已停用，只读 memberActive 为 false；合成 status 不受影响。
+          expect(inactiveMember.memberActive).toBe(false);
           expect(inactiveMember.capabilities.canEdit).toBe(true);
           expect(inactiveMember.capabilities.canToggle).toBe(true);
           expect(inactiveMember.capabilities.canDelete).toBe(false);
+
+          const inactiveTenant = (await getDetail(h, token, extra.inactiveTenant.memberId)).json<DetailBody>();
+          // BE-2：公司停用但成员关系仍启用：合成 status 为 inactive，关系仍为 active。
+          expect(inactiveTenant.status).toBe('inactive');
+          expect(inactiveTenant.memberActive).toBe(true);
+          expect(inactiveTenant.capabilities.canEdit).toBe(true);
 
           const crossA = (await getDetail(h, token, extra.adminElsewhere.tenantAMemberId)).json<DetailBody>();
           expect(crossA.capabilities.canEdit).toBe(true);

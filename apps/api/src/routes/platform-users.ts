@@ -140,10 +140,11 @@ function summaryResponse(item: PlatformUserSummary) {
   };
 }
 
-/** 详情在列表字段上只增加 idCardLast6、updatedAt、companyCount。 */
+/** 详情在列表字段上只增加只读 `memberActive`、idCardLast6、updatedAt、companyCount。 */
 function detailResponse(item: PlatformUserDetail) {
   return {
     ...summaryResponse(item),
+    memberActive: item.memberActive,
     idCardLast6: item.idCardLast6,
     updatedAt: item.updatedAt,
     companyCount: item.companyCount,

@@ -18,10 +18,14 @@ import {
   type PlatformUsersApi,
 } from "./platform-users-api"
 
+/** 掩码值（含 `*`）不是可保存的手机号：创建与编辑共用同一条拒绝规则。 */
+export const PLATFORM_USER_PHONE_MASKED_MESSAGE = "请填写新手机号，不要提交掩码"
+
 /** 与后端创建/编辑同一口径：去首尾空白后 3–20 位，且不得含任何空白。 */
 export function validatePlatformUserPhone(phone: string): string | null {
   const trimmed = phone.trim()
   if (trimmed.length === 0) return "请填写登录手机号"
+  if (trimmed.includes("*")) return PLATFORM_USER_PHONE_MASKED_MESSAGE
   if (/\s/u.test(trimmed)) return "手机号不能包含空格"
   if (trimmed.length < 3 || trimmed.length > 20) return "手机号长度需在 3–20 位"
   return null
@@ -135,6 +139,7 @@ export interface PlatformUserDetailConflictResult {
  * 的回填都必须调用它，禁止各路径另写比较。
  *
  * - 姓名 / 角色 / 启用状态 / 身份证后 6 位：本地相对基线改过且服务端也改过才算冲突；
+ *   其中「启用状态」比较本公司成员关系 `memberActive`，不看合成 `status`；
  * - 手机号：本地填过非空号码，且资料版本（`updatedAt`、`rowSnapshot` 或掩码）已变，
  *   即视为可能冲突，不能用「掩码相同」判定号码未变；
  * - 启用动作本身达成的「已启用」可通过 `ignoreActiveFromActivation` 排除。
@@ -149,8 +154,11 @@ export function computePlatformUserDetailConflicts(
   const currentPhone = current.values.phone?.trim() ?? ""
   const currentIdCard = current.values.idCardLast6?.trim() ?? ""
   const previousIdCard = (previous.idCardLast6 ?? "").trim()
-  const previousActive = previous.status === "active"
-  const nextActive = next.status === "active"
+  // 表单「启用状态」对应本公司成员关系；版本/快照仍看整体可用 `status`。
+  const previousMemberActive = previous.memberActive
+  const nextMemberActive = next.memberActive
+  const previousOverallActive = previous.status === "active"
+  const nextOverallActive = next.status === "active"
   const nextRole = isPlatformUserRoleCode(next.roleCode) ? next.roleCode : "company_user"
   const currentRole = isPlatformUserRoleCode(current.roleCode) ? current.roleCode : nextRole
 
@@ -160,21 +168,21 @@ export function computePlatformUserDetailConflicts(
     phone: currentPhone.length > 0,
     idCardLast6: currentIdCard !== previousIdCard,
     roleCode: current.roleCode !== previous.roleCode,
-    active: current.active !== previousActive,
+    active: current.active !== previousMemberActive,
   }
 
   // 资料版本变化：updatedAt、rowSnapshot（角色 + 整体启用状态）或手机号掩码任一变化。
   const versionChanged =
     next.updatedAt !== previous.updatedAt ||
     next.roleCode !== previous.roleCode ||
-    nextActive !== previousActive ||
+    nextOverallActive !== previousOverallActive ||
     next.phoneMasked !== previous.phoneMasked
   const serverChanged: Record<EditableField, boolean> = {
     name: next.name !== previous.name,
     phone: versionChanged,
     idCardLast6: (next.idCardLast6 ?? "").trim() !== previousIdCard,
     roleCode: next.roleCode !== previous.roleCode,
-    active: nextActive !== previousActive,
+    active: nextMemberActive !== previousMemberActive,
   }
 
   const conflictFields = (Object.keys(EDITABLE_FIELD_LABELS) as EditableField[]).filter(
@@ -198,7 +206,7 @@ export function computePlatformUserDetailConflicts(
           : (next.idCardLast6 ?? ""),
       },
       roleCode: localChanged.roleCode ? currentRole : nextRole,
-      active: localChanged.active ? current.active : nextActive,
+      active: localChanged.active ? current.active : nextMemberActive,
     },
   }
 }
@@ -254,7 +262,7 @@ export function computePlatformUserEditChanges(
   const phone = values.phone?.trim() ?? ""
   const idCardLast6 = values.idCardLast6?.trim() ?? ""
   const originalIdCard = detail.idCardLast6 ?? ""
-  const detailActive = detail.status === "active"
+  const detailActive = detail.memberActive
 
   const nameChanged = name !== detail.name
   const phoneChanged = phone.length > 0
@@ -284,7 +292,6 @@ export function validatePlatformUserEditForm(
   if (name.length === 0) return PLATFORM_USER_NAME_REQUIRED_MESSAGE
   const phone = values.phone?.trim() ?? ""
   if (phone.length > 0) {
-    if (phone.includes("*")) return "请填写新手机号，不要提交掩码"
     const phoneError = validatePlatformUserPhone(phone)
     if (phoneError !== null) return phoneError
   }
@@ -689,7 +696,7 @@ export function PlatformUserEditDialog({
       const nextRole = isPlatformUserRoleCode(next.roleCode) ? next.roleCode : "company_user"
       setDetail(next)
       setRoleCode(nextRole)
-      setActive(next.status === "active")
+      setActive(next.memberActive)
       setValues({
         name: next.name,
         phone: "",
@@ -920,7 +927,7 @@ export function PlatformUserEditDialog({
         setRoleCode(isPlatformUserRoleCode(detail.roleCode) ? detail.roleCode : "company_user")
         break
       case "active":
-        setActive(detail.status === "active")
+        setActive(detail.memberActive)
         break
     }
     setConflictFields((previous) => previous.filter((item) => item !== field))

@@ -92,6 +92,7 @@ interface DetailBody {
   readonly roleName: string;
   readonly isOwner: boolean;
   readonly status: 'active' | 'inactive';
+  readonly memberActive: boolean;
   readonly createdAt: string;
   readonly capabilities: {
     readonly canEdit: boolean;
@@ -149,6 +150,7 @@ const DETAIL_KEYS = [
   'roleName',
   'isOwner',
   'status',
+  'memberActive',
   'createdAt',
   'capabilities',
   'idCardLast6',
@@ -516,6 +518,7 @@ describe('F-91-5 平台编辑用户资料与本公司角色', () => {
           expect(renamedBody.name).toBe('测试-F91-5-改名后（测试）');
           expect(renamedBody.roleCode).toBe('company_user');
           expect(renamedBody.status).toBe('active');
+          expect(renamedBody.memberActive).toBe(true);
           expect(renamedBody.accountDisabled).toBe(false);
           // 未提交手机号：详情仍只有脱敏值，响应不带明文手机号。
           expect(renamedBody.phoneMasked).toBe(detailBefore.phoneMasked);

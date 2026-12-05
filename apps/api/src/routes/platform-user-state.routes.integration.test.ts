@@ -88,6 +88,7 @@ interface DetailStateBody {
   readonly roleName: string;
   readonly isOwner: boolean;
   readonly status: 'active' | 'inactive';
+  readonly memberActive: boolean;
   readonly createdAt: string;
   readonly capabilities: {
     readonly canEdit: boolean;
@@ -156,6 +157,7 @@ const DETAIL_STATE_KEYS = [
   'roleName',
   'isOwner',
   'status',
+  'memberActive',
   'createdAt',
   'capabilities',
   'idCardLast6',
@@ -570,6 +572,7 @@ describe('F-91-4 平台成员启停与软删除', () => {
           expect(deactivatedBody.memberId).toBe(extra.deactivateTarget.aMemberId);
           expect(deactivatedBody.tenantId).toBe(h.fixture.tenantA.tenantId);
           expect(deactivatedBody.status).toBe('inactive');
+          expect(deactivatedBody.memberActive).toBe(false);
           expect(deactivatedBody.accountDisabled).toBe(false);
           expectNoCredentialFields(deactivatedBody);
 

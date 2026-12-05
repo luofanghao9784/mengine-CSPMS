@@ -15,6 +15,7 @@ const BASE_DETAIL: PlatformUserDetail = {
   roleName: "普通用户",
   isOwner: false,
   status: "active",
+  memberActive: true,
   createdAt: "2026-01-01T08:00:00.000Z",
   capabilities: {
     canEdit: true,
@@ -179,6 +180,7 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     const refreshed: PlatformUserDetail = {
       ...BASE_DETAIL,
       status: "inactive",
+      memberActive: false,
       updatedAt: "2026-01-02T09:00:00.000Z",
     }
     const harness = createDialogHarness({
@@ -416,5 +418,50 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     })
     expect(payload).not.toHaveProperty("roleCode")
     expect(payload).not.toHaveProperty("active")
+  })
+
+  it("公司整体停用但关系未变时，不把启用状态误报为冲突", async () => {
+    const user = userEvent.setup()
+    const disabledTenantDetail: PlatformUserDetail = {
+      ...BASE_DETAIL,
+      status: "inactive",
+      memberActive: true,
+    }
+    // 服务端仍是「公司停用、关系启用」，只有资料版本变了；关系状态没有被别人改。
+    const refreshed: PlatformUserDetail = {
+      ...disabledTenantDetail,
+      updatedAt: "2026-01-02T09:00:00.000Z",
+    }
+    const harness = createDialogHarness({
+      detail: vi
+        .fn()
+        .mockResolvedValueOnce({ ok: true, data: disabledTenantDetail })
+        .mockResolvedValueOnce({ ok: true, data: refreshed }),
+      update: vi.fn().mockResolvedValueOnce(CONFLICT_ERROR).mockResolvedValueOnce({
+        ok: true,
+        data: refreshed,
+      }),
+    })
+    await renderLoadedDialog(harness)
+
+    const nameInput = screen.getByLabelText(/真实姓名/u)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-停用关系（测试）")
+    await user.click(screen.getByRole("radio", { name: "停用" }))
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(
+      await screen.findByText("资料已被其他操作修改，请刷新数据后重试"),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "刷新数据" }))
+    expect(
+      await screen.findByText("已刷新为最新资料，请确认后重新保存。"),
+    ).toBeInTheDocument()
+    // 公司停用不算关系冲突；操作者选的「停用」保留。
+    expect(screen.queryByTestId("platform-user-edit-conflicts")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "保留服务端的启用状态" }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole("radio", { name: "停用" })).toBeChecked()
   })
 })
