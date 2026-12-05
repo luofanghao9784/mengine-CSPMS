@@ -8,9 +8,12 @@
  * 本机没有测试库时由 `registerDatabaseSuite` 条件注册并明确说明跳过原因，不在用例里写 skip。
  */
 
+import { randomUUID } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
+import { createTokenServiceFromEnv } from '../routes/auth.ts';
 import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from './db.ts';
 import { createConstructionWorker } from './construction-workers.ts';
@@ -165,6 +168,31 @@ async function createPartyRecord(
 
 async function loginTwice(handle: AppHandle, phone: string): Promise<readonly string[]> {
   return [await loginToken(handle.app, phone), await loginToken(handle.app, phone)];
+}
+
+/**
+ * 直接为一个用户造一条可用会话，不经过 `/auth/login` 门闸。
+ * 已停用联系人现在会被登录门闸拒绝，但删除单位预检用例仍需要一个既有会话来断言
+ * 「预检失败零吊销、零写入」，因此按会话表与令牌服务的最小结构直接落一条。
+ */
+async function seedSessionToken(db: Db, userId: string): Promise<string> {
+  const user = await db.query<{ token_version: number }>(
+    `SELECT token_version FROM users WHERE id = $1`,
+    [userId],
+  );
+  const tokenVersion = user.rows[0]?.token_version ?? 0;
+  const tokenService = createTokenServiceFromEnv(BASE_ENV);
+  const sessionId = randomUUID();
+  const signed = await tokenService.sign(userId, {
+    tokenVersion,
+    sessionId,
+    ttlSeconds: BASE_ENV.TOKEN_TTL_SECONDS,
+  });
+  await db.query(
+    `INSERT INTO auth_sessions (id, user_id, expires_at) VALUES ($1, $2, $3)`,
+    [sessionId, userId, new Date(signed.payload.exp * 1000)],
+  );
+  return signed.token;
 }
 
 interface SessionState {
@@ -569,7 +597,8 @@ describe('需要真实数据库：F-97-7 参建单位状态服务', () => {
           '测试-已停用联系人（测试）',
           { isActive: false },
         );
-        const inactiveToken = await loginToken(handle.app, inactiveContact.phone);
+        // 新登录门闸会拒绝已停用联系人，这里直接造会话；本用例只验证预检失败零吊销。
+        const inactiveToken = await seedSessionToken(db, inactiveContact.userId);
         const contactSnapshot = await partySnapshot(db, tenantId, contactParty.id);
         const contactSession = await sessionState(db, inactiveContact.userId);
         const contactCheck = await db.transaction(async (tx) =>

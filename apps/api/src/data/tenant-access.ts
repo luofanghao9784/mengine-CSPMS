@@ -39,6 +39,62 @@ export const EFFECTIVE_MEMBER_PARTY_PREDICATE = `m.is_active = TRUE AND u.is_act
   AND (m.kind <> 'external' OR m.deleted_at IS NULL)
   AND (m.kind <> 'external' OR (pt.id IS NOT NULL AND pt.is_active = TRUE AND pt.deleted_at IS NULL))`;
 
+interface MemberSoftDeleteSupport {
+  readonly partiesDeletedAt: boolean;
+  readonly tenantMembersDeletedAt: boolean;
+}
+
+/**
+ * F-97-7 升级窗口兼容：`20261218000000_f97_party_accounts` 之前
+ * `parties.deleted_at` / `tenant_members.deleted_at` 尚不存在，登录门闸不能因此抛错。
+ * 探测一次当前 schema 的列是否存在，同一连接池的结构在进程生命周期内不变，按 Db 缓存。
+ */
+const memberSoftDeleteColumnCache = new WeakMap<Db, Promise<MemberSoftDeleteSupport>>();
+
+function memberSoftDeleteSupport(db: Db): Promise<MemberSoftDeleteSupport> {
+  const cached = memberSoftDeleteColumnCache.get(db);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const probe = db
+    .query<{ parties_deleted_at: boolean; tenant_members_deleted_at: boolean }>(
+      `SELECT
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = ANY (current_schemas(false))
+             AND table_name = 'parties' AND column_name = 'deleted_at'
+         ) AS parties_deleted_at,
+         EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = ANY (current_schemas(false))
+             AND table_name = 'tenant_members' AND column_name = 'deleted_at'
+         ) AS tenant_members_deleted_at`,
+    )
+    .then((result) => ({
+      partiesDeletedAt: result.rows[0]?.parties_deleted_at === true,
+      tenantMembersDeletedAt: result.rows[0]?.tenant_members_deleted_at === true,
+    }));
+  memberSoftDeleteColumnCache.set(db, probe);
+  return probe;
+}
+
+/**
+ * 与 `EFFECTIVE_MEMBER_PARTY_PREDICATE` 同口径；仅当旧 schema 缺列时按「没有软删」
+ * 拼不含对应 `deleted_at` 列的 SQL，避免在迁移前结构上引用不存在的列。
+ */
+function effectiveMemberPartyPredicate(support: MemberSoftDeleteSupport): string {
+  if (support.partiesDeletedAt && support.tenantMembersDeletedAt) {
+    return EFFECTIVE_MEMBER_PARTY_PREDICATE;
+  }
+  const memberDeletedClause = support.tenantMembersDeletedAt
+    ? `AND (m.kind <> 'external' OR m.deleted_at IS NULL)`
+    : '';
+  const partyDeletedClause = support.partiesDeletedAt ? 'AND pt.deleted_at IS NULL' : '';
+  return `m.is_active = TRUE AND u.is_active = TRUE
+    ${memberDeletedClause}
+    AND (m.kind <> 'external' OR (pt.id IS NOT NULL AND pt.is_active = TRUE ${partyDeletedClause}))`;
+}
+
 declare const activeMembershipBrand: unique symbol;
 
 /** 仅可由 `listActiveTenantMembershipsForUser` 构造；业务层不得手拼。 */
@@ -190,4 +246,58 @@ export async function isLoginBlockedByNoWorkspace(db: Db, userId: string): Promi
     return false;
   }
   return !row.is_platform_admin && !row.has_tenant_membership && !row.has_project_membership;
+}
+
+/**
+ * 登录门闸（F-97-7 / PC-57 ⑪）：外部联系人最后一个可用归属消失后，拒绝重新登录。
+ *
+ * 判定对象：非平台管理员，且至少有一条 `kind='external'` 成员行。
+ * 可用归属与 F-97-4 有效条件同口径：成员启用且未软删、单位启用且未软删、用户启用、
+ * 所属公司启用；只要有任意一条有效成员行就放行（外部账号此时只会是外部行）。
+ *
+ * 账号只要存在一条员工成员行（不论启停），就沿用 F-88 既有员工登录契约，本门闸不拦；
+ * 完全没有外部成员行的历史/测试账号也不受影响。
+ */
+export async function isLoginBlockedByNoEffectiveAffiliation(
+  db: Db,
+  userId: string,
+): Promise<boolean> {
+  const support = await memberSoftDeleteSupport(db);
+  const predicate = effectiveMemberPartyPredicate(support);
+  const result = await db.query<{
+    is_platform_admin: boolean;
+    has_external_membership: boolean;
+    has_staff_membership: boolean;
+    has_effective_membership: boolean;
+  }>(
+    `SELECT au.is_platform_admin,
+            EXISTS (
+              SELECT 1 FROM tenant_members tm
+              WHERE tm.user_id = au.id AND tm.kind = 'external'
+            ) AS has_external_membership,
+            EXISTS (
+              SELECT 1 FROM tenant_members tm
+              WHERE tm.user_id = au.id AND tm.kind = 'staff'
+            ) AS has_staff_membership,
+            EXISTS (
+              SELECT 1 FROM tenant_members m
+              INNER JOIN users u ON u.id = m.user_id
+              INNER JOIN tenants t ON t.id = m.tenant_id AND t.is_active = TRUE
+              ${EFFECTIVE_MEMBER_PARTY_JOIN}
+              WHERE m.user_id = au.id AND ${predicate}
+            ) AS has_effective_membership
+     FROM users au
+     WHERE au.id = $1`,
+    [userId],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return false;
+  }
+  return (
+    !row.is_platform_admin &&
+    row.has_external_membership &&
+    !row.has_staff_membership &&
+    !row.has_effective_membership
+  );
 }

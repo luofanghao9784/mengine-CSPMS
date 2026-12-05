@@ -44,7 +44,7 @@ export const ERROR_CODES = {
   tenantHasUnfinishedProjects: 'TENANT_HAS_UNFINISHED_PROJECTS',
   /** 所属公司已停用，登录被拒绝（有意不同于立达的宽松行为）。 */
   tenantDisabled: 'TENANT_DISABLED',
-  /** 非平台管理员没有任何公司/项目成员记录，登录被拒绝。 */
+  /** 非平台管理员没有任何公司/项目成员记录，或外部联系人最后一个可用参建单位归属消失，登录被拒绝。 */
   noWorkspace: 'NO_WORKSPACE',
   memberAlreadyExists: 'MEMBER_ALREADY_EXISTS',
   /** 资料编辑的手机号已被其他用户占用；错误码与「已是成员」「并发修改」都不同。 */
