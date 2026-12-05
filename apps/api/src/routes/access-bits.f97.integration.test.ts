@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { createDb } from '../data/db.ts';
+import { linkPartyToProject } from '../data/parties.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import {
   findActiveProjectMemberForUser,
@@ -513,6 +514,9 @@ describe('F-97-4 外部访问位裁剪项目权限', () => {
           expect(await landingFor(0)).toBe('/projects');
 
           await setPartyAccess(db, tenantId, fixture.users.extOwner.id, 7);
+          // 外部成员加入项目前，其所属单位必须先与该项目建立 project_parties 关联，
+          // 否则 project_members 的 (project, party) 外键会拒绝插入。
+          await linkPartyToProject(db, pScope(tenantId, fixture.tenantA.projectBId), ext.partyId);
           await addProjectMember(db, pScope(tenantId, fixture.tenantA.projectBId), {
             tenantMemberId: ext.id,
             position: 'external',
