@@ -525,6 +525,59 @@ describe("PlatformUsersPage 编辑用户", () => {
     })
   })
 
+  it("冲突刷新后只保留操作者改过的字段，不把未改的角色写回旧值", async () => {
+    const user = userEvent.setup()
+    const refreshedDetail: PlatformUserDetail = {
+      ...NORMAL_DETAIL,
+      roleCode: "company_readonly",
+      roleName: "只读用户",
+      updatedAt: "2026-01-04T09:00:00.000Z",
+    }
+    const detail = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, data: NORMAL_DETAIL })
+      .mockResolvedValueOnce({ ok: true, data: refreshedDetail })
+    const update = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: "MEMBER_UPDATE_CONFLICT", message: "请刷新" },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { ...refreshedDetail, name: "测试-只改姓名（测试）" },
+      })
+    await renderPage({ detail, update })
+    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+
+    const nameInput = await screen.findByLabelText(/真实姓名/u)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-只改姓名（测试）")
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(
+      await screen.findByText("资料已被其他操作修改，请刷新数据后重试"),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "刷新数据" }))
+    expect(await screen.findByText("已刷新为最新资料，请确认后重新保存。")).toBeInTheDocument()
+    // 角色没有被操作者改过，从最新详情回填为只读；姓名保留操作者输入。
+    expect(screen.getByRole("radio", { name: "只读用户" })).toBeChecked()
+    expect(screen.getByLabelText(/真实姓名/u)).toHaveValue("测试-只改姓名（测试）")
+
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledTimes(2)
+    })
+    const secondPayload = update.mock.calls[1]?.[1] as Record<string, unknown>
+    expect(secondPayload).toEqual({
+      name: "测试-只改姓名（测试）",
+      updatedAt: refreshedDetail.updatedAt,
+      rowSnapshot: { roleCode: "company_readonly", active: true },
+    })
+    expect(secondPayload).not.toHaveProperty("roleCode")
+  })
+
   it("撞号 409 显示「手机号已存在」", async () => {
     const user = userEvent.setup()
     await renderPage({
@@ -624,6 +677,59 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     expect(screen.getByRole("checkbox", { name: "选择 m-3" })).toBeChecked()
     expect(screen.getByRole("checkbox", { name: "选择 m-1" })).not.toBeChecked()
     expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+  })
+
+  it("编辑使已勾选行移出当前筛选后，批量删除只提交仍可见的勾选行", async () => {
+    const user = userEvent.setup()
+    let visibleRows: PlatformUserRow[] = [NORMAL_ROW, SECOND_ROW]
+    const renamedDetail: PlatformUserDetail = {
+      ...NORMAL_DETAIL,
+      name: "测试-改名后不再匹配（测试）",
+    }
+    const harness = createHarness({
+      list: vi.fn().mockImplementation(async () => ({
+        ok: true as const,
+        data: { items: visibleRows, total: visibleRows.length, page: 1, pageSize: 10 },
+      })),
+      update: vi.fn().mockImplementation(async () => {
+        visibleRows = [SECOND_ROW]
+        return { ok: true as const, data: renamedDetail }
+      }),
+      batchDelete: vi.fn().mockResolvedValue({
+        ok: true as const,
+        data: { results: [{ memberId: "m-3", ok: true }] },
+      }),
+    })
+    renderPageWithHarness(harness)
+    await screen.findByText(NORMAL_ROW.name)
+
+    await user.type(screen.getByRole("textbox", { name: "姓名" }), "测试")
+    await user.click(screen.getByRole("button", { name: "查询" }))
+    await screen.findByText(SECOND_ROW.name)
+
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
+    const normalRow = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
+    await user.click(within(normalRow).getByRole("button", { name: /编辑/u }))
+    const nameInput = await screen.findByLabelText(/真实姓名/u)
+    await user.clear(nameInput)
+    await user.type(nameInput, renamedDetail.name)
+    await user.click(screen.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(harness.update).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(screen.queryByText(NORMAL_ROW.name)).not.toBeInTheDocument()
+    })
+    // 甲已不在当前列表，勾选集合随之收敛，不能再用旧记录提交。
+    expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("button", { name: "删除选中" }))
+    await user.click(screen.getByRole("button", { name: "删除 1 项" }))
+    await waitFor(() => {
+      expect(harness.batchDelete).toHaveBeenCalledWith(["m-3"])
+    })
   })
 
   it("批量删除整体失败不假设任何行成功，只提示刷新核对", async () => {

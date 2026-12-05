@@ -88,6 +88,16 @@ function roleOptionLabel(roleCode: string): string {
   return PLATFORM_USER_ROLE_OPTIONS.find((option) => option.value === roleCode)?.label ?? roleCode
 }
 
+const EDITABLE_FIELD_LABELS = {
+  name: "姓名",
+  phone: "手机号",
+  idCardLast6: "身份证后 6 位",
+  roleCode: "角色",
+  active: "启用状态",
+} as const
+
+type EditableField = keyof typeof EDITABLE_FIELD_LABELS
+
 export function isPlatformUserRoleCode(value: string): value is PlatformUserRoleCode {
   return PLATFORM_USER_ROLE_OPTIONS.some((option) => option.value === value)
 }
@@ -559,10 +569,15 @@ export function PlatformUserEditDialog({
   const submitRef = useRef(false)
   const requestRef = useRef(0)
 
-  const applyDetail = (next: PlatformUserDetail, keepValues: boolean) => {
-    setDetail(next)
-    if (!keepValues) {
+  /**
+   * 以最新详情为基线。`keepValues` 为 true 时按字段判断操作者是否真的改过：
+   * 改过的字段保留表单值，未改字段从最新详情回填；手机号留空仍表示不改。
+   * 返回本地与服务器同时改过的字段标签。
+   */
+  const applyDetail = (next: PlatformUserDetail, keepValues: boolean): string[] => {
+    if (!keepValues || detail === null) {
       const nextRole = isPlatformUserRoleCode(next.roleCode) ? next.roleCode : "company_user"
+      setDetail(next)
       setRoleCode(nextRole)
       setActive(next.status === "active")
       setValues({
@@ -570,7 +585,61 @@ export function PlatformUserEditDialog({
         phone: "",
         idCardLast6: next.idCardLast6 ?? "",
       })
+      return []
     }
+
+    const previous = detail
+    const currentName = values.name?.trim() ?? ""
+    const currentPhone = values.phone?.trim() ?? ""
+    const currentIdCard = values.idCardLast6?.trim() ?? ""
+    const previousIdCard = (previous.idCardLast6 ?? "").trim()
+    const previousActive = previous.status === "active"
+    const nextActive = next.status === "active"
+
+    const localChanged: Record<EditableField, boolean> = {
+      name: currentName !== previous.name,
+      // 「留空不改」：只有输入了新号码才算改过。
+      phone: currentPhone.length > 0,
+      idCardLast6: currentIdCard !== previousIdCard,
+      roleCode: roleCode !== previous.roleCode,
+      active: active !== previousActive,
+    }
+    const serverChanged: Record<EditableField, boolean> = {
+      name: next.name !== previous.name,
+      phone: next.phoneMasked !== previous.phoneMasked,
+      idCardLast6: (next.idCardLast6 ?? "").trim() !== previousIdCard,
+      roleCode: next.roleCode !== previous.roleCode,
+      active: nextActive !== previousActive,
+    }
+
+    const conflictLabels: string[] = []
+    for (const field of Object.keys(EDITABLE_FIELD_LABELS) as EditableField[]) {
+      if (localChanged[field] && serverChanged[field]) {
+        conflictLabels.push(EDITABLE_FIELD_LABELS[field])
+      }
+    }
+
+    setDetail(next)
+    setValues({
+      name: localChanged.name ? (values.name ?? "") : next.name,
+      // 没输入新号码时保持空（留空=不改），输入过则保留操作者的值。
+      phone: localChanged.phone ? (values.phone ?? "") : "",
+      idCardLast6: localChanged.idCardLast6
+        ? (values.idCardLast6 ?? "")
+        : (next.idCardLast6 ?? ""),
+    })
+    setRoleCode(
+      localChanged.roleCode
+        ? roleCode
+        : isPlatformUserRoleCode(next.roleCode)
+          ? next.roleCode
+          : "company_user",
+    )
+    setActive(localChanged.active ? active : nextActive)
+    setDirty(
+      (Object.keys(localChanged) as EditableField[]).some((field) => localChanged[field]),
+    )
+    return conflictLabels
   }
 
   const loadDetail = async (keepValues: boolean) => {
@@ -719,10 +788,14 @@ export function PlatformUserEditDialog({
         setError(result.error.message || "用户详情加载失败")
         return
       }
-      applyDetail(result.data, true)
+      const conflictLabels = applyDetail(result.data, true)
       setConflict(false)
       setGlobalDisabled(false)
-      setError(undefined)
+      if (conflictLabels.length > 0) {
+        setError(`以下字段已被其他人修改，请确认后保存：${conflictLabels.join("、")}`)
+      } else {
+        setError(undefined)
+      }
       setNotice("已刷新为最新资料，请确认后重新保存。")
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "用户详情加载失败")

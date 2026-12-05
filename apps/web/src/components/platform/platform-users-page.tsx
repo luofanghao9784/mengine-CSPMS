@@ -138,9 +138,31 @@ export function PlatformUsersPage({
           setLoadError(result.error.message)
           return
         }
-        setRows(result.data.items.map(toTableRow))
+        const nextRows = result.data.items.map(toTableRow)
+        setRows(nextRows)
         setTotal(result.data.total)
-        setLoadState(result.data.items.length === 0 ? "empty" : "ready")
+        setLoadState(nextRows.length === 0 ? "empty" : "ready")
+        // 列表成功返回后，勾选集合只保留当前页仍可见且仍可删除的行。
+        // 加载失败时不改动选择，避免用错误状态误导操作者。
+        const selectableRows = new Map<string, PlatformUserTableRow>()
+        for (const row of nextRows) {
+          if (row.capabilities.canDelete) selectableRows.set(row.id, row)
+        }
+        setSelectedIds((previous) => {
+          const next = new Set<string>()
+          for (const id of previous) {
+            if (selectableRows.has(id)) next.add(id)
+          }
+          return next
+        })
+        setSelectedRecords((previous) => {
+          const next = new Map<string, PlatformUserTableRow>()
+          for (const id of previous.keys()) {
+            const latest = selectableRows.get(id)
+            if (latest !== undefined) next.set(id, latest)
+          }
+          return next
+        })
       } catch (caught) {
         if (cancelled) return
         setLoadState("error")
@@ -256,13 +278,16 @@ export function PlatformUsersPage({
   }
 
   const confirmBatchDelete = async (ids: string[]) => {
-    if (batchBusyRef.current || ids.length === 0) return
+    // 只提交此刻仍在收敛勾选集合内、且当前页可删除的成员，避免删到已隐藏的行。
+    const deletableIds = new Set(deletableSelectedIds)
+    const targetIds = ids.filter((memberId) => deletableIds.has(memberId))
+    if (batchBusyRef.current || targetIds.length === 0) return
     batchBusyRef.current = true
     setBatchBusy(true)
     setBatchOverallError(undefined)
     setBatchResult(null)
     try {
-      const result = await api.batchDelete(ids)
+      const result = await api.batchDelete(targetIds)
       if (!result.ok) {
         // 503/500 等整体失败：不假设任何行成功，刷新列表以真实状态为准。
         setBatchOverallError(
@@ -580,12 +605,15 @@ export function PlatformUsersPage({
         onConfirm={() => void confirmBatchDelete(deletableSelectedIds)}
         onRetryFailures={() => {
           const failureIds = batchResult?.failures.map((failure) => failure.memberId) ?? []
+          const deletableIds = new Set(deletableSelectedIds)
+          const retryIds = failureIds.filter((memberId) => deletableIds.has(memberId))
+          if (retryIds.length === 0) return
           setBatchRequestSummary({
-            selectedCount: failureIds.length,
-            deletableCount: failureIds.length,
+            selectedCount: retryIds.length,
+            deletableCount: retryIds.length,
             skippedCount: 0,
           })
-          void confirmBatchDelete(failureIds)
+          void confirmBatchDelete(retryIds)
         }}
       />
 
