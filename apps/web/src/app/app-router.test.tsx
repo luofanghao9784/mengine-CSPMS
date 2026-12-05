@@ -487,6 +487,31 @@ describe("匿名访问来源", () => {
     expect(params.get("returnTo")).toBe("/platform/home/prices")
   })
 
+  it.each(["/projects/demo-pid-001", "/projects/demo-pid-001/"])(
+    "匿名直达项目根路径 %s：returnTo 保留项目根而不是首页",
+    async (rootPath) => {
+      window.history.pushState({}, "", rootPath)
+      render(<AppRouter initialPathname={rootPath} />)
+      await waitFor(() => {
+        expect(window.location.pathname).toBe("/login")
+      })
+      const params = new URLSearchParams(window.location.search)
+      // 根路径（含尾斜杠）归一后写入 returnTo，留给渲染层按权限选入口，不能写死成首页。
+      expect(params.get("returnTo")).toBe("/projects/demo-pid-001")
+      expect(params.get("returnTo")).not.toBe("/projects/demo-pid-001/home")
+    },
+  )
+
+  it("匿名访问其它 redirect 仍按既有契约写 returnTo", async () => {
+    window.history.pushState({}, "", "/company")
+    render(<AppRouter initialPathname="/company" />)
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get("returnTo")).toBe("/company/overview")
+  })
+
   it("登录页恢复忘记密码入口，仍不提供未登录改密入口", async () => {
     const user = userEvent.setup()
     window.history.pushState({}, "", "/login")

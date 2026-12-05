@@ -369,3 +369,109 @@ describe("真实会话 + access 缓存下的外部账号落点", () => {
     expect(accessCalls).toHaveLength(1)
   })
 })
+
+describe("匿名项目根 returnTo：登录后直接落到首个可读入口", () => {
+  const accounts = [
+    {
+      account: "只开归档",
+      permission: "project.archive.view",
+      section: "archive",
+      title: "资料归档",
+    },
+    {
+      account: "只开事件",
+      permission: "project.event.view",
+      section: "events",
+      title: "事件提醒",
+    },
+  ] as const
+
+  const entryModes = [
+    {
+      mode: "已在登录页且 returnTo 指向项目根",
+      startPath: `/login?returnTo=${encodeURIComponent(`/projects/${PID}`)}`,
+      initialPathname: "/login",
+    },
+    {
+      mode: "未登录直达项目根路径",
+      startPath: `/projects/${PID}`,
+      initialPathname: `/projects/${PID}`,
+    },
+  ] as const
+
+  describe.each(accounts)("$account 账号", ({ permission, section, title }) => {
+    it.each(entryModes)("$mode：登录后直达首个可读入口，不先出现无权页", async ({ startPath, initialPathname }) => {
+      const user = userEvent.setup()
+      const accessCalls: string[] = []
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL) => {
+          const url = String(input)
+          if (url.includes("/auth/login")) {
+            return Promise.resolve(
+              jsonResponse({
+                token: TOKEN,
+                expiresAt: "2099-01-01T00:00:00.000Z",
+                user: { id: "测试-用户-01", displayName: "测试-外部联系人（演示）" },
+              }),
+            )
+          }
+          if (url.includes("/auth/me")) {
+            return Promise.resolve(
+              jsonResponse(
+                meBody(`/projects/${PID}/home`, [projectSummary(PID, "测试-项目甲（演示）")]),
+              ),
+            )
+          }
+          if (url.includes(`/projects/${PID}/access`)) {
+            accessCalls.push(url)
+            return Promise.resolve(jsonResponse(accessBody(PID, [permission])))
+          }
+          return Promise.resolve(
+            jsonResponse({ code: "NOT_FOUND", message: "测试-未知请求" }, 404),
+          )
+        }),
+      )
+
+      window.history.pushState({}, "", startPath)
+      const replaceSpy = vi.spyOn(window.history, "replaceState")
+      const pushSpy = vi.spyOn(window.history, "pushState")
+      render(
+        <SessionProvider>
+          <RoutedApp
+            initialPathname={initialPathname}
+            archiveApi={demoArchiveApi()}
+            eventsApi={demoEventsApi()}
+          />
+        </SessionProvider>,
+      )
+
+      expect(await screen.findByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+      await user.type(screen.getByLabelText("电话号"), "00000000001")
+      await user.type(screen.getByLabelText("密码"), "test-1234")
+      await user.click(screen.getByRole("button", { name: /^登录$/u }))
+
+      await waitFor(() => {
+        expect(window.location.pathname).toBe(`/projects/${PID}/${section}`)
+      })
+      // 最终页可读，并且整个登录过程中导航目标从未变成 `/home`（否则会短暂撞无权页）。
+      expect(
+        await screen.findByRole("heading", { level: 2, name: title }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
+      expect(within(rail()).getAllByRole("link")).toHaveLength(1)
+      expect(within(rail()).getByRole("link", { name: title })).toBeInTheDocument()
+      expect(accessCalls.length).toBeGreaterThanOrEqual(1)
+
+      const navigatedTargets = [...replaceSpy.mock.calls, ...pushSpy.mock.calls]
+        .map((call) => (typeof call[2] === "string" ? call[2] : ""))
+        .filter((target) => target.length > 0)
+      expect(
+        navigatedTargets.some((target) => target.startsWith(`/projects/${PID}/home`)),
+      ).toBe(false)
+
+      replaceSpy.mockRestore()
+      pushSpy.mockRestore()
+    })
+  })
+})

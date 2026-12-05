@@ -151,7 +151,14 @@ function anonymousGuardTarget(match: RouteMatch, pathname: string): string | nul
     while (current.kind === "redirect") {
       current = matchRoute(current.to)
     }
-    if (isProtectedRoute(current)) return buildLoginPathWithReturnTo(match.to)
+    if (isProtectedRoute(current)) {
+      // 项目根路径的 redirect 目标是 `/home`，但 returnTo 不能写死成首页：
+      // 根路径要留给渲染层按有效权限选第一个可读入口，否则无首页权账号登录后会先撞 403。
+      if (projectRootId(pathname) !== null) {
+        return buildLoginPathWithReturnTo(normalizePath(pathname))
+      }
+      return buildLoginPathWithReturnTo(match.to)
+    }
     return null
   }
   if (isProtectedRoute(match)) return buildLoginPathWithReturnTo(pathname)
