@@ -9,14 +9,20 @@ import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import {
   createParty,
-  deleteParty,
   findPartyById,
   findPartyWithProjects,
   listParties,
   syncPartyProjects,
   updateParty,
 } from '../data/parties.ts';
+import { revokePartyAccountSessions } from '../data/party-account-sessions.ts';
 import { findPartyDetail } from '../data/party-detail.ts';
+import {
+  activateParty,
+  deactivateParty,
+  partyDeleteReasonMessage,
+  softDeleteParty,
+} from '../data/party-state.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
@@ -433,6 +439,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
         }
 
         return db.transaction(async (tx) => {
+          // 资料字段与状态位分开写：isActive 只走事务内状态服务，不直接 UPDATE parties。
           const saved = await updateParty(tx, scope, params.partyId, query.type, {
             name: body.name,
             creditCode: body.creditCode === undefined ? undefined : creditCode,
@@ -441,12 +448,25 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
               body.contactName === undefined ? undefined : normalized(body.contactName),
             contactPhone: body.contactPhone === undefined ? undefined : contactPhone,
             remark: body.remark === undefined ? undefined : normalized(body.remark),
-            isActive: body.isActive,
           });
-          // 预检之后类型/软删状态若有变化，写条件会拦下；此时不落项目变更。
+          // 预检之后类型/软删状态若有变化，写条件会拦下；此时不落状态与项目变更。
           if (saved === null) {
             return null;
           }
+
+          if (body.isActive !== undefined) {
+            const transition = body.isActive
+              ? await activateParty(tx, scope, params.partyId, query.type)
+              : await deactivateParty(tx, scope, params.partyId, query.type);
+            if (transition === 'not-found') {
+              // 与资料更新在同一事务：抛错让资料写入一起回滚，不能留下半更新。
+              throw new Error('参建单位状态更新时已不存在');
+            }
+            if (transition.affectedUserIds.length > 0) {
+              await revokePartyAccountSessions(tx, transition.affectedUserIds);
+            }
+          }
+
           if (body.projectIds !== undefined) {
             await syncPartyProjects(tx, scope, params.partyId, body.projectIds);
           }
@@ -484,18 +504,26 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
 
       const result = await runWithDb(request, reply, async (db) => {
         const scope = tenantScopeOf(request);
-        return deleteParty(db, scope, params.partyId, query.type);
+        return db.transaction(async (tx) =>
+          softDeleteParty(tx, scope, params.partyId, query.type),
+        );
       });
       if (result === undefined) {
         return;
       }
 
-      if (result === 'not-found') {
+      if (result.outcome === 'not-found') {
         sendError(reply, request.id, 404, ERROR_CODES.notFound, '该单位不存在');
         return;
       }
-      if (result === 'in-use') {
-        sendError(reply, request.id, 409, ERROR_CODES.partyInUse, '参建单位仍有成员挂靠，不能删除');
+      if (result.outcome === 'in-use') {
+        sendError(
+          reply,
+          request.id,
+          409,
+          ERROR_CODES.partyInUse,
+          partyDeleteReasonMessage(result.reason),
+        );
         return;
       }
       reply.code(204).send();

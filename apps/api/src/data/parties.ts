@@ -37,6 +37,34 @@ const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.
     WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
   ), 0) AS worker_count`;
 
+/**
+ * F-97-1 升级窗口兼容：`20261218000000_f97_party_accounts` 迁移之前 `parties.deleted_at`
+ * 尚不存在，而演示种子会先于迁移在旧结构上执行。这里探测当前 schema 是否存在该列，
+ * 只在列存在时追加软删过滤；列缺失说明还没有软删单位，行为与迁移前一致。
+ *
+ * 同一连接池看到的结构在进程生命周期内不会变化（迁移在服务启动前完成），
+ * 因此按 Db 实例缓存一次探测结果，避免每次单位查询都多一次目录查询。
+ */
+const deletedAtColumnCache = new WeakMap<Db, Promise<boolean>>();
+
+function partiesHasDeletedAt(db: Db): Promise<boolean> {
+  const cached = deletedAtColumnCache.get(db);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const probe = db
+    .query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = ANY (current_schemas(false))
+           AND table_name = 'parties' AND column_name = 'deleted_at'
+       ) AS present`,
+    )
+    .then((result) => result.rows[0]?.present === true);
+  deletedAtColumnCache.set(db, probe);
+  return probe;
+}
+
 function toPartyRecord(row: PartyRow): PartyRecord {
   return {
     id: row.id,
@@ -103,14 +131,22 @@ export async function createParty(
   return toPartyRecord(row);
 }
 
+/** 关联单位与项目；本租户内已软删单位不新增关联（由调用方先按 404 处理）。 */
 export async function linkPartyToProject(
   db: Db,
   scope: ProjectScope,
   partyId: string,
 ): Promise<void> {
+  const deletedGuard = (await partiesHasDeletedAt(db))
+    ? `WHERE NOT EXISTS (
+         SELECT 1 FROM parties
+         WHERE tenant_id = $1 AND id = $3 AND deleted_at IS NOT NULL
+       )`
+    : '';
   await db.query(
     `INSERT INTO project_parties (tenant_id, project_id, party_id)
-     VALUES ($1, $2, $3)`,
+     SELECT $1::uuid, $2::uuid, $3::uuid
+     ${deletedGuard}`,
     [scope.tenantId, scope.projectId, partyId],
   );
 }
@@ -130,8 +166,9 @@ export async function unlinkPartyFromProject(
 
 /**
  * 读取单个参建单位。
- * - 带预期类型：严格按类型匹配且只认未软删，用于公司侧单资源接口；
- * - 不带类型：保留原有「租户 + ID」语义，供施工人员、项目成员等内部查找使用。
+ * - 带预期类型：严格按类型匹配，用于公司侧单资源接口；
+ * - 不带类型：保留「租户 + ID」语义，供施工人员、项目成员等内部查找使用。
+ * - 两种调用都排除已软删单位；软删单位不可作为新工人归属、不可新增为项目外部成员。
  */
 export async function findPartyById(
   db: Db,
@@ -140,14 +177,15 @@ export async function findPartyById(
   expectedType?: PartyType,
 ): Promise<PartyRecord | null> {
   const params: unknown[] = [scope.tenantId, partyId];
-  const typeClause =
-    expectedType === undefined ? '' : ' AND type = $3 AND deleted_at IS NULL';
+  const typeClause = expectedType === undefined ? '' : ' AND type = $3';
   if (expectedType !== undefined) {
     params.push(expectedType);
   }
+  const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND deleted_at IS NULL' : '';
   const result = await db.query<PartyRow>(
     `SELECT ${PARTY_COLUMNS}
-     FROM parties WHERE tenant_id = $1 AND id = $2${typeClause}`,
+     FROM parties
+     WHERE tenant_id = $1 AND id = $2${deletedClause}${typeClause}`,
     params,
   );
   const row = result.rows[0];
@@ -182,20 +220,23 @@ export async function listParties(
 ): Promise<ListPartiesResult> {
   const pattern = toLikePattern(filter.search.trim());
   const offset = (filter.page - 1) * filter.pageSize;
+  const hasDeletedAt = await partiesHasDeletedAt(db);
+  const deletedClause = hasDeletedAt ? ' AND deleted_at IS NULL' : '';
 
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM parties
-     WHERE tenant_id = $1 AND type = $2
+     WHERE tenant_id = $1 AND type = $2${deletedClause}
        AND ($3::text IS NULL OR name ILIKE $3 ESCAPE '\\')`,
     [scope.tenantId, filter.type, pattern],
   );
 
+  const listDeletedClause = hasDeletedAt ? ' AND p.deleted_at IS NULL' : '';
   const result = await db.query<PartyListRow>(
     `SELECT ${PARTY_LIST_COLUMNS}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
-     WHERE p.tenant_id = $1 AND p.type = $2
+     WHERE p.tenant_id = $1 AND p.type = $2${listDeletedClause}
        AND ($3::text IS NULL OR p.name ILIKE $3 ESCAPE '\\')
      GROUP BY p.id
      ORDER BY p.created_at, p.id
@@ -216,11 +257,12 @@ export async function findPartyWithProjects(
   partyId: string,
   type: PartyType,
 ): Promise<PartyListItem | null> {
+  const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND p.deleted_at IS NULL' : '';
   const result = await db.query<PartyListRow>(
     `SELECT ${PARTY_LIST_COLUMNS}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
-     WHERE p.tenant_id = $1 AND p.id = $2 AND p.type = $3 AND p.deleted_at IS NULL
+     WHERE p.tenant_id = $1 AND p.id = $2 AND p.type = $3${deletedClause}
      GROUP BY p.id`,
     [scope.tenantId, partyId, type],
   );
@@ -235,7 +277,6 @@ export interface UpdatePartyInput {
   readonly contactName?: string | null;
   readonly contactPhone?: string | null;
   readonly remark?: string | null;
-  readonly isActive?: boolean;
 }
 
 /** 更新参建单位资料；type 不在可更新字段内，写条件包含预期类型与未软删，跨公司返回 null。 */
@@ -259,16 +300,16 @@ export async function updateParty(
   if (input.contactName !== undefined) assign('contact_name', input.contactName);
   if (input.contactPhone !== undefined) assign('contact_phone', input.contactPhone);
   if (input.remark !== undefined) assign('remark', input.remark);
-  if (input.isActive !== undefined) assign('is_active', input.isActive);
 
   if (assignments.length === 0) {
     return findPartyById(db, scope, partyId, type);
   }
 
+  const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND deleted_at IS NULL' : '';
   const result = await db.query<PartyRow>(
     `UPDATE parties
      SET ${assignments.join(', ')}
-     WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL
+     WHERE tenant_id = $1 AND id = $2 AND type = $3${deletedClause}
      RETURNING ${PARTY_COLUMNS}`,
     params,
   );
@@ -287,6 +328,21 @@ export async function syncPartyProjects(
   projectIds: readonly string[],
 ): Promise<void> {
   const uniqueIds = [...new Set(projectIds)];
+
+  // 本租户内已软删的单位不再新增关联，也不在这里清理它的历史关联；
+  // 不存在或属于其他公司的单位继续交给插入时的外键报错，保持原契约。
+  // 迁移前旧结构还没有 deleted_at 列，此时不存在软删单位，跳过该预检。
+  if (await partiesHasDeletedAt(db)) {
+    const party = await db.query<{ deleted_at: Date | null }>(
+      `SELECT deleted_at FROM parties
+       WHERE tenant_id = $1 AND id = $2`,
+      [scope.tenantId, partyId],
+    );
+    const partyRow = party.rows[0];
+    if (partyRow !== undefined && partyRow.deleted_at !== null) {
+      return;
+    }
+  }
 
   if (uniqueIds.length > 0) {
     const verified = await db.query<{ id: string }>(
@@ -311,72 +367,4 @@ export async function syncPartyProjects(
      ON CONFLICT DO NOTHING`,
     [scope.tenantId, partyId, uniqueIds],
   );
-}
-
-export type DeletePartyResult = 'deleted' | 'not-found' | 'in-use';
-
-function isForeignKeyViolation(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === '23503'
-  );
-}
-
-/** 删除参建单位：类型不符视为不存在；有项目成员或外部联系人挂靠时返回 `in-use`，否则连同项目关联一起清理。 */
-export async function deleteParty(
-  db: Db,
-  scope: TenantScope,
-  partyId: string,
-  type: PartyType,
-): Promise<DeletePartyResult> {
-  try {
-    return await db.transaction(async (tx) => {
-      const exists = await tx.query<{ id: string }>(
-        `SELECT id FROM parties
-         WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL
-         FOR UPDATE`,
-        [scope.tenantId, partyId, type],
-      );
-      if (exists.rows[0] === undefined) {
-        return 'not-found';
-      }
-
-      const references = await tx.query<{
-        has_project_member: boolean;
-        has_tenant_member: boolean;
-      }>(
-        `SELECT
-           EXISTS (
-             SELECT 1 FROM project_members WHERE tenant_id = $1 AND party_id = $2
-           ) AS has_project_member,
-           EXISTS (
-             SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND party_id = $2
-           ) AS has_tenant_member`,
-        [scope.tenantId, partyId],
-      );
-      const row = references.rows[0];
-      if (row?.has_project_member === true || row?.has_tenant_member === true) {
-        return 'in-use';
-      }
-
-      await tx.query(
-        `DELETE FROM project_parties WHERE tenant_id = $1 AND party_id = $2`,
-        [scope.tenantId, partyId],
-      );
-      await tx.query(
-        `DELETE FROM parties
-         WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL`,
-        [scope.tenantId, partyId, type],
-      );
-      return 'deleted';
-    });
-  } catch (error) {
-    // 预检之后仍可能被外键（如租户成员、项目成员）拦下；删除场景统一视为仍有挂靠。
-    if (isForeignKeyViolation(error)) {
-      return 'in-use';
-    }
-    throw error;
-  }
 }

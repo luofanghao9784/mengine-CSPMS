@@ -12,7 +12,11 @@ const DUMMY_LOGIN_PASSWORD_HASH =
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
 import { createAuthSession, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
-import { isLoginBlockedByDisabledTenants, isLoginBlockedByNoWorkspace } from '../data/tenant-access.ts';
+import {
+  isLoginBlockedByDisabledTenants,
+  isLoginBlockedByNoEffectiveAffiliation,
+  isLoginBlockedByNoWorkspace,
+} from '../data/tenant-access.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { PasswordError } from '../auth/errors.ts';
 import { createTokenService, type TokenService } from '../auth/token.ts';
@@ -312,6 +316,31 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           buildErrorBody(
             ERROR_CODES.noWorkspace,
             '当前账号未关联公司或项目，无法登录，请联系管理员',
+            request.id,
+          ),
+        );
+      return;
+    }
+
+    // F-97-7 / PC-57 ⑪：外部联系人最后一个可用归属（单位停用/软删、联系人停用/软删）
+    // 消失后不能再登录。与上一道门闸同位置：失败计数既不清除也不增加，不签令牌、不建会话。
+    let affiliationBlocked;
+    try {
+      affiliationBlocked = await isLoginBlockedByNoEffectiveAffiliation(db, user.id);
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (affiliationBlocked) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(
+          buildErrorBody(
+            ERROR_CODES.noWorkspace,
+            '当前账号暂无可用的参建单位归属，无法登录，请联系管理员',
             request.id,
           ),
         );
