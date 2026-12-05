@@ -8,11 +8,15 @@ import Fastify from 'fastify';
 import { redactIdCard, redactPhone } from '@mengine/shared';
 
 import { buildApp, type AppHandle } from '../app.ts';
+import { hashPassword } from '../auth/password.ts';
 import { findCompanyMemberProfile, type CompanyMemberDetail } from '../data/company-members.ts';
 import { createDb, type Db } from '../data/db.ts';
+import { createParty } from '../data/parties.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
 import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
+import { createTenant } from '../data/tenants.ts';
+import { createUser } from '../data/users.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -558,6 +562,228 @@ describe('F-35 公司成员管理接口', () => {
             code: 'FORBIDDEN',
             message: '仅主管理员（首个公司管理员）可创建/修改公司管理员',
           });
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      'F-97-2 验收 1/2/3/4：外部账号号码不得按同号加入员工名册；纯员工复用与全新号码原行为不变',
+      async () => {
+        await withHarness('external_guard', async ({ app, appDb, fixture }) => {
+          const ownerToken = await loginToken(app, fixture.tenantA.ownerPhone);
+          const headers = headersFor(fixture.tenantA.tenantId, ownerToken);
+
+          async function readState(userId: string): Promise<{
+            users: readonly { display_name: string; password_hash: string; token_version: number }[];
+            memberships: readonly { tenant_id: string; kind: string; is_active: boolean }[];
+            totals: readonly { members: number; project_members: number }[];
+          }> {
+            const users = await appDb.query<{
+              display_name: string;
+              password_hash: string;
+              token_version: number;
+            }>(`SELECT display_name, password_hash, token_version FROM users WHERE id = $1`, [userId]);
+            const memberships = await appDb.query<{
+              tenant_id: string;
+              kind: string;
+              is_active: boolean;
+            }>(
+              `SELECT tenant_id, kind, is_active FROM tenant_members
+               WHERE user_id = $1 ORDER BY tenant_id`,
+              [userId],
+            );
+            const totals = await appDb.query<{ members: number; project_members: number }>(
+              `SELECT (SELECT count(*)::int FROM tenant_members) AS members,
+                      (SELECT count(*)::int FROM project_members) AS project_members`,
+            );
+            return { users: users.rows, memberships: memberships.rows, totals: totals.rows };
+          }
+
+          async function expectRejected(
+            phone: string,
+            userId: string,
+            forbiddenTexts: readonly string[],
+          ): Promise<void> {
+            const before = await readState(userId);
+            const response = await app.inject({
+              method: 'POST',
+              url: '/company/members',
+              headers,
+              payload: {
+                phone,
+                name: '测试-外部账号转员工（测试）',
+                roleCode: 'company_user',
+                isActive: true,
+              },
+            });
+            expect(response.statusCode).toBe(409);
+            expect(response.json<{ code: string; message: string }>()).toMatchObject({
+              code: 'MEMBER_PHONE_EXISTS',
+              message: '手机号已存在',
+            });
+            const rawBody = JSON.stringify(response.json());
+            expect(rawBody).not.toContain(phone);
+            expect(rawBody).not.toMatch(/password|hash|tenant|party/iu);
+            for (const text of forbiddenTexts) {
+              expect(rawBody).not.toContain(text);
+            }
+            // 零写入：姓名、口令摘要、令牌版本、成员/项目关系行数全部不变。
+            expect(await readState(userId)).toEqual(before);
+          }
+
+          // ① 本公司已有的外部单位联系人账号。
+          await expectRejected(fixture.users.extOwner.phone, fixture.users.extOwner.id, [
+            '测试-建设单位（演示）',
+            '测试-建设单位外部（演示）',
+          ]);
+
+          // ② 他公司外部账号（含已停用）。
+          const otherTenant = await createTenant(appDb, `测试-他公司租户（测试）-${Date.now()}`);
+          const party = await createParty(appDb, tScope(otherTenant.id), {
+            type: 'contractor',
+            name: '测试-他公司单位（测试）',
+          });
+          const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
+          const externalActive = await createUser(appDb, {
+            phone: nextUniqueTestPhone(),
+            displayName: '测试-他公司外部甲（测试）',
+            passwordHash,
+          });
+          await addTenantMember(appDb, tScope(otherTenant.id), {
+            userId: externalActive.id,
+            kind: 'external',
+            partyId: party.id,
+          });
+          const externalInactive = await createUser(appDb, {
+            phone: nextUniqueTestPhone(),
+            displayName: '测试-他公司外部乙（测试）',
+            passwordHash,
+          });
+          await addTenantMember(appDb, tScope(otherTenant.id), {
+            userId: externalInactive.id,
+            kind: 'external',
+            partyId: party.id,
+            isActive: false,
+          });
+
+          for (const externalUser of [externalActive, externalInactive]) {
+            await expectRejected(externalUser.phone, externalUser.id, [
+              '测试-他公司租户（测试）',
+              '测试-他公司单位（测试）',
+              '测试-他公司外部甲（测试）',
+              '测试-他公司外部乙（测试）',
+            ]);
+            const relation = await appDb.query<{ kind: string; is_active: boolean }>(
+              `SELECT kind, is_active FROM tenant_members WHERE user_id = $1`,
+              [externalUser.id],
+            );
+            expect(relation.rows).toHaveLength(1);
+            expect(relation.rows[0]).toMatchObject({
+              kind: 'external',
+              is_active: externalUser.id === externalActive.id,
+            });
+            const relationInA = await appDb.query<{ count: number }>(
+              `SELECT count(*)::int AS count FROM tenant_members
+               WHERE tenant_id = $1 AND user_id = $2`,
+              [fixture.tenantA.tenantId, externalUser.id],
+            );
+            expect(relationInA.rows[0]?.count).toBe(0);
+          }
+
+          // ③ 他公司纯 staff 用户仍可按原行为加入本公司。
+          const userRoleId = await findRoleIdByCode(appDb, 'company_user');
+          const pureStaff = await createUser(appDb, {
+            phone: nextUniqueTestPhone(),
+            displayName: '测试-他公司纯员工（测试）',
+            passwordHash,
+          });
+          await addTenantMember(appDb, tScope(otherTenant.id), {
+            userId: pureStaff.id,
+            kind: 'staff',
+            roleId: userRoleId,
+          });
+          const joined = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone: pureStaff.phone,
+              name: '测试-纯员工跨公司复用（测试）',
+              roleCode: 'company_readonly',
+              isActive: true,
+            },
+          });
+          expect(joined.statusCode).toBe(201);
+          const joinedBody = joined.json<{ roleCode: string; temporaryPassword?: string }>();
+          expect(joinedBody.roleCode).toBe('company_readonly');
+          expect(joinedBody).not.toHaveProperty('temporaryPassword');
+          const joinedRelation = await appDb.query<{ kind: string; is_active: boolean }>(
+            `SELECT kind, is_active FROM tenant_members
+             WHERE tenant_id = $1 AND user_id = $2`,
+            [fixture.tenantA.tenantId, pureStaff.id],
+          );
+          expect(joinedRelation.rows[0]).toMatchObject({ kind: 'staff', is_active: true });
+          const joinedLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: pureStaff.phone, password: ACCESS_TEST_PASSWORD },
+          });
+          expect(joinedLogin.statusCode).toBe(200);
+
+          // ④ 全新号码仍走一次性口令 + 首登强制改密。
+          const freshPhone = nextUniqueTestPhone();
+          const created = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers,
+            payload: {
+              phone: freshPhone,
+              name: '测试-全新号码（测试）',
+              roleCode: 'company_user',
+              isActive: true,
+            },
+          });
+          expect(created.statusCode).toBe(201);
+          const createdBody = created.json<{ temporaryPassword?: string }>();
+          expect(createdBody.temporaryPassword).toBeDefined();
+          const freshLogin = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone: freshPhone, password: createdBody.temporaryPassword ?? '' },
+          });
+          expect(freshLogin.statusCode).toBe(200);
+          expect(freshLogin.json<{ mustChangePassword: boolean }>().mustChangePassword).toBe(true);
+
+          // ⑤ 双向权限回归：无 manage 权限的角色不可调，未登录 401。
+          for (const user of [
+            fixture.users.specialUser,
+            fixture.users.plainUser,
+            fixture.users.readonlyInspector,
+            fixture.users.extOwner,
+          ]) {
+            const token = await loginToken(app, user.phone);
+            const denied = await app.inject({
+              method: 'POST',
+              url: '/company/members',
+              headers: headersFor(fixture.tenantA.tenantId, token),
+              payload: {
+                phone: nextUniqueTestPhone(),
+                name: '测试-无权限新增（测试）',
+                roleCode: 'company_user',
+              },
+            });
+            expect(denied.statusCode).toBe(403);
+            expect(denied.json<{ code: string }>().code).toBe('FORBIDDEN');
+          }
+          const unauthenticated = await app.inject({
+            method: 'POST',
+            url: '/company/members',
+            headers: { 'x-tenant-id': fixture.tenantA.tenantId },
+            payload: {},
+          });
+          expect(unauthenticated.statusCode).toBe(401);
+          expect(unauthenticated.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
