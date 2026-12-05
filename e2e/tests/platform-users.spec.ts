@@ -198,7 +198,6 @@ test.describe("F-91-7 全系统用户管理", () => {
   test("名册筛选、添加、编辑、并发冲突、启停全流程", async ({ page, request }) => {
     const suffix = uniqueSuffix()
     await loginAsPlatformAdmin(page)
-    const tenantId = await firstActiveTenantId(page, request)
     const headerTexts = (await page.getByRole("columnheader").allTextContents()).map((text) =>
       text.trim(),
     )
@@ -247,7 +246,7 @@ test.describe("F-91-7 全系统用户管理", () => {
 
       const editedName = `（测试）平台用户${suffix}甲改`
       await editDialog.getByLabel(/真实姓名/u).fill(editedName)
-      await editDialog.getByText("只读用户", { selector: "label" }).click()
+      await editDialog.locator("label").getByText("只读用户").click()
       await editDialog.getByRole("button", { name: "保存", exact: true }).click()
       await expect(page.getByText(editedName, { exact: true })).toBeVisible()
       await expect(rowByName(page, editedName).getByText("只读用户", { exact: true })).toBeVisible()
@@ -294,7 +293,7 @@ test.describe("F-91-7 全系统用户管理", () => {
 
       await rowByName(page, conflictName).getByRole("button", { name: /编辑/u }).click()
       const deactivateDialog = page.getByRole("dialog", { name: "编辑用户" })
-      await deactivateDialog.getByText("停用", { selector: "label", exact: true }).click()
+      await deactivateDialog.locator("label").getByText("停用", { exact: true }).click()
       await deactivateDialog.getByRole("button", { name: "保存", exact: true }).click()
       await expect(
         rowByName(page, conflictName).getByText("停用", { exact: true }),
@@ -302,7 +301,7 @@ test.describe("F-91-7 全系统用户管理", () => {
 
       await rowByName(page, conflictName).getByRole("button", { name: /编辑/u }).click()
       const enableDialog = page.getByRole("dialog", { name: "编辑用户" })
-      await enableDialog.getByText("启用", { selector: "label", exact: true }).click()
+      await enableDialog.locator("label").getByText("启用", { exact: true }).click()
       const finalName = `（测试）平台用户${suffix}甲启用`
       await enableDialog.getByLabel(/真实姓名/u).fill(finalName)
       await enableDialog.getByRole("button", { name: "保存", exact: true }).click()
