@@ -541,24 +541,15 @@ describe('F-97-1 参建单位账号化数据底座', () => {
           )
         ).rows;
 
-        // 「升级前」的旧程序不写新列，因此新列必须可空且对既有行为 NULL。
-        const partyNewBefore = await client.query<{
-          deleted_at: Date | null;
-          region_codes: string[] | null;
-        }>(`SELECT deleted_at, region_codes FROM parties WHERE id = $1`, [partyId]);
-        expect(partyNewBefore.rows[0]?.deleted_at).toBeNull();
-        expect(partyNewBefore.rows[0]?.region_codes).toBeNull();
-        const membersNewBefore = await client.query<{
-          id: string;
-          party_access: number | null;
-          deleted_at: Date | null;
-        }>(
-          `SELECT id, party_access, deleted_at FROM tenant_members
-           WHERE id = ANY($1::uuid[]) ORDER BY id`,
-          [[staffMember, externalMember]],
+        // 先确认重放出来的确实是「升级前」结构：本迁移新增的 4 个列此时都还不存在。
+        const newColumnsBefore = await client.query<{ count: string }>(
+          `SELECT count(*)::text AS count
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND ((table_name = 'tenant_members' AND column_name IN ('party_access', 'deleted_at'))
+               OR (table_name = 'parties' AND column_name IN ('deleted_at', 'region_codes')))`,
         );
-        expect(membersNewBefore.rows.map((row) => row.party_access)).toEqual([null, null]);
-        expect(membersNewBefore.rows.map((row) => row.deleted_at)).toEqual([null, null]);
+        expect(newColumnsBefore.rows[0]?.count).toBe('0');
 
         // 升级：执行本迁移文件，重复执行两次都必须成功且不改任何旧列值。
         const migrationSql = await readFile(MIGRATION_FILE, 'utf8');
@@ -577,6 +568,7 @@ describe('F-97-1 参建单位账号化数据底座', () => {
         ).rows;
         expect(membersAfter).toEqual(membersBefore);
 
+        // 升级前旧程序不写新列，因此新列必须可空且对既有行升级后仍为 NULL。
         const partyNewAfter = await client.query<{
           deleted_at: Date | null;
           region_codes: string[] | null;
