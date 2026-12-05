@@ -613,6 +613,7 @@ describe("PlatformUsersPage 编辑用户", () => {
     const disabledDetail: PlatformUserDetail = {
       ...NORMAL_DETAIL,
       status: "inactive",
+      memberActive: false,
       capabilities: { ...NORMAL_DETAIL.capabilities, canDelete: false },
     }
     const enabledDetail: PlatformUserDetail = { ...NORMAL_DETAIL, status: "active" }
@@ -633,14 +634,21 @@ describe("PlatformUsersPage 编辑用户", () => {
     const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
     await user.click(within(row).getByRole("button", { name: /编辑/u }))
     const dialog = await screen.findByRole("dialog")
+    expect(await within(dialog).findByRole("radio", { name: "停用" })).toBeChecked()
     await user.click(within(dialog).getByText("启用", { selector: "label" }))
     const nameInput = within(dialog).getByLabelText(/真实姓名/u)
     await user.clear(nameInput)
-    await user.type(nameInput, "测试-启用并改名（测试）")
+    await user.type(nameInput, "（测试）启用并改名")
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(
       await screen.findByText("该账号已被全局停用，确需启用请确认"),
     ).toBeInTheDocument()
+    expect(update).toHaveBeenNthCalledWith(1, "m-1", {
+      name: "（测试）启用并改名",
+      active: true,
+      updatedAt: disabledDetail.updatedAt,
+      rowSnapshot: { roleCode: "company_user", active: false },
+    })
 
     await user.click(screen.getByRole("button", { name: "确认启用账号" }))
     await waitFor(() => {

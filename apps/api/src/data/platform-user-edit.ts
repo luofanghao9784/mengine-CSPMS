@@ -15,9 +15,9 @@ import { findRoleIdByCode } from './tenant-members.ts';
  * F-91-5 平台编辑用户资料与本公司角色。
  *
  * 一个编辑弹窗对应一次**原子**保存：姓名、手机号、证件尾号属于全局用户；角色、启用状态
- * 属于选中的公司成员关系；同时改启用状态时在同一事务里调用 F-91-4 的事务内启停操作
- * （`applyPlatformUserStateInTransaction`）。任一项失败整体回滚，零部分写入、不吊销会话、
- * 不递增 `token_version`。
+ * 属于选中的公司成员关系。需要启停时在同一事务里调用 F-91-4 的
+ * `applyPlatformUserStateInTransaction`；即使公司或账号已停用，也可以停用仍启用的成员关系。
+ * 任一项失败整体回滚，零部分写入、不吊销会话、不递增 `token_version`。
  *
  * 资格规则只来自 F-91-1 的 `platformUserCapabilities`，事务内按最新数据重判：
  * 公司管理员/主管理员、平台账号、外部单位成员、非 staff 行一律零写入（403 或 404）。
@@ -30,9 +30,7 @@ export type PlatformEditableRoleCode = (typeof PLATFORM_USER_EDITABLE_ROLE_CODES
  * 并发校验用的成员关系快照。
  *
  * `active` 表示该行当前是否**整体可用**（成员、所属公司、全局账号均启用），
- * 与 F-91-1 详情里的 `status === 'active'` 同口径；客户端直接用详情里的
- * `roleCode` 与 `status` 拼出快照即可，不需要新增详情字段。
- * 提交的 `active`（目标状态）与当前整体可用状态不同时，才调用 F-91-4 的启停操作。
+ * 与 F-91-1 详情里的 `status === 'active'` 同口径；详情里的 `memberActive` 用于表单回填。
  */
 export interface PlatformUserEditRowSnapshot {
   readonly roleCode: string;
@@ -53,7 +51,7 @@ export interface PlatformUserEditInput {
   readonly idCardLast6?: string | null;
   /** 只改选中成员关系的角色；`undefined` 表示不改。 */
   readonly roleCode?: PlatformEditableRoleCode;
-  /** 目标整体可用状态；与当前相同则不调用启停、不吊销会话。 */
+  /** 成员关系的目标启用状态；`undefined` 表示不改，启用仍须遵守账号确认规则。 */
   readonly active?: boolean;
   /** 多公司用户改全局资料时必须显式为 true。 */
   readonly acknowledgeGlobalEffect: boolean;
@@ -287,10 +285,12 @@ async function editInTransaction(
     }
   }
 
-  // 只有真实状态变化才进入 F-91-4 的事务内启停：失败会抛错并让整个编辑事务回滚。
-  if (input.active !== undefined && input.active !== currentActive) {
+  // 启用沿用整体状态判断，账号全局停用时仍需确认；停用只看锁内的成员关系状态。
+  const shouldActivate = input.active === true && !currentActive;
+  const shouldDeactivate = input.active === false && row.member_active;
+  if (shouldActivate || shouldDeactivate) {
     await applyPlatformUserStateInTransaction(tx, scope, input.memberId, {
-      action: input.active ? 'activate' : 'deactivate',
+      action: shouldActivate ? 'activate' : 'deactivate',
       confirmEnableAccount: false,
     });
   }

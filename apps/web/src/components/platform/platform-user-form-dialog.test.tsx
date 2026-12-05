@@ -356,6 +356,7 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     const disabledDetail: PlatformUserDetail = {
       ...BASE_DETAIL,
       status: "inactive",
+      memberActive: false,
       capabilities: { ...BASE_DETAIL.capabilities, canDelete: false },
     }
     // B 已把角色改为只读并保存；A 的启用接口读回的就是这份最新资料。
@@ -382,15 +383,23 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     })
     await renderLoadedDialog(harness)
 
+    expect(screen.getByRole("radio", { name: "停用" })).toBeChecked()
     await user.click(screen.getByText("启用", { selector: "label" }))
     await user.click(screen.getByRole("radio", { name: "特殊用户" }))
     const nameInput = screen.getByLabelText(/真实姓名/u)
     await user.clear(nameInput)
-    await user.type(nameInput, "测试-启用改名（测试）")
+    await user.type(nameInput, "（测试）启用改名")
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(
       await screen.findByText("该账号已被全局停用，确需启用请确认"),
     ).toBeInTheDocument()
+    expect(harness.update).toHaveBeenNthCalledWith(1, "m-1", {
+      name: "（测试）启用改名",
+      roleCode: "company_special",
+      active: true,
+      updatedAt: disabledDetail.updatedAt,
+      rowSnapshot: { roleCode: "company_user", active: false },
+    })
 
     await user.click(screen.getByRole("button", { name: "确认启用账号" }))
     await waitFor(() => {
@@ -412,7 +421,7 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     })
     const payload = secondUpdatePayload(harness.update)
     expect(payload).toEqual({
-      name: "测试-启用改名（测试）",
+      name: "（测试）启用改名",
       updatedAt: activatedDetail.updatedAt,
       rowSnapshot: { roleCode: "company_readonly", active: true },
     })

@@ -5,7 +5,7 @@
  * 证件尾号「不改/清空」与同尾号两人可保存、撞号与创建同一对外错误且无副作用、
  * 公司 A 角色变化不改公司 B、多公司全局资料确认规则、管理员不能借普通行被改资料、
  * 旧资料/旧角色/旧状态 409、组合提交真实状态变化只吊销一次、
- * 任一项失败整体回滚、双向权限。
+ * 公司停用时仍可停用成员关系、已停用关系可只改资料、任一项失败整体回滚、双向权限。
  *
  * 本机没有测试库时由 `registerDatabaseSuite` 明确跳过，不在用例里写 skip。
  * 假数据姓名一律带「（测试）」标记，手机号用 `nextUniqueTestPhone()`。
@@ -1012,6 +1012,77 @@ describe('F-91-5 平台编辑用户资料与本公司角色', () => {
           expect(untouchedAfter.tokenVersion).toBe(untouchedBefore.tokenVersion);
           expect(untouchedAfter.activeSessions).toBe(1);
           expect((await me(h, untouchedSession)).statusCode).toBe(200);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '公司停用时改名并停用成员关系，公司恢复后关系仍停用',
+      async () => {
+        await withHarness('edit_disabled_tenant', async (h) => {
+          const { twoCompany: target } = await seedEditFixture(h.appDb, h.fixture);
+          const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+          const tenantId = h.fixture.tenantA.tenantId;
+          const name = '（测试）F91-5-公司停用时改名';
+
+          // 只停用公司 A；公司 C 的可用归属让全局账号保持启用。
+          await h.appDb.query('UPDATE tenants SET is_active = FALSE WHERE id = $1', [tenantId]);
+          const before = await detailOf(h, token, target.aMemberId);
+          expect(before.status).toBe('inactive');
+          expect(before.memberActive).toBe(true);
+
+          const response = await patch(h, token, target.aMemberId, editBody(before, {
+            name,
+            active: false,
+            acknowledgeGlobalEffect: true,
+          }));
+          expect(response.statusCode).toBe(200);
+          const saved = response.json<DetailBody>();
+          expect(saved.name).toBe(name);
+          expect(saved.memberActive).toBe(false);
+          expect(saved.accountDisabled).toBe(false);
+
+          const after = await userStateOf(h.appDb, target.userId, target.aMemberId);
+          expect(after.displayName).toBe(name);
+          expect(after.memberActive).toBe(false);
+
+          await h.appDb.query('UPDATE tenants SET is_active = TRUE WHERE id = $1', [tenantId]);
+          const restored = await detailOf(h, token, target.aMemberId);
+          expect(restored.memberActive).toBe(false);
+          expect(restored.status).toBe('inactive');
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '成员关系已停用时改名成功，重复提交 active:false 不触发停用',
+      async () => {
+        await withHarness('edit_inactive_member', async (h) => {
+          const { inactiveMember: target } = await seedEditFixture(h.appDb, h.fixture);
+          const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+          const name = '（测试）F91-5-已停用关系改名';
+          const before = await userStateOf(h.appDb, target.userId, target.memberId);
+          expect(before.memberActive).toBe(false);
+          expect(before.userActive).toBe(true);
+          const detail = await detailOf(h, token, target.memberId);
+
+          const response = await patch(h, token, target.memberId, editBody(detail, {
+            name,
+            active: false,
+          }));
+          expect(response.statusCode).toBe(200);
+          const saved = response.json<DetailBody>();
+          expect(saved.name).toBe(name);
+          expect(saved.memberActive).toBe(false);
+          expect(saved.status).toBe('inactive');
+
+          const after = await userStateOf(h.appDb, target.userId, target.memberId);
+          expect(after.displayName).toBe(name);
+          expect(after.memberActive).toBe(false);
+          expect(after.userActive).toBe(true);
+          expect(after.tokenVersion).toBe(before.tokenVersion);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
