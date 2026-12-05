@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { Plus } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
@@ -161,6 +161,12 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const [dirty, setDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
 
+  // 详情请求序号；新增、改点另一行、切 tab、关闭表单都会推进序号，使在途详情响应失效。
+  const detailRequestRef = useRef(0)
+  const invalidateDetailRequest = () => {
+    detailRequestRef.current += 1
+  }
+
   const [deleteTarget, setDeleteTarget] = useState<PartyListItem | null>(null)
   const [deleteError, setDeleteError] = useState<string | undefined>()
   const [deleting, setDeleting] = useState(false)
@@ -197,6 +203,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
 
   const handleTabChange = (value: string) => {
     if (!isPartyType(value)) return
+    invalidateDetailRequest()
     setTab(value)
     setPage(1)
     setActionError(undefined)
@@ -209,6 +216,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const openCreate = () => {
+    invalidateDetailRequest()
     setEditing(null)
     setValues(emptyValues())
     setSelectedProjectIds([])
@@ -219,9 +227,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const openEdit = async (row: PartyListItem) => {
+    const requestId = detailRequestRef.current + 1
+    detailRequestRef.current = requestId
     setActionError(undefined)
     // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
     const result = await getCompanyPartyDetail(row.id, row.type)
+    // 等待期间用户已新增、改点另一行、切 tab 或关闭表单时，过期响应一律丢弃。
+    if (detailRequestRef.current !== requestId) return
     if (!result.ok) {
       setActionError(errorMessage(result.error))
       return
@@ -237,9 +249,15 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const closeForm = () => {
+    invalidateDetailRequest()
     setDirty(false)
     setFormError(undefined)
     setEditing(null)
+  }
+
+  const handleFormOpenChange = (open: boolean) => {
+    if (!open) invalidateDetailRequest()
+    setFormOpen(open)
   }
 
   const handleFieldChange = (fieldId: string, value: string) => {
@@ -443,7 +461,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
 
       <FormDialog
         open={formOpen}
-        onOpenChange={setFormOpen}
+        onOpenChange={handleFormOpenChange}
         title={editing === null ? `新增${TABS.find((item) => item.value === tab)?.label ?? ""}` : "编辑参建单位"}
         description="单位资料与项目关联。"
         groups={formGroups}
