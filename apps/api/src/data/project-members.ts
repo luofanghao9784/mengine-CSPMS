@@ -139,6 +139,13 @@ async function loadProjectMemberCandidate(
   if (!user.isActive) {
     throw new DataError(DATA_ERROR_CODES.userInactive, '用户已停用，不能加入项目');
   }
+  if (tenantMember.kind === 'external' && tenantMember.partyId !== null) {
+    // 已软删单位不可再作为项目外部成员的单位；findPartyById 默认排除 deleted_at。
+    const party = await findPartyById(db, scope, tenantMember.partyId);
+    if (party === null) {
+      throw new DataError(DATA_ERROR_CODES.memberInactive, '所属单位已删除，不能加入项目');
+    }
+  }
   return tenantMember;
 }
 

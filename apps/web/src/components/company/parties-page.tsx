@@ -171,6 +171,10 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const [deleteError, setDeleteError] = useState<string | undefined>()
   const [deleting, setDeleting] = useState(false)
 
+  const [deactivateTarget, setDeactivateTarget] = useState<PartyListItem | null>(null)
+  const [deactivateError, setDeactivateError] = useState<string | undefined>()
+  const [deactivating, setDeactivating] = useState(false)
+
   useEffect(() => {
     const controller = new AbortController()
     setLoadState("loading")
@@ -294,12 +298,36 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     return undefined
   }
 
-  const handleToggleActive = async (row: PartyListItem, checked: boolean) => {
+  const applyToggleActive = async (row: PartyListItem, checked: boolean) => {
     const result = await updateCompanyParty(row.id, row.type, { isActive: checked })
     if (!result.ok) {
       setActionError(errorMessage(result.error))
       return
     }
+    setActionError(undefined)
+    refresh()
+  }
+
+  const handleToggleActive = (row: PartyListItem, checked: boolean) => {
+    if (!checked) {
+      setDeactivateError(undefined)
+      setDeactivateTarget(row)
+      return
+    }
+    void applyToggleActive(row, true)
+  }
+
+  const confirmDeactivate = async () => {
+    if (deactivateTarget === null) return
+    setDeactivating(true)
+    const result = await updateCompanyParty(deactivateTarget.id, deactivateTarget.type, { isActive: false })
+    setDeactivating(false)
+    if (!result.ok) {
+      setDeactivateError(errorMessage(result.error))
+      return
+    }
+    setDeactivateTarget(null)
+    setDeactivateError(undefined)
     setActionError(undefined)
     refresh()
   }
@@ -511,8 +539,49 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
               }}
             />
           </div>
+          <p className="text-xs text-muted-foreground">
+            停用后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。
+          </p>
         </div>
       </FormDialog>
+
+      <Dialog
+        open={deactivateTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeactivateTarget(null)
+            setDeactivateError(undefined)
+          }
+        }}
+      >
+        <DialogContent showCloseButton={false} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>停用参建单位？</DialogTitle>
+            <DialogDescription>
+              停用「{deactivateTarget?.name ?? ""}」后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。
+            </DialogDescription>
+          </DialogHeader>
+          {deactivateError ? (
+            <p role="alert" className="text-xs text-destructive">
+              {deactivateError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDeactivateTarget(null)
+                setDeactivateError(undefined)
+              }}
+            >
+              取消
+            </Button>
+            <Button variant="destructive" disabled={deactivating} onClick={() => void confirmDeactivate()}>
+              {deactivating ? "停用中…" : "确认停用"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={deleteTarget !== null}
@@ -527,7 +596,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
           <DialogHeader>
             <DialogTitle>删除参建单位？</DialogTitle>
             <DialogDescription>
-              将删除「{deleteTarget?.name ?? ""}」及其项目关联，此操作不可恢复。
+              仅在没有联系人账号、项目成员和施工人员引用时可删除；删除后「{deleteTarget?.name ?? ""}」不再出现在列表与选项中。
             </DialogDescription>
           </DialogHeader>
           {deleteError ? (

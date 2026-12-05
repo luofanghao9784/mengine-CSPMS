@@ -359,7 +359,8 @@ export async function listProjectUnitNames(
     `SELECT DISTINCT p.name
      FROM project_parties pp
      INNER JOIN parties p ON p.tenant_id = pp.tenant_id AND p.id = pp.party_id
-     WHERE pp.tenant_id = $1 AND pp.project_id = $2 AND p.is_active
+     WHERE pp.tenant_id = $1 AND pp.project_id = $2
+       AND p.is_active AND p.deleted_at IS NULL
      ORDER BY p.name`,
     [scope.tenantId, scope.projectId],
   );

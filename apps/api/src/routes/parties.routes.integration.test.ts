@@ -802,17 +802,40 @@ describe('F-36 参建单位接口', () => {
         });
         expect(deleted.statusCode).toBe(204);
 
-        const partyCount = await db.query<{ count: string }>(
-          `SELECT count(*)::text AS count FROM parties WHERE tenant_id = $1 AND id = $2`,
+        const softDeleted = await db.query<{ is_active: boolean; deleted_at: Date | null }>(
+          `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantA.tenantId, removable.id],
         );
-        expect(partyCount.rows[0]?.count).toBe('0');
+        // 契约变化：删除改为软删，物理行保留，但正常查询不再出现。
+        expect(softDeleted.rows).toHaveLength(1);
+        expect(softDeleted.rows[0]?.is_active).toBe(false);
+        expect(softDeleted.rows[0]?.deleted_at).not.toBeNull();
         const linkCount = await db.query<{ count: string }>(
           `SELECT count(*)::text AS count FROM project_parties
            WHERE tenant_id = $1 AND party_id = $2`,
           [tenantA.tenantId, removable.id],
         );
+        // 没有任何项目成员行引用这条关联，软删时清理关联。
         expect(linkCount.rows[0]?.count).toBe('0');
+        const projectKept = await db.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM projects WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, tenantA.projectAId],
+        );
+        expect(projectKept.rows[0]?.count).toBe('1');
+        const listAfterDelete = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=owner&search=${encodeURIComponent('可删除单位')}`,
+        );
+        expect(listAfterDelete.total).toBe(0);
+        expect(listAfterDelete.items).toEqual([]);
+        const detailAfterDelete = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${removable.id}?type=owner`,
+          headers: adminHeaders,
+        });
+        expect(detailAfterDelete.statusCode).toBe(404);
 
         const partyOwner = await createParty(db, tScope(tenantA.tenantId), {
           type: 'owner',
@@ -843,13 +866,22 @@ describe('F-36 参建单位接口', () => {
           headers: adminHeaders,
         });
         expect(inUse.statusCode).toBe(409);
-        expect(inUse.json<{ code: string }>().code).toBe('PARTY_IN_USE');
+        expect(inUse.json<{ code: string; message: string }>()).toMatchObject({
+          code: 'PARTY_IN_USE',
+          message: '该单位仍有外部联系人账号，不能删除',
+        });
 
-        const stillThere = await db.query<{ count: string }>(
-          `SELECT count(*)::text AS count FROM parties WHERE tenant_id = $1 AND id = $2`,
+        const stillThere = await db.query<{
+          is_active: boolean;
+          deleted_at: Date | null;
+        }>(
+          `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantA.tenantId, partyOwner.id],
         );
-        expect(stillThere.rows[0]?.count).toBe('1');
+        // 预检失败零写入：单位行与软删标记保持原样。
+        expect(stillThere.rows).toHaveLength(1);
+        expect(stillThere.rows[0]?.is_active).toBe(true);
+        expect(stillThere.rows[0]?.deleted_at).toBeNull();
       });
     });
 
@@ -878,13 +910,18 @@ describe('F-36 参建单位接口', () => {
           headers: adminHeaders,
         });
         expect(inUse.statusCode).toBe(409);
-        expect(inUse.json<{ code: string }>().code).toBe('PARTY_IN_USE');
+        expect(inUse.json<{ code: string; message: string }>()).toMatchObject({
+          code: 'PARTY_IN_USE',
+          message: '该单位仍有外部联系人账号，不能删除',
+        });
 
-        const stillThere = await db.query<{ count: string }>(
-          `SELECT count(*)::text AS count FROM parties WHERE tenant_id = $1 AND id = $2`,
+        const stillThere = await db.query<{ is_active: boolean; deleted_at: Date | null }>(
+          `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantA.tenantId, onlyContact.id],
         );
-        expect(stillThere.rows[0]?.count).toBe('1');
+        expect(stillThere.rows).toHaveLength(1);
+        expect(stillThere.rows[0]?.is_active).toBe(true);
+        expect(stillThere.rows[0]?.deleted_at).toBeNull();
 
         const noRefs = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
           type: 'authority',
@@ -896,11 +933,22 @@ describe('F-36 参建单位接口', () => {
           headers: adminHeaders,
         });
         expect(deleted.statusCode).toBe(204);
-        const gone = await db.query<{ count: string }>(
-          `SELECT count(*)::text AS count FROM parties WHERE tenant_id = $1 AND id = $2`,
+        const gone = await db.query<{ is_active: boolean; deleted_at: Date | null }>(
+          `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantA.tenantId, noRefs.id],
         );
-        expect(gone.rows[0]?.count).toBe('0');
+        // 契约变化：不再物理删除，改为软删留行。
+        expect(gone.rows).toHaveLength(1);
+        expect(gone.rows[0]?.is_active).toBe(false);
+        expect(gone.rows[0]?.deleted_at).not.toBeNull();
+        const noRefsList = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=authority&search=${encodeURIComponent('无挂靠可删')}`,
+        );
+        expect(noRefsList.total).toBe(0);
+        expect(noRefsList.items).toEqual([]);
       });
     });
 

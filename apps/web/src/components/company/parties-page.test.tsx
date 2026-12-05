@@ -177,6 +177,11 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).queryByText("关联项目")).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(
+        "停用后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。",
+      ),
+    ).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
 
     await user.click(screen.getByRole("tab", { name: "建设单位" }))
@@ -346,12 +351,65 @@ describe("F-36 参建单位页面", () => {
 
     await user.click(screen.getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    expect(
+      within(dialog).getByText(
+        "仅在没有联系人账号、项目成员和施工人员引用时可删除；删除后「测试-主管部门（演示）」不再出现在列表与选项中。",
+      ),
+    ).toBeInTheDocument()
     expect(deleteCompanyParty).not.toHaveBeenCalled()
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
     await waitFor(() => {
       expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority", "authority")
     })
+  })
+
+  it("行内停用单位需二次确认，说明联系人会话立即失效且不自动恢复", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    const row = screen.getByText("测试-主管部门（演示）").closest("tr")
+    expect(row).not.toBeNull()
+    const toggle = within(row as HTMLTableRowElement).getByRole("switch", {
+      name: "测试-主管部门（演示） 启用状态",
+    })
+    await user.click(toggle)
+
+    const dialog = await screen.findByRole("dialog", { name: "停用参建单位？" })
+    expect(within(dialog).getByText(/该单位所有联系人账号会立即退出登录/u)).toBeInTheDocument()
+    expect(within(dialog).getByText(/重新启用不会自动恢复联系人账号与项目岗位/u)).toBeInTheDocument()
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "确认停用" }))
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledWith("party-authority", "authority", {
+        isActive: false,
+      })
+    })
+  })
+
+  it("删除遇 409 时在确认框内显示接口返回的原因文案", async () => {
+    const user = userEvent.setup()
+    vi.mocked(deleteCompanyParty).mockResolvedValue({
+      ok: false,
+      error: new ApiError("该单位仍有外部联系人账号，不能删除", {
+        code: "PARTY_IN_USE",
+        status: 409,
+        requestId: "req-delete-in-use",
+      }),
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+
+    await user.click(screen.getByRole("button", { name: "删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    expect(
+      await within(dialog).findByText("该单位仍有外部联系人账号，不能删除"),
+    ).toBeInTheDocument()
+    expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority", "authority")
   })
 
   it("编辑从详情回填真实资料、项目与启用状态，脱敏电话不回填", async () => {
