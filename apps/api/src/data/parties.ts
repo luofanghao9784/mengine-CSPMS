@@ -21,6 +21,7 @@ interface PartyRow {
 interface PartyListRow extends PartyRow {
   project_ids: string[] | null;
   project_count: number;
+  worker_count: number;
 }
 
 const PARTY_COLUMNS = `id, tenant_id, type, name, credit_code, region,
@@ -30,7 +31,11 @@ const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.
   p.contact_name, p.contact_phone, p.remark, p.is_active, p.created_at, p.updated_at,
   COALESCE(array_agg(pp.project_id::text) FILTER (WHERE pp.project_id IS NOT NULL), ARRAY[]::text[])
     AS project_ids,
-  count(pp.project_id)::int AS project_count`;
+  count(pp.project_id)::int AS project_count,
+  COALESCE((
+    SELECT count(*)::int FROM construction_workers cw
+    WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
+  ), 0) AS worker_count`;
 
 function toPartyRecord(row: PartyRow): PartyRecord {
   return {
@@ -54,6 +59,7 @@ function toPartyListItem(row: PartyListRow): PartyListItem {
     ...toPartyRecord(row),
     projectIds: row.project_ids ?? [],
     projectCount: row.project_count,
+    workerCount: row.worker_count,
   };
 }
 

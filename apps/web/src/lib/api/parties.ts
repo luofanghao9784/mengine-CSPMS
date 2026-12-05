@@ -14,6 +14,8 @@ export interface PartyListItem {
   readonly isActive: boolean
   readonly projectIds: readonly string[]
   readonly projectCount: number
+  /** 施工人数（F-97-3）：后端按本租户花名册行数返回，零人为 0。 */
+  readonly workerCount: number
 }
 
 export interface PartyListResponse {

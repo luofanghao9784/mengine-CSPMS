@@ -310,8 +310,8 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       base.push({ id: "creditCode", header: "信用代码", render: (row) => row.creditCode ?? "—" })
     }
     if (tab === "contractor") {
-      // 施工人员花名册尚未实现，先显示 0（后续任务接入花名册后再统计）。
-      base.push({ id: "workerCount", header: "施工人数", render: () => "0" })
+      // 施工人数来自后端按本租户花名册行数的统计；零人时展示 0。
+      base.push({ id: "workerCount", header: "施工人数", render: (row) => String(row.workerCount) })
     }
     base.push(
       { id: "contactName", header: "联系人", render: (row) => row.contactName ?? "—" },

@@ -110,6 +110,7 @@ beforeEach(() => {
           isActive: true,
           projectIds: [],
           projectCount: 0,
+          workerCount: 0,
         },
       ],
       total: 1,

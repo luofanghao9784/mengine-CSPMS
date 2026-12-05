@@ -37,6 +37,7 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     isActive: true,
     projectIds: [],
     projectCount: 0,
+    workerCount: 0,
   },
   owner: {
     id: "party-owner",
@@ -50,6 +51,7 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     isActive: true,
     projectIds: [PROJECTS[0]!.id],
     projectCount: 1,
+    workerCount: 2,
   },
   contractor: {
     id: "party-contractor",
@@ -63,6 +65,7 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     isActive: false,
     projectIds: [PROJECTS[0]!.id, PROJECTS[1]!.id],
     projectCount: 2,
+    workerCount: 3,
   },
 }
 
@@ -87,16 +90,61 @@ describe("F-36 参建单位页面", () => {
     await screen.findByText("测试-主管部门（演示）")
     expect(screen.getByRole("columnheader", { name: "地区" })).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
+    // 主管 tab 不显示施工人数列。
+    expect(screen.queryByRole("columnheader", { name: "施工人数" })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("tab", { name: "建设单位" }))
     await screen.findByText("测试-建设单位（演示）")
     expect(screen.getByRole("columnheader", { name: "信用代码" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "关联项目数" })).toBeInTheDocument()
+    // 建设 tab 不显示施工人数列。
+    expect(screen.queryByRole("columnheader", { name: "施工人数" })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole("tab", { name: "施工单位" }))
     await screen.findByText("测试-施工单位（演示）")
     expect(screen.getByRole("columnheader", { name: "施工人数" })).toBeInTheDocument()
+    // 施工人数取接口返回的真实值，不再是固定 0。
+    const contractorRow = screen.getByText("测试-施工单位（演示）").closest("tr")
+    expect(contractorRow).not.toBeNull()
+    expect(within(contractorRow as HTMLTableRowElement).getByText("3")).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
+  })
+
+  it("施工人数按接口返回值展示，零人显示 0", async () => {
+    const user = userEvent.setup()
+    vi.mocked(listCompanyParties).mockImplementation(async ({ type }) => ({
+      ok: true,
+      data:
+        type === "contractor"
+          ? {
+              items: [
+                ROWS.contractor,
+                {
+                  ...ROWS.contractor,
+                  id: "party-contractor-zero",
+                  name: "测试-零人施工单位（演示）",
+                  projectIds: [],
+                  projectCount: 0,
+                  workerCount: 0,
+                },
+              ],
+              total: 2,
+              page: 1,
+              pageSize: 10,
+            }
+          : { items: [ROWS[type]], total: 1, page: 1, pageSize: 10 },
+    }))
+    render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText("测试-施工单位（演示）")
+
+    const threeRow = screen.getByText("测试-施工单位（演示）").closest("tr")
+    const zeroRow = screen.getByText("测试-零人施工单位（演示）").closest("tr")
+    expect(threeRow).not.toBeNull()
+    expect(zeroRow).not.toBeNull()
+    expect(within(threeRow as HTMLTableRowElement).getByText("3")).toBeInTheDocument()
+    expect(within(zeroRow as HTMLTableRowElement).getByText("0")).toBeInTheDocument()
   })
 
   it("验收 9：表单字段随 tab 变化，项目多选仅建设单位/施工单位显示", async () => {

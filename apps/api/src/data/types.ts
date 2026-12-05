@@ -98,6 +98,12 @@ export interface PartyRecord {
 export interface PartyListItem extends PartyRecord {
   readonly projectIds: readonly string[];
   readonly projectCount: number;
+  /**
+   * 施工人数（F-97-3）：本租户花名册中 `party_id` 指向该单位的现存行数。
+   * 三种单位类型都会返回该字段；非施工单位通常为 0，前端只在施工 tab 显示。
+   * 计数与项目关联、联系人无关，零人时为整数 0，不会为 null。
+   */
+  readonly workerCount: number;
 }
 
 export type ProjectPosition =
