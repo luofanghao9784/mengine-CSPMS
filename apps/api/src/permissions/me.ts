@@ -1,10 +1,11 @@
-import { redactPhone } from '@mengine/shared';
+import { redactPhone, type ProjectPermissionCode, type ProjectRoleCode } from '@mengine/shared';
 
 import type { Db } from '../data/db.ts';
 import { listActiveProjectMembershipsForUser } from '../data/project-access.ts';
 import { listActiveTenantMembershipsForUser } from '../data/tenant-access.ts';
 import { findUserById } from '../data/users.ts';
 import { computeLanding } from './compute-landing.ts';
+import { effectiveProjectPermissions } from './effective-project-permissions.ts';
 import { listVisibleProjects, scopeFromActiveMembership } from './scope.ts';
 import { tenantPermissionsForMember } from './tenant-permissions.ts';
 
@@ -62,8 +63,24 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
 
   const memberProjects = await listActiveProjectMembershipsForUser(db, userId);
   const projectById = new Map<string, MeProject>();
+  const projectPermissionsById = new Map<string, readonly ProjectPermissionCode[]>();
 
   for (const entry of memberProjects) {
+    if (entry.member.memberKind === 'external') {
+      const effective = effectiveProjectPermissions({
+        accessAllowed: true,
+        tenantRoleCode: null,
+        projectRoleCode: entry.member.roleCode as ProjectRoleCode,
+        isActiveProjectMember: true,
+        isExternalMember: true,
+        externalPartyType: entry.member.partyType,
+        externalPartyAccess: entry.member.partyAccess,
+      });
+      if (effective === null || effective.length === 0) {
+        continue;
+      }
+      projectPermissionsById.set(entry.project.id, effective);
+    }
     projectById.set(entry.project.id, {
       projectId: entry.project.id,
       tenantId: entry.project.tenantId,
@@ -77,6 +94,10 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
   }
 
   for (const membership of memberships) {
+    // F-97-4：外部账号没有「公司管理员可见项目」这一路径；补充循环必须跳过。
+    if (membership.kind === 'external') {
+      continue;
+    }
     const scope = scopeFromActiveMembership(membership);
     const visible = await listVisibleProjects(db, scope, {
       userId,
@@ -105,7 +126,12 @@ export async function buildMeResponse(db: Db, userId: string): Promise<MeRespons
   const landing = computeLanding({
     isPlatformAdmin: user.isPlatformAdmin,
     tenants,
-    projects,
+    projects: projects.map((project) => {
+      const permissions = projectPermissionsById.get(project.projectId);
+      return permissions === undefined
+        ? { projectId: project.projectId }
+        : { projectId: project.projectId, permissions };
+    }),
   });
 
   return {
