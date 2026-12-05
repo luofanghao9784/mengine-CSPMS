@@ -57,6 +57,24 @@ export async function findUserById(db: Db, userId: string): Promise<UserRecord |
 }
 
 /**
+ * 跨租户只读判定：该用户是否在任何租户有外部单位成员关系（含已停用）。
+ *
+ * 身份互斥规则（J-03）：外部单位联系人账号不得反向复用为员工或主管理员。
+ * 只返回布尔，不返回租户 ID、单位 ID 或名称，避免把跨租户存在性带进错误响应。
+ */
+export async function userHasExternalMembership(db: Db, userId: string): Promise<boolean> {
+  const result = await db.query<{ has_external: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1
+       FROM tenant_members tm
+       WHERE tm.user_id = $1 AND tm.kind = 'external'
+     ) AS has_external`,
+    [userId],
+  );
+  return result.rows[0]?.has_external === true;
+}
+
+/**
  * 仅用于登录口令校验；返回含 `password_hash` 的凭据行。
  * 调用方不得在响应体里回传哈希。
  */

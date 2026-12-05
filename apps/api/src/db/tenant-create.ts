@@ -6,9 +6,13 @@ import { access, open, unlink } from 'node:fs/promises';
 import { hashPassword } from '../auth/password.ts';
 import { createDb } from '../data/db.ts';
 import { DATA_ERROR_CODES, DataError } from '../data/errors.ts';
-import { findRoleIdByCode, provisionTenantOwnerMember } from '../data/tenant-members.ts';
+import { decideReuseExistingUser } from '../data/member-rules.ts';
+import {
+  findRoleIdByCode,
+  provisionTenantOwnerMember,
+} from '../data/tenant-members.ts';
 import { createTenant, findTenantByNameForUpdate, tenantHasActiveOwner } from '../data/tenants.ts';
-import { createUser, findUserByPhone } from '../data/users.ts';
+import { createUser, findUserByPhone, userHasExternalMembership } from '../data/users.ts';
 import {
   assertCredentialsFileOutsideRepo,
   assertCredentialsParentWritable,
@@ -183,6 +187,18 @@ export async function runTenantCreate(
         wroteNewPassword = false;
         if (!ownerUser.isActive) {
           throw new DataError(DATA_ERROR_CODES.userInactive, '指定电话的用户已停用，不能设为主管理员');
+        }
+        // F-97-2：外部单位联系人账号不得反向开为主管理员；在任何写入前判定。
+        const decision = decideReuseExistingUser({
+          userExists: true,
+          hasExternalMembership: await userHasExternalMembership(tx, ownerUser.id),
+          alreadyCompanyMember: false,
+        });
+        if (decision.kind === 'reject_external_membership') {
+          throw new DataError(
+            DATA_ERROR_CODES.memberPhoneExists,
+            '指定电话的用户已是外部单位联系人，不能设为主管理员',
+          );
         }
         await tx.query(`UPDATE users SET display_name = $2 WHERE id = $1`, [ownerUser.id, parsed.ownerName]);
       }

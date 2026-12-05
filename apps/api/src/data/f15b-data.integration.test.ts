@@ -19,6 +19,7 @@ import {
 import { createDb } from './db.ts';
 import { DATA_ERROR_CODES } from './errors.ts';
 import { promoteMemberToCompanyAdmin, transferOwnership } from './member-rules.ts';
+import { createParty } from './parties.ts';
 import {
   addTenantMember,
   findRoleIdByCode,
@@ -675,6 +676,106 @@ describe('需要真实数据库：F-15b 数据层', () => {
         expect(owner.rows[0]?.must_change_password).toBe(false);
         expect(owner.rows[0]?.password_hash).toBe(originalHash);
         expect(owner.rows[0]?.display_name).toBe('测试-复用主管理（演示）');
+        await db.close();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await dropSchema(config.migrationUrl, schema);
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('外部单位联系人号码不能开为主管理员：失败且零写入', async () => {
+      const schema = `${config.schema}_tenant_external_owner`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const dir = await mkdtemp(path.join(tmpdir(), 'mengine-creds-external-'));
+      const credentialsFile = path.join(dir, 'owner-external.txt');
+      const phone = '10000007008';
+      const externalTenantName = '测试-外部联系人所属租户（测试）';
+      const externalPartyName = '测试-外部联系人所属单位（测试）';
+      const newTenantName = '测试-外部号码开通租户（测试）';
+      const originalDisplayName = '测试-外部联系人本人（测试）';
+      const originalPassword = '测试-外部联系人口令-仅用例';
+      const originalHash = await hashPassword(originalPassword);
+      try {
+        const seeded = createDb(url);
+        const user = await createUser(seeded, {
+          phone,
+          displayName: originalDisplayName,
+          passwordHash: originalHash,
+        });
+        const externalTenant = await createTenant(seeded, externalTenantName);
+        const party = await createParty(seeded, tScope(externalTenant.id), {
+          type: 'owner',
+          name: externalPartyName,
+        });
+        await addTenantMember(seeded, tScope(externalTenant.id), {
+          userId: user.id,
+          kind: 'external',
+          partyId: party.id,
+          isActive: false,
+        });
+        const beforeUser = await seeded.query<{
+          display_name: string;
+          password_hash: string;
+          token_version: number;
+        }>(
+          `SELECT display_name, password_hash, token_version FROM users WHERE id = $1`,
+          [user.id],
+        );
+        const beforeTotals = await seeded.query<{ tenants: number; members: number }>(
+          `SELECT (SELECT count(*)::int FROM tenants) AS tenants,
+                  (SELECT count(*)::int FROM tenant_members) AS members`,
+        );
+        await seeded.close();
+
+        const { code, output } = await runCli(
+          [
+            'tenant:create',
+            '--name',
+            newTenantName,
+            '--owner-phone',
+            phone,
+            '--owner-name',
+            '测试-外部号码主管理（测试）',
+            '--credentials-file',
+            credentialsFile,
+          ],
+          { DATABASE_URL: url, APP_ENV: 'test' },
+        );
+        expect(code).not.toBe(0);
+        expect(output).not.toContain('已写入凭据文件');
+        expect(output).not.toContain(phone);
+        expect(output).not.toContain(externalTenantName);
+        expect(output).not.toContain(externalPartyName);
+        expect(output).toContain('不能设为主管理员');
+        const credentials = await readFile(credentialsFile, 'utf8').catch(() => null);
+        expect(credentials).toBeNull();
+
+        const db = createDb(url);
+        const createdTenants = await db.query<{ count: number }>(
+          `SELECT count(*)::int AS count FROM tenants WHERE name = $1`,
+          [newTenantName],
+        );
+        expect(createdTenants.rows[0]?.count).toBe(0);
+        const afterUser = await db.query<{
+          display_name: string;
+          password_hash: string;
+          token_version: number;
+        }>(
+          `SELECT display_name, password_hash, token_version FROM users WHERE id = $1`,
+          [user.id],
+        );
+        expect(afterUser.rows).toEqual(beforeUser.rows);
+        const afterTotals = await db.query<{ tenants: number; members: number }>(
+          `SELECT (SELECT count(*)::int FROM tenants) AS tenants,
+                  (SELECT count(*)::int FROM tenant_members) AS members`,
+        );
+        expect(afterTotals.rows).toEqual(beforeTotals.rows);
+        const membership = await db.query<{ kind: string; is_active: boolean; is_owner: boolean }>(
+          `SELECT kind, is_active, is_owner FROM tenant_members WHERE user_id = $1`,
+          [user.id],
+        );
+        expect(membership.rows).toHaveLength(1);
+        expect(membership.rows[0]).toMatchObject({ kind: 'external', is_active: false, is_owner: false });
         await db.close();
       } finally {
         await rm(dir, { recursive: true, force: true });

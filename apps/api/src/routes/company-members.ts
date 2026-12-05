@@ -28,6 +28,7 @@ import {
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import { decideReuseExistingUser } from '../data/member-rules.ts';
 import {
   clearCompanyMemberSignature,
   findCompanyMemberSignature,
@@ -44,6 +45,7 @@ import {
   findUserByPhone,
   generateOneTimePassword,
   resetUserPassword,
+  userHasExternalMembership,
 } from '../data/users.ts';
 import type { ApiEnv } from '../env.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
@@ -1112,7 +1114,16 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
             });
           } else {
             const existing = await findCompanyMemberByUser(tx, scope, user.id);
-            if (existing !== null) {
+            // F-97-2：外部单位账号（任何租户、含已停用）不得按同号加入员工名册。
+            const decision = decideReuseExistingUser({
+              userExists: true,
+              hasExternalMembership: await userHasExternalMembership(tx, user.id),
+              alreadyCompanyMember: existing !== null,
+            });
+            if (decision.kind === 'reject_external_membership') {
+              throw new DataError(DATA_ERROR_CODES.memberPhoneExists, '手机号已存在');
+            }
+            if (decision.kind === 'reject_already_company_member') {
               throw new DataError(DATA_ERROR_CODES.memberAlreadyExists, '该用户已是本公司成员');
             }
           }

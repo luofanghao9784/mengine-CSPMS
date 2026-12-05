@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { defineRoleMatrix } from '@mengine/shared';
 
 import { DATA_ERROR_CODES, DataError } from './errors.ts';
-import { assertCanManageCompanyAdmin } from './member-rules.ts';
+import { assertCanManageCompanyAdmin, decideReuseExistingUser } from './member-rules.ts';
 
 const TENANT_A = '00000000-0000-4000-8000-0000000000aa';
 const TENANT_B = '00000000-0000-4000-8000-0000000000bb';
@@ -66,5 +66,37 @@ describe('assertCanManageCompanyAdmin', () => {
         dataError.code === DATA_ERROR_CODES.notOwner || dataError.code === DATA_ERROR_CODES.wrongTenant,
       ).toBe(true);
     }
+  });
+});
+
+describe('decideReuseExistingUser', () => {
+  it.each([
+    {
+      name: '号码不存在新建用户',
+      input: { userExists: false, hasExternalMembership: false, alreadyCompanyMember: false },
+      expected: 'create_new',
+    },
+    {
+      name: '纯员工跨公司复用',
+      input: { userExists: true, hasExternalMembership: false, alreadyCompanyMember: false },
+      expected: 'reuse',
+    },
+    {
+      name: '他公司外部账号拒绝',
+      input: { userExists: true, hasExternalMembership: true, alreadyCompanyMember: false },
+      expected: 'reject_external_membership',
+    },
+    {
+      name: '本公司外部账号也拒绝',
+      input: { userExists: true, hasExternalMembership: true, alreadyCompanyMember: true },
+      expected: 'reject_external_membership',
+    },
+    {
+      name: '已是本公司员工拒绝',
+      input: { userExists: true, hasExternalMembership: false, alreadyCompanyMember: true },
+      expected: 'reject_already_company_member',
+    },
+  ])('$name', ({ input, expected }) => {
+    expect(decideReuseExistingUser(input)).toEqual({ kind: expected });
   });
 });
