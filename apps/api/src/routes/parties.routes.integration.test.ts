@@ -8,6 +8,7 @@ import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
+import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   type DatabaseSuite,
@@ -55,6 +56,7 @@ interface PartyBody {
   isActive: boolean;
   projectIds: string[];
   projectCount: number;
+  workerCount: number;
 }
 
 interface PartyListBody {
@@ -136,6 +138,23 @@ async function listViaApi(
   });
   expect(response.statusCode).toBe(200);
   return response.json<PartyListBody>();
+}
+
+/** 通过现有施工人员接口造花名册数据；手机号用公共假号码助手，避免撞固定值。 */
+async function createWorkerViaApi(
+  handle: AppHandle,
+  token: string,
+  tenantId: string,
+  payload: Record<string, unknown>,
+): Promise<{ id: string }> {
+  const response = await handle.app.inject({
+    method: 'POST',
+    url: '/company/workers',
+    headers: headers(token, tenantId),
+    payload: { tel: nextUniqueTestPhone(), ...payload },
+  });
+  expect(response.statusCode).toBe(201);
+  return response.json<{ id: string }>();
 }
 
 describe('F-36 参建单位接口', () => {
@@ -237,6 +256,144 @@ describe('F-36 参建单位接口', () => {
         );
         expect(contractor.items[0]?.projectCount).toBe(2);
         expect(contractor.items[0]?.contactPhone).toBeNull();
+      });
+    });
+
+    it('F-97-3：施工人数按本租户花名册行数统计，不与项目关联相乘', async () => {
+      await withPartiesApp(database, 'worker_count', async ({ handle, fixture, tokens }) => {
+        const { tenantA, tenantB } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+        const search = encodeURIComponent('施工人数单位');
+
+        // 甲单位关联两个项目、乙单位零人：用于验证人数不被项目关联放大。
+        const contractor = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'contractor',
+          name: '测试-施工人数单位甲（测试）',
+          projectIds: [tenantA.projectAId, tenantA.projectBId],
+        });
+        const zeroContractor = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'contractor',
+          name: '测试-施工人数单位乙（测试）',
+        });
+        expect(contractor.projectCount).toBe(2);
+        expect(contractor.workerCount).toBe(0);
+
+        // 3 名工人分属甲单位的两个项目；项目关联为 2，人数应为 3 而不是 6。
+        const workerA = await createWorkerViaApi(handle, tokens.admin, tenantA.tenantId, {
+          name: '测试-施工人数工人甲（测试）',
+          partyId: contractor.id,
+          projectId: tenantA.projectAId,
+        });
+        const workerB = await createWorkerViaApi(handle, tokens.admin, tenantA.tenantId, {
+          name: '测试-施工人数工人乙（测试）',
+          partyId: contractor.id,
+          projectId: tenantA.projectAId,
+        });
+        await createWorkerViaApi(handle, tokens.admin, tenantA.tenantId, {
+          name: '测试-施工人数工人丙（测试）',
+          partyId: contractor.id,
+          projectId: tenantA.projectBId,
+        });
+
+        const initial = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=contractor&search=${search}`,
+        );
+        const initialA = initial.items.find((item) => item.id === contractor.id);
+        const initialZero = initial.items.find((item) => item.id === zeroContractor.id);
+        expect(initialA?.workerCount).toBe(3);
+        expect(initialA?.projectCount).toBe(2);
+        expect(initialZero?.workerCount).toBe(0);
+        expect(typeof initialZero?.workerCount).toBe('number');
+
+        // 把 1 名工人改到乙单位：甲 3→2，乙 0→1。
+        const moved = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/workers/${workerA.id}`,
+          headers: adminHeaders,
+          payload: { partyId: zeroContractor.id },
+        });
+        expect(moved.statusCode).toBe(200);
+        expect(moved.json<{ partyId: string }>().partyId).toBe(zeroContractor.id);
+
+        const afterMove = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=contractor&search=${search}`,
+        );
+        expect(afterMove.items.find((item) => item.id === contractor.id)?.workerCount).toBe(2);
+        expect(afterMove.items.find((item) => item.id === zeroContractor.id)?.workerCount).toBe(1);
+
+        // 删除 1 名工人后甲单位人数减少。
+        const deleted = await handle.app.inject({
+          method: 'POST',
+          url: '/company/workers/delete',
+          headers: adminHeaders,
+          payload: { ids: [workerB.id] },
+        });
+        expect(deleted.statusCode).toBe(200);
+
+        const afterDelete = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=contractor&search=${search}`,
+        );
+        const afterDeleteA = afterDelete.items.find((item) => item.id === contractor.id);
+        expect(afterDeleteA?.workerCount).toBe(1);
+        // 分页总数与关联项目数不受人数统计影响。
+        expect(afterDelete.total).toBe(2);
+        expect(afterDeleteA?.projectCount).toBe(2);
+
+        const paged = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=contractor&search=${search}&page=1&pageSize=1`,
+        );
+        expect(paged.total).toBe(2);
+        expect(paged.items).toHaveLength(1);
+        expect(paged.page).toBe(1);
+        expect(paged.pageSize).toBe(1);
+        expect(typeof paged.items[0]?.workerCount).toBe('number');
+
+        // 他租户的同名施工单位有 2 名工人，但甲公司的计数不应包含它们。
+        const tenantBContractor = await createViaApi(handle, tokens.adminB, tenantB.tenantId, {
+          type: 'contractor',
+          name: '测试-施工人数单位甲（测试）',
+          projectIds: [tenantB.projectId],
+        });
+        await createWorkerViaApi(handle, tokens.adminB, tenantB.tenantId, {
+          name: '测试-乙公司工人甲（测试）',
+          partyId: tenantBContractor.id,
+          projectId: tenantB.projectId,
+        });
+        await createWorkerViaApi(handle, tokens.adminB, tenantB.tenantId, {
+          name: '测试-乙公司工人乙（测试）',
+          partyId: tenantBContractor.id,
+          projectId: tenantB.projectId,
+        });
+
+        const tenantBList = await listViaApi(
+          handle,
+          tokens.adminB,
+          tenantB.tenantId,
+          `type=contractor&search=${search}`,
+        );
+        expect(tenantBList.items.find((item) => item.id === tenantBContractor.id)?.workerCount).toBe(
+          2,
+        );
+
+        const tenantAAfter = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=contractor&search=${search}`,
+        );
+        expect(tenantAAfter.items.find((item) => item.id === contractor.id)?.workerCount).toBe(1);
       });
     });
 
