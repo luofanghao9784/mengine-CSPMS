@@ -140,6 +140,14 @@ async function listViaApi(
   return response.json<PartyListBody>();
 }
 
+/**
+ * 施工人员接口要求手机号为 11 位；公共假号码助手当前产出 10 位，
+ * 这里在其唯一值前补一位，既保持每个工人号码唯一又满足接口校验。
+ */
+function nextWorkerTel(): string {
+  return nextUniqueTestPhone().padStart(11, '1');
+}
+
 /** 通过现有施工人员接口造花名册数据；手机号用公共假号码助手，避免撞固定值。 */
 async function createWorkerViaApi(
   handle: AppHandle,
@@ -151,7 +159,7 @@ async function createWorkerViaApi(
     method: 'POST',
     url: '/company/workers',
     headers: headers(token, tenantId),
-    payload: { tel: nextUniqueTestPhone(), ...payload },
+    payload: { tel: nextWorkerTel(), ...payload },
   });
   expect(response.statusCode).toBe(201);
   return response.json<{ id: string }>();
