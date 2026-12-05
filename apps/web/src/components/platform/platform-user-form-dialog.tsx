@@ -96,7 +96,112 @@ const EDITABLE_FIELD_LABELS = {
   active: "启用状态",
 } as const
 
-type EditableField = keyof typeof EDITABLE_FIELD_LABELS
+export type EditableField = keyof typeof EDITABLE_FIELD_LABELS
+
+/** 「刷新数据」与「确认启用账号」共用同一句点名提示，保证两条路径口径一致。 */
+export function platformUserConflictMessage(labels: readonly string[]): string {
+  return `以下字段已被其他人修改，请确认保留服务端值后再保存：${labels.join("、")}`
+}
+
+/** 回填前表单里的本地状态；冲突判定与合并都基于它。 */
+export interface PlatformUserEditFormSnapshot {
+  readonly values: FormDialogValues
+  readonly roleCode: string
+  readonly active: boolean
+}
+
+export interface PlatformUserConflictOptions {
+  /**
+   * 「确认启用账号」成功后，由这次启用动作本身达成的「已启用」不是冲突；
+   * 只抑制启用状态这一项，其他字段照常判定。
+   */
+  readonly ignoreActiveFromActivation?: boolean
+}
+
+export interface PlatformUserDetailConflictResult {
+  readonly localChanged: Readonly<Record<EditableField, boolean>>
+  readonly serverChanged: Readonly<Record<EditableField, boolean>>
+  readonly conflictFields: readonly EditableField[]
+  /** 合并后的表单值：本地改过的字段保留本地值，未改字段回填最新服务端值。 */
+  readonly merged: {
+    readonly values: FormDialogValues
+    readonly roleCode: PlatformUserRoleCode
+    readonly active: boolean
+  }
+}
+
+/**
+ * 详情回填时唯一的字段冲突判定。刷新、确认启用以及其他 `keepValues=true`
+ * 的回填都必须调用它，禁止各路径另写比较。
+ *
+ * - 姓名 / 角色 / 启用状态 / 身份证后 6 位：本地相对基线改过且服务端也改过才算冲突；
+ * - 手机号：本地填过非空号码，且资料版本（`updatedAt`、`rowSnapshot` 或掩码）已变，
+ *   即视为可能冲突，不能用「掩码相同」判定号码未变；
+ * - 启用动作本身达成的「已启用」可通过 `ignoreActiveFromActivation` 排除。
+ */
+export function computePlatformUserDetailConflicts(
+  previous: PlatformUserDetail,
+  next: PlatformUserDetail,
+  current: PlatformUserEditFormSnapshot,
+  options: PlatformUserConflictOptions = {},
+): PlatformUserDetailConflictResult {
+  const currentName = current.values.name?.trim() ?? ""
+  const currentPhone = current.values.phone?.trim() ?? ""
+  const currentIdCard = current.values.idCardLast6?.trim() ?? ""
+  const previousIdCard = (previous.idCardLast6 ?? "").trim()
+  const previousActive = previous.status === "active"
+  const nextActive = next.status === "active"
+  const nextRole = isPlatformUserRoleCode(next.roleCode) ? next.roleCode : "company_user"
+  const currentRole = isPlatformUserRoleCode(current.roleCode) ? current.roleCode : nextRole
+
+  const localChanged: Record<EditableField, boolean> = {
+    name: currentName !== previous.name,
+    // 「留空不改」：只有输入了新号码才算改过。
+    phone: currentPhone.length > 0,
+    idCardLast6: currentIdCard !== previousIdCard,
+    roleCode: current.roleCode !== previous.roleCode,
+    active: current.active !== previousActive,
+  }
+
+  // 资料版本变化：updatedAt、rowSnapshot（角色 + 整体启用状态）或手机号掩码任一变化。
+  const versionChanged =
+    next.updatedAt !== previous.updatedAt ||
+    next.roleCode !== previous.roleCode ||
+    nextActive !== previousActive ||
+    next.phoneMasked !== previous.phoneMasked
+  const serverChanged: Record<EditableField, boolean> = {
+    name: next.name !== previous.name,
+    phone: versionChanged,
+    idCardLast6: (next.idCardLast6 ?? "").trim() !== previousIdCard,
+    roleCode: next.roleCode !== previous.roleCode,
+    active: nextActive !== previousActive,
+  }
+
+  const conflictFields = (Object.keys(EDITABLE_FIELD_LABELS) as EditableField[]).filter(
+    (field) => {
+      if (field === "active" && options.ignoreActiveFromActivation === true) return false
+      return localChanged[field] && serverChanged[field]
+    },
+  )
+
+  return {
+    localChanged,
+    serverChanged,
+    conflictFields,
+    merged: {
+      values: {
+        name: localChanged.name ? (current.values.name ?? "") : next.name,
+        // 没输入新号码时保持空（留空=不改），输入过则保留操作者的值。
+        phone: localChanged.phone ? (current.values.phone ?? "") : "",
+        idCardLast6: localChanged.idCardLast6
+          ? (current.values.idCardLast6 ?? "")
+          : (next.idCardLast6 ?? ""),
+      },
+      roleCode: localChanged.roleCode ? currentRole : nextRole,
+      active: localChanged.active ? current.active : nextActive,
+    },
+  }
+}
 
 export function isPlatformUserRoleCode(value: string): value is PlatformUserRoleCode {
   return PLATFORM_USER_ROLE_OPTIONS.some((option) => option.value === value)
@@ -562,6 +667,7 @@ export function PlatformUserEditDialog({
   const [error, setError] = useState<string | undefined>(undefined)
   const [notice, setNotice] = useState<string | undefined>(undefined)
   const [conflict, setConflict] = useState(false)
+  const [conflictFields, setConflictFields] = useState<EditableField[]>([])
   const [globalDisabled, setGlobalDisabled] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -570,11 +676,15 @@ export function PlatformUserEditDialog({
   const requestRef = useRef(0)
 
   /**
-   * 以最新详情为基线。`keepValues` 为 true 时按字段判断操作者是否真的改过：
+   * 以最新详情为基线。`keepValues` 为 true 时调用共享的冲突纯函数：
    * 改过的字段保留表单值，未改字段从最新详情回填；手机号留空仍表示不改。
-   * 返回本地与服务器同时改过的字段标签。
+   * 返回本地与服务器同时改过的字段，供刷新 / 启用确认统一展示。
    */
-  const applyDetail = (next: PlatformUserDetail, keepValues: boolean): string[] => {
+  const applyDetail = (
+    next: PlatformUserDetail,
+    keepValues: boolean,
+    options: PlatformUserConflictOptions = {},
+  ): EditableField[] => {
     if (!keepValues || detail === null) {
       const nextRole = isPlatformUserRoleCode(next.roleCode) ? next.roleCode : "company_user"
       setDetail(next)
@@ -585,61 +695,27 @@ export function PlatformUserEditDialog({
         phone: "",
         idCardLast6: next.idCardLast6 ?? "",
       })
+      setConflictFields([])
       return []
     }
 
-    const previous = detail
-    const currentName = values.name?.trim() ?? ""
-    const currentPhone = values.phone?.trim() ?? ""
-    const currentIdCard = values.idCardLast6?.trim() ?? ""
-    const previousIdCard = (previous.idCardLast6 ?? "").trim()
-    const previousActive = previous.status === "active"
-    const nextActive = next.status === "active"
-
-    const localChanged: Record<EditableField, boolean> = {
-      name: currentName !== previous.name,
-      // 「留空不改」：只有输入了新号码才算改过。
-      phone: currentPhone.length > 0,
-      idCardLast6: currentIdCard !== previousIdCard,
-      roleCode: roleCode !== previous.roleCode,
-      active: active !== previousActive,
-    }
-    const serverChanged: Record<EditableField, boolean> = {
-      name: next.name !== previous.name,
-      phone: next.phoneMasked !== previous.phoneMasked,
-      idCardLast6: (next.idCardLast6 ?? "").trim() !== previousIdCard,
-      roleCode: next.roleCode !== previous.roleCode,
-      active: nextActive !== previousActive,
-    }
-
-    const conflictLabels: string[] = []
-    for (const field of Object.keys(EDITABLE_FIELD_LABELS) as EditableField[]) {
-      if (localChanged[field] && serverChanged[field]) {
-        conflictLabels.push(EDITABLE_FIELD_LABELS[field])
-      }
-    }
+    const result = computePlatformUserDetailConflicts(detail, next, {
+      values,
+      roleCode,
+      active,
+    }, options)
 
     setDetail(next)
-    setValues({
-      name: localChanged.name ? (values.name ?? "") : next.name,
-      // 没输入新号码时保持空（留空=不改），输入过则保留操作者的值。
-      phone: localChanged.phone ? (values.phone ?? "") : "",
-      idCardLast6: localChanged.idCardLast6
-        ? (values.idCardLast6 ?? "")
-        : (next.idCardLast6 ?? ""),
-    })
-    setRoleCode(
-      localChanged.roleCode
-        ? roleCode
-        : isPlatformUserRoleCode(next.roleCode)
-          ? next.roleCode
-          : "company_user",
-    )
-    setActive(localChanged.active ? active : nextActive)
+    setValues(result.merged.values)
+    setRoleCode(result.merged.roleCode)
+    setActive(result.merged.active)
     setDirty(
-      (Object.keys(localChanged) as EditableField[]).some((field) => localChanged[field]),
+      (Object.keys(result.localChanged) as EditableField[]).some(
+        (field) => result.localChanged[field],
+      ),
     )
-    return conflictLabels
+    setConflictFields([...result.conflictFields])
+    return [...result.conflictFields]
   }
 
   const loadDetail = async (keepValues: boolean) => {
@@ -672,6 +748,7 @@ export function PlatformUserEditDialog({
     setError(undefined)
     setNotice(undefined)
     setConflict(false)
+    setConflictFields([])
     setGlobalDisabled(false)
     setAcknowledgeGlobalEffect(false)
     setSubmitting(false)
@@ -689,6 +766,7 @@ export function PlatformUserEditDialog({
       setError(undefined)
       setNotice(undefined)
       setConflict(false)
+      setConflictFields([])
       setGlobalDisabled(false)
     }
   }, [open])
@@ -788,14 +866,11 @@ export function PlatformUserEditDialog({
         setError(result.error.message || "用户详情加载失败")
         return
       }
-      const conflictLabels = applyDetail(result.data, true)
+      applyDetail(result.data, true)
       setConflict(false)
       setGlobalDisabled(false)
-      if (conflictLabels.length > 0) {
-        setError(`以下字段已被其他人修改，请确认后保存：${conflictLabels.join("、")}`)
-      } else {
-        setError(undefined)
-      }
+      // 冲突字段由统一冲突区块点名展示并提供「保留服务端值」。
+      setError(undefined)
       setNotice("已刷新为最新资料，请确认后重新保存。")
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "用户详情加载失败")
@@ -813,7 +888,7 @@ export function PlatformUserEditDialog({
         setError(result.error.message || "启用账号失败")
         return
       }
-      applyDetail(result.data, true)
+      applyDetail(result.data, true, { ignoreActiveFromActivation: true })
       setGlobalDisabled(false)
       setConflict(false)
       setError(undefined)
@@ -823,6 +898,33 @@ export function PlatformUserEditDialog({
     } finally {
       setActivating(false)
     }
+  }
+
+  const keepServerValue = (field: EditableField) => {
+    if (detail === null) return
+    switch (field) {
+      case "name":
+        setValues((previous) => ({ ...previous, name: detail.name }))
+        break
+      case "phone":
+        // 留空=不改：下一次保存不会提交 phone。
+        setValues((previous) => ({ ...previous, phone: "" }))
+        break
+      case "idCardLast6":
+        setValues((previous) => ({
+          ...previous,
+          idCardLast6: detail.idCardLast6 ?? "",
+        }))
+        break
+      case "roleCode":
+        setRoleCode(isPlatformUserRoleCode(detail.roleCode) ? detail.roleCode : "company_user")
+        break
+      case "active":
+        setActive(detail.status === "active")
+        break
+    }
+    setConflictFields((previous) => previous.filter((item) => item !== field))
+    setError(undefined)
   }
 
   const fields = useMemo<FormDialogField[]>(() => {
@@ -1008,6 +1110,32 @@ export function PlatformUserEditDialog({
                 <Label htmlFor="platform-user-edit-ack-global" className="font-normal">
                   我知道资料将影响该账号的全部公司
                 </Label>
+              </div>
+            </div>
+          ) : null}
+
+          {conflictFields.length > 0 ? (
+            <div
+              className="space-y-2 rounded-xl bg-muted/60 p-3"
+              data-testid="platform-user-edit-conflicts"
+            >
+              <p role="alert" className="text-xs text-destructive">
+                {platformUserConflictMessage(
+                  conflictFields.map((field) => EDITABLE_FIELD_LABELS[field]),
+                )}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {conflictFields.map((field) => (
+                  <Button
+                    key={field}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => keepServerValue(field)}
+                  >
+                    保留服务端的{EDITABLE_FIELD_LABELS[field]}
+                  </Button>
+                ))}
               </div>
             </div>
           ) : null}
