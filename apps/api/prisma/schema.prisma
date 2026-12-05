@@ -102,6 +102,10 @@ model TenantMember {
   // 客户端声明的类型，仅用于读取时决定能否按位图输出，不参与上传校验。
   signatureContentType String?   @map("signature_content_type")
   signatureUpdatedAt   DateTime? @map("signature_updated_at") @db.Timestamptz(6)
+  // F-97-1 外部联系人访问位掩码（1 首页/2 资料归档/4 事件提醒，0–7）；NULL=历史账号沿用原权限。
+  partyAccess Int?     @map("party_access") @db.SmallInt
+  // F-97-1 外部联系人软删时间（非空时 kind=external 且 is_active=false）；员工停用仍用 isActive。
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
@@ -125,6 +129,11 @@ model Party {
   name       String
   creditCode String?  @map("credit_code")
   region     String?
+  // F-97-1 单位软删时间（非空时 is_active=false）。
+  deletedAt  DateTime? @map("deleted_at") @db.Timestamptz(6)
+  // F-97-1 parties.region_codes 是**可空** TEXT[]（省/市/区，1–3 级）。Prisma 不支持
+  // 「可选列表」（Optional lists are not supported），无法在模型里如实表达 NULL，
+  // 因此这里不声明；列由迁移建立，业务代码本任务不读写。旧 region 自由文本保留。
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
