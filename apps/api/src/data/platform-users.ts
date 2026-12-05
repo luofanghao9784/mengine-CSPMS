@@ -87,6 +87,12 @@ export interface PlatformUserSummary {
 
 /** 详情：在列表字段上补充证件尾号、用户资料版本与公司关系数。 */
 export interface PlatformUserDetail extends PlatformUserSummary {
+  /**
+   * 本公司成员关系是否启用（`tenant_members.is_active`），只读。
+   * 与合成 `status` 不同：公司停用但关系仍启用时为 `true`，供前端区分「关系停用」
+   * 与「公司/账号停用」；不参与权限与整体可用判断。
+   */
+  readonly memberActive: boolean;
   /** 平台管理员可看明文后 6 位。 */
   readonly idCardLast6: string | null;
   /** `users.updated_at` ISO，供后续资料编辑做并发校验。 */
@@ -154,6 +160,7 @@ function toSummary(row: PlatformUserRow): PlatformUserSummary {
 function toDetail(row: PlatformUserDetailRow): PlatformUserDetail {
   return {
     ...toSummary(row),
+    memberActive: row.member_is_active,
     idCardLast6: row.id_card_last6,
     updatedAt: row.user_updated_at.toISOString(),
     companyCount: Number(row.company_count),

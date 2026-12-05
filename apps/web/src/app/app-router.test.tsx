@@ -24,6 +24,7 @@ import type { CompanyMembersApi } from "@/components/company-members/types"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
 import type { PlatformUserStatsApi } from "@/components/platform/platform-user-stats-page"
 import type { PlatformPriceStatsApi } from "@/components/platform/platform-price-stats-page"
+import type { PlatformUsersApi } from "@/components/platform/platform-users-api"
 import type { ApprovalsApi } from "@/components/approvals/types"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
 import type { HazardsApi } from "@/components/hazards/types"
@@ -856,6 +857,42 @@ describe("平台管理员（演示）", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
+  })
+
+  it("平台管理员深链 /platform/users 渲染全系统用户管理页，不再走占位页", async () => {
+    const emptyPage = {
+      ok: true as const,
+      data: { items: [], total: 0, page: 1, pageSize: 10 },
+    }
+    const platformUsersApi: PlatformUsersApi = {
+      list: vi.fn(async () => emptyPage),
+      detail: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      activate: vi.fn(),
+      deactivate: vi.fn(),
+      remove: vi.fn(),
+      resetPassword: vi.fn(),
+      batchDelete: vi.fn(),
+      listTenantCandidates: vi.fn(async () => ({
+        ok: true as const,
+        data: { items: [], total: 0, page: 1, pageSize: 20 },
+      })),
+    }
+    window.history.pushState({}, "", "/platform/users")
+    render(
+      <AppRouter
+        accessSource={source}
+        initialPathname="/platform/users"
+        platformUsersApi={platformUsersApi}
+      />,
+    )
+
+    expect(
+      await screen.findByRole("heading", { level: 2, name: "全系统用户管理" }),
+    ).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    expect(window.location.pathname).toBe("/platform/users")
   })
 
   it("平台管理员深链 /platform/knowledge 渲染平台知识管理库", async () => {

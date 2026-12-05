@@ -39,6 +39,8 @@ export type ListPageProps<T extends { id: string }> = {
   onSelectedIdsChange?: (ids: Set<string>) => void
   /** 是否展示行勾选列。 */
   selectable?: boolean
+  /** 单行是否可勾选；返回 false 的行勾选框禁用，也不会被「全选当前页」选中。默认全部可选。 */
+  isRowSelectable?: (row: T) => boolean
   className?: string
   "data-slot"?: string
 }
@@ -79,17 +81,22 @@ function ListPage<T extends { id: string }>({
   selectedIds,
   onSelectedIdsChange,
   selectable = false,
+  isRowSelectable,
   className,
   "data-slot": dataSlot = "list-page",
 }: ListPageProps<T>) {
   const selectionEnabled = selectable && Boolean(onSelectedIdsChange)
   const selected = selectedIds ?? new Set<string>()
-  const pageIds = rows.map((row) => row.id)
-  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id))
-  const somePageSelected = pageIds.some((id) => selected.has(id))
+  const rowSelectable = (row: T) => isRowSelectable?.(row) ?? true
+  const selectablePageIds = rows.filter(rowSelectable).map((row) => row.id)
+  const allPageSelected =
+    selectablePageIds.length > 0 && selectablePageIds.every((id) => selected.has(id))
+  const somePageSelected = selectablePageIds.some((id) => selected.has(id))
 
   const toggleRow = (id: string, checked: boolean) => {
     if (!onSelectedIdsChange) return
+    const row = rows.find((candidate) => candidate.id === id)
+    if (row === undefined || !rowSelectable(row)) return
     const next = new Set(selected)
     if (checked) next.add(id)
     else next.delete(id)
@@ -99,7 +106,7 @@ function ListPage<T extends { id: string }>({
   const toggleAllPage = (checked: boolean) => {
     if (!onSelectedIdsChange) return
     const next = new Set(selected)
-    for (const id of pageIds) {
+    for (const id of selectablePageIds) {
       if (checked) next.add(id)
       else next.delete(id)
     }
@@ -173,6 +180,7 @@ function ListPage<T extends { id: string }>({
                       aria-label="全选当前页"
                       checked={allPageSelected}
                       aria-checked={allPageSelected ? true : somePageSelected ? "mixed" : false}
+                      disabled={isRowSelectable !== undefined && selectablePageIds.length === 0}
                       onCheckedChange={(value) => toggleAllPage(value === true)}
                     />
                   </TableHead>
@@ -225,6 +233,7 @@ function ListPage<T extends { id: string }>({
                       <Checkbox
                         aria-label={`选择 ${row.id}`}
                         checked={selected.has(row.id)}
+                        disabled={!rowSelectable(row)}
                         onCheckedChange={(value) => toggleRow(row.id, value === true)}
                       />
                     </TableCell>

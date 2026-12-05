@@ -111,7 +111,7 @@ function capabilitiesResponse(item: PlatformUserSummary) {
 }
 
 /**
- * 响应字段白名单：与 F-91-1 详情一致，额外只增加 `accountDisabled`。
+ * 响应字段白名单：与 F-91-1 详情一致，额外只增加只读 `memberActive` 与 `accountDisabled`。
  * 不返回手机号明文、证件完整号、凭据版本或其他公司资料。
  */
 function detailResponse(item: PlatformUserDetail, accountDisabled: boolean) {
@@ -125,6 +125,7 @@ function detailResponse(item: PlatformUserDetail, accountDisabled: boolean) {
     roleName: item.roleName,
     isOwner: item.isOwner,
     status: item.status,
+    memberActive: item.memberActive,
     createdAt: item.createdAt,
     capabilities: capabilitiesResponse(item),
     idCardLast6: item.idCardLast6,

@@ -103,3 +103,39 @@ describe("ListPage 排序与勾选", () => {
     expect(onSelectedIdsChange).toHaveBeenCalledWith(new Set(["D-0001", "D-0002"]))
   })
 })
+
+describe("ListPage 全选禁用条件", () => {
+  it("正向：未传 isRowSelectable 时不因空列表默认禁用全选", () => {
+    const onSelectedIdsChange = vi.fn()
+    const { unmount } = renderList({
+      loadState: "ready",
+      rows: [],
+      selectable: true,
+      selectedIds: new Set(),
+      onSelectedIdsChange,
+    })
+
+    // 空列表不渲染表格表头，因此不会出现被默认禁用的「全选当前页」。
+    expect(screen.queryByRole("checkbox", { name: "全选当前页" })).toBeNull()
+    unmount()
+
+    renderList({ selectable: true, selectedIds: new Set(), onSelectedIdsChange })
+    expect(screen.getByRole("checkbox", { name: "全选当前页" })).not.toHaveAttribute(
+      "data-disabled",
+    )
+  })
+
+  it("反向：传 isRowSelectable 且无可选行时全选禁用", () => {
+    renderList({
+      selectable: true,
+      selectedIds: new Set(),
+      onSelectedIdsChange: vi.fn(),
+      isRowSelectable: () => false,
+    })
+
+    expect(screen.getByRole("checkbox", { name: "全选当前页" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+  })
+})

@@ -55,8 +55,9 @@ function capabilitiesResponse(item: PlatformUserSummary) {
 }
 
 /**
- * 详情字段白名单：与 F-91-1 的详情响应保持一致，额外只增加 `accountDisabled`
- * （该用户账号当前是否被全局停用）。不返回手机号明文、凭据版本或其他公司资料。
+ * 详情字段白名单：与 F-91-1 的详情响应保持一致，额外只增加只读 `memberActive`
+ * 与 `accountDisabled`（该用户账号当前是否被全局停用）。
+ * 不返回手机号明文、凭据版本或其他公司资料。
  */
 function detailResponse(item: PlatformUserDetail, accountDisabled: boolean) {
   return {
@@ -69,6 +70,7 @@ function detailResponse(item: PlatformUserDetail, accountDisabled: boolean) {
     roleName: item.roleName,
     isOwner: item.isOwner,
     status: item.status,
+    memberActive: item.memberActive,
     createdAt: item.createdAt,
     capabilities: capabilitiesResponse(item),
     idCardLast6: item.idCardLast6,

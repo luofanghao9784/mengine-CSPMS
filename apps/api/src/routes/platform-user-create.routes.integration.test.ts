@@ -90,6 +90,7 @@ interface MemberBody {
   readonly roleName: string;
   readonly isOwner: boolean;
   readonly status: 'active' | 'inactive';
+  readonly memberActive: boolean;
   readonly createdAt: string;
   readonly capabilities: CapabilityBody;
   readonly idCardLast6: string | null;
@@ -126,6 +127,7 @@ const DETAIL_KEYS = [
   'roleName',
   'isOwner',
   'status',
+  'memberActive',
   'createdAt',
   'capabilities',
   'idCardLast6',
@@ -360,6 +362,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           expect(body.member.roleName).toBe(TENANT_ROLE_DISPLAY_NAMES.company_user);
           expect(body.member.isOwner).toBe(false);
           expect(body.member.status).toBe('active');
+          expect(body.member.memberActive).toBe(true);
           expect(body.member.idCardLast6).toBeNull();
           expect(body.member.companyCount).toBe(1);
 
@@ -531,6 +534,7 @@ describe('F-91-2 平台在选定公司创建全新用户', () => {
           expect(response.statusCode).toBe(201);
           const body = response.json<CreateBody>();
           expect(body.member?.status).toBe('inactive');
+          expect(body.member?.memberActive).toBe(false);
           expect(body.member?.roleCode).toBe('company_special');
           expect(body.member?.roleName).toBe(TENANT_ROLE_DISPLAY_NAMES.company_special);
           expect(body.member?.idCardLast6).toBe('654321');
