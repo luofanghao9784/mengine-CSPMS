@@ -1,7 +1,10 @@
 import {
+  PARTY_TYPE_EXTERNAL_ROLE,
   PROJECT_PERMISSION_CODES,
   PROJECT_ROLE_PERMISSIONS,
+  projectPermissionsForPartyAccess,
   projectReadOnlyPermissions,
+  type PartyType,
   type ProjectPermissionCode,
   type ProjectRoleCode,
   type TenantRoleCode,
@@ -14,6 +17,12 @@ export interface EffectiveProjectPermissionsInput {
   readonly tenantRoleCode: TenantRoleCode | null;
   readonly projectRoleCode: ProjectRoleCode | null;
   readonly isActiveProjectMember: boolean;
+  /** F-97-4：是否外部联系人；缺省沿用旧行为（按内部成员处理）。 */
+  readonly isExternalMember?: boolean;
+  /** F-97-4：外部单位类型，用于派生外部角色上限；缺省用项目角色。 */
+  readonly externalPartyType?: PartyType | null;
+  /** F-97-4：外部联系人访问位；`null` 表示历史账号沿用角色上限。 */
+  readonly externalPartyAccess?: number | null;
 }
 
 function orderedUnique(perms: readonly ProjectPermissionCode[]): readonly ProjectPermissionCode[] {
@@ -30,6 +39,19 @@ function applyCompanyReadonlyIntersection(
   }
   const readOnly = new Set(projectReadOnlyPermissions());
   return perms.filter((code) => readOnly.has(code));
+}
+
+/** F-97-4：派生外部成员的角色上限权限，并按访问位裁剪。 */
+function externalRolePermissions(
+  input: EffectiveProjectPermissionsInput,
+  projectRoleCode: ProjectRoleCode,
+): readonly ProjectPermissionCode[] {
+  const capRoleCode =
+    input.externalPartyType != null
+      ? PARTY_TYPE_EXTERNAL_ROLE[input.externalPartyType]
+      : projectRoleCode;
+  const roleCap = PROJECT_ROLE_PERMISSIONS[capRoleCode];
+  return projectPermissionsForPartyAccess(roleCap, input.externalPartyAccess ?? null);
 }
 
 /**
@@ -52,15 +74,30 @@ export function effectiveProjectPermissions(
   }
 
   if (isMember && !isCompanyAdmin) {
-    const rolePerms = PROJECT_ROLE_PERMISSIONS[input.projectRoleCode as ProjectRoleCode];
-    return orderedUnique(applyCompanyReadonlyIntersection(rolePerms, input.tenantRoleCode));
+    const rolePerms =
+      input.isExternalMember === true
+        ? externalRolePermissions(input, input.projectRoleCode as ProjectRoleCode)
+        : PROJECT_ROLE_PERMISSIONS[input.projectRoleCode as ProjectRoleCode];
+    const memberPerms = applyCompanyReadonlyIntersection(rolePerms, input.tenantRoleCode);
+    const result = orderedUnique(memberPerms);
+    if (input.isExternalMember === true && result.length === 0) {
+      return null;
+    }
+    return result;
   }
 
   if (!isMember && isCompanyAdmin) {
     return [...readOnly];
   }
 
-  const rolePerms = PROJECT_ROLE_PERMISSIONS[input.projectRoleCode as ProjectRoleCode];
+  const rolePerms =
+    input.isExternalMember === true
+      ? externalRolePermissions(input, input.projectRoleCode as ProjectRoleCode)
+      : PROJECT_ROLE_PERMISSIONS[input.projectRoleCode as ProjectRoleCode];
   const memberPerms = applyCompanyReadonlyIntersection(rolePerms, input.tenantRoleCode);
-  return orderedUnique([...memberPerms, ...readOnly]);
+  const result = orderedUnique([...memberPerms, ...readOnly]);
+  if (input.isExternalMember === true && result.length === 0) {
+    return null;
+  }
+  return result;
 }

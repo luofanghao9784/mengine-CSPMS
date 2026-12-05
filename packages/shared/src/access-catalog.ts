@@ -247,6 +247,44 @@ export const EXTERNAL_CONTRACTOR_PERMISSION_CODES = [
   'project.home.view',
 ] as const satisfies readonly ProjectPermissionCode[];
 
+/** F-97-4：外部联系人访问位常量（1 首页 / 2 资料归档 / 4 事件提醒，0–7）。 */
+export const PARTY_ACCESS_HOME = 1;
+export const PARTY_ACCESS_ARCHIVE = 2;
+export const PARTY_ACCESS_EVENT = 4;
+export const PARTY_ACCESS_MAX = PARTY_ACCESS_HOME | PARTY_ACCESS_ARCHIVE | PARTY_ACCESS_EVENT;
+
+/** F-97-4：访问位 → 项目权限点映射。 */
+export const PARTY_ACCESS_PERMISSION_CODES = [
+  { bit: PARTY_ACCESS_HOME, code: 'project.home.view' },
+  { bit: PARTY_ACCESS_ARCHIVE, code: 'project.archive.view' },
+  { bit: PARTY_ACCESS_EVENT, code: 'project.event.view' },
+] as const satisfies readonly { readonly bit: number; readonly code: ProjectPermissionCode }[];
+
+/**
+ * F-97-4：按账号访问位裁剪外部角色上限。
+ *
+ * `null` 表示历史账号，返回角色上限原样；非 0–7 的值按 0（零权限）保守处理，不抛异常。
+ */
+export function projectPermissionsForPartyAccess(
+  roleCap: readonly ProjectPermissionCode[],
+  partyAccess: number | null,
+): readonly ProjectPermissionCode[] {
+  if (partyAccess === null) {
+    return roleCap;
+  }
+  const normalized =
+    Number.isInteger(partyAccess) && partyAccess >= 0 && partyAccess <= PARTY_ACCESS_MAX
+      ? partyAccess
+      : 0;
+  const allowed = new Set<ProjectPermissionCode>();
+  for (const { bit, code } of PARTY_ACCESS_PERMISSION_CODES) {
+    if ((normalized & bit) !== 0) {
+      allowed.add(code);
+    }
+  }
+  return roleCap.filter((code) => allowed.has(code));
+}
+
 /**
  * 项目内置角色 → 权限点映射（第 10 条）。
  */

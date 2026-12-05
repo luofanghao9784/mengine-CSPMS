@@ -83,6 +83,7 @@ export async function resolveProjectAccess(
       : null;
 
   const isActiveProjectMember = projectMember !== null;
+  const isExternalMember = tenantMember.kind === 'external';
 
   const effective = effectiveProjectPermissions({
     accessAllowed: true,
@@ -92,6 +93,9 @@ export async function resolveProjectAccess(
         ? (projectMember.roleCode as ProjectRoleCode)
         : null,
     isActiveProjectMember,
+    isExternalMember,
+    externalPartyType: projectMember?.partyType ?? null,
+    externalPartyAccess: projectMember?.partyAccess ?? null,
   });
 
   if (effective === null) {

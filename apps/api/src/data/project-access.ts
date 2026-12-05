@@ -1,4 +1,10 @@
+import type { PartyType } from '@mengine/shared';
+
 import type { Db } from './db.ts';
+import {
+  EFFECTIVE_MEMBER_PARTY_JOIN,
+  EFFECTIVE_MEMBER_PARTY_PREDICATE,
+} from './tenant-access.ts';
 import type { ProjectMemberRecord, ProjectRecord } from './types.ts';
 
 interface ProjectMemberRow {
@@ -13,6 +19,9 @@ interface ProjectMemberRow {
   is_active: boolean;
   created_at: Date;
   updated_at: Date;
+  party_access: number | null;
+  member_kind: 'staff' | 'external';
+  party_type: PartyType | null;
 }
 
 /** 成员行 JOIN 项目行；项目列必须使用别名，避免与 `pm.id` 冲突。 */
@@ -34,18 +43,27 @@ const PROJECT_COLUMNS = `p.id AS p_id, p.tenant_id AS p_tenant_id, p.code AS p_c
 
 const MEMBER_SELECT = `SELECT pm.id, pm.tenant_id, pm.project_id, pm.tenant_member_id, pm.position,
                               pm.role_id, r.code AS role_code, pm.party_id, pm.is_active,
-                              pm.created_at, pm.updated_at
+                              pm.created_at, pm.updated_at, m.party_access,
+                              m.kind AS member_kind, pt.type AS party_type
                        FROM project_members pm
                        INNER JOIN roles r ON r.id = pm.role_id`;
 
 const MEMBER_WITH_PROJECT_SELECT = `SELECT pm.id, pm.tenant_id, pm.project_id, pm.tenant_member_id, pm.position,
                                            pm.role_id, r.code AS role_code, pm.party_id, pm.is_active,
-                                           pm.created_at, pm.updated_at,
+                                           pm.created_at, pm.updated_at, m.party_access,
+                                           m.kind AS member_kind, pt.type AS party_type,
                                            ${PROJECT_COLUMNS}
                                     FROM project_members pm
                                     INNER JOIN roles r ON r.id = pm.role_id`;
 
-function toProjectMemberRecord(row: ProjectMemberRow): ProjectMemberRecord {
+/** F-97-4：带外部访问位与单位类型的外部成员记录。 */
+export interface ProjectMemberAccessRecord extends ProjectMemberRecord {
+  readonly partyAccess: number | null;
+  readonly memberKind: 'staff' | 'external';
+  readonly partyType: PartyType | null;
+}
+
+function toProjectMemberRecord(row: ProjectMemberRow): ProjectMemberAccessRecord {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -58,6 +76,9 @@ function toProjectMemberRecord(row: ProjectMemberRow): ProjectMemberRecord {
     isActive: row.is_active,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    partyAccess: row.party_access,
+    memberKind: row.member_kind,
+    partyType: row.party_type,
   };
 }
 
@@ -76,42 +97,46 @@ function toProjectRecordFromJoin(row: ProjectMemberWithProjectRow): ProjectRecor
 }
 
 export interface ProjectMemberWithProject {
-  readonly member: ProjectMemberRecord;
+  readonly member: ProjectMemberAccessRecord;
   readonly project: ProjectRecord;
 }
 
-/** 用户在某项目上的活跃成员行；项目成员、公司成员、用户或所属公司停用则 null。 */
+/** 用户在某项目上的活跃成员行；项目成员、公司成员、用户、单位或所属公司停用则 null。 */
 export async function findActiveProjectMemberForUser(
   db: Db,
   userId: string,
   projectId: string,
-): Promise<ProjectMemberRecord | null> {
+): Promise<ProjectMemberAccessRecord | null> {
   const result = await db.query<ProjectMemberRow>(
     `${MEMBER_SELECT}
-     INNER JOIN tenant_members tm ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
-     INNER JOIN users u ON u.id = tm.user_id
+     INNER JOIN tenant_members m ON m.tenant_id = pm.tenant_id AND m.id = pm.tenant_member_id
+     INNER JOIN users u ON u.id = m.user_id
      INNER JOIN tenants t ON t.id = pm.tenant_id AND t.is_active = TRUE
-     WHERE tm.user_id = $1 AND pm.project_id = $2
-       AND pm.is_active = TRUE AND tm.is_active = TRUE AND u.is_active = TRUE`,
+     ${EFFECTIVE_MEMBER_PARTY_JOIN}
+     WHERE m.user_id = $1 AND pm.project_id = $2
+       AND pm.is_active = TRUE
+       AND ${EFFECTIVE_MEMBER_PARTY_PREDICATE}`,
     [userId, projectId],
   );
   const row = result.rows[0];
   return row === undefined ? null : toProjectMemberRecord(row);
 }
 
-/** 用户作为活跃项目成员的全部项目（含项目字段）；停用公司不计入。 */
+/** 用户作为活跃项目成员的全部项目（含项目字段）；停用公司或失效单位/关系不计入。 */
 export async function listActiveProjectMembershipsForUser(
   db: Db,
   userId: string,
 ): Promise<readonly ProjectMemberWithProject[]> {
   const result = await db.query<ProjectMemberWithProjectRow>(
     `${MEMBER_WITH_PROJECT_SELECT}
-     INNER JOIN tenant_members tm ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
-     INNER JOIN users u ON u.id = tm.user_id
+     INNER JOIN tenant_members m ON m.tenant_id = pm.tenant_id AND m.id = pm.tenant_member_id
+     INNER JOIN users u ON u.id = m.user_id
      INNER JOIN projects p ON p.tenant_id = pm.tenant_id AND p.id = pm.project_id
      INNER JOIN tenants t ON t.id = pm.tenant_id AND t.is_active = TRUE
-     WHERE tm.user_id = $1
-       AND pm.is_active = TRUE AND tm.is_active = TRUE AND u.is_active = TRUE
+     ${EFFECTIVE_MEMBER_PARTY_JOIN}
+     WHERE m.user_id = $1
+       AND pm.is_active = TRUE
+       AND ${EFFECTIVE_MEMBER_PARTY_PREDICATE}
      ORDER BY p.created_at`,
     [userId],
   );

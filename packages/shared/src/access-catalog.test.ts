@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  PARTY_ACCESS_HOME,
+  PARTY_ACCESS_ARCHIVE,
+  PARTY_ACCESS_EVENT,
+  PARTY_ACCESS_MAX,
+  PARTY_ACCESS_PERMISSION_CODES,
   PROJECT_PERMISSION_CODES,
   PROJECT_ROLE_CODES,
   PROJECT_ROLE_PERMISSIONS,
@@ -20,6 +25,7 @@ import {
   listTenantPermissionRecords,
   listTenantRolePermissionEdges,
   listTenantRoleRecords,
+  projectPermissionsForPartyAccess,
   projectReadOnlyPermissions,
 } from './access-catalog.js';
 
@@ -113,5 +119,61 @@ describe('访问目录：项目级权限与角色', () => {
     expect(edges.some((edge) => edge.position === 'external' && edge.roleCode === 'ext_contractor')).toBe(
       true,
     );
+  });
+});
+
+describe('访问目录：F-97-4 外部联系人访问位', () => {
+  const roleCaps = {
+    ext_authority: PROJECT_ROLE_PERMISSIONS.ext_authority,
+    ext_owner: PROJECT_ROLE_PERMISSIONS.ext_owner,
+    ext_contractor: PROJECT_ROLE_PERMISSIONS.ext_contractor,
+  } as const;
+
+  it('位常量与映射恰好 3 项', () => {
+    expect([PARTY_ACCESS_HOME, PARTY_ACCESS_ARCHIVE, PARTY_ACCESS_EVENT]).toEqual([1, 2, 4]);
+    expect(PARTY_ACCESS_MAX).toBe(7);
+    expect(PARTY_ACCESS_PERMISSION_CODES).toHaveLength(3);
+  });
+
+  for (const role of ['ext_authority', 'ext_owner', 'ext_contractor'] as const) {
+    it(`${role}：8 种访问位组合按上限裁剪`, () => {
+      const roleCap = roleCaps[role];
+      for (let bits = 0; bits <= 7; bits += 1) {
+        const expected = roleCap.filter((code) => {
+          if (code === 'project.home.view') return (bits & PARTY_ACCESS_HOME) !== 0;
+          if (code === 'project.archive.view') return (bits & PARTY_ACCESS_ARCHIVE) !== 0;
+          if (code === 'project.event.view') return (bits & PARTY_ACCESS_EVENT) !== 0;
+          return false;
+        });
+        expect(projectPermissionsForPartyAccess(roleCap, bits), `bits=${bits}`).toEqual(expected);
+      }
+    });
+
+    it(`${role}：NULL 返回上限原样，非法值按 0 保守拒绝`, () => {
+      expect(projectPermissionsForPartyAccess(roleCaps[role], null)).toEqual(roleCaps[role]);
+      for (const invalid of [8, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(projectPermissionsForPartyAccess(roleCaps[role], invalid)).toEqual([]);
+      }
+      expect(projectPermissionsForPartyAccess(roleCaps[role], 0)).toEqual([]);
+    });
+  }
+
+  it('施工单位上限只有首页，位 2/4 不会多出权限', () => {
+    expect(projectPermissionsForPartyAccess(roleCaps.ext_contractor, 2)).toEqual([]);
+    expect(projectPermissionsForPartyAccess(roleCaps.ext_contractor, 4)).toEqual([]);
+    expect(projectPermissionsForPartyAccess(roleCaps.ext_contractor, 7)).toEqual([
+      'project.home.view',
+    ]);
+  });
+
+  it('组合结果顺序沿用角色上限顺序', () => {
+    expect(projectPermissionsForPartyAccess(roleCaps.ext_authority, 3)).toEqual([
+      'project.home.view',
+      'project.archive.view',
+    ]);
+    expect(projectPermissionsForPartyAccess(roleCaps.ext_authority, 5)).toEqual([
+      'project.home.view',
+      'project.event.view',
+    ]);
   });
 });

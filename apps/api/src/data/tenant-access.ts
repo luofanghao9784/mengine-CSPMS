@@ -10,24 +10,34 @@ interface MemberRow {
   role_code: string | null;
   is_owner: boolean;
   party_id: string | null;
+  party_access: number | null;
   is_active: boolean;
   created_at: Date;
   updated_at: Date;
 }
 
 const MEMBER_SELECT = `SELECT m.id, m.tenant_id, m.user_id, m.kind, m.role_id,
-                              r.code AS role_code, m.is_owner, m.party_id,
+                              r.code AS role_code, m.is_owner, m.party_id, m.party_access,
                               m.is_active, m.created_at, m.updated_at
                        FROM tenant_members m
                        LEFT JOIN roles r ON r.id = m.role_id`;
 
 const MEMBER_WITH_TENANT_NAME_SELECT = `SELECT m.id, m.tenant_id, m.user_id, m.kind, m.role_id,
                                                r.code AS role_code, m.is_owner, m.party_id,
-                                               m.is_active, m.created_at, m.updated_at,
-                                               t.name AS tenant_name
+                                               m.party_access, m.is_active, m.created_at,
+                                               m.updated_at, t.name AS tenant_name
                                         FROM tenant_members m
                                         LEFT JOIN roles r ON r.id = m.role_id
                                         INNER JOIN tenants t ON t.id = m.tenant_id`;
+
+/**
+ * F-97-4：外部成员有效归属的共享 SQL 片段（`m`=tenant_members，`pt`=parties）。
+ * 员工行不受 `deleted_at` 与单位状态影响；外部成员须单位启用且未软删。
+ */
+export const EFFECTIVE_MEMBER_PARTY_JOIN = `LEFT JOIN parties pt ON pt.tenant_id = m.tenant_id AND pt.id = m.party_id`;
+export const EFFECTIVE_MEMBER_PARTY_PREDICATE = `m.is_active = TRUE AND u.is_active = TRUE
+  AND (m.kind <> 'external' OR m.deleted_at IS NULL)
+  AND (m.kind <> 'external' OR (pt.id IS NOT NULL AND pt.is_active = TRUE AND pt.deleted_at IS NULL))`;
 
 declare const activeMembershipBrand: unique symbol;
 
@@ -36,11 +46,16 @@ export type ActiveTenantMembership = TenantMemberWithName & {
   readonly [activeMembershipBrand]: true;
 };
 
-export interface TenantMemberWithName extends TenantMemberRecord {
+/** F-97-4：带外部访问位的成员记录。 */
+export interface TenantMemberWithPartyAccess extends TenantMemberRecord {
+  readonly partyAccess: number | null;
+}
+
+export interface TenantMemberWithName extends TenantMemberWithPartyAccess {
   readonly tenantName: string;
 }
 
-function toMemberRecord(row: MemberRow): TenantMemberRecord {
+function toMemberRecord(row: MemberRow): TenantMemberWithPartyAccess {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -50,6 +65,7 @@ function toMemberRecord(row: MemberRow): TenantMemberRecord {
     roleCode: row.role_code,
     isOwner: row.is_owner,
     partyId: row.party_id,
+    partyAccess: row.party_access,
     isActive: row.is_active,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -65,13 +81,15 @@ export async function findActiveTenantMemberForUser(
   db: Db,
   userId: string,
   tenantId: string,
-): Promise<TenantMemberRecord | null> {
+): Promise<TenantMemberWithPartyAccess | null> {
   const result = await db.query<MemberRow>(
     `${MEMBER_SELECT}
      INNER JOIN users u ON u.id = m.user_id
      INNER JOIN tenants t ON t.id = m.tenant_id AND t.is_active = TRUE
+     ${EFFECTIVE_MEMBER_PARTY_JOIN}
      WHERE m.user_id = $1 AND m.tenant_id = $2
-       AND m.is_active = TRUE AND u.is_active = TRUE`,
+       AND m.is_active = TRUE AND u.is_active = TRUE
+       AND ${EFFECTIVE_MEMBER_PARTY_PREDICATE}`,
     [userId, tenantId],
   );
   const row = result.rows[0];
@@ -86,8 +104,10 @@ export async function listActiveTenantMembershipsForUser(
   const result = await db.query<MemberRow & { tenant_name: string }>(
     `${MEMBER_WITH_TENANT_NAME_SELECT}
      INNER JOIN users u ON u.id = m.user_id
+     ${EFFECTIVE_MEMBER_PARTY_JOIN}
      WHERE m.user_id = $1 AND m.is_active = TRUE AND u.is_active = TRUE
        AND t.is_active = TRUE
+       AND ${EFFECTIVE_MEMBER_PARTY_PREDICATE}
      ORDER BY t.name, m.created_at`,
     [userId],
   );
