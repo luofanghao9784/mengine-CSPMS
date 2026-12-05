@@ -20,6 +20,8 @@ import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
 import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
+import { PlatformUsersPage } from "@/components/platform/platform-users-page"
+import type { PlatformUsersApi } from "@/components/platform/platform-users-api"
 import {
   PlatformProjectQueuePage,
   PlatformProjectsPage,
@@ -103,6 +105,8 @@ export interface AppRouterProps {
   platformHomeUsersApi?: PlatformUserStatsApi
   /** 平台首页价格统计数据源；测试注入假实现，生产走默认接口适配器。 */
   platformHomePricesApi?: PlatformPriceStatsApi
+  /** 平台「全系统用户管理」数据源；测试注入假实现，生产走默认接口适配器。 */
+  platformUsersApi?: PlatformUsersApi
 }
 
 /**
@@ -229,6 +233,7 @@ export function AppRouter({
   eventsApi,
   platformHomeUsersApi,
   platformHomePricesApi,
+  platformUsersApi,
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
@@ -389,6 +394,7 @@ export function AppRouter({
           pageTitle,
           platformHomeUsersApi,
           platformHomePricesApi,
+          platformUsersApi,
         )}
       </AppShell>
     )
@@ -443,6 +449,7 @@ export function AppRouter({
 /**
  * F-87：平台分支只按 section 替换已实现的统计页，其余 section 继续走占位页。
  * F-92：知识库 section 渲染平台知识管理库。
+ * F-91-7：全系统用户管理 section 渲染平台用户页。
  * 平台门闸在调用前已校验 `accessSource.isPlatformAdmin`。
  */
 function renderPlatformPage(
@@ -450,6 +457,7 @@ function renderPlatformPage(
   title: string,
   usersApi?: PlatformUserStatsApi,
   pricesApi?: PlatformPriceStatsApi,
+  platformUsersApi?: PlatformUsersApi,
 ): ReactNode {
   if (section === "home/users") {
     return <PlatformUserStatsPage api={usersApi} />
@@ -459,6 +467,9 @@ function renderPlatformPage(
   }
   if (section === "company/accounts") {
     return <PlatformTenantAccountsPage />
+  }
+  if (section === "users") {
+    return <PlatformUsersPage api={platformUsersApi} />
   }
   if (section === "knowledge") {
     return <PlatformKnowledgePage />
