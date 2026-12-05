@@ -105,6 +105,8 @@ export function createSessionAccessSource(
       primaryStaffTenantId: pickPrimaryStaffTenantId(session.state.me.tenants),
       hasCompanyRole: hasAnyCompanyRole(session.state.me.tenants),
       setCurrentTenantId: session.setCurrentTenantId,
+      readProjectPermissions: (pid: string) =>
+        projectPermissionsFromCache(pid, bumpProjectAccess, authenticated),
     }
   }
 

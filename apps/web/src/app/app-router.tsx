@@ -39,6 +39,7 @@ import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
 import { TableSkeleton } from "@/components/business/skeletons"
+import { EmptyState } from "@/components/business/empty-state"
 import { CompanyOverviewPage } from "@/components/company/company-overview-page"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
 import { CompanyProjectsPage } from "@/components/company/company-projects-page"
@@ -69,7 +70,8 @@ import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
 import { consumeLoginNotice } from "./login-notice"
-import { isProtectedRoute, matchRoute, type RouteMatch } from "./routes"
+import { firstReadableProjectPath } from "./project-navigation"
+import { isProtectedRoute, matchRoute, projectRootId, type RouteMatch } from "./routes"
 import { useWorkspaceChromeParts } from "./workspace-chrome"
 import { WorkspaceCommandHost } from "./workspace-command-host"
 
@@ -149,7 +151,14 @@ function anonymousGuardTarget(match: RouteMatch, pathname: string): string | nul
     while (current.kind === "redirect") {
       current = matchRoute(current.to)
     }
-    if (isProtectedRoute(current)) return buildLoginPathWithReturnTo(match.to)
+    if (isProtectedRoute(current)) {
+      // 项目根路径的 redirect 目标是 `/home`，但 returnTo 不能写死成首页：
+      // 根路径要留给渲染层按有效权限选第一个可读入口，否则无首页权账号登录后会先撞 403。
+      if (projectRootId(pathname) !== null) {
+        return buildLoginPathWithReturnTo(normalizePath(pathname))
+      }
+      return buildLoginPathWithReturnTo(match.to)
+    }
     return null
   }
   if (isProtectedRoute(match)) return buildLoginPathWithReturnTo(pathname)
@@ -185,6 +194,12 @@ function resolveRedirect(
     if (guard) {
       return locationMatches(guard) ? null : { to: guard, replace: true }
     }
+    return null
+  }
+
+  // 项目根路径不能无条件去 `/home`：由渲染层按有效权限选第一个可读入口，
+  // 并避免先被这里重定向到 home 再撞 403（会造成来回跳转）。
+  if (projectRootId(pathname) !== null) {
     return null
   }
 
@@ -252,6 +267,21 @@ export function AppRouter({
     [accessSource, workspaceMode, match],
   )
 
+  // 项目根路径 `/projects/<pid>`：渲染层按有效权限解析首个可读入口。
+  // 跳转放在 AppRouter 的 effect 里，避免子组件 effect 早于路径监听注册而丢失导航事件。
+  const projectRoot = projectRootId(pathname)
+  const projectRootPermissions =
+    projectRoot !== null &&
+    match.kind === "redirect" &&
+    accessSource.status === "authenticated" &&
+    accessSource.mustChangePassword !== true
+      ? accessSource.projectPermissions(projectRoot)
+      : null
+  const projectRootEntry =
+    projectRootPermissions instanceof Set
+      ? firstReadableProjectPath(projectRoot ?? "", projectRootPermissions)
+      : null
+
   const headerSearch =
     accessSource.status === "authenticated" ? <WorkspaceCommandHost accessSource={accessSource} /> : undefined
   const [loginError, setLoginError] = useState<string | undefined>()
@@ -263,6 +293,12 @@ export function AppRouter({
     const target = resolveRedirect(match, accessSource, pathname)
     if (target) navigateTo(target.to, { replace: target.replace })
   }, [match, accessSource, pathname])
+
+  useEffect(() => {
+    if (projectRootEntry !== null) {
+      navigateTo(projectRootEntry, { replace: true })
+    }
+  }, [projectRootEntry])
 
   useEffect(() => {
     if (match.kind !== "login") return
@@ -300,6 +336,11 @@ export function AppRouter({
     [accessSource],
   )
 
+  // 强制改密优先于登录落点与 returnTo：已认证但尚未改密时，登录页/业务页都先让位。
+  if (accessSource.status === "authenticated" && accessSource.mustChangePassword === true) {
+    return <ForcedPasswordChangePage />
+  }
+
   if (match.kind === "login") {
     return (
       <LoginPage
@@ -309,10 +350,6 @@ export function AppRouter({
         notice={loginNotice}
       />
     )
-  }
-
-  if (accessSource.status === "authenticated" && accessSource.mustChangePassword === true) {
-    return <ForcedPasswordChangePage />
   }
 
   if (match.kind === "forbidden") {
@@ -327,6 +364,45 @@ export function AppRouter({
     if (match.kind === "root" || match.kind === "redirect" || isProtectedRoute(match)) {
       return <RouteBusySkeleton />
     }
+  }
+
+  const rootProjectId = projectRoot
+  if (
+    rootProjectId !== null &&
+    match.kind === "redirect" &&
+    accessSource.status === "authenticated"
+  ) {
+    const permState = projectRootPermissions
+    if (permState === null || permState === "loading") {
+      return <RouteBusySkeleton />
+    }
+    if (permState === "forbidden") {
+      return <ForbiddenPage backPath="/projects" />
+    }
+    if (projectRootEntry !== null) {
+      // 跳转由 AppRouter 的 effect 统一执行，这里只显示骨架。
+      return <RouteBusySkeleton />
+    }
+    return (
+      <AppShell
+        key={`shell-project-empty:${rootProjectId}`}
+        nav={buildProjectNav(rootProjectId)}
+        canAccess={(req) => permState.has(req)}
+        pageTitle="项目"
+        roleName={roleName}
+        headerActions={headerActions}
+        headerSearch={headerSearch}
+        sidebarHeader={sidebarHeader}
+        sidebarFooter={sidebarFooter}
+      >
+        <EmptyState
+          title="暂无可访问的内容"
+          description="当前账号在该项目暂无可访问的菜单，请联系管理员。"
+          actionLabel="返回项目选择"
+          onAction={() => navigateTo("/projects")}
+        />
+      </AppShell>
+    )
   }
 
   if (match.kind === "root" || match.kind === "redirect") {
@@ -350,7 +426,11 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        <ProjectPicker projects={accessSource.projects} />
+        <ProjectPicker
+          projects={accessSource.projects}
+          pathname="/projects"
+          readProjectPermissions={(pid) => accessSource.projectPermissions(pid)}
+        />
       </AppShell>
     )
   }
@@ -550,7 +630,11 @@ function renderProjectWorkspacePage(
   const pageDef = PROJECT_PAGES[section]
   if (!pageDef) return <NotFoundPage />
   if (!permissions.has(pageDef.requires)) {
-    return <ForbiddenPage backPath={`/projects/${pid}/home`} />
+    const entryPath = firstReadableProjectPath(pid, permissions)
+    const currentPath = `/projects/${pid}/${section}`
+    // 返回目标必须是另一个可读页；若解析结果异常地等于当前无权页，退回项目选择，保证不循环。
+    const backPath = entryPath !== null && entryPath !== currentPath ? entryPath : "/projects"
+    return <ForbiddenPage backPath={backPath} />
   }
   if (section === "home") {
     return <ProjectHomePage projectId={pid} permissions={permissions} api={projectHomeApi} />

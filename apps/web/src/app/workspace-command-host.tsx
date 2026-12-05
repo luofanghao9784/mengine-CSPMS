@@ -17,7 +17,11 @@ import {
 } from "./workspace-command-groups"
 import { resolveStaffTenantIdForReturn } from "./workspace-data"
 import { logWorkspaceNavigationFailure } from "./workspace-log"
-import { navigateToCompanyOverview, navigateToProjectHome } from "./project-navigation"
+import {
+  navigateToCompanyOverview,
+  navigateToProjectHome,
+  projectEntryNotice,
+} from "./project-navigation"
 import { usePathname } from "@/components/shell/shell-state"
 
 export interface WorkspaceCommandHostProps {
@@ -28,6 +32,7 @@ export interface WorkspaceCommandHostProps {
 export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps) {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
+  const [navigationNotice, setNavigationNotice] = useState<string | null>(null)
   const workspace = accessSource.workspace
 
   const groups = useMemo(() => {
@@ -46,6 +51,7 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
   const handleSelect = useCallback(
     async (item: CommandPaletteItem) => {
       setOpen(false)
+      setNavigationNotice(null)
       try {
         if (item.id === WORKSPACE_RETURN_COMPANY_ITEM_ID) {
           if (workspace !== null && workspace !== undefined) {
@@ -59,13 +65,18 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         }
         if (isWorkspaceSwitchItemId(item.id)) {
           const projectId = projectIdFromWorkspaceSwitchItem(item.id)
-          await navigateToProjectHome(projectId, pathname)
+          const outcome = await navigateToProjectHome(projectId, pathname, (pid) =>
+            accessSource.projectPermissions(pid),
+          )
+          const notice = projectEntryNotice(outcome)
+          setNavigationNotice(notice)
         }
       } catch (cause: unknown) {
+        setNavigationNotice("项目切换失败，请稍后重试。")
         logWorkspaceNavigationFailure("命令切换失败", cause)
       }
     },
-    [pathname, workspace],
+    [accessSource, pathname, workspace],
   )
 
   if (!hotkeyEnabled) {
@@ -103,6 +114,11 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         }}
         placeholder="切换到项目…"
       />
+      {navigationNotice !== null && (
+        <p role="status" className="ml-2 max-w-[260px] text-xs leading-5 text-muted-foreground">
+          {navigationNotice}
+        </p>
+      )}
     </>
   )
 }

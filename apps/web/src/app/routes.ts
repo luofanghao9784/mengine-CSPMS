@@ -111,6 +111,14 @@ export function matchRoute(pathname: string): RouteMatch {
   return { kind: "not-found" }
 }
 
+/** `/projects/<pid>` 根路径的项目 id；只匹配无 section 的合法项目根。 */
+export function projectRootId(pathname: string): string | null {
+  const segments = splitSegments(pathname)
+  if (segments.length !== 2 || segments[0] !== "projects") return null
+  const pid = segments[1]
+  return pid !== undefined && isValidProjectId(pid) ? pid : null
+}
+
 export function isProtectedRoute(match: RouteMatch): boolean {
   if (
     match.kind === "root" ||
