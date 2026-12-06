@@ -55,6 +55,9 @@ interface PartyBody {
   name: string;
   creditCode: string | null;
   region: string | null;
+  regionCodes: string[] | null;
+  regionPath: { code: string; name: string }[] | null;
+  level: 1 | 2 | 3 | null;
   contactName: string | null;
   contactPhone: string | null;
   remark: string | null;
@@ -92,6 +95,11 @@ interface PartyDetailBody {
   legacyContact: { name: string | null; phoneMasked: string | null } | null;
   accounts: PartyDetailAccountBody[];
   projects: PartyDetailProjectBody[];
+}
+
+interface RegionChildrenBody {
+  meta: { version: string; source: string };
+  items: { code: string; name: string; hasChildren: boolean }[];
 }
 
 const PARTY_TYPES = ['authority', 'owner', 'contractor'] as const;
@@ -1303,6 +1311,9 @@ describe('F-36 参建单位接口', () => {
             'name',
             'creditCode',
             'region',
+            'regionCodes',
+            'regionPath',
+            'level',
             'contactName',
             'contactPhone',
             'remark',
@@ -1322,6 +1333,10 @@ describe('F-36 参建单位接口', () => {
         expect(body.party.type).toBe('owner');
         expect(body.party.name).toBe('测试-已开账号单位（测试）');
         expect(body.party.creditCode).toBe(VALID_CREDIT_CODE);
+        expect(body.party.region).toBeNull();
+        expect(body.party.regionCodes).toBeNull();
+        expect(body.party.regionPath).toBeNull();
+        expect(body.party.level).toBeNull();
         expect(body.party.contactPhone).toBeNull();
         expect(body.party.isActive).toBe(true);
         expect([...body.party.projectIds].sort()).toEqual([projectFirst.id, projectSecond.id].sort());
@@ -1370,8 +1385,6 @@ describe('F-36 参建单位接口', () => {
           'tokenVersion',
           'deleted_at',
           'deletedAt',
-          'region_codes',
-          'regionCodes',
           'userId',
           'user_id',
           'secret',
@@ -1493,6 +1506,503 @@ describe('F-36 参建单位接口', () => {
           expect(anonymous.statusCode).toBe(401);
           expect(anonymous.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
         }
+      });
+    });
+
+    it('F-97-10：地区选项接口逐级返回目录，格式非法 400，目录不存在 404', async () => {
+      await withPartiesApp(database, 'regions', async ({ handle, fixture, tokens }) => {
+        const adminHeaders = headers(tokens.admin, fixture.tenantA.tenantId);
+
+        const provinces = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions',
+          headers: adminHeaders,
+        });
+        expect(provinces.statusCode).toBe(200);
+        const provinceBody = provinces.json<RegionChildrenBody>();
+        expect(provinceBody.meta.version).toContain('2023');
+        expect(provinceBody.meta.source.length).toBeGreaterThan(0);
+        expect(provinceBody.items).toHaveLength(31);
+        expect(Object.keys(provinceBody.items[0] ?? {}).sort()).toEqual(
+          ['code', 'hasChildren', 'name'].sort(),
+        );
+        expect(provinceBody.items.find((item) => item.code === '11')).toMatchObject({
+          name: '北京市',
+          hasChildren: true,
+        });
+
+        const cities = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions?parent=11',
+          headers: adminHeaders,
+        });
+        expect(cities.statusCode).toBe(200);
+        expect(cities.json<RegionChildrenBody>().items.find((item) => item.code === '1101')).toEqual({
+          code: '1101',
+          name: '市辖区',
+          hasChildren: true,
+        });
+
+        const districts = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions?parent=1101',
+          headers: adminHeaders,
+        });
+        expect(districts.statusCode).toBe(200);
+        expect(districts.json<RegionChildrenBody>().items.find((item) => item.code === '110101')).toEqual({
+          code: '110101',
+          name: '东城区',
+          hasChildren: false,
+        });
+
+        // 区级叶子没有下级：6 位 parent 按格式非法 400。
+        for (const parent of ['110101', '1', 'abc', '110', '11a1']) {
+          const invalid = await handle.app.inject({
+            method: 'GET',
+            url: `/company/party-regions?parent=${encodeURIComponent(parent)}`,
+            headers: adminHeaders,
+          });
+          expect(invalid.statusCode).toBe(400);
+          expect(invalid.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+        }
+
+        const missing = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions?parent=99',
+          headers: adminHeaders,
+        });
+        expect(missing.statusCode).toBe(404);
+        expect(missing.json<{ code: string }>().code).toBe('NOT_FOUND');
+      });
+    });
+
+    it('F-97-10：创建/编辑地区路径 1/2/3 级、level 导出、旧文本保留与目录缺码回退', async () => {
+      await withPartiesApp(database, 'region_write', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+        const legacyText = '演示省/演示市/演示区（测试旧文本）';
+
+        const threeLevel = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-主管地区三级（测试）',
+          region: legacyText,
+          regionCodes: ['11', '1101', '110101'],
+        });
+        expect(threeLevel.region).toBe(legacyText);
+        expect(threeLevel.regionCodes).toEqual(['11', '1101', '110101']);
+        expect(threeLevel.regionPath).toEqual([
+          { code: '11', name: '北京市' },
+          { code: '1101', name: '市辖区' },
+          { code: '110101', name: '东城区' },
+        ]);
+        expect(threeLevel.level).toBe(3);
+
+        const twoLevel = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-主管地区两级（测试）',
+          regionCodes: ['52', '5201'],
+        });
+        expect(twoLevel.regionCodes).toEqual(['52', '5201']);
+        expect(twoLevel.regionPath).toEqual([
+          { code: '52', name: '贵州省' },
+          { code: '5201', name: '贵阳市' },
+        ]);
+        expect(twoLevel.level).toBe(2);
+
+        const oneLevel = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-主管地区一级（测试）',
+          regionCodes: ['46'],
+        });
+        expect(oneLevel.regionPath).toEqual([{ code: '46', name: '海南省' }]);
+        expect(oneLevel.level).toBe(1);
+
+        const detail = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${threeLevel.id}?type=authority`,
+          headers: adminHeaders,
+        });
+        expect(detail.statusCode).toBe(200);
+        const detailBody = detail.json<PartyDetailBody>();
+        expect(detailBody.party.regionCodes).toEqual(['11', '1101', '110101']);
+        expect(detailBody.party.regionPath?.[2]).toEqual({ code: '110101', name: '东城区' });
+        expect(detailBody.party.level).toBe(3);
+        expect(detailBody.party.region).toBe(legacyText);
+
+        const list = await listViaApi(
+          handle,
+          tokens.admin,
+          tenantA.tenantId,
+          `type=authority&search=${encodeURIComponent('主管地区三级')}`,
+        );
+        expect(list.items).toHaveLength(1);
+        expect(list.items[0]?.regionCodes).toEqual(['11', '1101', '110101']);
+        expect(list.items[0]?.level).toBe(3);
+        expect(list.items[0]?.region).toBe(legacyText);
+
+        const downgraded = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${threeLevel.id}?type=authority`,
+          headers: adminHeaders,
+          payload: { regionCodes: ['52', '5201'] },
+        });
+        expect(downgraded.statusCode).toBe(200);
+        expect(downgraded.json<PartyBody>().regionCodes).toEqual(['52', '5201']);
+        expect(downgraded.json<PartyBody>().level).toBe(2);
+        expect(downgraded.json<PartyBody>().region).toBe(legacyText);
+
+        const otherFieldOnly = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${threeLevel.id}?type=authority`,
+          headers: adminHeaders,
+          payload: { name: '测试-主管地区改名（测试）', remark: '测试-只改备注（测试）' },
+        });
+        expect(otherFieldOnly.statusCode).toBe(200);
+        const kept = otherFieldOnly.json<PartyBody>();
+        expect(kept.regionCodes).toEqual(['52', '5201']);
+        expect(kept.level).toBe(2);
+        expect(kept.region).toBe(legacyText);
+
+        const cleared = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${threeLevel.id}?type=authority`,
+          headers: adminHeaders,
+          payload: { regionCodes: null },
+        });
+        expect(cleared.statusCode).toBe(200);
+        const clearedBody = cleared.json<PartyBody>();
+        expect(clearedBody.regionCodes).toBeNull();
+        expect(clearedBody.regionPath).toBeNull();
+        expect(clearedBody.level).toBeNull();
+        expect(clearedBody.region).toBe(legacyText);
+
+        const stored = await db.query<{ region: string | null; region_codes: string[] | null }>(
+          `SELECT region, region_codes FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, threeLevel.id],
+        );
+        expect(stored.rows[0]?.region).toBe(legacyText);
+        expect(stored.rows[0]?.region_codes).toBeNull();
+
+        // 目录里查不到的已落库代码：名称退回代码本身，不报错。
+        await db.query(
+          `UPDATE parties SET region_codes = ARRAY['99','9999'] WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, threeLevel.id],
+        );
+        const fallback = await handle.app.inject({
+          method: 'GET',
+          url: `/company/parties/${threeLevel.id}?type=authority`,
+          headers: adminHeaders,
+        });
+        expect(fallback.statusCode).toBe(200);
+        const fallbackBody = fallback.json<PartyDetailBody>();
+        expect(fallbackBody.party.regionPath).toEqual([
+          { code: '99', name: '99' },
+          { code: '9999', name: '9999' },
+        ]);
+        expect(fallbackBody.party.level).toBe(2);
+      });
+    });
+
+    it('F-97-10：非法路径、伪造 level、非主管类型带 regionCodes 一律 400 且零写入', async () => {
+      await withPartiesApp(database, 'region_invalid', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+
+        const invalidPaths: unknown[] = [
+          ['11', '110101'],
+          ['1101'],
+          ['11', '1102'],
+          ['11', '1101', '520102'],
+          ['11', '1101', '110101', '110101'],
+          ['11', '1101', '1101'],
+          ['11', '11'],
+          [],
+          ['99'],
+          ['11', '1101', 110101],
+        ];
+        for (const [index, regionCodes] of invalidPaths.entries()) {
+          const response = await handle.app.inject({
+            method: 'POST',
+            url: '/company/parties',
+            headers: adminHeaders,
+            payload: {
+              type: 'authority',
+              name: `测试-非法地区路径${index}（测试）`,
+              regionCodes,
+            },
+          });
+          expect(response.statusCode).toBe(400);
+          expect(response.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+        }
+
+        const forgedCreate = await handle.app.inject({
+          method: 'POST',
+          url: '/company/parties',
+          headers: adminHeaders,
+          payload: {
+            type: 'authority',
+            name: '测试-创建伪造级别（测试）',
+            regionCodes: ['11'],
+            level: 1,
+          },
+        });
+        expect(forgedCreate.statusCode).toBe(400);
+        expect(forgedCreate.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+
+        const nonAuthorityCreate = await handle.app.inject({
+          method: 'POST',
+          url: '/company/parties',
+          headers: adminHeaders,
+          payload: { type: 'contractor', name: '测试-施工带地区（测试）', regionCodes: ['11'] },
+        });
+        expect(nonAuthorityCreate.statusCode).toBe(400);
+        expect(nonAuthorityCreate.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+
+        const nonAuthorityNull = await handle.app.inject({
+          method: 'POST',
+          url: '/company/parties',
+          headers: adminHeaders,
+          payload: { type: 'owner', name: '测试-建设带空地区（测试）', creditCode: VALID_CREDIT_CODE, regionCodes: null },
+        });
+        expect(nonAuthorityNull.statusCode).toBe(400);
+
+        const authority = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-非法写入基线（测试）',
+          regionCodes: ['11', '1101'],
+        });
+        const contractor = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'contractor',
+          name: '测试-施工单位基线（测试）',
+        });
+
+        for (const payload of [
+          { level: 3 },
+          { regionLevel: 3 },
+          { regionPath: [{ code: '11', name: '北京市' }] },
+          { regionNames: ['北京市'] },
+        ]) {
+          const response = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${authority.id}?type=authority`,
+            headers: adminHeaders,
+            payload,
+          });
+          expect(response.statusCode).toBe(400);
+          expect(response.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+        }
+
+        const invalidPatch = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${authority.id}?type=authority`,
+          headers: adminHeaders,
+          payload: { regionCodes: ['11', '110101'] },
+        });
+        expect(invalidPatch.statusCode).toBe(400);
+        expect(invalidPatch.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+
+        for (const regionCodes of [['11'], null]) {
+          const response = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${contractor.id}?type=contractor`,
+            headers: adminHeaders,
+            payload: { regionCodes },
+          });
+          expect(response.statusCode).toBe(400);
+          expect(response.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+        }
+
+        const baseline = await db.query<{ region_codes: string[] | null }>(
+          `SELECT region_codes FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, authority.id],
+        );
+        expect(baseline.rows[0]?.region_codes).toEqual(['11', '1101']);
+        const contractorRow = await db.query<{ region_codes: string[] | null }>(
+          `SELECT region_codes FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, contractor.id],
+        );
+        expect(contractorRow.rows[0]?.region_codes).toBeNull();
+        const invalidNames = await db.query<{ count: string }>(
+          `SELECT count(*)::text AS count FROM parties
+           WHERE tenant_id = $1 AND name LIKE '测试-非法地区路径%'`,
+          [tenantA.tenantId],
+        );
+        expect(invalidNames.rows[0]?.count).toBe('0');
+      });
+    });
+
+    it('F-97-10：选项与地区写入双向权限矩阵（选项/POST/PATCH）', async () => {
+      await withPartiesApp(database, 'region_permission', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA, tenantB } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+
+        const secondAdmin = await createUser(db, {
+          phone: nextUniqueTestPhone(),
+          displayName: '测试-地区非主管理员（测试）',
+          passwordHash: await hashPassword('测试-口令-仅用例'),
+        });
+        const adminRoleId = await findRoleIdByCode(db, 'company_admin');
+        await db.query(
+          `INSERT INTO tenant_members (tenant_id, user_id, kind, role_id, is_owner)
+           VALUES ($1, $2, 'staff', $3, FALSE)`,
+          [tenantA.tenantId, secondAdmin.id, adminRoleId],
+        );
+        const secondAdminToken = await loginToken(handle.app, secondAdmin.phone);
+        const secondAdminHeaders = headers(secondAdminToken, tenantA.tenantId);
+
+        const allowedTokens = [tokens.admin, secondAdminToken];
+        for (const token of allowedTokens) {
+          const requestHeaders = headers(token, tenantA.tenantId);
+          const options = await handle.app.inject({
+            method: 'GET',
+            url: '/company/party-regions?parent=11',
+            headers: requestHeaders,
+          });
+          expect(options.statusCode).toBe(200);
+        }
+
+        const deniedTokens = {
+          special: await loginToken(handle.app, fixture.users.specialUser.phone),
+          plain: await loginToken(handle.app, fixture.users.plainUser.phone),
+          readonly: await loginToken(handle.app, fixture.users.readonlyInspector.phone),
+          external: await loginToken(handle.app, fixture.users.extOwner.phone),
+        };
+        for (const token of Object.values(deniedTokens)) {
+          const requestHeaders = headers(token, tenantA.tenantId);
+          const options = await handle.app.inject({
+            method: 'GET',
+            url: '/company/party-regions',
+            headers: requestHeaders,
+          });
+          expect(options.statusCode).toBe(403);
+          expect(options.json<{ code: string }>().code).toBe('FORBIDDEN');
+
+          const create = await handle.app.inject({
+            method: 'POST',
+            url: '/company/parties',
+            headers: requestHeaders,
+            payload: { type: 'authority', name: '测试-无权建地区单位（测试）', regionCodes: ['11'] },
+          });
+          expect(create.statusCode).toBe(403);
+          expect(create.json<{ code: string }>().code).toBe('FORBIDDEN');
+        }
+
+        const createdByAdmin = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-地区权限基线（测试）',
+        });
+        const createdBySecond = await createViaApi(handle, secondAdminToken, tenantA.tenantId, {
+          type: 'authority',
+          name: '测试-非主管理员建地区（测试）',
+          regionCodes: ['11', '1101'],
+        });
+        expect(createdBySecond.level).toBe(2);
+
+        for (const token of Object.values(deniedTokens)) {
+          const requestHeaders = headers(token, tenantA.tenantId);
+          const patch = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${createdByAdmin.id}?type=authority`,
+            headers: requestHeaders,
+            payload: { regionCodes: ['11'] },
+          });
+          expect(patch.statusCode).toBe(403);
+          expect(patch.json<{ code: string }>().code).toBe('FORBIDDEN');
+        }
+
+        const adminPatch = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${createdByAdmin.id}?type=authority`,
+          headers: adminHeaders,
+          payload: { regionCodes: ['52'] },
+        });
+        expect(adminPatch.statusCode).toBe(200);
+        expect(adminPatch.json<PartyBody>().level).toBe(1);
+
+        const secondPatch = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${createdByAdmin.id}?type=authority`,
+          headers: secondAdminHeaders,
+          payload: { regionCodes: ['52', '5201', '520102'] },
+        });
+        expect(secondPatch.statusCode).toBe(200);
+        expect(secondPatch.json<PartyBody>().level).toBe(3);
+
+        for (const method of ['GET', 'POST', 'PATCH'] as const) {
+          const anonymous = await handle.app.inject({
+            method,
+            url:
+              method === 'GET'
+                ? '/company/party-regions'
+                : method === 'POST'
+                  ? '/company/parties'
+                  : `/company/parties/${createdByAdmin.id}?type=authority`,
+            headers: { 'x-tenant-id': tenantA.tenantId },
+            ...(method === 'POST'
+              ? { payload: { type: 'authority', name: '测试-未登录建地区（测试）', regionCodes: ['11'] } }
+              : method === 'PATCH'
+                ? { payload: { regionCodes: ['11'] } }
+                : {}),
+          });
+          expect(anonymous.statusCode).toBe(401);
+          expect(anonymous.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
+        }
+
+        // 他公司管理员不能借甲公司的租户头选项/建/改；在自家公司内可正常使用目录。
+        const otherHeadersForA = headers(tokens.adminB, tenantA.tenantId);
+        const otherOptionsForA = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions',
+          headers: otherHeadersForA,
+        });
+        expect(otherOptionsForA.statusCode).toBe(403);
+        const otherCreateForA = await handle.app.inject({
+          method: 'POST',
+          url: '/company/parties',
+          headers: otherHeadersForA,
+          payload: { type: 'authority', name: '测试-他公司建甲（测试）', regionCodes: ['11'] },
+        });
+        expect(otherCreateForA.statusCode).toBe(403);
+        const otherPatchForA = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${createdByAdmin.id}?type=authority`,
+          headers: otherHeadersForA,
+          payload: { regionCodes: ['11'] },
+        });
+        expect(otherPatchForA.statusCode).toBe(403);
+
+        const otherHeadersForB = headers(tokens.adminB, tenantB.tenantId);
+        const otherOptionsForB = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions?parent=11',
+          headers: otherHeadersForB,
+        });
+        expect(otherOptionsForB.statusCode).toBe(200);
+        const otherCreateForB = await createViaApi(handle, tokens.adminB, tenantB.tenantId, {
+          type: 'authority',
+          name: '测试-他公司建乙（测试）',
+          regionCodes: ['11', '1101', '110101'],
+        });
+        expect(otherCreateForB.level).toBe(3);
+        const crossPatch = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${createdByAdmin.id}?type=authority`,
+          headers: otherHeadersForB,
+          payload: { regionCodes: ['11'] },
+        });
+        expect(crossPatch.statusCode).toBe(404);
+        expect(crossPatch.json<{ code: string }>().code).toBe('NOT_FOUND');
+
+        // 停用用户：已签发令牌立即 401。
+        const disabledToken = await loginToken(handle.app, secondAdmin.phone);
+        await db.query(`UPDATE users SET is_active = FALSE WHERE id = $1`, [secondAdmin.id]);
+        const disabledOptions = await handle.app.inject({
+          method: 'GET',
+          url: '/company/party-regions',
+          headers: headers(disabledToken, tenantA.tenantId),
+        });
+        expect(disabledOptions.statusCode).toBe(401);
+        expect(disabledOptions.json<{ code: string }>().code).toBe('UNAUTHENTICATED');
       });
     });
   });

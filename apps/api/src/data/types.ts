@@ -86,6 +86,11 @@ export interface PartyRecord {
   readonly name: string;
   readonly creditCode: string | null;
   readonly region: string | null;
+  /**
+   * F-97-10：主管部门结构化地区路径（省/市/区代码，1–3 段）。
+   * `level` 由路径长度导出，不落库；旧 `region` 自由文本原样保留。
+   */
+  readonly regionCodes: readonly string[] | null;
   readonly contactName: string | null;
   readonly contactPhone: string | null;
   readonly remark: string | null;

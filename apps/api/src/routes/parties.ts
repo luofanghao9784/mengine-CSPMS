@@ -5,6 +5,13 @@ import { z } from 'zod';
 import '../session/session-types.ts';
 
 import { passwordHashPolicyFrom } from '../auth/config.ts';
+import {
+  describeRegionCodes,
+  listRegionChildren,
+  regionDirectoryMeta,
+  regionLevel,
+  resolveRegionPath,
+} from '../data/authority-regions.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
@@ -60,6 +67,7 @@ const createPartyBodySchema = z.object({
   name: z.string().trim().min(1).max(120),
   creditCode: nullableText(64),
   region: nullableText(200),
+  regionCodes: z.array(z.string()).max(3).nullish(),
   contactName: nullableText(60),
   contactPhone: nullableText(30),
   remark: nullableText(1000),
@@ -73,6 +81,7 @@ const patchPartyBodySchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   creditCode: nullableText(64),
   region: nullableText(200),
+  regionCodes: z.array(z.string()).max(3).nullish(),
   contactName: nullableText(60),
   contactPhone: nullableText(30),
   remark: nullableText(1000),
@@ -92,9 +101,48 @@ const partyIdParamSchema = z.object({ partyId: z.string().uuid() });
 /** 单资源详情 / 编辑 / 删除必须显式带类型；不保留无类型别名。 */
 const partyTypeQuerySchema = z.object({ type: partyTypeSchema });
 
+/** F-97-10：地区选项接口只接受省级(2 位)或市级(4 位)代码作为 parent。 */
+const regionQuerySchema = z.object({ parent: z.string().optional() });
+const REGION_PARENT_PATTERN = /^(?:\d{2}|\d{4})$/u;
+
+/** 派生的地区字段只由服务端计算，请求体出现即视为伪造 level。 */
+const FORBIDDEN_REGION_DERIVED_KEYS = [
+  'level',
+  'regionLevel',
+  'regionPath',
+  'regionNames',
+] as const;
+
+function rawBodyHasKey(body: unknown, key: string): boolean {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    Object.prototype.hasOwnProperty.call(body, key)
+  );
+}
+
+function hasDerivedRegionField(body: unknown): boolean {
+  return FORBIDDEN_REGION_DERIVED_KEYS.some((key) => rawBodyHasKey(body, key));
+}
+
+/** 回读结构化路径：名称由目录推导，代码缺目录时退回代码本身。 */
+function presentRegion(party: PartyListItem) {
+  const regionCodes =
+    party.regionCodes === null || party.regionCodes.length === 0 ? null : [...party.regionCodes];
+  return {
+    regionCodes,
+    regionPath: regionCodes === null ? null : describeRegionCodes(regionCodes),
+    level: regionCodes === null ? null : regionLevel(regionCodes),
+  };
+}
+
 /** 对外响应里的联系电话一律脱敏（前 3 后 4）。 */
 function presentParty(party: PartyListItem) {
-  return { ...party, contactPhone: redactPhone(party.contactPhone) ?? null };
+  return {
+    ...party,
+    ...presentRegion(party),
+    contactPhone: redactPhone(party.contactPhone) ?? null,
+  };
 }
 
 /** 详情里的单位资料只保留白名单字段，不返回租户内部列与时间戳。 */
@@ -105,6 +153,7 @@ function presentPartyDetail(party: PartyListItem) {
     name: party.name,
     creditCode: party.creditCode,
     region: party.region,
+    ...presentRegion(party),
     contactName: party.contactName,
     contactPhone: redactPhone(party.contactPhone) ?? null,
     remark: party.remark,
@@ -310,6 +359,34 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
   }
 
   app.get(
+    '/company/party-regions',
+    { config: { access: { permission: 'company.party.view', scope: 'tenant' } } },
+    async (request, reply) => {
+      const query = parseOrReply(regionQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
+      const parent = query.parent;
+      if (parent !== undefined && !REGION_PARENT_PATTERN.test(parent)) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '地区代码格式不正确');
+        return;
+      }
+      const items = listRegionChildren(parent);
+      if (items === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '该地区不存在');
+        return;
+      }
+      reply.type('application/json; charset=utf-8').send({
+        meta: {
+          version: regionDirectoryMeta.version,
+          source: regionDirectoryMeta.source,
+        },
+        items,
+      });
+    },
+  );
+
+  app.get(
     '/company/parties',
     { config: { access: { permission: 'company.party.view', scope: 'tenant' } } },
     async (request, reply) => {
@@ -397,6 +474,24 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
       const contactPhone = normalized(body.contactPhone);
       const projectIds = body.projectIds ?? [];
 
+      if (hasDerivedRegionField(request.body)) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '不接受地区派生字段');
+        return;
+      }
+      const regionCodesProvided = rawBodyHasKey(request.body, 'regionCodes');
+      if (regionCodesProvided && body.type !== 'authority') {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '仅主管部门可设置地区路径');
+        return;
+      }
+      let regionCodes: readonly string[] | null = null;
+      if (body.regionCodes !== undefined && body.regionCodes !== null) {
+        if (resolveRegionPath(body.regionCodes) === null) {
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '地区省市区路径不正确');
+          return;
+        }
+        regionCodes = body.regionCodes;
+      }
+
       if (body.type === 'authority' && projectIds.length > 0) {
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '主管部门不能关联项目');
         return;
@@ -421,6 +516,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             name: body.name,
             creditCode,
             region: normalized(body.region),
+            regionCodes,
             contactName: normalized(body.contactName),
             contactPhone,
             remark: normalized(body.remark),
@@ -507,6 +603,27 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '参建单位类型不可修改');
         return;
       }
+      if (hasDerivedRegionField(request.body)) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '不接受地区派生字段');
+        return;
+      }
+      const regionCodesProvided = rawBodyHasKey(request.body, 'regionCodes');
+      if (regionCodesProvided && query.type !== 'authority') {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '仅主管部门可设置地区路径');
+        return;
+      }
+      let regionCodesUpdate: readonly string[] | null | undefined;
+      if (body.regionCodes === undefined) {
+        regionCodesUpdate = undefined;
+      } else if (body.regionCodes === null) {
+        regionCodesUpdate = null;
+      } else {
+        if (resolveRegionPath(body.regionCodes) === null) {
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '地区省市区路径不正确');
+          return;
+        }
+        regionCodesUpdate = body.regionCodes;
+      }
 
       const updated = await runWithDb(request, reply, async (db) => {
         const scope = tenantScopeOf(request);
@@ -539,6 +656,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             name: body.name,
             creditCode: body.creditCode === undefined ? undefined : creditCode,
             region: body.region === undefined ? undefined : normalized(body.region),
+            regionCodes: regionCodesUpdate,
             contactName:
               body.contactName === undefined ? undefined : normalized(body.contactName),
             contactPhone: body.contactPhone === undefined ? undefined : contactPhone,
