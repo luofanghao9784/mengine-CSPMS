@@ -217,9 +217,9 @@ test.describe("F-97-11 参建单位联系人账号", () => {
         await expect(
           contactPage.getByRole("heading", { level: 1, name: "修改密码" }),
         ).toBeVisible()
-        await typeSecret(contactPage.getByLabel("原密码"), realTemporaryPassword!)
-        await typeSecret(contactPage.getByLabel("新密码"), CONTACT_NEW_PASSWORD)
-        await typeSecret(contactPage.getByLabel("确认新密码"), CONTACT_NEW_PASSWORD)
+        await typeSecret(contactPage.getByLabel("原密码", { exact: true }), realTemporaryPassword!)
+        await typeSecret(contactPage.getByLabel("新密码", { exact: true }), CONTACT_NEW_PASSWORD)
+        await typeSecret(contactPage.getByLabel("确认新密码", { exact: true }), CONTACT_NEW_PASSWORD)
         await contactPage.getByRole("button", { name: "修改密码" }).click()
 
         await expect(contactPage).toHaveURL(/\/projects\/[^/]+\/home$/)
