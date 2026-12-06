@@ -10,6 +10,7 @@ interface PartyRow {
   name: string;
   credit_code: string | null;
   region: string | null;
+  region_codes: string[] | null;
   contact_name: string | null;
   contact_phone: string | null;
   remark: string | null;
@@ -25,10 +26,10 @@ interface PartyListRow extends PartyRow {
   account_status: 'opened' | 'unopened';
 }
 
-const PARTY_COLUMNS = `id, tenant_id, type, name, credit_code, region,
+const PARTY_COLUMNS = `id, tenant_id, type, name, credit_code, region, region_codes,
   contact_name, contact_phone, remark, is_active, created_at, updated_at`;
 
-const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.region,
+const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.region, p.region_codes,
   p.contact_name, p.contact_phone, p.remark, p.is_active, p.created_at, p.updated_at,
   COALESCE(array_agg(pp.project_id::text) FILTER (WHERE pp.project_id IS NOT NULL), ARRAY[]::text[])
     AS project_ids,
@@ -79,6 +80,7 @@ function toPartyRecord(row: PartyRow): PartyRecord {
     name: row.name,
     creditCode: row.credit_code,
     region: row.region,
+    regionCodes: row.region_codes,
     contactName: row.contact_name,
     contactPhone: row.contact_phone,
     remark: row.remark,
@@ -103,6 +105,7 @@ export interface CreatePartyInput {
   readonly name: string;
   readonly creditCode?: string | null;
   readonly region?: string | null;
+  readonly regionCodes?: readonly string[] | null;
   readonly contactName?: string | null;
   readonly contactPhone?: string | null;
   readonly remark?: string | null;
@@ -116,8 +119,8 @@ export async function createParty(
 ): Promise<PartyRecord> {
   const result = await db.query<PartyRow>(
     `INSERT INTO parties
-       (tenant_id, type, name, credit_code, region, contact_name, contact_phone, remark, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       (tenant_id, type, name, credit_code, region, region_codes, contact_name, contact_phone, remark, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING ${PARTY_COLUMNS}`,
     [
       scope.tenantId,
@@ -125,6 +128,7 @@ export async function createParty(
       input.name,
       input.creditCode ?? null,
       input.region ?? null,
+      input.regionCodes ?? null,
       input.contactName ?? null,
       input.contactPhone ?? null,
       input.remark ?? null,
@@ -281,6 +285,7 @@ export interface UpdatePartyInput {
   readonly name?: string;
   readonly creditCode?: string | null;
   readonly region?: string | null;
+  readonly regionCodes?: readonly string[] | null;
   readonly contactName?: string | null;
   readonly contactPhone?: string | null;
   readonly remark?: string | null;
@@ -304,6 +309,7 @@ export async function updateParty(
   if (input.name !== undefined) assign('name', input.name);
   if (input.creditCode !== undefined) assign('credit_code', input.creditCode);
   if (input.region !== undefined) assign('region', input.region);
+  if (input.regionCodes !== undefined) assign('region_codes', input.regionCodes);
   if (input.contactName !== undefined) assign('contact_name', input.contactName);
   if (input.contactPhone !== undefined) assign('contact_phone', input.contactPhone);
   if (input.remark !== undefined) assign('remark', input.remark);
