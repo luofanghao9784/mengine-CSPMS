@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Plus } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
+import { AuthorityRegionField } from "@/components/company/authority-region-field"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
 import { ListPage } from "@/components/list"
@@ -68,7 +69,7 @@ function buildFields(tab: PartyType, editing: boolean): FormDialogField[] {
       id: "region",
       groupId: "basic",
       label: "地区",
-      placeholder: "如：演示省/演示市/演示区",
+      type: "custom",
     })
   }
   if (tab === "owner") {
@@ -122,10 +123,10 @@ function buildWritePayload(
   projectIds: readonly string[],
   isActive: boolean,
   editing: boolean,
+  authorityRegionCodes: readonly string[] | null | undefined,
 ): Omit<PartyWritePayload, "type"> {
   const payload: Omit<PartyWritePayload, "type"> = {
     name: values.name?.trim() ?? "",
-    region: textOrNull(values.region),
     contactName: textOrNull(values.contactName),
     remark: textOrNull(values.remark),
     isActive,
@@ -133,12 +134,30 @@ function buildWritePayload(
   const phone = textOrNull(values.contactPhone)
   const withPhone = editing && phone === null ? payload : { ...payload, contactPhone: phone }
   if (tab === "authority") {
-    return withPhone
+    // 行业主管部门：旧 region 文本只读保留，只有用户动过级联才携带 regionCodes。
+    return authorityRegionCodes === undefined
+      ? withPhone
+      : { ...withPhone, regionCodes: authorityRegionCodes }
   }
+  const withRegion = { ...withPhone, region: textOrNull(values.region) }
   if (tab === "owner") {
-    return { ...withPhone, creditCode: textOrNull(values.creditCode), projectIds }
+    return { ...withRegion, creditCode: textOrNull(values.creditCode), projectIds }
   }
-  return { ...withPhone, projectIds }
+  return { ...withRegion, projectIds }
+}
+
+function regionText(row: PartyListItem): string {
+  if (row.regionPath !== null && row.regionPath.length > 0) {
+    return row.regionPath.map((entry) => entry.name).join(" / ")
+  }
+  return row.region ?? "—"
+}
+
+function levelText(level: PartyListItem["level"]): string {
+  if (level === 1) return "省级"
+  if (level === 2) return "市级"
+  if (level === 3) return "区级"
+  return "—"
 }
 
 export function PartiesPage({ permissions, projects }: PartiesPageProps) {
@@ -160,6 +179,9 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const [formActive, setFormActive] = useState(true)
   const [dirty, setDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
+  /** 主管部门结构化地区路径：只在用户动过选择时提交。 */
+  const [regionCodes, setRegionCodes] = useState<string[]>([])
+  const [regionTouched, setRegionTouched] = useState(false)
 
   // 详情请求序号；新增、改点另一行、切 tab、关闭表单都会推进序号，使在途详情响应失效。
   const detailRequestRef = useRef(0)
@@ -227,6 +249,8 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setFormActive(true)
     setFormError(undefined)
     setDirty(false)
+    setRegionCodes([])
+    setRegionTouched(false)
     setFormOpen(true)
   }
 
@@ -249,6 +273,8 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setFormActive(party.isActive)
     setFormError(undefined)
     setDirty(false)
+    setRegionCodes(party.regionCodes === null ? [] : [...party.regionCodes])
+    setRegionTouched(false)
     setFormOpen(true)
   }
 
@@ -270,6 +296,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setFormError(undefined)
   }
 
+  const handleRegionChange = (codes: string[]) => {
+    setRegionCodes(codes)
+    setRegionTouched(true)
+    setDirty(true)
+    setFormError(undefined)
+  }
+
   const toggleProject = (projectId: string, checked: boolean) => {
     setSelectedProjectIds((previous) =>
       checked ? [...previous.filter((id) => id !== projectId), projectId] : previous.filter((id) => id !== projectId),
@@ -279,7 +312,20 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
-    const payload = buildWritePayload(formType, formValues, selectedProjectIds, formActive, editing !== null)
+    const authorityRegionCodes =
+      formType !== "authority" || !regionTouched
+        ? undefined
+        : regionCodes.length === 0
+          ? null
+          : regionCodes
+    const payload = buildWritePayload(
+      formType,
+      formValues,
+      selectedProjectIds,
+      formActive,
+      editing !== null,
+      authorityRegionCodes,
+    )
     if (editing === null) {
       const result = await createCompanyParty({ type: formType, ...payload })
       if (!result.ok) {
@@ -360,7 +406,10 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       },
     ]
     if (tab === "authority") {
-      base.push({ id: "region", header: "地区", render: (row) => row.region ?? "—" })
+      base.push(
+        { id: "region", header: "地区", render: (row) => regionText(row) },
+        { id: "level", header: "级别", render: (row) => levelText(row.level) },
+      )
     }
     if (tab === "owner") {
       base.push({ id: "creditCode", header: "信用代码", render: (row) => row.creditCode ?? "—" })
@@ -500,6 +549,16 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         onCancel={closeForm}
         onDraft={() => undefined}
         onSave={handleSave}
+        renderField={(field, context) =>
+          field.id === "region" && (editing?.type ?? tab) === "authority" ? (
+            <AuthorityRegionField
+              id={context.fieldId}
+              value={regionCodes}
+              legacyText={editing?.region ?? null}
+              onChange={handleRegionChange}
+            />
+          ) : undefined
+        }
       >
         <div className="space-y-3">
           {formError ? (

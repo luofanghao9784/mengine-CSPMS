@@ -6,6 +6,7 @@ import {
   createCompanyParty,
   deleteCompanyParty,
   getCompanyPartyDetail,
+  listCompanyPartyRegions,
   listCompanyParties,
   updateCompanyParty,
   type PartyListItem,
@@ -16,6 +17,7 @@ import { PartiesPage } from "./parties-page"
 
 vi.mock("@/lib/api/parties", () => ({
   listCompanyParties: vi.fn(),
+  listCompanyPartyRegions: vi.fn(),
   createCompanyParty: vi.fn(),
   getCompanyPartyDetail: vi.fn(),
   updateCompanyParty: vi.fn(),
@@ -27,6 +29,17 @@ const PROJECTS = [
   { id: "demo-project-02", name: "演示项目-乙（测试）" },
 ]
 
+const REGION_OPTIONS: Record<string, { code: string; name: string; hasChildren: boolean }[]> = {
+  "11": [{ code: "1101", name: "市辖区", hasChildren: true }],
+  "1101": [{ code: "110101", name: "东城区", hasChildren: false }],
+  "52": [{ code: "5201", name: "贵阳市", hasChildren: true }],
+  "5201": [{ code: "520102", name: "南明区", hasChildren: false }],
+}
+const PROVINCE_OPTIONS = [
+  { code: "11", name: "北京市", hasChildren: true },
+  { code: "52", name: "贵州省", hasChildren: true },
+]
+
 const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
   authority: {
     id: "party-authority",
@@ -34,6 +47,9 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     name: "测试-主管部门（演示）",
     creditCode: null,
     region: "演示省/演示市/演示区",
+    regionCodes: null,
+    regionPath: null,
+    level: null,
     contactName: "测试-联系人甲（演示）",
     contactPhone: "199****1001",
     remark: null,
@@ -48,6 +64,9 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     name: "测试-建设单位（演示）",
     creditCode: "91350100MA0000000X",
     region: null,
+    regionCodes: null,
+    regionPath: null,
+    level: null,
     contactName: "测试-联系人乙（演示）",
     contactPhone: "199****1002",
     remark: null,
@@ -62,6 +81,9 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
     name: "测试-施工单位（演示）",
     creditCode: null,
     region: null,
+    regionCodes: null,
+    regionPath: null,
+    level: null,
     contactName: "测试-联系人丙（演示）",
     contactPhone: "199****1003",
     remark: null,
@@ -90,6 +112,13 @@ beforeEach(() => {
     ok: true,
     data: { items: [ROWS[type]], total: 1, page: 1, pageSize: 10 },
   }))
+  vi.mocked(listCompanyPartyRegions).mockImplementation(async (parent) => ({
+    ok: true,
+    data: {
+      meta: { version: "2023（测试）", source: "国家统计局（测试）" },
+      items: parent === undefined ? PROVINCE_OPTIONS : (REGION_OPTIONS[parent] ?? []),
+    },
+  }))
   vi.mocked(getCompanyPartyDetail).mockImplementation(async (_partyId, type) => ({
     ok: true,
     data: { party: ROWS[type], legacyContact: null, accounts: [], projects: [] },
@@ -106,6 +135,7 @@ describe("F-36 参建单位页面", () => {
 
     await screen.findByText("测试-主管部门（演示）")
     expect(screen.getByRole("columnheader", { name: "地区" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "级别" })).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
     // 主管 tab 不显示施工人数列。
     expect(screen.queryByRole("columnheader", { name: "施工人数" })).not.toBeInTheDocument()
@@ -125,6 +155,138 @@ describe("F-36 参建单位页面", () => {
     expect(contractorRow).not.toBeNull()
     expect(within(contractorRow as HTMLTableRowElement).getByText("3")).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
+  })
+
+  it("主管部门列表：有结构化路径显示省/市/区与级别，无路径回退旧文本与「—」", async () => {
+    const structured: PartyListItem = {
+      ...ROWS.authority,
+      id: "party-authority-structured",
+      name: "测试-结构化地区主管（测试）",
+      regionCodes: ["11", "1101", "110101"],
+      regionPath: [
+        { code: "11", name: "北京市" },
+        { code: "1101", name: "市辖区" },
+        { code: "110101", name: "东城区" },
+      ],
+      level: 3,
+    }
+    const legacyOnly: PartyListItem = {
+      ...ROWS.authority,
+      id: "party-authority-legacy",
+      name: "测试-旧文本地区主管（测试）",
+      region: "演示省/演示市/演示区（旧文本）",
+      regionCodes: null,
+      regionPath: null,
+      level: null,
+    }
+    vi.mocked(listCompanyParties).mockResolvedValue({
+      ok: true,
+      data: { items: [structured, legacyOnly], total: 2, page: 1, pageSize: 10 },
+    })
+    render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-结构化地区主管（测试）")
+
+    const structuredRow = screen.getByText("测试-结构化地区主管（测试）").closest("tr")
+    const legacyRow = screen.getByText("测试-旧文本地区主管（测试）").closest("tr")
+    expect(structuredRow).not.toBeNull()
+    expect(legacyRow).not.toBeNull()
+    expect(
+      within(structuredRow as HTMLTableRowElement).getByText("北京市 / 市辖区 / 东城区"),
+    ).toBeInTheDocument()
+    expect(within(structuredRow as HTMLTableRowElement).getByText("区级")).toBeInTheDocument()
+    expect(
+      within(legacyRow as HTMLTableRowElement).getByText("演示省/演示市/演示区（旧文本）"),
+    ).toBeInTheDocument()
+    expect(within(legacyRow as HTMLTableRowElement).getByText("—")).toBeInTheDocument()
+  })
+
+  it("主管部门新建：逐级选择地区后提交 regionCodes，不覆盖旧文本", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
+    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-级联新建主管（测试）")
+
+    const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
+    await waitFor(() => {
+      expect(province).not.toBeDisabled()
+    })
+    await user.click(province)
+    await user.click(await screen.findByRole("option", { name: "北京市" }))
+
+    const city = within(dialog).getByRole("combobox", { name: "地区 市级" })
+    await waitFor(() => {
+      expect(city).not.toBeDisabled()
+    })
+    await user.click(city)
+    await user.click(await screen.findByRole("option", { name: "市辖区" }))
+
+    const district = within(dialog).getByRole("combobox", { name: "地区 区级" })
+    await waitFor(() => {
+      expect(district).not.toBeDisabled()
+    })
+    await user.click(district)
+    await user.click(await screen.findByRole("option", { name: "东城区" }))
+
+    expect(within(dialog).getByText("已选地区：北京市 / 市辖区 / 东城区")).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(createCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const payload = vi.mocked(createCompanyParty).mock.calls[0]?.[0]
+    expect(payload).toMatchObject({
+      type: "authority",
+      name: "测试-级联新建主管（测试）",
+      regionCodes: ["11", "1101", "110101"],
+    })
+    expect(payload).not.toHaveProperty("region")
+  })
+
+  it("主管部门编辑：换上级清空下级，保存只带新路径不改旧文本", async () => {
+    const user = userEvent.setup()
+    const detailParty: PartyListItem = {
+      ...ROWS.authority,
+      regionCodes: ["11", "1101", "110101"],
+      regionPath: [
+        { code: "11", name: "北京市" },
+        { code: "1101", name: "市辖区" },
+        { code: "110101", name: "东城区" },
+      ],
+      level: 3,
+    }
+    vi.mocked(getCompanyPartyDetail).mockResolvedValue({
+      ok: true,
+      data: { party: detailParty, legacyContact: null, accounts: [], projects: [] },
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
+    await waitFor(() => {
+      expect(province).toHaveTextContent("北京市")
+    })
+    await user.click(province)
+    await user.click(await screen.findByRole("option", { name: "贵州省" }))
+
+    expect(within(dialog).getByText("已选地区：贵州省")).toBeInTheDocument()
+    await waitFor(() => {
+      expect(within(dialog).getByRole("combobox", { name: "地区 市级" })).toHaveTextContent(
+        "请选择城市",
+      )
+    })
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const payload = vi.mocked(updateCompanyParty).mock.calls[0]?.[2]
+    expect(payload).toMatchObject({ regionCodes: ["52"] })
+    expect(payload).not.toHaveProperty("region")
   })
 
   it("施工人数按接口返回值展示，零人显示 0", async () => {
@@ -171,7 +333,7 @@ describe("F-36 参建单位页面", () => {
 
     await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
     let dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
-    expect(within(dialog).getByLabelText(/地区/)).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("地区")).toBeInTheDocument()
     expect(within(dialog).queryByLabelText(/统一社会信用代码/)).not.toBeInTheDocument()
     // 主管部门不显示项目多选，但启用开关仍在。
     expect(within(dialog).queryByText("关联项目")).not.toBeInTheDocument()
@@ -192,7 +354,7 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
     expect(within(dialog).getByText("演示项目-甲（测试）")).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
-    expect(within(dialog).queryByLabelText(/地区/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText("地区")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
 
     await user.click(screen.getByRole("tab", { name: "施工单位" }))
@@ -290,6 +452,10 @@ describe("F-36 参建单位页面", () => {
     const nameInput = within(dialog).getByLabelText(/单位名称/)
     await user.clear(nameInput)
     await user.type(nameInput, "测试-主管部门改名（演示）")
+    // 旧地区文本只读展示，不再是可编辑输入。
+    expect(
+      within(dialog).getByText(/原地区文本：演示省\/演示市\/演示区/),
+    ).toBeInTheDocument()
     // 列表返回的电话是脱敏值，编辑时留空表示不修改，不应出现在载荷里。
     expect(within(dialog).getByLabelText(/联系电话/)).toHaveValue("")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -303,10 +469,12 @@ describe("F-36 参建单位页面", () => {
     const payload = call?.[2]
     expect(payload).not.toHaveProperty("type")
     expect(payload).not.toHaveProperty("contactPhone")
+    // 未动地区选择：不携带 regionCodes，也不回写旧 region 文本。
+    expect(payload).not.toHaveProperty("region")
+    expect(payload).not.toHaveProperty("regionCodes")
     expect(payload).toMatchObject({
       name: "测试-主管部门改名（演示）",
       contactName: "测试-联系人甲（演示）",
-      region: "演示省/演示市/演示区",
       isActive: true,
     })
     await waitFor(() => {

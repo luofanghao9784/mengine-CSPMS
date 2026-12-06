@@ -2,12 +2,40 @@ import { apiRequest, type ApiResult } from "./client"
 
 export type PartyType = "authority" | "owner" | "contractor"
 
+/** F-97-10 地区路径片段：代码与目录名称。 */
+export interface PartyRegionEntry {
+  readonly code: string
+  readonly name: string
+}
+
+/** 地区选项：省级不带 parent，市级/区级逐级加载。 */
+export interface PartyRegionOption {
+  readonly code: string
+  readonly name: string
+  readonly hasChildren: boolean
+}
+
+export interface PartyRegionDirectoryMeta {
+  readonly version: string
+  readonly source: string
+}
+
+export interface PartyRegionChildrenResponse {
+  readonly meta: PartyRegionDirectoryMeta
+  readonly items: readonly PartyRegionOption[]
+}
+
 export interface PartyListItem {
   readonly id: string
   readonly type: PartyType
   readonly name: string
   readonly creditCode: string | null
   readonly region: string | null
+  /** F-97-10：主管部门结构化地区路径（1–3 段代码）；旧 region 文本继续回读。 */
+  readonly regionCodes: readonly string[] | null
+  /** 名称由后端区划目录推导；无结构化路径时为 null。 */
+  readonly regionPath: readonly PartyRegionEntry[] | null
+  readonly level: 1 | 2 | 3 | null
   readonly contactName: string | null
   readonly contactPhone: string | null
   readonly remark: string | null
@@ -38,6 +66,8 @@ export interface PartyWritePayload {
   readonly name: string
   readonly creditCode?: string | null
   readonly region?: string | null
+  /** PATCH 缺省=不变，null=清空结构化路径；创建/编辑仅在用户动过地区选择时携带。 */
+  readonly regionCodes?: readonly string[] | null
   readonly contactName?: string | null
   readonly contactPhone?: string | null
   readonly remark?: string | null
@@ -70,6 +100,15 @@ export interface PartyDetail {
   readonly legacyContact: PartyDetailLegacyContact | null
   readonly accounts: readonly PartyDetailAccount[]
   readonly projects: readonly PartyDetailProject[]
+}
+
+/** 逐级加载地区选项：不传 parent 取省级，传省级/市级代码取直接下级。 */
+export function listCompanyPartyRegions(
+  parent?: string,
+  signal?: AbortSignal,
+): Promise<ApiResult<PartyRegionChildrenResponse>> {
+  const query = parent === undefined ? "" : `?parent=${encodeURIComponent(parent)}`
+  return apiRequest<PartyRegionChildrenResponse>(`/company/party-regions${query}`, { signal })
 }
 
 export function listCompanyParties(params: PartyListParams): Promise<ApiResult<PartyListResponse>> {

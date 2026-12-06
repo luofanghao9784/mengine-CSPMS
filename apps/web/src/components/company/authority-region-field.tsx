@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useState } from "react"
+
+import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  listCompanyPartyRegions,
+  type PartyRegionOption,
+} from "@/lib/api/parties"
+
+interface RegionOptionsState {
+  readonly status: "idle" | "loading" | "ready" | "error"
+  readonly items: readonly PartyRegionOption[]
+}
+
+function useRegionOptions(parent: string | undefined, enabled: boolean) {
+  const [state, setState] = useState<RegionOptionsState>({ status: "idle", items: [] })
+  const [reloadKey, setReloadKey] = useState(0)
+
+  useEffect(() => {
+    if (!enabled) {
+      setState({ status: "idle", items: [] })
+      return
+    }
+    const controller = new AbortController()
+    setState({ status: "loading", items: [] })
+    void listCompanyPartyRegions(parent, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      if (!result.ok) {
+        setState({ status: "error", items: [] })
+        return
+      }
+      setState({ status: "ready", items: [...result.data.items] })
+    })
+    return () => {
+      controller.abort()
+    }
+  }, [enabled, parent, reloadKey])
+
+  const reload = useCallback(() => {
+    setReloadKey((current) => current + 1)
+  }, [])
+
+  return { ...state, reload }
+}
+
+function selectedName(options: readonly PartyRegionOption[], code: string | undefined): string | null {
+  if (code === undefined) return null
+  return options.find((option) => option.code === code)?.name ?? null
+}
+
+function placeholderFor(
+  level: 0 | 1 | 2,
+  state: RegionOptionsState,
+  parentSelected: boolean,
+): string {
+  if (level !== 0 && !parentSelected) {
+    return level === 1 ? "请先选择省份" : "请先选择城市"
+  }
+  if (state.status === "loading") return "加载中…"
+  return level === 0 ? "请选择省份" : level === 1 ? "请选择城市" : "请选择区县"
+}
+
+export interface AuthorityRegionFieldProps {
+  /** 表单 label 的 htmlFor 目标（挂在省级选择触发器上）。 */
+  readonly id?: string
+  /** 已选结构化路径代码（省/市/区，1–3 段）。 */
+  readonly value: readonly string[]
+  /** 旧 `region` 自由文本：只读展示，不参与编辑。 */
+  readonly legacyText?: string | null
+  readonly onChange: (codes: string[]) => void
+}
+
+/**
+ * F-97-10 主管部门地区省/市/区级联选择。
+ *
+ * 选项通过 `GET /company/party-regions?parent=` 逐级加载；换上级清空下级，
+ * 任一级都可作为路径终点。旧自由文本原样只读展示，选新路径不会覆盖它。
+ */
+export function AuthorityRegionField({ id, value, legacyText, onChange }: AuthorityRegionFieldProps) {
+  const province = useRegionOptions(undefined, true)
+  const city = useRegionOptions(value[0], value[0] !== undefined)
+  const district = useRegionOptions(value[1], value[1] !== undefined)
+
+  const levelOptions = [province, city, district] as const
+  const selectedNames = value.map((code, index) => {
+    const options = levelOptions[index]?.items ?? []
+    return selectedName(options, code) ?? code
+  })
+
+  const handleProvinceChange = (code: string) => {
+    onChange(code.length === 0 ? [] : [code])
+  }
+
+  const handleCityChange = (code: string) => {
+    const provinceCode = value[0]
+    if (provinceCode === undefined) return
+    onChange(code.length === 0 ? [provinceCode] : [provinceCode, code])
+  }
+
+  const handleDistrictChange = (code: string) => {
+    const provinceCode = value[0]
+    const cityCode = value[1]
+    if (provinceCode === undefined || cityCode === undefined) return
+    onChange(code.length === 0 ? [provinceCode, cityCode] : [provinceCode, cityCode, code])
+  }
+
+  const statusMessages = levelOptions.map((state, index) => {
+    if (index > 0 && value[index - 1] === undefined) return null
+    if (state.status === "error") {
+      return (
+        <span key={index} role="alert" className="flex items-center gap-2 text-xs text-destructive">
+          {index === 0 ? "省级" : index === 1 ? "市级" : "区级"}地区加载失败。
+          <Button type="button" variant="ghost" size="sm" onClick={state.reload}>
+            重试
+          </Button>
+        </span>
+      )
+    }
+    if (state.status === "ready" && state.items.length === 0) {
+      return (
+        <span key={index} className="text-xs text-muted-foreground">
+          {index === 0 ? "暂无省级地区数据。" : index === 1 ? "该省暂无可选市级地区。" : "该市暂无可选区级地区。"}
+        </span>
+      )
+    }
+    return null
+  })
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-col gap-2">
+        <Select<string>
+          value={value[0] ?? ""}
+          items={province.items.map((option) => ({ value: option.code, label: option.name }))}
+          onValueChange={(code) => handleProvinceChange(code ?? "")}
+        >
+          <SelectTrigger
+            id={id}
+            aria-label="地区 省级"
+            className="w-full"
+            disabled={province.status === "loading"}
+          >
+            <SelectValue>
+              {selectedName(province.items, value[0]) ??
+                placeholderFor(0, province, true)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {province.items.map((option) => (
+              <SelectItem key={option.code} value={option.code}>
+                {option.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select<string>
+          value={value[1] ?? ""}
+          items={city.items.map((option) => ({ value: option.code, label: option.name }))}
+          onValueChange={(code) => handleCityChange(code ?? "")}
+        >
+          <SelectTrigger
+            aria-label="地区 市级"
+            className="w-full"
+            disabled={value[0] === undefined || city.status === "loading"}
+          >
+            <SelectValue>
+              {selectedName(city.items, value[1]) ??
+                placeholderFor(1, city, value[0] !== undefined)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {city.items.map((option) => (
+              <SelectItem key={option.code} value={option.code}>
+                {option.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select<string>
+          value={value[2] ?? ""}
+          items={district.items.map((option) => ({ value: option.code, label: option.name }))}
+          onValueChange={(code) => handleDistrictChange(code ?? "")}
+        >
+          <SelectTrigger
+            aria-label="地区 区级"
+            className="w-full"
+            disabled={value[1] === undefined || district.status === "loading"}
+          >
+            <SelectValue>
+              {selectedName(district.items, value[2]) ??
+                placeholderFor(2, district, value[1] !== undefined)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {district.items.map((option) => (
+              <SelectItem key={option.code} value={option.code}>
+                {option.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {statusMessages}
+
+      {value.length > 0 ? (
+        <p className="text-xs text-foreground">已选地区：{selectedNames.join(" / ")}</p>
+      ) : null}
+      {legacyText ? (
+        <p className="text-xs text-muted-foreground">原地区文本：{legacyText}（只读，保存不会修改）</p>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          选择到省、市、区任一级即可保存；换上级会清空下级。
+        </p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={value.length === 0}
+          onClick={() => onChange([])}
+        >
+          清空
+        </Button>
+      </div>
+    </div>
+  )
+}
