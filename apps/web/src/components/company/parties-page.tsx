@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
-import { Plus } from "lucide-react"
+import { Plus, Users } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { AuthorityRegionField } from "@/components/company/authority-region-field"
+import { PartyAccountList } from "@/components/company/party-account-list"
+import { OneTimePasswordDialog } from "@/components/platform/platform-user-action-dialogs"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
 import { ListPage } from "@/components/list"
@@ -22,10 +24,13 @@ import {
   getCompanyPartyDetail,
   listCompanyParties,
   updateCompanyParty,
+  type PartyDetail,
+  type PartyFirstContactPayload,
   type PartyListItem,
   type PartyType,
   type PartyWritePayload,
 } from "@/lib/api/parties"
+import { validateAccountPhone } from "@/lib/login-validation"
 
 const PAGE_SIZE = 10
 
@@ -60,7 +65,7 @@ function textOrNull(value: string | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed
 }
 
-function buildFields(tab: PartyType, editing: boolean): FormDialogField[] {
+function buildFields(tab: PartyType): FormDialogField[] {
   const fields: FormDialogField[] = [
     { id: "name", groupId: "basic", label: "单位名称", required: true },
   ]
@@ -81,16 +86,7 @@ function buildFields(tab: PartyType, editing: boolean): FormDialogField[] {
       placeholder: "18 位字母数字",
     })
   }
-  fields.push(
-    { id: "contactName", groupId: "contact", label: "联系人" },
-    {
-      id: "contactPhone",
-      groupId: "contact",
-      label: editing ? "联系电话（留空则不修改）" : "联系电话",
-      placeholder: "如：19900001234",
-    },
-    { id: "remark", groupId: "basic", label: "备注", type: "textarea" },
-  )
+  fields.push({ id: "remark", groupId: "basic", label: "备注", type: "textarea" })
   return fields
 }
 
@@ -99,8 +95,6 @@ function emptyValues(): FormDialogValues {
     name: "",
     region: "",
     creditCode: "",
-    contactName: "",
-    contactPhone: "",
     remark: "",
   }
 }
@@ -110,36 +104,33 @@ function valuesFromRow(row: PartyListItem): FormDialogValues {
     name: row.name,
     region: row.region ?? "",
     creditCode: row.creditCode ?? "",
-    contactName: row.contactName ?? "",
-    // 列表返回的电话是脱敏后的值，编辑时留空表示不修改。
-    contactPhone: "",
     remark: row.remark ?? "",
   }
 }
 
+/**
+ * 单位资料载荷：旧文字联系人（contactName/contactPhone）不再由页面录入或提交，
+ * 联系人开户统一走首联系人区块或联系人账号列表。
+ */
 function buildWritePayload(
   tab: PartyType,
   values: FormDialogValues,
   projectIds: readonly string[],
   isActive: boolean,
-  editing: boolean,
   authorityRegionCodes: readonly string[] | null | undefined,
 ): Omit<PartyWritePayload, "type"> {
   const payload: Omit<PartyWritePayload, "type"> = {
     name: values.name?.trim() ?? "",
-    contactName: textOrNull(values.contactName),
     remark: textOrNull(values.remark),
     isActive,
   }
-  const phone = textOrNull(values.contactPhone)
-  const withPhone = editing && phone === null ? payload : { ...payload, contactPhone: phone }
   if (tab === "authority") {
     // 行业主管部门：旧 region 文本只读保留，只有用户动过级联才携带 regionCodes。
     return authorityRegionCodes === undefined
-      ? withPhone
-      : { ...withPhone, regionCodes: authorityRegionCodes }
+      ? payload
+      : { ...payload, regionCodes: authorityRegionCodes }
   }
-  const withRegion = { ...withPhone, region: textOrNull(values.region) }
+  const withRegion = { ...payload, region: textOrNull(values.region) }
   if (tab === "owner") {
     return { ...withRegion, creditCode: textOrNull(values.creditCode), projectIds }
   }
@@ -182,6 +173,24 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   /** 主管部门结构化地区路径：只在用户动过选择时提交。 */
   const [regionCodes, setRegionCodes] = useState<string[]>([])
   const [regionTouched, setRegionTouched] = useState(false)
+
+  // F-97-11：新增单位时可选首联系人；新建默认只勾首页并显式提交。
+  const [firstContactName, setFirstContactName] = useState("")
+  const [firstContactPhone, setFirstContactPhone] = useState("")
+  const [firstContactAccess, setFirstContactAccess] = useState(1)
+  const [firstContactProjectIds, setFirstContactProjectIds] = useState<string[]>([])
+  const [firstContactError, setFirstContactError] = useState<string | undefined>()
+  /** 一次性口令只在内存 state；表单关闭/切公司重挂即清。 */
+  const [credential, setCredential] = useState<{ name: string; password: string } | null>(null)
+
+  // 展开的联系人账号面板；切 tab/翻页/切公司会清空。
+  const [expanded, setExpanded] = useState<{
+    readonly party: PartyListItem
+    readonly detail: PartyDetail | null
+    readonly loading: boolean
+    readonly error?: string
+  } | null>(null)
+  const expandRequestRef = useRef(0)
 
   // 详情请求序号；新增、改点另一行、切 tab、关闭表单都会推进序号，使在途详情响应失效。
   const detailRequestRef = useRef(0)
@@ -230,6 +239,8 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const handleTabChange = (value: string) => {
     if (!isPartyType(value)) return
     invalidateDetailRequest()
+    expandRequestRef.current += 1
+    setExpanded(null)
     setTab(value)
     setPage(1)
     setActionError(undefined)
@@ -237,12 +248,22 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    expandRequestRef.current += 1
+    setExpanded(null)
     setSearch(searchInput.trim())
     setPage(1)
   }
 
+  const handlePageChange = (nextPage: number) => {
+    expandRequestRef.current += 1
+    setExpanded(null)
+    setPage(nextPage)
+  }
+
   const openCreate = () => {
     invalidateDetailRequest()
+    expandRequestRef.current += 1
+    setExpanded(null)
     setEditing(null)
     setValues(emptyValues())
     setSelectedProjectIds([])
@@ -251,12 +272,19 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setDirty(false)
     setRegionCodes([])
     setRegionTouched(false)
+    setFirstContactName("")
+    setFirstContactPhone("")
+    setFirstContactAccess(1)
+    setFirstContactProjectIds([])
+    setFirstContactError(undefined)
     setFormOpen(true)
   }
 
   const openEdit = async (row: PartyListItem) => {
     const requestId = detailRequestRef.current + 1
     detailRequestRef.current = requestId
+    expandRequestRef.current += 1
+    setExpanded(null)
     setActionError(undefined)
     // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
     const result = await getCompanyPartyDetail(row.id, row.type)
@@ -286,7 +314,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   }
 
   const handleFormOpenChange = (open: boolean) => {
-    if (!open) invalidateDetailRequest()
+    if (!open) {
+      invalidateDetailRequest()
+      setDirty(false)
+      setFormError(undefined)
+      setFirstContactError(undefined)
+      setEditing(null)
+    }
     setFormOpen(open)
   }
 
@@ -310,6 +344,54 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setDirty(true)
   }
 
+  const toggleFirstContactProject = (projectId: string, checked: boolean) => {
+    setFirstContactProjectIds((previous) =>
+      checked ? [...previous.filter((id) => id !== projectId), projectId] : previous.filter((id) => id !== projectId),
+    )
+    setDirty(true)
+  }
+
+  const toggleFirstContactAccess = (bit: number, checked: boolean) => {
+    setFirstContactAccess((previous) => (checked ? previous | bit : previous & ~bit))
+    setDirty(true)
+  }
+
+  /** 首联系人只能选本单位表单已选项目；主管可选当前公司全部项目。 */
+  const firstContactProjects = useMemo(() => {
+    const formType = editing?.type ?? tab
+    if (formType === "authority") return projects
+    const selected = new Set(selectedProjectIds)
+    return projects.filter((project) => selected.has(project.id))
+  }, [editing, projects, selectedProjectIds, tab])
+
+  const buildFirstContact = (formType: PartyType): PartyFirstContactPayload | null | string => {
+    const name = firstContactName.trim()
+    const phone = firstContactPhone.trim()
+    if (name.length === 0 && phone.length === 0) {
+      return null
+    }
+    if (name.length === 0) {
+      return "首联系人姓名与联系电话需要同时填写"
+    }
+    if (name.length > 50) {
+      return "首联系人姓名不能超过50个字符"
+    }
+    if (phone.length === 0) {
+      return "首联系人姓名与联系电话需要同时填写"
+    }
+    const phoneError = validateAccountPhone(phone)
+    if (phoneError !== undefined) {
+      return phoneError
+    }
+    const allowed = new Set(firstContactProjects.map((project) => project.id))
+    return {
+      name,
+      phone,
+      projectIds: firstContactProjectIds.filter((id) => allowed.has(id)),
+      ...(formType === "contractor" ? {} : { partyAccess: firstContactAccess }),
+    }
+  }
+
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
     const authorityRegionCodes =
@@ -318,19 +400,37 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         : regionCodes.length === 0
           ? null
           : regionCodes
-    const payload = buildWritePayload(
-      formType,
-      formValues,
-      selectedProjectIds,
-      formActive,
-      editing !== null,
-      authorityRegionCodes,
-    )
+    let firstContact: PartyFirstContactPayload | null = null
+    if (editing === null) {
+      const built = buildFirstContact(formType)
+      if (typeof built === "string") {
+        setFirstContactError(built)
+        return false
+      }
+      firstContact = built
+      setFirstContactError(undefined)
+    }
+    const payload = {
+      ...buildWritePayload(
+        formType,
+        formValues,
+        selectedProjectIds,
+        formActive,
+        authorityRegionCodes,
+      ),
+      ...(firstContact === null ? {} : { firstContact }),
+    }
     if (editing === null) {
       const result = await createCompanyParty({ type: formType, ...payload })
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
+      }
+      if (result.data.temporaryPassword !== undefined && result.data.account !== undefined) {
+        setCredential({
+          name: result.data.account.name,
+          password: result.data.temporaryPassword,
+        })
       }
     } else {
       const result = await updateCompanyParty(editing.id, editing.type, payload)
@@ -340,6 +440,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       }
     }
     setFormError(undefined)
+    setFirstContactError(undefined)
     refresh()
     return undefined
   }
@@ -389,7 +490,59 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     }
     setDeleteTarget(null)
     setDeleteError(undefined)
+    if (expanded?.party.id === deleteTarget.id) setExpanded(null)
     refresh()
+  }
+
+  /** 展开某一行的联系人账号面板；再次点击同一行收起。 */
+  const loadExpanded = async (row: PartyListItem) => {
+    const requestId = expandRequestRef.current + 1
+    expandRequestRef.current = requestId
+    setExpanded({ party: row, detail: null, loading: true })
+    const result = await getCompanyPartyDetail(row.id, row.type)
+    if (expandRequestRef.current !== requestId) return
+    if (!result.ok) {
+      setExpanded({
+        party: row,
+        detail: null,
+        loading: false,
+        error: errorMessage(result.error),
+      })
+      return
+    }
+    setExpanded({ party: row, detail: result.data, loading: false })
+  }
+
+  const toggleExpanded = (row: PartyListItem) => {
+    if (expanded?.party.id === row.id) {
+      expandRequestRef.current += 1
+      setExpanded(null)
+      return
+    }
+    void loadExpanded(row)
+  }
+
+  /**
+   * 联系人操作后的原地刷新：不切回 loading 态，避免卸载联系人面板而丢掉
+   * 一次性口令弹窗、批量删除逐行结果与勾选状态。
+   */
+  const reloadExpanded = async () => {
+    if (expanded === null) return
+    const current = expanded
+    const requestId = expandRequestRef.current + 1
+    expandRequestRef.current = requestId
+    const result = await getCompanyPartyDetail(current.party.id, current.party.type)
+    if (expandRequestRef.current !== requestId) return
+    if (!result.ok) {
+      setExpanded({
+        party: current.party,
+        detail: current.detail,
+        loading: false,
+        error: errorMessage(result.error),
+      })
+      return
+    }
+    setExpanded({ party: current.party, detail: result.data, loading: false })
   }
 
   const columns = useMemo<ListColumn<PartyListItem>[]>(() => {
@@ -419,15 +572,30 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       base.push({ id: "workerCount", header: "施工人数", render: (row) => String(row.workerCount) })
     }
     base.push(
-      { id: "contactName", header: "联系人", render: (row) => row.contactName ?? "—" },
-      { id: "contactPhone", header: "联系方式", render: (row) => row.contactPhone ?? "—" },
+      { id: "contactName", header: "旧联系人", render: (row) => row.contactName ?? "—" },
+      { id: "contactPhone", header: "旧联系方式", render: (row) => row.contactPhone ?? "—" },
     )
     if (tab === "owner") {
       base.push({ id: "projectCount", header: "关联项目数", render: (row) => String(row.projectCount) })
     }
     base.push({
+      id: "accounts",
+      header: "联系人账号",
+      render: (row) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded?.party.id === row.id}
+          onClick={() => toggleExpanded(row)}
+        >
+          <Users className="size-3.5" aria-hidden="true" />
+          {expanded?.party.id === row.id ? "收起联系人" : "联系人"}
+        </Button>
+      ),
+    })
+    base.push({
       id: "actions",
-      header: "操作",
+      header: "单位操作",
       render: (row) => (
         <div className="flex items-center gap-2">
           {canManage ? (
@@ -464,14 +632,12 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
       ),
     })
     return base
-  }, [canManage, tab])
+  }, [canManage, expanded?.party.id, tab])
 
-  const formFields = useMemo(() => buildFields(editing?.type ?? tab, editing !== null), [editing, tab])
-  const formGroups = [
-    { id: "basic", title: "基本信息" },
-    { id: "contact", title: "联系人" },
-  ]
-  const projectSelectable = (editing?.type ?? tab) !== "authority"
+  const formFields = useMemo(() => buildFields(editing?.type ?? tab), [editing, tab])
+  const formGroups = [{ id: "basic", title: "基本信息" }]
+  const formType = editing?.type ?? tab
+  const projectSelectable = formType !== "authority"
 
   return (
     <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
@@ -499,7 +665,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
               total,
               page,
               pageSize: PAGE_SIZE,
-              onPageChange: setPage,
+              onPageChange: handlePageChange,
             }}
             filters={
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -528,6 +694,31 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
             emptyDescription="当前分类或筛选条件下没有单位，可以调整条件后重试。"
             errorDescription="参建单位列表暂时无法显示，请稍后重试。"
           />
+          {expanded !== null ? (
+            <div className="mt-3">
+              {expanded.loading ? (
+                <p className="rounded-xl border border-input p-4 text-xs text-muted-foreground">
+                  正在加载「{expanded.party.name}」的联系人账号…
+                </p>
+              ) : expanded.detail === null ? (
+                <p role="alert" className="rounded-xl border border-input p-4 text-xs text-destructive">
+                  {expanded.error ?? "联系人账号暂时无法显示，请稍后重试。"}
+                </p>
+              ) : (
+                <PartyAccountList
+                  partyId={expanded.party.id}
+                  partyType={expanded.party.type}
+                  partyName={expanded.party.name}
+                  accounts={expanded.detail.accounts}
+                  legacyContact={expanded.detail.legacyContact}
+                  partyProjects={expanded.detail.projects}
+                  companyProjects={projects}
+                  canManage={canManage}
+                  onReload={reloadExpanded}
+                />
+              )}
+            </div>
+          ) : null}
           {actionError ? (
             <p role="alert" className="mt-2 text-xs text-destructive">
               {actionError}
@@ -565,6 +756,94 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
             <p role="alert" className="text-xs text-destructive">
               {formError}
             </p>
+          ) : null}
+          {editing === null ? (
+            <fieldset className="space-y-3 rounded-lg border border-dashed border-input p-3">
+              <legend className="px-1 text-sm font-medium text-foreground">首联系人（可选）</legend>
+              <p className="text-xs text-muted-foreground">
+                填写首联系人后，单位与登录账号在同一事务开户；姓名与联系电话需同时填写，缺一项不提交。
+              </p>
+              {firstContactError !== undefined ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {firstContactError}
+                </p>
+              ) : null}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="first-contact-name">首联系人姓名</Label>
+                  <Input
+                    id="first-contact-name"
+                    value={firstContactName}
+                    maxLength={50}
+                    onChange={(event) => {
+                      setFirstContactName(event.target.value)
+                      setFirstContactError(undefined)
+                      setDirty(true)
+                    }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="first-contact-phone">首联系人联系电话</Label>
+                  <Input
+                    id="first-contact-phone"
+                    value={firstContactPhone}
+                    inputMode="tel"
+                    placeholder="如：19900001234"
+                    onChange={(event) => {
+                      setFirstContactPhone(event.target.value)
+                      setFirstContactError(undefined)
+                      setDirty(true)
+                    }}
+                  />
+                </div>
+              </div>
+              {formType === "contractor" ? null : (
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium text-foreground">首联系人访问位</legend>
+                  <div className="flex flex-wrap gap-4">
+                    {[
+                      { bit: 1, label: "首页" },
+                      { bit: 2, label: "资料归档" },
+                      { bit: 4, label: "事件提醒" },
+                    ].map((option) => (
+                      <label key={option.bit} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          aria-label={`首联系人访问位 ${option.label}`}
+                          checked={(firstContactAccess & option.bit) !== 0}
+                          onCheckedChange={(checked) =>
+                            toggleFirstContactAccess(option.bit, checked === true)
+                          }
+                        />
+                        <span>{option.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium text-foreground">首联系人项目</legend>
+                <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
+                  {firstContactProjects.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {formType === "authority" ? "当前公司暂无可选项目。" : "请先在上方选择关联项目。"}
+                    </p>
+                  ) : (
+                    firstContactProjects.map((project) => (
+                      <label key={project.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          aria-label={`首联系人项目 ${project.name}`}
+                          checked={firstContactProjectIds.includes(project.id)}
+                          onCheckedChange={(checked) =>
+                            toggleFirstContactProject(project.id, checked === true)
+                          }
+                        />
+                        <span>{project.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </fieldset>
+            </fieldset>
           ) : null}
           {projectSelectable ? (
             <div className="space-y-2">
@@ -679,6 +958,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <OneTimePasswordDialog
+        open={credential !== null}
+        userName={credential?.name ?? ""}
+        temporaryPassword={credential?.password ?? null}
+        onClose={() => setCredential(null)}
+      />
     </div>
   )
 }

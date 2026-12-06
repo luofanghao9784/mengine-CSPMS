@@ -163,6 +163,39 @@ function TenantSwitchingOverviewApp({
   )
 }
 
+/**
+ * 多公司账号在参建单位页切换公司：两家公司都带参建单位权限，
+ * 甲、乙公司各有专属项目（演示数据里乙公司项目只属于 demo-tenant-02）。
+ */
+function TenantSwitchingPartiesApp() {
+  const [tenantId, setTenantId] = useState("demo-tenant-01")
+  const accessSource = useMemo(() => {
+    const tenantA = DEMO_COMPANY_ADMIN.tenants[0]!
+    const tenantB = DEMO_COMPANY_ADMIN.tenants[1]!
+    const base = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      currentTenantId: tenantId,
+      tenants: [
+        tenantA,
+        { ...tenantB, permissions: [...DEMO_COMPANY_ADMIN.companyPermissions] },
+      ],
+    })
+    const workspace = base.workspace
+    return {
+      ...base,
+      workspace:
+        workspace === null || workspace === undefined
+          ? workspace
+          : {
+              ...workspace,
+              setCurrentTenantId: (next: string) => setTenantId(next),
+            },
+    }
+  }, [tenantId])
+
+  return <AppRouter accessSource={accessSource} initialPathname="/company/parties" />
+}
+
 function demoPlatformUsersApi(): PlatformUserStatsApi {
   return {
     getPlatformUserStats: async () => ({
@@ -1423,6 +1456,66 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     render(<AppRouter accessSource={source} initialPathname="/company/parties" />)
     expect(screen.queryByRole("heading", { level: 2, name: "参建单位" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+  })
+
+  it("双公司账号：项目候选只含当前公司项目，切公司后随之切换", async () => {
+    const user = userEvent.setup()
+    window.history.pushState({}, "", "/company/parties")
+    render(<TenantSwitchingPartiesApp />)
+
+    expect(screen.getByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    let dialog = await screen.findByRole("dialog", { name: "新增主管部门" })
+
+    // 甲公司：首联系人项目含甲公司项目与已结束项目（与公司项目页「全部状态」一致），
+    // 不含乙公司专属项目。
+    expect(
+      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-监理项目甲（演示）" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-监理项目乙（演示）" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-已结束项目（演示）" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-乙公司专属项目（演示）" }),
+    ).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    // 关联项目区块同样只含甲公司项目。
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
+    expect(
+      within(dialog).getByRole("checkbox", { name: "关联项目 测试-监理项目甲（演示）" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "关联项目 测试-乙公司专属项目（演示）" }),
+    ).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    // 切到乙公司：页面按公司重挂，候选只剩乙公司项目。
+    await user.click(within(rail()).getByRole("button", { name: "测试-监理公司（演示）" }))
+    await user.click(await screen.findByRole("option", { name: "测试-第二公司（演示）" }))
+    // 切公司会落到公司首页，再从侧栏回到参建单位页。
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/company/overview")
+    })
+    await user.click(within(rail()).getByRole("link", { name: "参建单位" }))
+    expect(await screen.findByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    dialog = await screen.findByRole("dialog", { name: "新增主管部门" })
+
+    expect(
+      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-乙公司专属项目（演示）" }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-监理项目甲（演示）" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-已结束项目（演示）" }),
+    ).not.toBeInTheDocument()
   })
 })
 

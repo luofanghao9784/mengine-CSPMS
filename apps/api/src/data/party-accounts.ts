@@ -214,6 +214,47 @@ export async function findPartyAccount(
   return row === undefined ? null : toAccountRecord(row);
 }
 
+/** 联系人启停/软删前置核对结果；只暴露状态服务需要的内部标识。 */
+export interface PartyContactStateTarget {
+  readonly memberId: string;
+  readonly isActive: boolean;
+}
+
+/**
+ * 联系人启停/软删前在同一事务内核对归属：先锁单位行（类型必须与 `?type=` 一致），
+ * 再锁联系人行，确认它挂在该单位、是未软删的外部联系人。
+ *
+ * 与 `party-state.ts` 的锁序一致（单位 → 联系人），避免与停用/删除单位交叉加锁。
+ * 不按单位软删过滤：单位已删时启用联系人由状态服务给出 409（PC-67 ②）。
+ */
+export async function findPartyContactForState(
+  db: Db,
+  scope: TenantScope,
+  partyId: string,
+  type: PartyType,
+  memberId: string,
+): Promise<PartyContactStateTarget | null> {
+  const party = await db.query<{ id: string }>(
+    `SELECT id FROM parties
+     WHERE tenant_id = $1 AND id = $2 AND type = $3
+     FOR UPDATE`,
+    [scope.tenantId, normalizeUuid(partyId), type],
+  );
+  if (party.rows[0] === undefined) {
+    return null;
+  }
+
+  const contact = await db.query<{ id: string; is_active: boolean }>(
+    `SELECT id, is_active FROM tenant_members
+     WHERE tenant_id = $1 AND id = $2 AND party_id = $3
+       AND kind = 'external' AND deleted_at IS NULL
+     FOR UPDATE`,
+    [scope.tenantId, normalizeUuid(memberId), party.rows[0].id],
+  );
+  const row = contact.rows[0];
+  return row === undefined ? null : { memberId: row.id, isActive: row.is_active };
+}
+
 export interface OpenPartyAccountResult {
   readonly account: PartyAccountRecord;
   /** 一次性口令：仅本次响应展示一次，不写库、不进日志/审计。 */

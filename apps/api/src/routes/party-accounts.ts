@@ -9,11 +9,19 @@ import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import {
+  findPartyAccount,
+  findPartyContactForState,
   openPartyAccount,
   resetPartyAccountPassword,
   updatePartyAccount,
   type PartyAccountRecord,
 } from '../data/party-accounts.ts';
+import { revokePartyAccountSessions } from '../data/party-account-sessions.ts';
+import {
+  activatePartyContact,
+  deactivatePartyContact,
+  deletePartyContact,
+} from '../data/party-state.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import type { ApiEnv } from '../env.ts';
@@ -33,14 +41,24 @@ import { scopeFromAccess, type TenantScope } from '../permissions/scope.ts';
 
 const partyTypeSchema = z.enum(['authority', 'owner', 'contractor']);
 
-/** 联系电话即登录号：拒掩码 `*`、内部空白；长度与字符集跟公司侧电话口径一致。 */
-const ACCOUNT_PHONE_PATTERN = /^[0-9+\-()]{5,30}$/u;
+/**
+ * #339：联系电话即登录号，上限必须能通过登录页校验。
+ * 与 apps/web/src/lib/login-validation.ts 的 `PHONE_MAX_LENGTH` 保持一致。
+ */
+export const ACCOUNT_PHONE_MAX_LENGTH = 20;
+export const ACCOUNT_PHONE_MIN_LENGTH = 5;
+
+/**
+ * 可打印的座机/手机号字符集：数字、`+`、`-`、`(`、`)`，且至少包含 1 位数字。
+ * 掩码 `*` 与空白不在字符集内（下方仍单独给出更明确的错误文案）。
+ */
+const ACCOUNT_PHONE_PATTERN = /^(?=.*[0-9])[0-9+\-()]{5,20}$/u;
 
 const accountPhoneSchema = z
   .string()
   .trim()
-  .min(5)
-  .max(30)
+  .min(ACCOUNT_PHONE_MIN_LENGTH)
+  .max(ACCOUNT_PHONE_MAX_LENGTH)
   .refine((value) => !value.includes('*'), '联系电话不能是掩码')
   .refine((value) => !/\s/u.test(value), '联系电话不能包含空白')
   .refine((value) => ACCOUNT_PHONE_PATTERN.test(value), '联系电话格式不正确');
@@ -88,6 +106,9 @@ const updateAccountBodySchema = z
       value.partyAccess !== undefined,
     { message: '至少提交一项可编辑字段' },
   );
+
+/** 联系人启停只接受严格 `{ isActive: boolean }`，多余字段 400。 */
+const contactStatusBodySchema = z.object({ isActive: z.boolean() }).strict();
 
 export interface PartyAccountRoutesDeps {
   readonly db: Db | null;
@@ -401,6 +422,111 @@ export function registerPartyAccountRoutes(
         .code(200)
         .type('application/json; charset=utf-8')
         .send({ temporaryPassword: result.temporaryPassword });
+    },
+  );
+
+  /**
+   * 联系人级启停（PC-67 ②）：先把「属于该单位且单位类型一致、未软删」核对放在同一事务内，
+   * 再调用 F-97-7 状态服务；真实状态转换才吊销会话并递增一次 `token_version`。
+   */
+  app.patch(
+    '/company/parties/:partyId/contacts/:memberId/status',
+    { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(memberIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) {
+        return;
+      }
+      const query = parseOrReply(partyTypeQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
+      const body = parseOrReply(contactStatusBodySchema, request.body, reply, request.id);
+      if (body === undefined) {
+        return;
+      }
+
+      const account = await runWithDb(request, reply, 'edit', async (db) => {
+        const scope = tenantScopeOf(request);
+        return db.transaction(async (tx) => {
+          const target = await findPartyContactForState(
+            tx,
+            scope,
+            params.partyId,
+            query.type,
+            params.memberId,
+          );
+          if (target === null) {
+            return null;
+          }
+          const transition = body.isActive
+            ? await activatePartyContact(tx, scope, target.memberId)
+            : await deactivatePartyContact(tx, scope, target.memberId);
+          if (transition === 'not-found') {
+            return null;
+          }
+          if (transition.affectedUserIds.length > 0) {
+            await revokePartyAccountSessions(tx, transition.affectedUserIds);
+          }
+          return findPartyAccount(tx, scope, params.partyId, target.memberId);
+        });
+      });
+      if (account === undefined) {
+        return;
+      }
+      if (account === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '联系人不存在');
+        return;
+      }
+      reply.type('application/json; charset=utf-8').send({ account: presentAccount(account) });
+    },
+  );
+
+  /** 联系人软删（PC-67 ②）：成功后 204，重复删除按 404。 */
+  app.delete(
+    '/company/parties/:partyId/contacts/:memberId',
+    { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(memberIdParamSchema, request.params, reply, request.id);
+      if (params === undefined) {
+        return;
+      }
+      const query = parseOrReply(partyTypeQuerySchema, request.query, reply, request.id);
+      if (query === undefined) {
+        return;
+      }
+
+      const deleted = await runWithDb(request, reply, 'edit', async (db) => {
+        const scope = tenantScopeOf(request);
+        return db.transaction(async (tx) => {
+          const target = await findPartyContactForState(
+            tx,
+            scope,
+            params.partyId,
+            query.type,
+            params.memberId,
+          );
+          if (target === null) {
+            return false;
+          }
+          const transition = await deletePartyContact(tx, scope, target.memberId);
+          if (transition === 'not-found') {
+            return false;
+          }
+          if (transition.affectedUserIds.length > 0) {
+            await revokePartyAccountSessions(tx, transition.affectedUserIds);
+          }
+          return true;
+        });
+      });
+      if (deleted === undefined) {
+        return;
+      }
+      if (!deleted) {
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '联系人不存在');
+        return;
+      }
+      reply.code(204).send();
     },
   );
 }

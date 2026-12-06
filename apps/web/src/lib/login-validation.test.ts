@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  ACCOUNT_PHONE_MAX_LENGTH,
+  ACCOUNT_PHONE_MIN_LENGTH,
   PASSWORD_MIN_LENGTH,
   PHONE_MAX_LENGTH,
   PHONE_MIN_LENGTH,
+  validateAccountPhone,
   validateLogin,
   validateLoginField,
   validatePassword,
@@ -32,6 +35,32 @@ describe("电话号校验", () => {
 
   it("反向：不按手机号规则收紧，座机号这类短号也合法", () => {
     expect(validatePhone("0100")).toBeUndefined()
+  })
+})
+
+describe("联系人登录电话校验（#339）", () => {
+  it("正向：5 位、20 位边界、座机格式与含 +/() 的号码通过", () => {
+    expect(ACCOUNT_PHONE_MIN_LENGTH).toBe(5)
+    expect(ACCOUNT_PHONE_MAX_LENGTH).toBe(PHONE_MAX_LENGTH)
+    expect(validateAccountPhone("12345")).toBeUndefined()
+    expect(validateAccountPhone("1".repeat(ACCOUNT_PHONE_MAX_LENGTH))).toBeUndefined()
+    expect(validateAccountPhone("010-88886666")).toBeUndefined()
+    expect(validateAccountPhone("+86(010)8888-6666")).toBeUndefined()
+  })
+
+  it("反向：短于 5 位、超过 20 位、无数字、含 * 与空白一律拒绝", () => {
+    expect(validateAccountPhone("1234")).toBe("联系电话长度至少5个字符")
+    expect(validateAccountPhone("1".repeat(ACCOUNT_PHONE_MAX_LENGTH + 1))).toBe(
+      "电话号长度在3到20个字符",
+    )
+    expect(validateAccountPhone("+-()()")).toBe(
+      "联系电话须为数字或 + - ( )，且至少包含 1 位数字",
+    )
+    expect(validateAccountPhone("138****0000")).toBe("联系电话不能是掩码")
+    expect(validateAccountPhone("138 0000 0000")).toBe("电话号不能包含空格")
+    expect(validateAccountPhone("abc123")).toBe(
+      "联系电话须为数字或 + - ( )，且至少包含 1 位数字",
+    )
   })
 })
 

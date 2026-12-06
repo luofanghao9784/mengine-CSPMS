@@ -73,6 +73,24 @@ export interface PartyWritePayload {
   readonly remark?: string | null
   readonly isActive?: boolean
   readonly projectIds?: readonly string[]
+  /** F-97-11：新建单位时可选首联系人，与单位同一事务原子开户。 */
+  readonly firstContact?: PartyFirstContactPayload
+}
+
+/** 首联系人开户输入：联系电话必填；施工不提交访问位。 */
+export interface PartyFirstContactPayload {
+  readonly name: string
+  readonly phone: string
+  readonly projectIds?: readonly string[]
+  readonly partyAccess?: number
+}
+
+/** 联系人开户/编辑输入；编辑时缺省字段保持不变。 */
+export interface PartyContactPayload {
+  readonly name?: string
+  readonly phone?: string
+  readonly projectIds?: readonly string[]
+  readonly partyAccess?: number
 }
 
 /** 历史联系人文字：单位档案里的旧 contact_name / contact_phone，不是登录账号。 */
@@ -82,13 +100,18 @@ export interface PartyDetailLegacyContact {
 }
 
 /** 已开账号：本租户未软删的外部成员；partyAccess 为 NULL 表示历史账号沿用原权限。 */
-export interface PartyDetailAccount {
+export interface PartyAccount {
   readonly memberId: string
   readonly name: string
   readonly phoneMasked: string | null
   readonly isActive: boolean
   readonly partyAccess: number | null
+  readonly projectIds: readonly string[]
+  readonly accountStatus: "opened"
 }
+
+/** 兼容旧命名：详情账号项与开户响应使用同一白名单结构。 */
+export type PartyDetailAccount = PartyAccount
 
 export interface PartyDetailProject {
   readonly id: string
@@ -98,8 +121,23 @@ export interface PartyDetailProject {
 export interface PartyDetail {
   readonly party: PartyListItem
   readonly legacyContact: PartyDetailLegacyContact | null
-  readonly accounts: readonly PartyDetailAccount[]
+  readonly accounts: readonly PartyAccount[]
   readonly projects: readonly PartyDetailProject[]
+}
+
+/** 新建单位响应：带首联系人时额外返回一次性口令与账号摘要。 */
+export type PartyCreateResult = PartyListItem & {
+  readonly account?: PartyAccount
+  readonly temporaryPassword?: string
+}
+
+export interface OpenPartyContactResult {
+  readonly account: PartyAccount
+  readonly temporaryPassword: string
+}
+
+export interface ResetPartyContactPasswordResult {
+  readonly temporaryPassword: string
 }
 
 /** 逐级加载地区选项：不传 parent 取省级，传省级/市级代码取直接下级。 */
@@ -125,8 +163,8 @@ export function listCompanyParties(params: PartyListParams): Promise<ApiResult<P
   })
 }
 
-export function createCompanyParty(payload: PartyWritePayload): Promise<ApiResult<PartyListItem>> {
-  return apiRequest<PartyListItem>("/company/parties", { method: "POST", body: payload })
+export function createCompanyParty(payload: PartyWritePayload): Promise<ApiResult<PartyCreateResult>> {
+  return apiRequest<PartyCreateResult>("/company/parties", { method: "POST", body: payload })
 }
 
 /** 单资源详情必须显式带类型；后端类型不符或跨公司统一 404。 */
@@ -153,4 +191,65 @@ export function deleteCompanyParty(
   type: PartyType,
 ): Promise<ApiResult<undefined>> {
   return apiRequest<undefined>(`/company/parties/${partyId}?type=${type}`, { method: "DELETE" })
+}
+
+/** 给已有单位新增联系人（含旧文字联系人补录开户）；响应带一次性口令。 */
+export function openPartyContact(
+  partyId: string,
+  type: PartyType,
+  body: PartyContactPayload & { readonly name: string; readonly phone: string },
+): Promise<ApiResult<OpenPartyContactResult>> {
+  return apiRequest<OpenPartyContactResult>(`/company/parties/${partyId}/contacts?type=${type}`, {
+    method: "POST",
+    body,
+  })
+}
+
+/** 编辑联系人白名单资料；电话留空表示不修改。 */
+export function updatePartyContact(
+  partyId: string,
+  type: PartyType,
+  memberId: string,
+  body: PartyContactPayload,
+): Promise<ApiResult<{ readonly account: PartyAccount }>> {
+  return apiRequest<{ readonly account: PartyAccount }>(
+    `/company/parties/${partyId}/contacts/${memberId}?type=${type}`,
+    { method: "PATCH", body },
+  )
+}
+
+/** 联系人启用/停用；真实状态转换会使目标账号旧会话立即 401。 */
+export function setPartyContactActive(
+  partyId: string,
+  type: PartyType,
+  memberId: string,
+  isActive: boolean,
+): Promise<ApiResult<{ readonly account: PartyAccount }>> {
+  return apiRequest<{ readonly account: PartyAccount }>(
+    `/company/parties/${partyId}/contacts/${memberId}/status?type=${type}`,
+    { method: "PATCH", body: { isActive } },
+  )
+}
+
+/** 软删联系人；成功后 204。批量删除由页面逐行顺序调用。 */
+export function deletePartyContact(
+  partyId: string,
+  type: PartyType,
+  memberId: string,
+): Promise<ApiResult<undefined>> {
+  return apiRequest<undefined>(`/company/parties/${partyId}/contacts/${memberId}?type=${type}`, {
+    method: "DELETE",
+  })
+}
+
+/** 重置联系人口令；响应仅当次返回一次性口令。 */
+export function resetPartyContactPassword(
+  partyId: string,
+  type: PartyType,
+  memberId: string,
+): Promise<ApiResult<ResetPartyContactPasswordResult>> {
+  return apiRequest<ResetPartyContactPasswordResult>(
+    `/company/parties/${partyId}/contacts/${memberId}/reset-password?type=${type}`,
+    { method: "POST" },
+  )
 }
