@@ -42,6 +42,9 @@ const TEST_PASSWORD = '测试-口令-仅用例';
 const FAKE_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 
+// 主管理员使用独立的假号码段；递增尾号避免同一 schema 内撞号。
+let nextOwnerPhoneSuffix = 100;
+
 async function migrateFreshSchema(migrationUrl: string, schema: string): Promise<string> {
   const url = withSchema(migrationUrl, schema);
   expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
@@ -60,8 +63,10 @@ async function seedOwnerTenant(dbUrl: string): Promise<{
     const passwordHash = await hashPassword(TEST_PASSWORD);
     const adminRoleId = await findRoleIdByCode(db, 'company_admin');
     const userRoleId = await findRoleIdByCode(db, 'company_user');
+    const phone = `10000008${nextOwnerPhoneSuffix}`;
+    nextOwnerPhoneSuffix += 1;
     const user = await createUser(db, {
-      phone: `10000008${Math.floor(Math.random() * 900 + 100)}`,
+      phone,
       displayName: '测试-主管理（演示）',
       passwordHash,
     });

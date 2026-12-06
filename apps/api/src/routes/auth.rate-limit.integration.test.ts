@@ -139,6 +139,7 @@ afterEach(() => {
 describe('F-19 登录限流', () => {
   registerDatabaseSuite('登录失败限流', (database: DatabaseSuite) => {
     const { config } = database;
+    let nextPhoneSuffix = 10_000;
 
     async function withHarness(
       schemaSuffix: string,
@@ -154,8 +155,10 @@ describe('F-19 登录限流', () => {
       const schema = `${config.schema}_${schemaSuffix}`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const db = createDb(url);
-      const phone = `1000000${Math.floor(10000 + Math.random() * 89999)}`;
-      const phone2 = `1000000${Math.floor(10000 + Math.random() * 89999)}`;
+      // 部分用例在同一 schema 写入两个用户，为它们分配不同的假号码。
+      const phone = `1000000${nextPhoneSuffix}`;
+      const phone2 = `1000000${nextPhoneSuffix + 1}`;
+      nextPhoneSuffix += 2;
       const handle = buildApp({ env, db, sink: { write: () => {} } });
       await handle.app.ready();
       try {
