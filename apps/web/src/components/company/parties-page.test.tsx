@@ -289,6 +289,55 @@ describe("F-36 参建单位页面", () => {
     expect(payload).not.toHaveProperty("region")
   })
 
+  it("主管部门编辑：重选原省原市不改地区，保存不携带 regionCodes 与 region", async () => {
+    const user = userEvent.setup()
+    const detailParty: PartyListItem = {
+      ...ROWS.authority,
+      regionCodes: ["11", "1101", "110101"],
+      regionPath: [
+        { code: "11", name: "北京市" },
+        { code: "1101", name: "市辖区" },
+        { code: "110101", name: "东城区" },
+      ],
+      level: 3,
+    }
+    vi.mocked(getCompanyPartyDetail).mockResolvedValue({
+      ok: true,
+      data: { party: detailParty, legacyContact: null, accounts: [], projects: [] },
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
+    await waitFor(() => {
+      expect(province).toHaveTextContent("北京市")
+    })
+    await user.click(province)
+    await user.click(await screen.findByRole("option", { name: "北京市" }))
+
+    const city = within(dialog).getByRole("combobox", { name: "地区 市级" })
+    await waitFor(() => {
+      expect(city).toHaveTextContent("市辖区")
+    })
+    await user.click(city)
+    await user.click(await screen.findByRole("option", { name: "市辖区" }))
+
+    const nameInput = within(dialog).getByLabelText(/单位名称/)
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-主管部门改名（演示）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updateCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const payload = vi.mocked(updateCompanyParty).mock.calls[0]?.[2]
+    expect(payload).not.toHaveProperty("regionCodes")
+    expect(payload).not.toHaveProperty("region")
+    expect(payload).toMatchObject({ name: "测试-主管部门改名（演示）" })
+  })
+
   it("施工人数按接口返回值展示，零人显示 0", async () => {
     const user = userEvent.setup()
     vi.mocked(listCompanyParties).mockImplementation(async ({ type }) => ({

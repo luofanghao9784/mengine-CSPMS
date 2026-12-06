@@ -37,12 +37,23 @@ function regionResult(items: PartyRegionOption[]): PartyRegionChildrenResponse {
 function Harness({
   initial = [],
   legacyText,
+  onValueChange,
 }: {
   initial?: string[]
   legacyText?: string | null
+  onValueChange?: (codes: string[]) => void
 }) {
   const [value, setValue] = useState<string[]>(initial)
-  return <AuthorityRegionField value={value} legacyText={legacyText} onChange={setValue} />
+  return (
+    <AuthorityRegionField
+      value={value}
+      legacyText={legacyText}
+      onChange={(codes) => {
+        onValueChange?.(codes)
+        setValue(codes)
+      }}
+    />
+  )
 }
 
 beforeEach(() => {
@@ -94,6 +105,32 @@ describe("F-97-10 主管部门地区级联", () => {
         "请选择城市",
       )
     })
+  })
+
+  it("重选已选中的原省/市/区不触发修改，路径保持不变", async () => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    render(<Harness initial={["52", "5201", "520102"]} onValueChange={onValueChange} />)
+
+    expect(await screen.findByText("已选地区：贵州省 / 贵阳市 / 南明区")).toBeInTheDocument()
+
+    const province = screen.getByRole("combobox", { name: "地区 省级" })
+    await waitFor(() => expect(province).toHaveTextContent("贵州省"))
+    await user.click(province)
+    await user.click(await screen.findByRole("option", { name: "贵州省" }))
+
+    const city = screen.getByRole("combobox", { name: "地区 市级" })
+    await waitFor(() => expect(city).toHaveTextContent("贵阳市"))
+    await user.click(city)
+    await user.click(await screen.findByRole("option", { name: "贵阳市" }))
+
+    const district = screen.getByRole("combobox", { name: "地区 区级" })
+    await waitFor(() => expect(district).toHaveTextContent("南明区"))
+    await user.click(district)
+    await user.click(await screen.findByRole("option", { name: "南明区" }))
+
+    expect(screen.getByText("已选地区：贵州省 / 贵阳市 / 南明区")).toBeInTheDocument()
+    expect(onValueChange).not.toHaveBeenCalled()
   })
 
   it("清空按钮清掉整条路径并禁用自身", async () => {

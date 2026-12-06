@@ -94,12 +94,16 @@ export function AuthorityRegionField({ id, value, legacyText, onChange }: Author
   })
 
   const handleProvinceChange = (code: string) => {
+    // Base UI 1.9.0 的 Select 点选已选项时也会无条件调用 onValueChange，
+    // 这里先比较当前层级，避免无变化却让页面误以为用户动过地区而覆盖原路径。
+    if (code === (value[0] ?? "")) return
     onChange(code.length === 0 ? [] : [code])
   }
 
   const handleCityChange = (code: string) => {
     const provinceCode = value[0]
     if (provinceCode === undefined) return
+    if (code === (value[1] ?? "")) return
     onChange(code.length === 0 ? [provinceCode] : [provinceCode, code])
   }
 
@@ -107,6 +111,7 @@ export function AuthorityRegionField({ id, value, legacyText, onChange }: Author
     const provinceCode = value[0]
     const cityCode = value[1]
     if (provinceCode === undefined || cityCode === undefined) return
+    if (code === (value[2] ?? "")) return
     onChange(code.length === 0 ? [provinceCode, cityCode] : [provinceCode, cityCode, code])
   }
 
