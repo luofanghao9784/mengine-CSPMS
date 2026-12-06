@@ -522,9 +522,27 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     void loadExpanded(row)
   }
 
-  const reloadExpanded = () => {
+  /**
+   * 联系人操作后的原地刷新：不切回 loading 态，避免卸载联系人面板而丢掉
+   * 一次性口令弹窗、批量删除逐行结果与勾选状态。
+   */
+  const reloadExpanded = async () => {
     if (expanded === null) return
-    void loadExpanded(expanded.party)
+    const current = expanded
+    const requestId = expandRequestRef.current + 1
+    expandRequestRef.current = requestId
+    const result = await getCompanyPartyDetail(current.party.id, current.party.type)
+    if (expandRequestRef.current !== requestId) return
+    if (!result.ok) {
+      setExpanded({
+        party: current.party,
+        detail: current.detail,
+        loading: false,
+        error: errorMessage(result.error),
+      })
+      return
+    }
+    setExpanded({ party: current.party, detail: result.data, loading: false })
   }
 
   const columns = useMemo<ListColumn<PartyListItem>[]>(() => {
