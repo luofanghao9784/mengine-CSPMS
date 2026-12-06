@@ -177,7 +177,7 @@ async function openContact(
 
 async function requestStatus(
   handle: AppHandle,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   url: string,
   token?: string,
   tenantId?: string,
@@ -1085,6 +1085,379 @@ describe('需要真实数据库：F-97-9 联系人开户与资料编辑', () => 
             payload: { name: '（测试）停用单位新开户', phone: nextUniqueTestPhone() },
           });
           expect(partyDisabledOpen.statusCode).toBe(409);
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+  it(
+      '联系电话 5–20 位且至少含 1 位数字：开户/改号/首联系人三处边界一致（#339）',
+      async () => {
+        await withAccountsApp(database, 'phone', async ({ db, handle, fixture }) => {
+          const { tenantA } = fixture;
+          const adminToken = await loginToken(handle.app, tenantA.ownerPhone);
+          const authorityParty = await createParty(db, tScope(tenantA.tenantId), {
+            type: 'authority',
+            name: '（测试）电话边界主管部门',
+          });
+
+          const twenty = (): string => {
+            const base = nextUniqueTestPhone();
+            const extra = String(Math.floor(Math.random() * 1_000_000_000)).padStart(9, '0');
+            return `${base}${extra}`.padEnd(20, '0').slice(0, 20);
+          };
+
+          const badPhones = ['1'.repeat(21), '1234', '+-()()', '199 0000', '199****0000', 'abc123'];
+          for (const badPhone of badPhones) {
+            const opened = await handle.app.inject({
+              method: 'POST',
+              url: `/company/parties/${authorityParty.id}/contacts?type=authority`,
+              headers: headers(adminToken, tenantA.tenantId),
+              payload: { name: '（测试）电话边界', phone: badPhone },
+            });
+            expect(opened.statusCode).toBe(400);
+            expect(opened.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+
+            const firstContact = await handle.app.inject({
+              method: 'POST',
+              url: '/company/parties',
+              headers: headers(adminToken, tenantA.tenantId),
+              payload: {
+                type: 'authority',
+                name: '（测试）电话边界首联系人',
+                firstContact: { name: '（测试）电话边界', phone: badPhone },
+              },
+            });
+            expect(firstContact.statusCode).toBe(400);
+          }
+
+          // 20 位有效：开户 → 改号。
+          const twentyPhone = twenty();
+          expect(twentyPhone).toHaveLength(20);
+          const opened = await openContact(
+            handle,
+            adminToken,
+            tenantA.tenantId,
+            authorityParty.id,
+            'authority',
+            { name: '（测试）电话边界联系人', phone: twentyPhone },
+          );
+          expect(opened.account.phoneMasked).toBe(redactPhone(twentyPhone));
+
+          for (const badPhone of badPhones) {
+            const patched = await handle.app.inject({
+              method: 'PATCH',
+              url: `/company/parties/${authorityParty.id}/contacts/${opened.account.memberId}?type=authority`,
+              headers: headers(adminToken, tenantA.tenantId),
+              payload: { phone: badPhone },
+            });
+            expect(patched.statusCode).toBe(400);
+          }
+
+          const nextTwenty = twenty();
+          const patched = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${authorityParty.id}/contacts/${opened.account.memberId}?type=authority`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { phone: nextTwenty },
+          });
+          expect(patched.statusCode).toBe(200);
+          expect(patched.json<{ account: AccountBody }>().account.phoneMasked).toBe(
+            redactPhone(nextTwenty),
+          );
+
+          // 首联系人 20 位有效：单位与账号同一事务创建。
+          const firstPhone = twenty();
+          const created = await createPartyWithFirstContact(
+            handle,
+            adminToken,
+            tenantA.tenantId,
+            {
+              type: 'owner',
+              name: '（测试）电话边界建设单位',
+              creditCode: VALID_CREDIT_CODE,
+              firstContact: { name: '（测试）电话边界首联系人', phone: firstPhone },
+            },
+          );
+          expect(created.account.phoneMasked).toBe(redactPhone(firstPhone));
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '联系人启停/软删：归属核对、幂等、会话吊销、单位停用与双向权限',
+      async () => {
+        await withAccountsApp(database, 'state', async ({ db, handle, fixture }) => {
+          const { tenantA, tenantB } = fixture;
+          const adminToken = await loginToken(handle.app, tenantA.ownerPhone);
+          const otherTenantToken = await loginToken(handle.app, fixture.users.otherTenantAdmin.phone);
+          const plainUserToken = await loginToken(handle.app, fixture.users.plainUser.phone);
+
+          const party = await createParty(db, tScope(tenantA.tenantId), {
+            type: 'owner',
+            name: '（测试）联系人状态单位',
+          });
+          await linkPartyToProject(db, pScope(tenantA.tenantId, tenantA.projectAId), party.id);
+          const otherParty = await createParty(db, tScope(tenantA.tenantId), {
+            type: 'owner',
+            name: '（测试）联系人状态他单位',
+          });
+          const phone = nextUniqueTestPhone();
+          const opened = await openContact(handle, adminToken, tenantA.tenantId, party.id, 'owner', {
+            name: '（测试）状态联系人',
+            phone,
+            projectIds: [tenantA.projectAId],
+            partyAccess: 1,
+          });
+          const memberId = opened.account.memberId;
+          const login = await loginWithPassword(handle, phone, opened.temporaryPassword);
+          const sessionToken = await changeForcedPassword(
+            handle,
+            login.token,
+            opened.temporaryPassword,
+          );
+          expect(await requestStatus(handle, 'GET', '/auth/me', sessionToken)).toBe(200);
+
+          const userRow = await db.query<{ user_id: string; token_version: number }>(
+            `SELECT m.user_id, u.token_version
+             FROM tenant_members m INNER JOIN users u ON u.id = m.user_id
+             WHERE m.id = $1`,
+            [memberId],
+          );
+          const userId = userRow.rows[0]?.user_id ?? '';
+          const tokenVersionBefore = userRow.rows[0]?.token_version ?? -1;
+
+          // 参数校验：缺/非法/重复 type 与多余字段均 400，先于查库。
+          for (const url of [
+            `/company/parties/${party.id}/contacts/${memberId}/status`,
+            `/company/parties/${party.id}/contacts/${memberId}/status?type=boss`,
+            `/company/parties/${party.id}/contacts/${memberId}/status?type=owner&type=owner`,
+          ]) {
+            const response = await handle.app.inject({
+              method: 'PATCH',
+              url,
+              headers: headers(adminToken, tenantA.tenantId),
+              payload: { isActive: false },
+            });
+            expect(response.statusCode).toBe(400);
+          }
+          const extraField = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: false, memberId: '（测试）多余字段' },
+          });
+          expect(extraField.statusCode).toBe(400);
+
+          // 停用：真实状态转换，旧会话立即 401，版本只加一次。
+          const off = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: false },
+          });
+          expect(off.statusCode).toBe(200);
+          const offBody = off.json<{ account: AccountBody }>();
+          expect(offBody.account.isActive).toBe(false);
+          expect(offBody.account.phoneMasked).toBe(redactPhone(phone));
+          expect(JSON.stringify(offBody)).not.toContain(phone);
+          expect(JSON.stringify(offBody)).not.toContain('temporaryPassword');
+          expect(await requestStatus(handle, 'GET', '/auth/me', sessionToken)).toBe(401);
+
+          const afterOff = await db.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [userId],
+          );
+          expect(afterOff.rows[0]?.token_version).toBe(tokenVersionBefore + 1);
+
+          // 重复停用幂等 200 且不再吊销/递增。
+          const offAgain = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: false },
+          });
+          expect(offAgain.statusCode).toBe(200);
+          expect(offAgain.json<{ account: AccountBody }>().account.isActive).toBe(false);
+          const afterOffAgain = await db.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [userId],
+          );
+          expect(afterOffAgain.rows[0]?.token_version).toBe(tokenVersionBefore + 1);
+
+          // 启用：真实转换再 +1；会话可重新登录。
+          const on = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: true },
+          });
+          expect(on.statusCode).toBe(200);
+          expect(on.json<{ account: AccountBody }>().account.isActive).toBe(true);
+          const afterOn = await db.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [userId],
+          );
+          expect(afterOn.rows[0]?.token_version).toBe(tokenVersionBefore + 2);
+          const relogin = await loginWithPassword(handle, phone, NEW_PASSWORD);
+          expect(relogin.mustChangePassword).toBe(false);
+
+          const onAgain = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: true },
+          });
+          expect(onAgain.statusCode).toBe(200);
+          const afterOnAgain = await db.query<{ token_version: number }>(
+            `SELECT token_version FROM users WHERE id = $1`,
+            [userId],
+          );
+          expect(afterOnAgain.rows[0]?.token_version).toBe(tokenVersionBefore + 2);
+
+          // 归属核对：错单位 / 错类型 / 他公司 / 员工 / 未登录。
+          const wrongParty = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${otherParty.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: false },
+          });
+          expect(wrongParty.statusCode).toBe(404);
+          expect(wrongParty.json<{ message: string }>().message).toBe('联系人不存在');
+
+          const wrongType = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=authority`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: false },
+          });
+          expect(wrongType.statusCode).toBe(404);
+
+          const crossTenant = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(otherTenantToken, tenantB.tenantId),
+            payload: { isActive: false },
+          });
+          expect(crossTenant.statusCode).toBe(404);
+
+          expect(
+            await requestStatus(
+              handle,
+              'PATCH',
+              `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+              plainUserToken,
+              tenantA.tenantId,
+              { isActive: false },
+            ),
+          ).toBe(403);
+          expect(
+            await requestStatus(
+              handle,
+              'PATCH',
+              `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+              undefined,
+              undefined,
+              { isActive: false },
+            ),
+          ).toBe(401);
+          expect(
+            await requestStatus(
+              handle,
+              'DELETE',
+              `/company/parties/${party.id}/contacts/${memberId}?type=owner`,
+              plainUserToken,
+              tenantA.tenantId,
+            ),
+          ).toBe(403);
+          expect(
+            await requestStatus(
+              handle,
+              'DELETE',
+              `/company/parties/${party.id}/contacts/${memberId}?type=owner`,
+              undefined,
+              undefined,
+            ),
+          ).toBe(401);
+
+          // 单位已停用时启用联系人 → 409「该联系人当前不可用」。
+          const disabledParty = await createParty(db, tScope(tenantA.tenantId), {
+            type: 'owner',
+            name: '（测试）联系人状态停用单位',
+          });
+          const disabled = await openContact(
+            handle,
+            adminToken,
+            tenantA.tenantId,
+            disabledParty.id,
+            'owner',
+            { name: '（测试）停用单位联系人', phone: nextUniqueTestPhone() },
+          );
+          await db.query(
+            `UPDATE tenant_members SET is_active = FALSE WHERE id = $1`,
+            [disabled.account.memberId],
+          );
+          await db.query(`UPDATE parties SET is_active = FALSE WHERE id = $1`, [
+            disabledParty.id,
+          ]);
+          const enableInactiveParty = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${disabledParty.id}/contacts/${disabled.account.memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: true },
+          });
+          expect(enableInactiveParty.statusCode).toBe(409);
+          expect(enableInactiveParty.json<{ code: string; message: string }>()).toMatchObject({
+            code: 'ACCOUNT_DISABLED',
+            message: '该联系人当前不可用',
+          });
+
+          // 软删：204、旧会话 401、重复删除 404、已软删启停 404。
+          const deleteLogin = await loginWithPassword(handle, phone, NEW_PASSWORD);
+          const deleteToken = deleteLogin.token;
+          expect(await requestStatus(handle, 'GET', '/auth/me', deleteToken)).toBe(200);
+          const deleted = await handle.app.inject({
+            method: 'DELETE',
+            url: `/company/parties/${party.id}/contacts/${memberId}?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+          });
+          expect(deleted.statusCode).toBe(204);
+          expect(deleted.body).toBe('');
+          expect(await requestStatus(handle, 'GET', '/auth/me', deleteToken)).toBe(401);
+          const deletedRow = await db.query<{ deleted_at: Date | null; is_active: boolean }>(
+            `SELECT deleted_at, is_active FROM tenant_members WHERE id = $1`,
+            [memberId],
+          );
+          expect(deletedRow.rows[0]?.deleted_at).not.toBeNull();
+          expect(deletedRow.rows[0]?.is_active).toBe(false);
+
+          const deleteAgain = await handle.app.inject({
+            method: 'DELETE',
+            url: `/company/parties/${party.id}/contacts/${memberId}?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+          });
+          expect(deleteAgain.statusCode).toBe(404);
+          const statusDeleted = await handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${party.id}/contacts/${memberId}/status?type=owner`,
+            headers: headers(adminToken, tenantA.tenantId),
+            payload: { isActive: true },
+          });
+          expect(statusDeleted.statusCode).toBe(404);
+
+          // 删除接口的 type 校验同样先于查库。
+          for (const url of [
+            `/company/parties/${party.id}/contacts/${memberId}`,
+            `/company/parties/${party.id}/contacts/${memberId}?type=boss`,
+            `/company/parties/${party.id}/contacts/${memberId}?type=owner&type=owner`,
+          ]) {
+            const response = await handle.app.inject({
+              method: 'DELETE',
+              url,
+              headers: headers(adminToken, tenantA.tenantId),
+            });
+            expect(response.statusCode).toBe(400);
+          }
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
