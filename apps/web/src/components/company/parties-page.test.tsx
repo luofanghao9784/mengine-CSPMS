@@ -464,7 +464,11 @@ describe("F-36 参建单位页面", () => {
     dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
     expect(within(dialog).getByLabelText(/统一社会信用代码/)).toBeInTheDocument()
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
-    expect(within(dialog).getByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
     expect(within(dialog).queryByLabelText("地区")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
@@ -474,7 +478,11 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
     dialog = await screen.findByRole("dialog", { name: /新增施工单位/ })
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).toBeInTheDocument()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
   })
 
@@ -506,10 +514,16 @@ describe("F-36 参建单位页面", () => {
     await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
     await user.type(within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
     await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    )
     // 首联系人项目只能从本表单已选项目中选。
     await user.click(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 演示项目-甲（测试）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "首联系人项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -606,7 +620,11 @@ describe("F-36 参建单位页面", () => {
     expect(activeSwitch).toBeChecked()
     await user.click(activeSwitch)
     expect(activeSwitch).not.toBeChecked()
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -674,7 +692,11 @@ describe("F-36 参建单位页面", () => {
     expect(activeSwitch).not.toBeChecked()
     await user.click(activeSwitch)
     // 该单位原本关联两个项目，取消乙项目，只保留甲项目。
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -795,8 +817,16 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).queryByLabelText(/联系电话/)).not.toBeInTheDocument()
     // 启用状态与项目关联来自详情，而不是列表行（列表行停用且关联两个项目）。
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeChecked()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).not.toBeChecked()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" })).toBeChecked()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).not.toBeChecked()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    ).toBeChecked()
 
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {

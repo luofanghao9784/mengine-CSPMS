@@ -4,8 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { openPartyContact, updatePartyContact, type PartyAccount } from "@/lib/api/parties"
 import { ApiError } from "@/lib/api/errors"
+import { listCompanyProjects, type CompanyProject } from "@/lib/api/company-projects"
 
 import { PartyAccountDialog, type PartyAccountDialogProps } from "./party-account-dialog"
+
+vi.mock("@/lib/api/company-projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/company-projects")>()
+  return { ...actual, listCompanyProjects: vi.fn() }
+})
 
 vi.mock("@/lib/api/parties", () => ({
   openPartyContact: vi.fn(),
@@ -15,6 +21,28 @@ vi.mock("@/lib/api/parties", () => ({
 const PROJECTS = [
   { id: "project-a", name: "演示项目-甲（测试）" },
   { id: "project-b", name: "演示项目-乙（测试）" },
+]
+
+function companyProject(id: string, name: string, code: string): CompanyProject {
+  return {
+    id,
+    code,
+    name,
+    status: "in_progress",
+    startDate: "2026-01-01",
+    endDate: null,
+    memberCount: 0,
+    workerCount: 0,
+    chiefSupervisor: null,
+    hasSeal: false,
+    canClose: false,
+    canDelete: false,
+  }
+}
+
+const FRESH_PROJECTS = [
+  companyProject("project-a", "演示项目-甲（测试）", "PRJ-TEST-AAAAAA"),
+  companyProject("project-b", "演示项目-乙（测试）", "PRJ-TEST-BBBBBB"),
 ]
 
 const ACCOUNT: PartyAccount = {
@@ -42,7 +70,6 @@ function renderDialog(overrides: Partial<PartyAccountDialogProps> = {}) {
     partyType: "owner",
     partyName: "测试-建设单位（测试）",
     partyProjects: [PROJECTS[0]!],
-    companyProjects: PROJECTS,
     onCompleted,
     onClose,
     ...overrides,
@@ -52,6 +79,10 @@ function renderDialog(overrides: Partial<PartyAccountDialogProps> = {}) {
 }
 
 beforeEach(() => {
+  vi.mocked(listCompanyProjects).mockResolvedValue({
+    ok: true,
+    data: { items: FRESH_PROJECTS, total: FRESH_PROJECTS.length, page: 1, pageSize: 50 },
+  })
   vi.mocked(openPartyContact).mockResolvedValue({ ok: true, data: OPENED })
   vi.mocked(updatePartyContact).mockResolvedValue({ ok: true, data: { account: ACCOUNT } })
 })
@@ -65,11 +96,13 @@ describe("联系人开户/编辑弹窗", () => {
     expect(within(dialog).getByRole("checkbox", { name: "首页" })).toBeChecked()
     expect(within(dialog).getByRole("checkbox", { name: "资料归档" })).not.toBeChecked()
     expect(
-      within(dialog).getByRole("checkbox", { name: "项目 演示项目-甲（测试）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
     ).toBeInTheDocument()
     // 单位只关联甲项目，乙项目不在候选内。
     expect(
-      within(dialog).queryByRole("checkbox", { name: "项目 演示项目-乙（测试）" }),
+      within(dialog).queryByRole("checkbox", { name: /项目 演示项目-乙（测试）/u }),
     ).not.toBeInTheDocument()
 
     await user.type(within(dialog).getByLabelText("姓名"), "测试-新联系人（测试）")
@@ -91,14 +124,18 @@ describe("联系人开户/编辑弹窗", () => {
     })
   })
 
-  it("主管部门：项目候选为当前公司全部项目", () => {
+  it("主管部门：项目候选为当前公司全部项目", async () => {
     renderDialog({ partyType: "authority", partyProjects: [] })
     const dialog = screen.getByRole("dialog", { name: "新增联系人" })
     expect(
-      within(dialog).getByRole("checkbox", { name: "项目 演示项目-甲（测试）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).getByRole("checkbox", { name: "项目 演示项目-乙（测试）" }),
+      within(dialog).getByRole("checkbox", {
+        name: "项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
     ).toBeInTheDocument()
   })
 
@@ -178,7 +215,9 @@ describe("联系人开户/编辑弹窗", () => {
 
     // 原已关联甲项目，取消勾选后只该带项目。
     await user.click(
-      within(dialog).getByRole("checkbox", { name: "项目 演示项目-甲（测试）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
