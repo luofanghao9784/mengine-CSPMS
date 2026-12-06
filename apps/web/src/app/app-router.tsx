@@ -74,6 +74,7 @@ import { firstReadableProjectPath } from "./project-navigation"
 import { isProtectedRoute, matchRoute, projectRootId, type RouteMatch } from "./routes"
 import { useWorkspaceChromeParts } from "./workspace-chrome"
 import { WorkspaceCommandHost } from "./workspace-command-host"
+import { projectsForTenant } from "./workspace-data"
 
 export interface AppRouterProps {
   accessSource?: AccessSource
@@ -601,11 +602,20 @@ function renderCompanyPage(
   }
   if (section === "parties") {
     const tenantId = accessSource.workspace?.currentTenantId ?? null
+    // 参建单位页的项目候选只含当前公司项目：accessSource.projects 是账号在所有公司的
+    // 可见项目（映射时已丢 tenantId），直接下发会把别家公司项目名暴露给当前公司表单。
+    // showClosed 取 true，与公司项目页默认「全部状态」、施工人员页直接使用全量项目一致。
+    const projects =
+      tenantId === null
+        ? []
+        : projectsForTenant(accessSource.workspace?.projects ?? [], tenantId, true).map(
+            (project) => ({ id: project.projectId, name: project.name }),
+          )
     return (
       <PartiesPage
         key={tenantId ?? "no-tenant"}
         permissions={perms}
-        projects={accessSource.projects}
+        projects={projects}
       />
     )
   }

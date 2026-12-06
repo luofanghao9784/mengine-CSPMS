@@ -121,9 +121,9 @@ describe("联系人开户/编辑弹窗", () => {
     })
   })
 
-  it("编辑联系人：脱敏号不回填，电话留空不提交；未动访问位/项目也不提交", async () => {
+  it("编辑联系人：无任何改动点保存不发请求、不回调完成，直接关闭弹窗", async () => {
     const user = userEvent.setup()
-    renderDialog({ mode: "edit", account: ACCOUNT })
+    const { onClose, onCompleted } = renderDialog({ mode: "edit", account: ACCOUNT })
     const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
     const phoneInput = within(dialog).getByLabelText("联系电话（留空则不修改）")
     expect(phoneInput).toHaveValue("")
@@ -131,14 +131,93 @@ describe("联系人开户/编辑弹窗", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1)
+    })
+    expect(updatePartyContact).not.toHaveBeenCalled()
+    expect(onCompleted).not.toHaveBeenCalled()
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("编辑联系人：只改访问位时载荷只有 partyAccess", async () => {
+    const user = userEvent.setup()
+    renderDialog({ mode: "edit", account: ACCOUNT })
+    const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
+
+    // 账号原访问位为 3（首页 + 资料归档），取消资料归档后只该带访问位。
+    await user.click(within(dialog).getByRole("checkbox", { name: "资料归档" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
       expect(updatePartyContact).toHaveBeenCalledWith("party-1", "owner", "member-1", {
-        name: ACCOUNT.name,
+        partyAccess: 1,
       })
     })
-    const body = vi.mocked(updatePartyContact).mock.calls[0]?.[3]
-    expect(body).not.toHaveProperty("phone")
-    expect(body).not.toHaveProperty("projectIds")
-    expect(body).not.toHaveProperty("partyAccess")
+  })
+
+  it("编辑联系人：只改姓名时载荷只有 name", async () => {
+    const user = userEvent.setup()
+    renderDialog({ mode: "edit", account: ACCOUNT })
+    const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
+
+    const nameInput = within(dialog).getByLabelText("姓名")
+    await user.clear(nameInput)
+    await user.type(nameInput, "测试-改名联系人（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updatePartyContact).toHaveBeenCalledWith("party-1", "owner", "member-1", {
+        name: "测试-改名联系人（测试）",
+      })
+    })
+  })
+
+  it("编辑联系人：改项目时载荷只有 projectIds", async () => {
+    const user = userEvent.setup()
+    renderDialog({ mode: "edit", account: ACCOUNT })
+    const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
+
+    // 原已关联甲项目，取消勾选后只该带项目。
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "项目 演示项目-甲（测试）" }),
+    )
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updatePartyContact).toHaveBeenCalledWith("party-1", "owner", "member-1", {
+        projectIds: [],
+      })
+    })
+  })
+
+  it("编辑联系人：改电话时载荷只有 phone", async () => {
+    const user = userEvent.setup()
+    renderDialog({ mode: "edit", account: ACCOUNT })
+    const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
+
+    await user.type(
+      within(dialog).getByLabelText("联系电话（留空则不修改）"),
+      "19900001234",
+    )
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(updatePartyContact).toHaveBeenCalledWith("party-1", "owner", "member-1", {
+        phone: "19900001234",
+      })
+    })
+  })
+
+  it("编辑联系人：清空姓名提示必填且不发请求", async () => {
+    const user = userEvent.setup()
+    const { onClose } = renderDialog({ mode: "edit", account: ACCOUNT })
+    const dialog = screen.getByRole("dialog", { name: "编辑联系人" })
+
+    await user.clear(within(dialog).getByLabelText("姓名"))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    expect(await within(dialog).findByText("请输入姓名")).toBeInTheDocument()
+    expect(updatePartyContact).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it("补录开户：预填旧文字姓名，联系电话必须重新输入且不回填掩码", async () => {

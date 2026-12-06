@@ -189,11 +189,19 @@ export function PartyAccountDialog({
         setError("联系人不存在，请刷新后重试")
         return
       }
+      // 只提交用户实际改过的字段：姓名初值是打开弹窗时的快照，无条件带上会把别处
+      // 刚保存的姓名写回旧值；电话非空、项目/访问位动过才带。
       const patch: PartyContactPayload = {
-        name: trimmedName,
+        ...(trimmedName !== (account?.name ?? "") ? { name: trimmedName } : {}),
         ...(trimmedPhone.length > 0 ? { phone: trimmedPhone } : {}),
         ...(projectsTouched ? { projectIds: selectedProjectIds } : {}),
         ...(showAccess && accessTouched ? { partyAccess: accessBits } : {}),
+      }
+      if (Object.keys(patch).length === 0) {
+        // 无任何改动：不为满足非空 PATCH 校验补字段，直接关闭且不回调完成。
+        setPending(false)
+        onClose()
+        return
       }
       const result = await updatePartyContact(partyId, partyType, accountId, patch)
       setPending(false)
