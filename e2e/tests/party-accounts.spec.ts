@@ -15,6 +15,9 @@ const credentials = loadSeedCredentials()
 const PLACEHOLDER_TEMPORARY_PASSWORD = "（测试）一次性口令占位"
 const CONTACT_NEW_PASSWORD = "E2e-NewPass-123456"
 const DEMO_PROJECT_NAME = "测试-项目进行中（演示）"
+const DEMO_PROJECT_CODE = "DEMO-A-01"
+/** 项目候选可访问名按 PC-68 为「名称（编号）」。 */
+const DEMO_PROJECT_OPTION = `${DEMO_PROJECT_NAME}（${DEMO_PROJECT_CODE}）`
 const COMPANY_NAV = "主导航"
 
 function uniqueSuffix(): string {
@@ -178,12 +181,18 @@ test.describe("F-97-11 参建单位联系人账号", () => {
       await dialog.getByLabel("首联系人姓名").fill(contactName)
       await dialog.getByLabel("首联系人联系电话").fill(contactPhone)
 
-      await dialog
-        .getByRole("checkbox", { name: `关联项目 ${DEMO_PROJECT_NAME}`, exact: true })
-        .check()
-      await dialog
-        .getByRole("checkbox", { name: `首联系人项目 ${DEMO_PROJECT_NAME}`, exact: true })
-        .check()
+      const linkedProject = dialog.getByRole("checkbox", {
+        name: `关联项目 ${DEMO_PROJECT_OPTION}`,
+        exact: true,
+      })
+      await expect(linkedProject).toBeVisible()
+      await linkedProject.check()
+      const firstContactProject = dialog.getByRole("checkbox", {
+        name: `首联系人项目 ${DEMO_PROJECT_OPTION}`,
+        exact: true,
+      })
+      await expect(firstContactProject).toBeVisible()
+      await firstContactProject.check()
       await expect(dialog.getByRole("checkbox", { name: "首联系人访问位 首页" })).toBeChecked()
 
       await dialog.getByRole("button", { name: "保存" }).click()

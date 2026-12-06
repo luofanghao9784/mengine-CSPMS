@@ -19,6 +19,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { COMPANY_PARTY_MANAGE_PERMISSION } from "@/app/permission-codes"
 import type { ApiError } from "@/lib/api/errors"
 import {
+  formatCompanyProjectOption,
+  listAllCompanyProjectOptions,
+  type CompanyProjectOption,
+} from "@/lib/api/company-project-options"
+import {
   createCompanyParty,
   deleteCompanyParty,
   getCompanyPartyDetail,
@@ -48,7 +53,7 @@ interface ProjectOption {
 interface PartiesPageProps {
   /** 当前公司有效权限点；写操作按钮按 `company.party.manage` 显隐。 */
   readonly permissions: ReadonlySet<string>
-  /** 可关联项目（当前公司可见项目）。 */
+  /** 可关联项目（当前公司可见项目）；仅保留给非表单用途，项目表单不再用它做候选或回退。 */
   readonly projects: readonly ProjectOption[]
 }
 
@@ -151,7 +156,7 @@ function levelText(level: PartyListItem["level"]): string {
   return "—"
 }
 
-export function PartiesPage({ permissions, projects }: PartiesPageProps) {
+export function PartiesPage({ permissions }: PartiesPageProps) {
   const canManage = permissions.has(COMPANY_PARTY_MANAGE_PERMISSION)
   const [tab, setTab] = useState<PartyType>("authority")
   const [searchInput, setSearchInput] = useState("")
@@ -167,6 +172,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const [editing, setEditing] = useState<PartyListItem | null>(null)
   const [values, setValues] = useState<FormDialogValues>(() => emptyValues())
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([])
+  /** 表单候选项目：每次打开表单重新取当前公司全量项目，不使用会话快照。 */
+  const [formProjects, setFormProjects] = useState<readonly CompanyProjectOption[]>([])
+  const [formProjectsState, setFormProjectsState] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle")
+  const [formProjectsError, setFormProjectsError] = useState<string | undefined>()
+  const formProjectsRequestRef = useRef(0)
   const [formActive, setFormActive] = useState(true)
   const [dirty, setDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
@@ -197,6 +209,31 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const invalidateDetailRequest = () => {
     detailRequestRef.current += 1
   }
+
+  const resetFormProjects = useCallback(() => {
+    formProjectsRequestRef.current += 1
+    setFormProjects([])
+    setFormProjectsState("idle")
+    setFormProjectsError(undefined)
+  }, [])
+
+  const loadFormProjects = useCallback(async () => {
+    const requestId = formProjectsRequestRef.current + 1
+    formProjectsRequestRef.current = requestId
+    // 先清空并进入 loading，避免加载期间显示上一次打开时的旧名称。
+    setFormProjects([])
+    setFormProjectsState("loading")
+    setFormProjectsError(undefined)
+    const result = await listAllCompanyProjectOptions()
+    if (formProjectsRequestRef.current !== requestId) return
+    if (!result.ok) {
+      setFormProjectsState("error")
+      setFormProjectsError(errorMessage(result.error))
+      return
+    }
+    setFormProjects(result.data)
+    setFormProjectsState("ready")
+  }, [])
 
   const [deleteTarget, setDeleteTarget] = useState<PartyListItem | null>(null)
   const [deleteError, setDeleteError] = useState<string | undefined>()
@@ -278,6 +315,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setFirstContactProjectIds([])
     setFirstContactError(undefined)
     setFormOpen(true)
+    void loadFormProjects()
   }
 
   const openEdit = async (row: PartyListItem) => {
@@ -304,10 +342,17 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
     setRegionCodes(party.regionCodes === null ? [] : [...party.regionCodes])
     setRegionTouched(false)
     setFormOpen(true)
+    // 主管部门编辑没有关联项目/首联系人项目，不因项目列表失败阻断保存。
+    if (party.type === "authority") {
+      resetFormProjects()
+    } else {
+      void loadFormProjects()
+    }
   }
 
   const closeForm = () => {
     invalidateDetailRequest()
+    resetFormProjects()
     setDirty(false)
     setFormError(undefined)
     setEditing(null)
@@ -316,6 +361,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const handleFormOpenChange = (open: boolean) => {
     if (!open) {
       invalidateDetailRequest()
+      resetFormProjects()
       setDirty(false)
       setFormError(undefined)
       setFirstContactError(undefined)
@@ -359,10 +405,10 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   /** 首联系人只能选本单位表单已选项目；主管可选当前公司全部项目。 */
   const firstContactProjects = useMemo(() => {
     const formType = editing?.type ?? tab
-    if (formType === "authority") return projects
+    if (formType === "authority") return formProjects
     const selected = new Set(selectedProjectIds)
-    return projects.filter((project) => selected.has(project.id))
-  }, [editing, projects, selectedProjectIds, tab])
+    return formProjects.filter((project) => selected.has(project.id))
+  }, [editing, formProjects, selectedProjectIds, tab])
 
   const buildFirstContact = (formType: PartyType): PartyFirstContactPayload | null | string => {
     const name = firstContactName.trim()
@@ -394,6 +440,11 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
+    // 需要项目候选的表单（关联项目/首联系人项目）在最新列表未就绪时禁止提交。
+    if ((editing === null || formType !== "authority") && formProjectsState !== "ready") {
+      setFormError("当前公司项目尚未加载完成，请稍后重试")
+      return false
+    }
     const authorityRegionCodes =
       formType !== "authority" || !regionTouched
         ? undefined
@@ -638,6 +689,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
   const formGroups = [{ id: "basic", title: "基本信息" }]
   const formType = editing?.type ?? tab
   const projectSelectable = formType !== "authority"
+  const formRequiresProjects = formOpen && (editing === null || formType !== "authority")
 
   return (
     <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
@@ -712,7 +764,6 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
                   accounts={expanded.detail.accounts}
                   legacyContact={expanded.detail.legacyContact}
                   partyProjects={expanded.detail.projects}
-                  companyProjects={projects}
                   canManage={canManage}
                   onReload={reloadExpanded}
                 />
@@ -740,6 +791,7 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         onCancel={closeForm}
         onDraft={() => undefined}
         onSave={handleSave}
+        disableSubmit={formRequiresProjects && formProjectsState !== "ready"}
         renderField={(field, context) =>
           field.id === "region" && (editing?.type ?? tab) === "authority" ? (
             <AuthorityRegionField
@@ -752,6 +804,25 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
         }
       >
         <div className="space-y-3">
+          {formRequiresProjects && formProjectsState === "loading" ? (
+            <p className="text-xs text-muted-foreground">正在加载当前公司项目…</p>
+          ) : null}
+          {formRequiresProjects && formProjectsState === "error" ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input p-3 text-xs text-destructive"
+            >
+              <span>{formProjectsError ?? "当前公司项目加载失败，请稍后重试。"}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void loadFormProjects()}
+              >
+                重试
+              </Button>
+            </div>
+          ) : null}
           {formError ? (
             <p role="alert" className="text-xs text-destructive">
               {formError}
@@ -823,7 +894,9 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium text-foreground">首联系人项目</legend>
                 <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                  {firstContactProjects.length === 0 ? (
+                  {formRequiresProjects && formProjectsState !== "ready" ? (
+                    <p className="text-xs text-muted-foreground">项目列表尚未加载完成。</p>
+                  ) : firstContactProjects.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
                       {formType === "authority" ? "当前公司暂无可选项目。" : "请先在上方选择关联项目。"}
                     </p>
@@ -831,13 +904,13 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
                     firstContactProjects.map((project) => (
                       <label key={project.id} className="flex items-center gap-2 text-sm">
                         <Checkbox
-                          aria-label={`首联系人项目 ${project.name}`}
+                          aria-label={`首联系人项目 ${formatCompanyProjectOption(project)}`}
                           checked={firstContactProjectIds.includes(project.id)}
                           onCheckedChange={(checked) =>
                             toggleFirstContactProject(project.id, checked === true)
                           }
                         />
-                        <span>{project.name}</span>
+                        <span>{formatCompanyProjectOption(project)}</span>
                       </label>
                     ))
                   )}
@@ -849,17 +922,19 @@ export function PartiesPage({ permissions, projects }: PartiesPageProps) {
             <div className="space-y-2">
               <Label>关联项目</Label>
               <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                {projects.length === 0 ? (
+                {formProjectsState !== "ready" ? (
+                  <p className="text-xs text-muted-foreground">项目列表尚未加载完成。</p>
+                ) : formProjects.length === 0 ? (
                   <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
                 ) : (
-                  projects.map((project) => (
+                  formProjects.map((project) => (
                     <label key={project.id} className="flex items-center gap-2 text-sm">
                       <Checkbox
                         checked={selectedProjectIds.includes(project.id)}
-                        aria-label={`关联项目 ${project.name}`}
+                        aria-label={`关联项目 ${formatCompanyProjectOption(project)}`}
                         onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
                       />
-                      <span>{project.name}</span>
+                      <span>{formatCompanyProjectOption(project)}</span>
                     </label>
                   ))
                 )}

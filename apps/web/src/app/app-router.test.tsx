@@ -11,6 +11,8 @@ import { navigateTo } from "@/components/shell/shell-state"
 import { SessionProvider } from "@/lib/session/session-provider"
 import { clearToken, getToken, hasLocalStoredToken, setToken } from "@/lib/api/token-store"
 import type { MeSuccessBody } from "@/lib/api/types"
+import { listCompanyProjects, type CompanyProject } from "@/lib/api/company-projects"
+import { getApiActiveTenantId, setApiActiveTenantId } from "@/lib/api/session-tenant"
 import {
   createDemoAccessSource,
   DEMO_COMPANY_ADMIN,
@@ -32,6 +34,11 @@ import type { MonthlyReportsApi } from "@/components/monthly-reports/types"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { OVERVIEW_METRIC_KEYS, type CompanyOverview } from "@/lib/api/company-overview"
 import type { ApiResult } from "@/lib/api/client"
+
+vi.mock("@/lib/api/company-projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/company-projects")>()
+  return { ...actual, listCompanyProjects: vi.fn() }
+})
 
 type DemoOverviewOverrides = {
   tenantId?: string
@@ -167,6 +174,23 @@ function TenantSwitchingOverviewApp({
  * 多公司账号在参建单位页切换公司：两家公司都带参建单位权限，
  * 甲、乙公司各有专属项目（演示数据里乙公司项目只属于 demo-tenant-02）。
  */
+function demoProjectFixture(id: string, name: string, code: string): CompanyProject {
+  return {
+    id,
+    code,
+    name,
+    status: "in_progress",
+    startDate: "2026-01-01",
+    endDate: null,
+    memberCount: 0,
+    workerCount: 0,
+    chiefSupervisor: null,
+    hasSeal: false,
+    canClose: false,
+    canDelete: false,
+  }
+}
+
 function TenantSwitchingPartiesApp() {
   const [tenantId, setTenantId] = useState("demo-tenant-01")
   const accessSource = useMemo(() => {
@@ -188,7 +212,10 @@ function TenantSwitchingPartiesApp() {
           ? workspace
           : {
               ...workspace,
-              setCurrentTenantId: (next: string) => setTenantId(next),
+              setCurrentTenantId: (next: string) => {
+                setApiActiveTenantId(next)
+                setTenantId(next)
+              },
             },
     }
   }, [tenantId])
@@ -1460,6 +1487,21 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
 
   it("双公司账号：项目候选只含当前公司项目，切公司后随之切换", async () => {
     const user = userEvent.setup()
+    const tenantAProjects = [
+      demoProjectFixture("demo-pid-001", "测试-监理项目甲（演示）", "PRJ-DEMO-A1"),
+      demoProjectFixture("demo-pid-002", "测试-监理项目乙（演示）", "PRJ-DEMO-B1"),
+      demoProjectFixture("demo-pid-closed", "测试-已结束项目（演示）", "PRJ-DEMO-C1"),
+    ]
+    const tenantBProjects = [
+      demoProjectFixture("demo-pid-t2", "测试-乙公司专属项目（演示）", "PRJ-DEMO-T2"),
+    ]
+    vi.mocked(listCompanyProjects).mockImplementation(async () => {
+      const items = getApiActiveTenantId() === "demo-tenant-02" ? tenantBProjects : tenantAProjects
+      return {
+        ok: true,
+        data: { items, total: items.length, page: 1, pageSize: 50 },
+      }
+    })
     window.history.pushState({}, "", "/company/parties")
     render(<TenantSwitchingPartiesApp />)
 
@@ -1470,16 +1512,24 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     // 甲公司：首联系人项目含甲公司项目与已结束项目（与公司项目页「全部状态」一致），
     // 不含乙公司专属项目。
     expect(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-监理项目甲（演示）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "首联系人项目 测试-监理项目甲（演示）（PRJ-DEMO-A1）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-监理项目乙（演示）" }),
+      within(dialog).getByRole("checkbox", {
+        name: "首联系人项目 测试-监理项目乙（演示）（PRJ-DEMO-B1）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-已结束项目（演示）" }),
+      within(dialog).getByRole("checkbox", {
+        name: "首联系人项目 测试-已结束项目（演示）（PRJ-DEMO-C1）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-乙公司专属项目（演示）" }),
+      within(dialog).queryByRole("checkbox", {
+        name: /首联系人项目 测试-乙公司专属项目（演示）/u,
+      }),
     ).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
@@ -1488,10 +1538,14 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
     dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
     expect(
-      within(dialog).getByRole("checkbox", { name: "关联项目 测试-监理项目甲（演示）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 测试-监理项目甲（演示）（PRJ-DEMO-A1）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).queryByRole("checkbox", { name: "关联项目 测试-乙公司专属项目（演示）" }),
+      within(dialog).queryByRole("checkbox", {
+        name: /关联项目 测试-乙公司专属项目（演示）/u,
+      }),
     ).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
@@ -1508,13 +1562,19 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     dialog = await screen.findByRole("dialog", { name: "新增主管部门" })
 
     expect(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-乙公司专属项目（演示）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "首联系人项目 测试-乙公司专属项目（演示）（PRJ-DEMO-T2）",
+      }),
     ).toBeInTheDocument()
     expect(
-      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-监理项目甲（演示）" }),
+      within(dialog).queryByRole("checkbox", {
+        name: /首联系人项目 测试-监理项目甲（演示）/u,
+      }),
     ).not.toBeInTheDocument()
     expect(
-      within(dialog).queryByRole("checkbox", { name: "首联系人项目 测试-已结束项目（演示）" }),
+      within(dialog).queryByRole("checkbox", {
+        name: /首联系人项目 测试-已结束项目（演示）/u,
+      }),
     ).not.toBeInTheDocument()
   })
 })

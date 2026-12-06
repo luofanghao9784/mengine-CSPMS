@@ -8,12 +8,23 @@ import {
   getCompanyPartyDetail,
   listCompanyPartyRegions,
   listCompanyParties,
+  openPartyContact,
   updateCompanyParty,
   type PartyListItem,
 } from "@/lib/api/parties"
 import { ApiError } from "@/lib/api/errors"
+import {
+  listCompanyProjects,
+  type CompanyProject,
+  type CompanyProjectList,
+} from "@/lib/api/company-projects"
 
 import { PartiesPage } from "./parties-page"
+
+vi.mock("@/lib/api/company-projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/company-projects")>()
+  return { ...actual, listCompanyProjects: vi.fn() }
+})
 
 vi.mock("@/lib/api/parties", () => ({
   listCompanyParties: vi.fn(),
@@ -33,6 +44,50 @@ const PROJECTS = [
   { id: "demo-project-01", name: "演示项目-甲（测试）" },
   { id: "demo-project-02", name: "演示项目-乙（测试）" },
 ]
+
+const FRESH_PROJECTS: CompanyProject[] = [
+  {
+    id: "demo-project-01",
+    code: "PRJ-TEST-AAAAAA",
+    name: "演示项目-甲（测试）",
+    status: "in_progress",
+    startDate: "2026-01-01",
+    endDate: null,
+    memberCount: 0,
+    workerCount: 0,
+    chiefSupervisor: null,
+    hasSeal: false,
+    canClose: false,
+    canDelete: false,
+  },
+  {
+    id: "demo-project-02",
+    code: "PRJ-TEST-BBBBBB",
+    name: "演示项目-乙（测试）",
+    status: "in_progress",
+    startDate: "2026-01-01",
+    endDate: null,
+    memberCount: 0,
+    workerCount: 0,
+    chiefSupervisor: null,
+    hasSeal: false,
+    canClose: false,
+    canDelete: false,
+  },
+]
+
+/** 打开授权/关联表单时按 pageSize=50 取当前公司全量项目。 */
+function companyProjectPage(
+  items: CompanyProject[],
+  total = items.length,
+  page = 1,
+): { ok: true; data: CompanyProjectList } {
+  return { ok: true, data: { items, total, page, pageSize: 50 } }
+}
+
+function projectFixture(id: string, name: string, code: string): CompanyProject {
+  return { ...FRESH_PROJECTS[0]!, id, name, code }
+}
 
 const REGION_OPTIONS: Record<string, { code: string; name: string; hasChildren: boolean }[]> = {
   "11": [{ code: "1101", name: "市辖区", hasChildren: true }],
@@ -131,6 +186,7 @@ beforeEach(() => {
   vi.mocked(createCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
   vi.mocked(updateCompanyParty).mockResolvedValue({ ok: true, data: ROWS.owner })
   vi.mocked(deleteCompanyParty).mockResolvedValue({ ok: true, data: undefined })
+  vi.mocked(listCompanyProjects).mockResolvedValue(companyProjectPage(FRESH_PROJECTS))
 })
 
 describe("F-36 参建单位页面", () => {
@@ -408,7 +464,11 @@ describe("F-36 参建单位页面", () => {
     dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
     expect(within(dialog).getByLabelText(/统一社会信用代码/)).toBeInTheDocument()
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
-    expect(within(dialog).getByText("演示项目-甲（测试）")).toBeInTheDocument()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
     expect(within(dialog).queryByLabelText("地区")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
@@ -418,7 +478,11 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
     dialog = await screen.findByRole("dialog", { name: /新增施工单位/ })
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).toBeInTheDocument()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
   })
 
@@ -450,10 +514,16 @@ describe("F-36 参建单位页面", () => {
     await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
     await user.type(within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
     await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    )
     // 首联系人项目只能从本表单已选项目中选。
     await user.click(
-      within(dialog).getByRole("checkbox", { name: "首联系人项目 演示项目-甲（测试）" }),
+      await within(dialog).findByRole("checkbox", {
+        name: "首联系人项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -550,7 +620,11 @@ describe("F-36 参建单位页面", () => {
     expect(activeSwitch).toBeChecked()
     await user.click(activeSwitch)
     expect(activeSwitch).not.toBeChecked()
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -618,7 +692,11 @@ describe("F-36 参建单位页面", () => {
     expect(activeSwitch).not.toBeChecked()
     await user.click(activeSwitch)
     // 该单位原本关联两个项目，取消乙项目，只保留甲项目。
-    await user.click(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" }))
+    await user.click(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -739,8 +817,16 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).queryByLabelText(/联系电话/)).not.toBeInTheDocument()
     // 启用状态与项目关联来自详情，而不是列表行（列表行停用且关联两个项目）。
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeChecked()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-甲（测试）" })).not.toBeChecked()
-    expect(within(dialog).getByRole("checkbox", { name: "关联项目 演示项目-乙（测试）" })).toBeChecked()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).not.toBeChecked()
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    ).toBeChecked()
 
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
@@ -959,5 +1045,251 @@ describe("F-36 参建单位页面", () => {
     expect(call?.[0]).toBe("party-authority-b")
     expect(call?.[1]).toBe("authority")
     expect(call?.[2]).toMatchObject({ name: "测试-乙详情（测试）" })
+  })
+
+  it("CSP-321 对调改名：联系人项目授权按最新名称展示并提交对应项目 ID", async () => {
+    const user = userEvent.setup()
+    const idA = "test-project-aaa"
+    const idB = "test-project-bbb"
+    const staleProjects = [
+      { id: idA, name: "甲（测试）" },
+      { id: idB, name: "乙（测试）" },
+    ]
+    const row: PartyListItem = {
+      ...ROWS.owner,
+      id: "party-owner-swap",
+      name: "测试-对调单位（测试）",
+      projectIds: [idA],
+      projectCount: 1,
+    }
+    vi.mocked(listCompanyParties).mockImplementation(async ({ type }) => ({
+      ok: true,
+      data: {
+        items: type === "owner" ? [row] : [ROWS[type]],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    }))
+    // 会话快照仍是对调前的名称，最新列表已把 idA 叫「乙」、idB 叫「丙」。
+    vi.mocked(listCompanyProjects).mockResolvedValue(
+      companyProjectPage([
+        projectFixture(idA, "乙（测试）", "PRJ-TEST-AAAAAA"),
+        projectFixture(idB, "丙（测试）", "PRJ-TEST-BBBBBB"),
+      ]),
+    )
+    vi.mocked(getCompanyPartyDetail).mockResolvedValue({
+      ok: true,
+      data: {
+        party: row,
+        legacyContact: null,
+        accounts: [
+          {
+            memberId: "member-swap",
+            name: "测试-联系人（测试）",
+            phoneMasked: "199****0001",
+            isActive: true,
+            partyAccess: 1,
+            projectIds: [],
+            accountStatus: "opened",
+          },
+        ],
+        projects: [{ id: idA, name: "甲（测试）" }],
+      },
+    })
+    vi.mocked(openPartyContact).mockResolvedValue({
+      ok: true,
+      data: {
+        account: {
+          memberId: "member-swap-new",
+          name: "测试-新联系人（测试）",
+          phoneMasked: "199****1234",
+          isActive: true,
+          partyAccess: 1,
+          projectIds: [idA],
+          accountStatus: "opened",
+        },
+        temporaryPassword: "测试-临时口令-SWAP1234",
+      },
+    })
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={staleProjects} />)
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-对调单位（测试）")
+    await user.click(screen.getByRole("button", { name: "联系人" }))
+    await screen.findByText("测试-联系人（测试）")
+    await user.click(screen.getByRole("button", { name: "新增联系人" }))
+
+    const dialog = await screen.findByRole("dialog", { name: "新增联系人" })
+    const swappedOption = await within(dialog).findByRole("checkbox", {
+      name: "项目 乙（测试）（PRJ-TEST-AAAAAA）",
+    })
+    expect(swappedOption).toBeInTheDocument()
+    // 不展示会话里的过期名称，也不展示本单位未关联的 idB。
+    expect(
+      within(dialog).queryByRole("checkbox", { name: /项目 甲（测试）/u }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: /项目 丙（测试）/u }),
+    ).not.toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText("姓名"), "测试-新联系人（测试）")
+    await user.type(within(dialog).getByLabelText("联系电话"), "19900001234")
+    await user.click(swappedOption)
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(openPartyContact).toHaveBeenCalledWith("party-owner-swap", "owner", {
+        name: "测试-新联系人（测试）",
+        phone: "19900001234",
+        projectIds: [idA],
+        partyAccess: 1,
+      })
+    })
+    const submitted = vi.mocked(openPartyContact).mock.calls[0]?.[2]
+    expect(submitted?.projectIds).not.toContain(idB)
+  })
+
+  it("CSP-321 对调改名：单位关联项目按最新名称展示并提交对应项目 ID", async () => {
+    const user = userEvent.setup()
+    const idA = "test-project-aaa"
+    const idB = "test-project-bbb"
+    const staleProjects = [
+      { id: idA, name: "甲（测试）" },
+      { id: idB, name: "乙（测试）" },
+    ]
+    vi.mocked(listCompanyProjects).mockResolvedValue(
+      companyProjectPage([
+        projectFixture(idA, "乙（测试）", "PRJ-TEST-AAAAAA"),
+        projectFixture(idB, "丙（测试）", "PRJ-TEST-BBBBBB"),
+      ]),
+    )
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={staleProjects} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-建设单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
+    const staleName = await within(dialog).findByRole("checkbox", {
+      name: "关联项目 乙（测试）（PRJ-TEST-AAAAAA）",
+    })
+    expect(
+      within(dialog).getByRole("checkbox", {
+        name: "关联项目 丙（测试）（PRJ-TEST-BBBBBB）",
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("checkbox", { name: /关联项目 甲（测试）/u }),
+    ).not.toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-对调新建单位（测试）")
+    await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
+    await user.click(staleName)
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(createCompanyParty).toHaveBeenCalledTimes(1)
+    })
+    const payload = vi.mocked(createCompanyParty).mock.calls[0]?.[0]
+    expect(payload).toMatchObject({ type: "owner", projectIds: [idA] })
+    expect(payload?.projectIds).not.toContain(idB)
+  })
+
+  it("CSP-321 项目列表加载失败：不显示过期名称、禁止提交并可重试", async () => {
+    const user = userEvent.setup()
+    const staleProjects = [
+      { id: "test-project-aaa", name: "甲（测试）" },
+      { id: "test-project-bbb", name: "乙（测试）" },
+    ]
+    vi.mocked(listCompanyProjects).mockResolvedValue({
+      ok: false,
+      error: new ApiError("当前公司项目加载失败（测试）", {
+        code: "PROJECT_LIST_FAILED",
+        status: 500,
+        requestId: "req-project-list",
+      }),
+    })
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={staleProjects} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText("测试-建设单位（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
+    expect(
+      await within(dialog).findByText("当前公司项目加载失败（测试）"),
+    ).toBeInTheDocument()
+    // 不回退到 projects 属性里的过期名称。
+    expect(within(dialog).queryByText(/乙（测试）/u)).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("checkbox", { name: /关联项目 /u })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled()
+
+    // 重试成功后展示最新列表并恢复提交。
+    vi.mocked(listCompanyProjects).mockResolvedValue(
+      companyProjectPage([
+        projectFixture("test-project-aaa", "乙（测试）", "PRJ-TEST-AAAAAA"),
+      ]),
+    )
+    await user.click(within(dialog).getByRole("button", { name: "重试" }))
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "关联项目 乙（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "保存" })).not.toBeDisabled()
+
+    // 关闭后重新打开会再次请求当前公司项目。
+    const callsBeforeReopen = vi.mocked(listCompanyProjects).mock.calls.length
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: /新增建设单位/ })).not.toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    await screen.findByRole("dialog", { name: /新增建设单位/ })
+    await waitFor(() => {
+      expect(vi.mocked(listCompanyProjects).mock.calls.length).toBe(callsBeforeReopen + 1)
+    })
+  })
+
+  it("CSP-321 打开表单时按 pageSize=50 与 total 翻页取全量项目", async () => {
+    const user = userEvent.setup()
+    const firstPage = Array.from({ length: 50 }, (_, index) =>
+      projectFixture(
+        `test-project-${String(index).padStart(2, "0")}`,
+        `测试项目${String(index).padStart(2, "0")}（测试）`,
+        `PRJ-TEST-${String(index).padStart(4, "0")}`,
+      ),
+    )
+    const lastPage = [
+      projectFixture("test-project-50", "测试项目50（测试）", "PRJ-TEST-0050"),
+    ]
+    vi.mocked(listCompanyProjects).mockImplementation(async (query) =>
+      companyProjectPage(
+        query.page === 1 ? firstPage : lastPage,
+        51,
+        query.page,
+      ),
+    )
+
+    render(
+      <PartiesPage
+        permissions={MANAGE_PERMISSIONS}
+        projects={[{ id: "test-project-50", name: "测试项目50（旧名称）（测试）" }]}
+      />,
+    )
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+
+    const dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
+    expect(
+      await within(dialog).findByRole("checkbox", {
+        name: "首联系人项目 测试项目50（测试）（PRJ-TEST-0050）",
+      }),
+    ).toBeInTheDocument()
+    expect(listCompanyProjects).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 50 })
+    expect(listCompanyProjects).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 50 })
   })
 })

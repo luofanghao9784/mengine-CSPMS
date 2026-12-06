@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ApiError } from "@/lib/api/errors"
+import { listCompanyProjects } from "@/lib/api/company-projects"
 import {
   deletePartyContact,
   openPartyContact,
@@ -12,6 +13,11 @@ import {
 } from "@/lib/api/parties"
 
 import { PartyAccountList, type PartyAccountListProps } from "./party-account-list"
+
+vi.mock("@/lib/api/company-projects", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api/company-projects")>()
+  return { ...actual, listCompanyProjects: vi.fn() }
+})
 
 vi.mock("@/lib/api/parties", () => ({
   deletePartyContact: vi.fn(),
@@ -55,7 +61,6 @@ function renderList(overrides: Partial<PartyAccountListProps> = {}) {
     accounts: [FIRST, SECOND],
     legacyContact: null,
     partyProjects: [PROJECTS[0]!],
-    companyProjects: PROJECTS,
     canManage: true,
     onReload,
     ...overrides,
@@ -65,6 +70,10 @@ function renderList(overrides: Partial<PartyAccountListProps> = {}) {
 }
 
 beforeEach(() => {
+  vi.mocked(listCompanyProjects).mockResolvedValue({
+    ok: true,
+    data: { items: [], total: 0, page: 1, pageSize: 50 },
+  })
   vi.mocked(deletePartyContact).mockResolvedValue({ ok: true, data: undefined })
   vi.mocked(setPartyContactActive).mockResolvedValue({ ok: true, data: { account: FIRST } })
   vi.mocked(resetPartyContactPassword).mockResolvedValue({

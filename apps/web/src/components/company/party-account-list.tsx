@@ -45,8 +45,6 @@ export interface PartyAccountListProps {
   readonly legacyContact: PartyDetailLegacyContact | null
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects: readonly PartyAccountListProject[]
-  /** 当前公司全部项目（主管部门候选）。 */
-  readonly companyProjects: readonly PartyAccountListProject[]
   readonly canManage: boolean
   readonly onReload: () => void
 }
@@ -93,7 +91,6 @@ export function PartyAccountList({
   accounts,
   legacyContact,
   partyProjects,
-  companyProjects,
   canManage,
   onReload,
 }: PartyAccountListProps) {
@@ -386,19 +383,20 @@ export function PartyAccountList({
         </div>
       ) : null}
 
-      <PartyAccountDialog
-        open={dialogTarget !== null}
-        mode={dialogTarget?.mode ?? "create"}
-        partyId={partyId}
-        partyType={partyType}
-        partyName={partyName}
-        account={dialogTarget?.account ?? null}
-        legacyContact={legacyContact}
-        partyProjects={partyProjects}
-        companyProjects={companyProjects}
-        onCompleted={handleCompleted}
-        onClose={() => setDialogTarget(null)}
-      />
+      {dialogTarget !== null ? (
+        <PartyAccountDialog
+          open
+          mode={dialogTarget.mode}
+          partyId={partyId}
+          partyType={partyType}
+          partyName={partyName}
+          account={dialogTarget.account}
+          legacyContact={legacyContact}
+          partyProjects={partyProjects}
+          onCompleted={handleCompleted}
+          onClose={() => setDialogTarget(null)}
+        />
+      ) : null}
 
       <Dialog
         open={confirmTarget !== null}

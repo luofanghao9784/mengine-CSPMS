@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -12,6 +12,11 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  formatCompanyProjectOption,
+  listAllCompanyProjectOptions,
+  type CompanyProjectOption,
+} from "@/lib/api/company-project-options"
 import {
   openPartyContact,
   updatePartyContact,
@@ -41,8 +46,6 @@ export interface PartyAccountDialogProps {
   readonly legacyContact?: PartyDetailLegacyContact | null
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects?: readonly PartyAccountDialogProject[]
-  /** 当前公司全部项目（主管部门候选）。 */
-  readonly companyProjects?: readonly PartyAccountDialogProject[]
   /** 成功回调：开户带一次性口令，编辑只回账号摘要。 */
   readonly onCompleted: (
     result:
@@ -80,9 +83,9 @@ function hasAccessField(partyType: PartyType): boolean {
 /** 建设/施工只允许选单位已关联项目；主管可选当前公司全部项目。 */
 function candidateProjects(
   partyType: PartyType,
-  companyProjects: readonly PartyAccountDialogProject[],
+  companyProjects: readonly CompanyProjectOption[],
   partyProjects: readonly PartyAccountDialogProject[],
-): readonly PartyAccountDialogProject[] {
+): readonly CompanyProjectOption[] {
   if (partyType === "authority") {
     return companyProjects
   }
@@ -99,7 +102,6 @@ export function PartyAccountDialog({
   account = null,
   legacyContact = null,
   partyProjects = [],
-  companyProjects = [],
   onCompleted,
   onClose,
 }: PartyAccountDialogProps) {
@@ -112,6 +114,36 @@ export function PartyAccountDialog({
   const [projectsTouched, setProjectsTouched] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | undefined>()
+  /** 每次打开弹窗都重新取当前公司全量项目，不使用会话快照。 */
+  const [companyProjects, setCompanyProjects] = useState<readonly CompanyProjectOption[]>([])
+  const [projectsState, setProjectsState] = useState<"loading" | "ready" | "error">("loading")
+  const [projectsError, setProjectsError] = useState<string | undefined>()
+  const projectsRequestRef = useRef(0)
+
+  const loadProjects = useCallback(async () => {
+    const requestId = projectsRequestRef.current + 1
+    projectsRequestRef.current = requestId
+    setCompanyProjects([])
+    setProjectsState("loading")
+    setProjectsError(undefined)
+    const result = await listAllCompanyProjectOptions()
+    if (projectsRequestRef.current !== requestId) return
+    if (!result.ok) {
+      setProjectsState("error")
+      setProjectsError(errorMessage(result.error))
+      return
+    }
+    setCompanyProjects(result.data)
+    setProjectsState("ready")
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    void loadProjects()
+    return () => {
+      projectsRequestRef.current += 1
+    }
+  }, [loadProjects, open])
 
   const showAccess = hasAccessField(partyType)
   const candidates = candidateProjects(partyType, companyProjects, partyProjects)
@@ -147,6 +179,10 @@ export function PartyAccountDialog({
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (pending) return
+    if (projectsState !== "ready") {
+      setError("当前公司项目尚未加载完成，请稍后重试")
+      return
+    }
 
     const trimmedName = name.trim()
     if (trimmedName.length === 0) {
@@ -312,18 +348,32 @@ export function PartyAccountDialog({
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium text-foreground">项目</legend>
             <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-              {candidates.length === 0 ? (
+              {projectsState === "loading" ? (
+                <p className="text-xs text-muted-foreground">正在加载当前公司项目…</p>
+              ) : projectsState === "error" ? (
+                <div role="alert" className="space-y-2 text-xs text-destructive">
+                  <p>{projectsError ?? "当前公司项目加载失败，请稍后重试。"}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void loadProjects()}
+                  >
+                    重试
+                  </Button>
+                </div>
+              ) : candidates.length === 0 ? (
                 <p className="text-xs text-muted-foreground">当前没有可选项目。</p>
               ) : (
                 candidates.map((project) => (
                   <label key={project.id} className="flex items-center gap-2 text-sm">
                     <Checkbox
-                      aria-label={`项目 ${project.name}`}
+                      aria-label={`项目 ${formatCompanyProjectOption(project)}`}
                       checked={selectedProjectIds.includes(project.id)}
                       disabled={pending}
                       onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
                     />
-                    <span>{project.name}</span>
+                    <span>{formatCompanyProjectOption(project)}</span>
                   </label>
                 ))
               )}
@@ -335,7 +385,7 @@ export function PartyAccountDialog({
             <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || projectsState !== "ready"}>
               {pending ? "提交中…" : "保存"}
             </Button>
           </DialogFooter>
