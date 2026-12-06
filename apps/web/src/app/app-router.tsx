@@ -600,7 +600,14 @@ function renderCompanyPage(
     return <CompanyMembersPage canManage={perms.has("company.member.manage")} api={companyMembersApi} />
   }
   if (section === "parties") {
-    return <PartiesPage permissions={perms} projects={accessSource.projects} />
+    const tenantId = accessSource.workspace?.currentTenantId ?? null
+    return (
+      <PartiesPage
+        key={tenantId ?? "no-tenant"}
+        permissions={perms}
+        projects={accessSource.projects}
+      />
+    )
   }
   if (section === "workers") {
     return <WorkersPage permissions={perms} projects={accessSource.projects} />

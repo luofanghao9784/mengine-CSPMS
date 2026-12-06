@@ -1,0 +1,338 @@
+import { useEffect, useId, useState, type FormEvent } from "react"
+
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  openPartyContact,
+  updatePartyContact,
+  type PartyAccount,
+  type PartyContactPayload,
+  type PartyDetailLegacyContact,
+  type PartyType,
+} from "@/lib/api/parties"
+import { validateAccountPhone } from "@/lib/login-validation"
+
+export interface PartyAccountDialogProject {
+  readonly id: string
+  readonly name: string
+}
+
+export type PartyAccountDialogMode = "create" | "edit" | "backfill"
+
+export interface PartyAccountDialogProps {
+  readonly open: boolean
+  readonly mode: PartyAccountDialogMode
+  readonly partyId: string
+  readonly partyType: PartyType
+  readonly partyName: string
+  /** 编辑目标；新增/补录时为 null。 */
+  readonly account?: PartyAccount | null
+  /** 旧文字联系人：补录开户时预填姓名，联系电话必须重新输入。 */
+  readonly legacyContact?: PartyDetailLegacyContact | null
+  /** 本单位已关联项目（建设/施工候选上限）。 */
+  readonly partyProjects?: readonly PartyAccountDialogProject[]
+  /** 当前公司全部项目（主管部门候选）。 */
+  readonly companyProjects?: readonly PartyAccountDialogProject[]
+  /** 成功回调：开户带一次性口令，编辑只回账号摘要。 */
+  readonly onCompleted: (
+    result:
+      | { readonly type: "opened"; readonly account: PartyAccount; readonly temporaryPassword: string }
+      | { readonly type: "saved"; readonly account: PartyAccount },
+  ) => void
+  readonly onClose: () => void
+}
+
+const ACCESS_OPTIONS = [
+  { bit: 1, label: "首页" },
+  { bit: 2, label: "资料归档" },
+  { bit: 4, label: "事件提醒" },
+] as const
+
+const TITLES: Record<PartyAccountDialogMode, string> = {
+  create: "新增联系人",
+  edit: "编辑联系人",
+  backfill: "补录开户",
+}
+
+function errorMessage(error: { readonly message: string }): string {
+  return error.message.length > 0 ? error.message : "操作失败，请稍后再试"
+}
+
+function bitsFromAccess(value: number | null | undefined): number {
+  return value === null || value === undefined ? 0 : value
+}
+
+/** 施工固定只首页且不展示访问位；主管/建设按三个位显式提交。 */
+function hasAccessField(partyType: PartyType): boolean {
+  return partyType !== "contractor"
+}
+
+/** 建设/施工只允许选单位已关联项目；主管可选当前公司全部项目。 */
+function candidateProjects(
+  partyType: PartyType,
+  companyProjects: readonly PartyAccountDialogProject[],
+  partyProjects: readonly PartyAccountDialogProject[],
+): readonly PartyAccountDialogProject[] {
+  if (partyType === "authority") {
+    return companyProjects
+  }
+  const linked = new Set(partyProjects.map((project) => project.id))
+  return companyProjects.filter((project) => linked.has(project.id))
+}
+
+export function PartyAccountDialog({
+  open,
+  mode,
+  partyId,
+  partyType,
+  partyName,
+  account = null,
+  legacyContact = null,
+  partyProjects = [],
+  companyProjects = [],
+  onCompleted,
+  onClose,
+}: PartyAccountDialogProps) {
+  const formId = useId()
+  const [name, setName] = useState("")
+  const [phone, setPhone] = useState("")
+  const [accessBits, setAccessBits] = useState(1)
+  const [accessTouched, setAccessTouched] = useState(false)
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([])
+  const [projectsTouched, setProjectsTouched] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+
+  const showAccess = hasAccessField(partyType)
+  const candidates = candidateProjects(partyType, companyProjects, partyProjects)
+
+  useEffect(() => {
+    if (!open) return
+    setName(mode === "edit" ? (account?.name ?? "") : mode === "backfill" ? (legacyContact?.name ?? "") : "")
+    setPhone("")
+    setAccessBits(mode === "edit" ? bitsFromAccess(account?.partyAccess) : 1)
+    setAccessTouched(false)
+    setSelectedProjectIds(
+      mode === "edit" && account !== null ? [...account.projectIds] : [],
+    )
+    setProjectsTouched(false)
+    setPending(false)
+    setError(undefined)
+  }, [account, legacyContact?.name, mode, open])
+
+  const toggleAccess = (bit: number, checked: boolean) => {
+    setAccessTouched(true)
+    setAccessBits((previous) => (checked ? previous | bit : previous & ~bit))
+  }
+
+  const toggleProject = (projectId: string, checked: boolean) => {
+    setProjectsTouched(true)
+    setSelectedProjectIds((previous) =>
+      checked
+        ? [...previous.filter((id) => id !== projectId), projectId]
+        : previous.filter((id) => id !== projectId),
+    )
+  }
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (pending) return
+
+    const trimmedName = name.trim()
+    if (trimmedName.length === 0) {
+      setError("请输入姓名")
+      return
+    }
+    if (trimmedName.length > 50) {
+      setError("姓名不能超过50个字符")
+      return
+    }
+
+    const trimmedPhone = phone.trim()
+    if (mode === "edit") {
+      if (trimmedPhone.length > 0) {
+        const phoneError = validateAccountPhone(trimmedPhone)
+        if (phoneError !== undefined) {
+          setError(phoneError)
+          return
+        }
+      }
+    } else {
+      if (trimmedPhone.length === 0) {
+        setError("请输入联系电话")
+        return
+      }
+      const phoneError = validateAccountPhone(trimmedPhone)
+      if (phoneError !== undefined) {
+        setError(phoneError)
+        return
+      }
+    }
+
+    setPending(true)
+    setError(undefined)
+
+    if (mode === "edit") {
+      const accountId = account?.memberId
+      if (accountId === undefined) {
+        setPending(false)
+        setError("联系人不存在，请刷新后重试")
+        return
+      }
+      const patch: PartyContactPayload = {
+        name: trimmedName,
+        ...(trimmedPhone.length > 0 ? { phone: trimmedPhone } : {}),
+        ...(projectsTouched ? { projectIds: selectedProjectIds } : {}),
+        ...(showAccess && accessTouched ? { partyAccess: accessBits } : {}),
+      }
+      const result = await updatePartyContact(partyId, partyType, accountId, patch)
+      setPending(false)
+      if (!result.ok) {
+        setError(errorMessage(result.error))
+        return
+      }
+      onCompleted({ type: "saved", account: result.data.account })
+      onClose()
+      return
+    }
+
+    const body: PartyContactPayload & { name: string; phone: string } = {
+      name: trimmedName,
+      phone: trimmedPhone,
+      projectIds: selectedProjectIds,
+      ...(showAccess ? { partyAccess: accessBits } : {}),
+    }
+    const result = await openPartyContact(partyId, partyType, body)
+    setPending(false)
+    if (!result.ok) {
+      setError(errorMessage(result.error))
+      return
+    }
+    onCompleted({
+      type: "opened",
+      account: result.data.account,
+      temporaryPassword: result.data.temporaryPassword,
+    })
+    onClose()
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && !pending) onClose()
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{TITLES[mode]}</DialogTitle>
+          <DialogDescription>
+            {`「${partyName}」的联系人账号。联系电话即登录号；临时口令只在开通当次显示一次。`}
+          </DialogDescription>
+        </DialogHeader>
+
+        <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
+          {error !== undefined ? (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <Label htmlFor={`${formId}-name`}>姓名</Label>
+            <Input
+              id={`${formId}-name`}
+              value={name}
+              maxLength={50}
+              disabled={pending}
+              onChange={(event) => {
+                setName(event.target.value)
+                setError(undefined)
+              }}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor={`${formId}-phone`}>
+              {mode === "edit" ? "联系电话（留空则不修改）" : "联系电话"}
+            </Label>
+            <Input
+              id={`${formId}-phone`}
+              value={phone}
+              inputMode="tel"
+              autoComplete="off"
+              placeholder={
+                mode === "edit" ? (account?.phoneMasked ?? "脱敏号码不回填") : "如：19900001234"
+              }
+              disabled={pending}
+              onChange={(event) => {
+                setPhone(event.target.value)
+                setError(undefined)
+              }}
+            />
+          </div>
+
+          {showAccess ? (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-foreground">访问位</legend>
+              <div className="flex flex-wrap gap-4">
+                {ACCESS_OPTIONS.map((option) => (
+                  <label key={option.bit} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      aria-label={option.label}
+                      checked={(accessBits & option.bit) !== 0}
+                      disabled={pending}
+                      onCheckedChange={(checked) => toggleAccess(option.bit, checked === true)}
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium text-foreground">项目</legend>
+            <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
+              {candidates.length === 0 ? (
+                <p className="text-xs text-muted-foreground">当前没有可选项目。</p>
+              ) : (
+                candidates.map((project) => (
+                  <label key={project.id} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      aria-label={`项目 ${project.name}`}
+                      checked={selectedProjectIds.includes(project.id)}
+                      disabled={pending}
+                      onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                    />
+                    <span>{project.name}</span>
+                  </label>
+                ))
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">可不选项目；未选时账号登录后没有项目菜单。</p>
+          </fieldset>
+
+          <DialogFooter>
+            <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>
+              取消
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? "提交中…" : "保存"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
