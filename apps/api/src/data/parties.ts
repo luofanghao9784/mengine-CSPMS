@@ -22,6 +22,7 @@ interface PartyListRow extends PartyRow {
   project_ids: string[] | null;
   project_count: number;
   worker_count: number;
+  account_status: 'opened' | 'unopened';
 }
 
 const PARTY_COLUMNS = `id, tenant_id, type, name, credit_code, region,
@@ -35,7 +36,12 @@ const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.
   COALESCE((
     SELECT count(*)::int FROM construction_workers cw
     WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
-  ), 0) AS worker_count`;
+  ), 0) AS worker_count,
+  CASE WHEN EXISTS (
+    SELECT 1 FROM tenant_members tm
+    WHERE tm.tenant_id = p.tenant_id AND tm.party_id = p.id
+      AND tm.kind = 'external' AND tm.deleted_at IS NULL
+  ) THEN 'opened' ELSE 'unopened' END AS account_status`;
 
 /**
  * F-97-1 升级窗口兼容：`20261218000000_f97_party_accounts` 迁移之前 `parties.deleted_at`
@@ -88,6 +94,7 @@ function toPartyListItem(row: PartyListRow): PartyListItem {
     projectIds: row.project_ids ?? [],
     projectCount: row.project_count,
     workerCount: row.worker_count,
+    accountStatus: row.account_status,
   };
 }
 
@@ -326,7 +333,7 @@ export async function assertProjectsInTenant(
   scope: TenantScope,
   projectIds: readonly string[],
 ): Promise<void> {
-  const uniqueIds = [...new Set(projectIds)];
+  const uniqueIds = [...new Set(projectIds.map((projectId) => projectId.toLowerCase()))];
   if (uniqueIds.length === 0) {
     return;
   }
@@ -363,7 +370,7 @@ export async function ensurePartyProjectLinks(
   partyId: string,
   projectIds: readonly string[],
 ): Promise<void> {
-  const uniqueIds = [...new Set(projectIds)];
+  const uniqueIds = [...new Set(projectIds.map((projectId) => projectId.toLowerCase()))];
   if (uniqueIds.length === 0) {
     return;
   }
@@ -387,7 +394,7 @@ export async function syncPartyProjects(
   partyId: string,
   projectIds: readonly string[],
 ): Promise<void> {
-  const uniqueIds = [...new Set(projectIds)];
+  const uniqueIds = [...new Set(projectIds.map((projectId) => projectId.toLowerCase()))];
 
   // 本租户内已软删的单位不再新增关联，也不在这里清理它的历史关联；
   // 不存在或属于其他公司的单位继续交给插入时的外键报错，保持原契约。

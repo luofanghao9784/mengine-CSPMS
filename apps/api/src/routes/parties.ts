@@ -4,6 +4,7 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { passwordHashPolicyFrom } from '../auth/config.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
@@ -16,6 +17,7 @@ import {
   updateParty,
 } from '../data/parties.ts';
 import { revokePartyAccountSessions } from '../data/party-account-sessions.ts';
+import { openPartyAccount } from '../data/party-accounts.ts';
 import { findPartyDetail } from '../data/party-detail.ts';
 import {
   activateParty,
@@ -24,9 +26,11 @@ import {
   softDeleteParty,
 } from '../data/party-state.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
+import type { ApiEnv } from '../env.ts';
 import type { AppLogger } from '../logging.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
 import type { PartyListItem } from '../data/types.ts';
+import { accountContactPhoneSchema } from './party-accounts.ts';
 
 const CREDIT_CODE_PATTERN = /^[0-9A-HJ-NPQRTUWXY]{18}$/u;
 const PHONE_PATTERN = /^[0-9+\-() ]{5,30}$/u;
@@ -34,6 +38,22 @@ const PHONE_PATTERN = /^[0-9+\-() ]{5,30}$/u;
 const partyTypeSchema = z.enum(['authority', 'owner', 'contractor']);
 
 const nullableText = (max: number) => z.string().trim().max(max).nullish();
+
+/**
+ * F-97-9：新建单位时可携带首联系人并同一事务开户。
+ * 联系电话字段复用联系人接口的校验（拒掩码、拒内部空白），不接受表单指定口令或 mode。
+ */
+const firstContactSchema = z
+  .object({
+    name: z.string().trim().min(1).max(50),
+    phone: accountContactPhoneSchema,
+    projectIds: z
+      .array(z.string().uuid().transform((value) => value.toLowerCase()))
+      .max(200)
+      .optional(),
+    partyAccess: z.number().int().min(0).max(7).optional(),
+  })
+  .strict();
 
 const createPartyBodySchema = z.object({
   type: partyTypeSchema,
@@ -45,6 +65,7 @@ const createPartyBodySchema = z.object({
   remark: nullableText(1000),
   isActive: z.boolean().optional(),
   projectIds: z.array(z.string().uuid()).max(200).optional(),
+  firstContact: firstContactSchema.optional(),
 });
 
 const patchPartyBodySchema = z.object({
@@ -91,6 +112,7 @@ function presentPartyDetail(party: PartyListItem) {
     projectIds: [...party.projectIds],
     projectCount: party.projectCount,
     workerCount: party.workerCount,
+    accountStatus: party.accountStatus,
   };
 }
 
@@ -112,6 +134,7 @@ function presentLegacyContact(party: PartyListItem) {
 export interface PartyRoutesDeps {
   readonly db: Db | null;
   readonly logger: AppLogger;
+  readonly env: ApiEnv;
 }
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
@@ -164,7 +187,31 @@ function handleKnownError(
     sendError(reply, requestId, 404, ERROR_CODES.partyProjectInvalid, error.message);
     return true;
   }
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.memberPhoneExists) {
+    sendError(reply, requestId, 409, ERROR_CODES.memberPhoneExists, '联系电话已存在');
+    return true;
+  }
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.invalidPartyAccess) {
+    sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, '访问位必须是 0–7 的整数');
+    return true;
+  }
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.memberInactive) {
+    sendError(reply, requestId, 409, ERROR_CODES.accountDisabled, '该单位当前不可用');
+    return true;
+  }
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.memberNotFound) {
+    sendError(reply, requestId, 404, ERROR_CODES.notFound, '联系人不存在');
+    return true;
+  }
   if (isPgErrorCode(error, '23505')) {
+    // 首联系人同时创建用户与单位：先区分全局手机号唯一约束，再落到单位重名。
+    if (
+      pgConstraintName(error) === 'users_phone_key' ||
+      (error instanceof Error && error.message.includes('users_phone_key'))
+    ) {
+      sendError(reply, requestId, 409, ERROR_CODES.memberPhoneExists, '联系电话已存在');
+      return true;
+    }
     sendError(reply, requestId, 409, ERROR_CODES.partyNameExists, '同类型下单位名称已存在');
     return true;
   }
@@ -329,6 +376,8 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
           phoneMasked: redactPhone(account.phone) ?? null,
           isActive: account.isActive,
           partyAccess: account.partyAccess,
+          projectIds: [...account.projectIds],
+          accountStatus: 'opened' as const,
         })),
         projects: detail.projects.map((project) => ({ id: project.id, name: project.name })),
       });
@@ -378,17 +427,63 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             isActive: body.isActive ?? true,
           });
           await syncPartyProjects(tx, scope, party.id, projectIds);
-          return findPartyWithProjects(tx, scope, party.id, party.type);
+
+          // F-97-9：首联系人与单位同一事务开户；任何一步失败整体回滚，不留孤立用户/成员。
+          const account =
+            body.firstContact === undefined
+              ? null
+              : await openPartyAccount(
+                  tx,
+                  scope,
+                  {
+                    partyId: party.id,
+                    type: party.type,
+                    name: body.firstContact.name,
+                    phone: body.firstContact.phone,
+                    ...(body.firstContact.projectIds === undefined
+                      ? {}
+                      : { projectIds: body.firstContact.projectIds }),
+                    ...(body.firstContact.partyAccess === undefined
+                      ? {}
+                      : { partyAccess: body.firstContact.partyAccess }),
+                  },
+                  passwordHashPolicyFrom(deps.env),
+                );
+
+          const saved = await findPartyWithProjects(tx, scope, party.id, party.type);
+          return { party: saved, account };
         });
       });
       if (created === undefined) {
         return;
       }
-      if (created === null) {
+      if (created.party === null) {
         throw new Error('创建参建单位后未能读回');
       }
 
-      reply.code(201).type('application/json; charset=utf-8').send(presentParty(created));
+      const response = presentParty(created.party);
+      if (created.account === null) {
+        reply.code(201).type('application/json; charset=utf-8').send(response);
+        return;
+      }
+      // 一次性口令只在此次响应出现一次；不写库、不进日志/审计。
+      reply
+        .header('cache-control', 'no-store')
+        .code(201)
+        .type('application/json; charset=utf-8')
+        .send({
+          ...response,
+          account: {
+            memberId: created.account.account.memberId,
+            name: created.account.account.name,
+            phoneMasked: redactPhone(created.account.account.phone) ?? null,
+            isActive: created.account.account.isActive,
+            partyAccess: created.account.account.partyAccess,
+            projectIds: [...created.account.account.projectIds],
+            accountStatus: 'opened' as const,
+          },
+          temporaryPassword: created.account.temporaryPassword,
+        });
     },
   );
 

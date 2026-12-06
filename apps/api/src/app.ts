@@ -28,6 +28,7 @@ import { registerLedgerRoutes } from './routes/ledgers.ts';
 import { registerKnowledgeRoutes } from './routes/knowledge.ts';
 import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
+import { registerPartyAccountRoutes } from './routes/party-accounts.ts';
 import { registerPlatformHomeStatsRoutes } from './routes/platform-home-stats.ts';
 import { registerPlatformKnowledgeRoutes } from './routes/platform-knowledge.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
@@ -298,7 +299,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerProjectSealRoutes(app, { db: appDb, logger, env: options.env });
   registerProjectStaffRoutes(app, { db: appDb, logger });
   registerProjectHomeRoutes(app, { db: appDb, logger });
-  registerPartyRoutes(app, { db: appDb, logger });
+  registerPartyRoutes(app, { db: appDb, logger, env: options.env });
+  registerPartyAccountRoutes(app, { db: appDb, logger, env: options.env });
   registerConstructionWorkerRoutes(app, { db: appDb, logger });
   registerDailyRecordRoutes(app, {
     db: appDb,

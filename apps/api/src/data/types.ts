@@ -104,6 +104,11 @@ export interface PartyListItem extends PartyRecord {
    * 计数与项目关联、联系人无关，零人时为整数 0，不会为 null。
    */
   readonly workerCount: number;
+  /**
+   * F-97-9：该单位是否有未软删的外部联系人账号。
+   * `unopened` 包含「只有旧文字联系人」与「新建但未开户」两种情况；旧文字不自动开户。
+   */
+  readonly accountStatus: 'opened' | 'unopened';
 }
 
 /**
@@ -117,6 +122,8 @@ export interface PartyDetailAccount {
   readonly isActive: boolean;
   /** 访问位原样返回；NULL 表示历史账号沿用原外部角色权限。 */
   readonly partyAccess: number | null;
+  /** F-97-9：该联系人在本单位的活跃个人项目集合；单位候选项目另列。 */
+  readonly projectIds: readonly string[];
 }
 
 /** F-97-6 单位详情里的项目关系：只含本租户现存项目。 */
