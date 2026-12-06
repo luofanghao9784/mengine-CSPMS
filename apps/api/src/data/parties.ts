@@ -318,6 +318,66 @@ export async function updateParty(
 }
 
 /**
+ * 校验项目集合全部为本租户现存项目；任一不存在或属于其他租户时统一按 404 口径拒绝，
+ * 不泄露他租户项目是否存在。
+ */
+export async function assertProjectsInTenant(
+  db: Db,
+  scope: TenantScope,
+  projectIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = [...new Set(projectIds)];
+  if (uniqueIds.length === 0) {
+    return;
+  }
+  const verified = await db.query<{ id: string }>(
+    `SELECT id FROM projects WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+    [scope.tenantId, uniqueIds],
+  );
+  if (verified.rows.length !== uniqueIds.length) {
+    throw new DataError(DATA_ERROR_CODES.projectNotFound, '关联项目不存在或不属于当前公司');
+  }
+}
+
+/** 读取单位已建立的本租户项目关联，供建设/施工单位选择项目的上限判断使用。 */
+export async function listPartyProjectIds(
+  db: Db,
+  scope: TenantScope,
+  partyId: string,
+): Promise<ReadonlySet<string>> {
+  const result = await db.query<{ project_id: string }>(
+    `SELECT project_id FROM project_parties
+     WHERE tenant_id = $1 AND party_id = $2`,
+    [scope.tenantId, partyId],
+  );
+  return new Set(result.rows.map((row) => row.project_id));
+}
+
+/**
+ * 幂等补建单位与项目关联（调用方已校验项目属于本租户且单位可用）。
+ * 主管部门显式分配项目时使用：既有 `project_parties` 关联不删除，只补缺失项。
+ */
+export async function ensurePartyProjectLinks(
+  db: Db,
+  scope: TenantScope,
+  partyId: string,
+  projectIds: readonly string[],
+): Promise<void> {
+  const uniqueIds = [...new Set(projectIds)];
+  if (uniqueIds.length === 0) {
+    return;
+  }
+  await db.query(
+    `INSERT INTO project_parties (tenant_id, project_id, party_id)
+     SELECT $1, p.id, $2
+     FROM projects p
+     WHERE p.tenant_id = $1 AND p.id = ANY($3::uuid[])
+     ON CONFLICT DO NOTHING`,
+    [scope.tenantId, partyId, uniqueIds],
+  );
+}
+
+/**
  * 用给定项目列表替换参建单位的项目关联。
  * 项目必须全部属于当前租户；移除仍有项目成员挂靠的关联时外键会拒绝。
  */
@@ -345,13 +405,7 @@ export async function syncPartyProjects(
   }
 
   if (uniqueIds.length > 0) {
-    const verified = await db.query<{ id: string }>(
-      `SELECT id FROM projects WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
-      [scope.tenantId, uniqueIds],
-    );
-    if (verified.rows.length !== uniqueIds.length) {
-      throw new DataError(DATA_ERROR_CODES.projectNotFound, '关联项目不存在或不属于当前公司');
-    }
+    await assertProjectsInTenant(db, scope, uniqueIds);
   }
 
   await db.query(

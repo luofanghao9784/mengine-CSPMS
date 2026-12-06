@@ -19,6 +19,8 @@ export const DATA_ERROR_CODES = {
   tenantExists: 'DATA_TENANT_EXISTS',
   memberKindPositionMismatch: 'DATA_MEMBER_KIND_POSITION_MISMATCH',
   invalidPositionRole: 'DATA_INVALID_POSITION_ROLE',
+  /** 外部联系人访问位非法，或该单位类型（施工单位）不允许提交访问位。 */
+  invalidPartyAccess: 'DATA_INVALID_PARTY_ACCESS',
   projectNotFound: 'DATA_PROJECT_NOT_FOUND',
   projectClosed: 'DATA_PROJECT_CLOSED',
   invalidDateRange: 'DATA_INVALID_DATE_RANGE',

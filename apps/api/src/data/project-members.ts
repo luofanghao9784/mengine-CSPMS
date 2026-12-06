@@ -91,7 +91,8 @@ async function findRoleCodeById(db: Db, roleId: string): Promise<string | null> 
   return result.rows[0]?.code ?? null;
 }
 
-async function resolveDefaultRoleId(
+/** 按岗位与单位类型推导默认项目角色 ID；F-97-8 联系人授权复用同一规则。 */
+export async function resolveDefaultRoleId(
   db: Db,
   scope: TenantScope,
   position: ProjectPosition,
