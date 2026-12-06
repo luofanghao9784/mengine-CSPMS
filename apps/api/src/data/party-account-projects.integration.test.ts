@@ -48,7 +48,7 @@ const BASE_ENV: ApiEnv = {
   PORT: 3100,
   HOST: '127.0.0.1',
   LOG_LEVEL: 'trace',
-  TOKEN_SECRET: '测试-假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
+  TOKEN_SECRET: '（测试）假签名密钥-0123456789abcdefghijklmnopqrstuvwxyz',
   TOKEN_TTL_SECONDS: 3600,
   TOKEN_REMEMBER_TTL_SECONDS: 604_800,
   TOKEN_CLOCK_TOLERANCE_SECONDS: 0,
@@ -77,6 +77,7 @@ interface ContactFixture {
   readonly userId: string;
   readonly phone: string;
   readonly memberId: string;
+  readonly partyId: string;
 }
 
 async function withProjectService(
@@ -86,18 +87,23 @@ async function withProjectService(
 ): Promise<void> {
   const schema = `${database.schema}_${suffix}`;
   const url = withSchema(database.config.migrationUrl, schema);
-  expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
-
-  const db = createDb(url);
-  const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
-  await handle.app.ready();
+  let db: Db | null = null;
+  let handle: AppHandle | null = null;
   try {
+    expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+    db = createDb(url);
+    handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+    await handle.app.ready();
     const fixture = await seedAccessFixture(db);
     await fn({ db, handle, fixture });
   } finally {
-    await handle.app.close();
-    await handle.database.close();
-    await db.close();
+    if (handle !== null) {
+      await handle.app.close();
+      await handle.database.close();
+    }
+    if (db !== null) {
+      await db.close();
+    }
     await dropSchema(database.config.migrationUrl, schema);
   }
 }
@@ -119,7 +125,7 @@ async function createContact(
     kind: 'external',
     partyId,
   });
-  return { userId: user.id, phone: user.phone, memberId: member.id };
+  return { userId: user.id, phone: user.phone, memberId: member.id, partyId };
 }
 
 async function createTestParty(
@@ -177,6 +183,8 @@ async function memberAccess(
     `SELECT party_access FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
     [tenantId, memberId],
   );
+  // issue#331：先断言联系人恰有一行，避免把「联系人不存在」与「访问位为 NULL」混为一谈。
+  expect(result.rows).toHaveLength(1);
   return result.rows[0]?.party_access ?? null;
 }
 
@@ -220,14 +228,15 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db,
             tenantId,
             'authority',
-            '测试-授权主管部门（测试）',
+            '（测试）授权主管部门（测试）',
           );
-          const first = await createContact(db, tenantId, partyId, '测试-授权联系人甲（测试）');
-          const second = await createContact(db, tenantId, partyId, '测试-授权联系人乙（测试）');
+          const first = await createContact(db, tenantId, partyId, '（测试）授权联系人甲（测试）');
+          const second = await createContact(db, tenantId, partyId, '（测试）授权联系人乙（测试）');
 
           const firstSaved = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [projectAId],
               partyAccess: 1,
@@ -241,6 +250,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const secondSaved = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: second.partyId,
               tenantMemberId: second.memberId,
               projectIds: [projectBId],
               partyAccess: 4,
@@ -287,6 +297,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const revoked = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [],
             }),
@@ -317,6 +328,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const narrowed = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: second.partyId,
               tenantMemberId: second.memberId,
               projectIds: [projectBId],
               partyAccess: 0,
@@ -353,14 +365,14 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db,
             tenantId,
             'contractor',
-            '测试-授权施工单位（测试）',
+            '（测试）授权施工单位（测试）',
           );
           await linkPartyToProject(db, pScope(tenantId, projectAId), contractorPartyId);
           const contractorContact = await createContact(
             db,
             tenantId,
             contractorPartyId,
-            '测试-施工联系人（测试）',
+            '（测试）施工联系人（测试）',
           );
 
           // 施工单位提交任何访问位（含 0 与 7）都拒绝，且不落项目成员或访问位。
@@ -369,6 +381,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
               db.transaction(async (tx) =>
                 savePartyAccountProjects(tx, tScope(tenantId), {
                   mode: 'create',
+                  partyId: contractorContact.partyId,
                   tenantMemberId: contractorContact.memberId,
                   projectIds: [projectAId],
                   partyAccess: submitted,
@@ -383,6 +396,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const contractorSaved = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: contractorContact.partyId,
               tenantMemberId: contractorContact.memberId,
               projectIds: [projectAId],
             }),
@@ -403,6 +417,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'edit',
+                partyId: contractorContact.partyId,
                 tenantMemberId: contractorContact.memberId,
                 projectIds: [projectBId],
               }),
@@ -413,13 +428,14 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           ]);
 
           // 建设单位同样只能选已关联项目；混合有效与无效项目时整体不写。
-          const ownerPartyId = await createTestParty(db, tenantId, 'owner', '测试-授权建设单位（测试）');
+          const ownerPartyId = await createTestParty(db, tenantId, 'owner', '（测试）授权建设单位（测试）');
           await linkPartyToProject(db, pScope(tenantId, projectAId), ownerPartyId);
-          const ownerContact = await createContact(db, tenantId, ownerPartyId, '测试-建设联系人（测试）');
+          const ownerContact = await createContact(db, tenantId, ownerPartyId, '（测试）建设联系人（测试）');
           await expect(
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'create',
+                partyId: ownerContact.partyId,
                 tenantMemberId: ownerContact.memberId,
                 projectIds: [projectAId, projectBId],
               }),
@@ -428,19 +444,45 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           expect(await membershipRows(db, tenantId, ownerContact.memberId)).toEqual([]);
           expect(await memberAccess(db, tenantId, ownerContact.memberId)).toBeNull();
 
+          // 建设单位未提交访问位时落库 0（空 ≠ 全选）。
+          const ownerSaved = await db.transaction(async (tx) =>
+            savePartyAccountProjects(tx, tScope(tenantId), {
+              mode: 'create',
+              partyId: ownerContact.partyId,
+              tenantMemberId: ownerContact.memberId,
+              projectIds: [projectAId],
+            }),
+          );
+          expect(ownerSaved.partyAccess).toBe(0);
+          expect(ownerSaved.projectIds).toEqual([projectAId]);
+
           // 主管部门由管理员显式分配：项目 B 原先未与单位关联，服务在同一事务内补建关联。
+          // 项目 ID 用大写形式提交，服务规范化后再校验/写入（issue#330）。
           const authorityPartyId = await createTestParty(
             db,
             tenantId,
             'authority',
-            '测试-授权主管显式分配（测试）',
+            '（测试）授权主管显式分配（测试）',
           );
           const authorityContact = await createContact(
             db,
             tenantId,
             authorityPartyId,
-            '测试-主管显式分配联系人（测试）',
+            '（测试）主管显式分配联系人（测试）',
           );
+          // 预期单位与联系人实际单位不一致时按「联系人不存在」处理（issue#332）。
+          await expect(
+            db.transaction(async (tx) =>
+              savePartyAccountProjects(tx, tScope(tenantId), {
+                mode: 'create',
+                partyId: ownerPartyId,
+                tenantMemberId: authorityContact.memberId,
+                projectIds: [projectBId],
+              }),
+            ),
+          ).rejects.toMatchObject({ code: DATA_ERROR_CODES.memberNotFound });
+          expect(await membershipRows(db, tenantId, authorityContact.memberId)).toEqual([]);
+
           const beforeLink = await db.query<{ count: string }>(
             `SELECT count(*)::text AS count FROM project_parties
              WHERE tenant_id = $1 AND party_id = $2 AND project_id = $3`,
@@ -451,8 +493,9 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const authoritySaved = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: authorityContact.partyId,
               tenantMemberId: authorityContact.memberId,
-              projectIds: [projectBId],
+              projectIds: [projectBId.toUpperCase()],
             }),
           );
           expect(authoritySaved.partyAccess).toBe(0);
@@ -476,6 +519,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const granted = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: authorityContact.partyId,
               tenantMemberId: authorityContact.memberId,
               projectIds: [projectBId],
               partyAccess: 7,
@@ -485,6 +529,38 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           for (const path of ['home', 'archive/folders', 'events']) {
             expect(await getStatus(handle, `/projects/${projectBId}/${path}`, authorityToken)).toBe(200);
           }
+
+          // 非法访问位 8 / -1 / 1.5 一律拒绝，且不改变原访问位与项目集合。
+          for (const invalidAccess of [8, -1, 1.5]) {
+            await expect(
+              db.transaction(async (tx) =>
+                savePartyAccountProjects(tx, tScope(tenantId), {
+                  mode: 'edit',
+                  partyId: authorityContact.partyId,
+                  tenantMemberId: authorityContact.memberId,
+                  projectIds: [projectBId],
+                  partyAccess: invalidAccess,
+                }),
+              ),
+            ).rejects.toMatchObject({ code: DATA_ERROR_CODES.invalidPartyAccess });
+            expect(await memberAccess(db, tenantId, authorityContact.memberId)).toBe(7);
+          }
+
+          // 非零掩码收窄（7 → 5，去掉归档位）：同一会话保留资源 200、撤销资源 403。
+          const narrowed = await db.transaction(async (tx) =>
+            savePartyAccountProjects(tx, tScope(tenantId), {
+              mode: 'edit',
+              partyId: authorityContact.partyId,
+              tenantMemberId: authorityContact.memberId,
+              projectIds: [projectBId],
+              partyAccess: 5,
+            }),
+          );
+          expect(narrowed.partyAccess).toBe(5);
+          expect(narrowed.projectIds).toEqual([projectBId]);
+          expect(await getStatus(handle, `/projects/${projectBId}/home`, authorityToken)).toBe(200);
+          expect(await getStatus(handle, `/projects/${projectBId}/events`, authorityToken)).toBe(200);
+          expect(await getStatus(handle, `/projects/${projectBId}/archive/folders`, authorityToken)).toBe(403);
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -499,11 +575,11 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db,
             tenantId,
             'authority',
-            '测试-复用项目成员单位（测试）',
+            '（测试）复用项目成员单位（测试）',
           );
           await linkPartyToProject(db, pScope(tenantId, projectAId), partyId);
-          const first = await createContact(db, tenantId, partyId, '测试-复用联系人甲（测试）');
-          const second = await createContact(db, tenantId, partyId, '测试-复用联系人乙（测试）');
+          const first = await createContact(db, tenantId, partyId, '（测试）复用联系人甲（测试）');
+          const second = await createContact(db, tenantId, partyId, '（测试）复用联系人乙（测试）');
 
           const created = await addProjectMember(db, pScope(tenantId, projectAId), {
             tenantMemberId: first.memberId,
@@ -514,6 +590,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           const firstSaved = await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [projectAId],
             }),
@@ -528,6 +605,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [projectAId],
             }),
@@ -540,6 +618,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [projectAId, projectBId],
             }),
@@ -547,6 +626,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: second.partyId,
               tenantMemberId: second.memberId,
               projectIds: [projectBId],
               partyAccess: 1,
@@ -559,6 +639,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'edit',
+              partyId: first.partyId,
               tenantMemberId: first.memberId,
               projectIds: [projectAId],
             }),
@@ -590,13 +671,14 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db,
             tenantId,
             'owner',
-            '测试-停用联系人单位（测试）',
+            '（测试）停用联系人单位（测试）',
           );
           await linkPartyToProject(db, pScope(tenantId, projectAId), contactPartyId);
-          const contact = await createContact(db, tenantId, contactPartyId, '测试-停用联系人（测试）');
+          const contact = await createContact(db, tenantId, contactPartyId, '（测试）停用联系人（测试）');
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: contact.partyId,
               tenantMemberId: contact.memberId,
               projectIds: [projectAId],
               partyAccess: 7,
@@ -609,6 +691,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'edit',
+                partyId: contact.partyId,
                 tenantMemberId: contact.memberId,
                 projectIds: [projectAId],
                 partyAccess: 7,
@@ -625,18 +708,19 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db,
             tenantId,
             'owner',
-            '测试-软删联系人单位（测试）',
+            '（测试）软删联系人单位（测试）',
           );
           await linkPartyToProject(db, pScope(tenantId, projectAId), deletedContactPartyId);
           const deletedContact = await createContact(
             db,
             tenantId,
             deletedContactPartyId,
-            '测试-软删联系人（测试）',
+            '（测试）软删联系人（测试）',
           );
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: deletedContact.partyId,
               tenantMemberId: deletedContact.memberId,
               projectIds: [projectAId],
             }),
@@ -648,6 +732,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'edit',
+                partyId: deletedContact.partyId,
                 tenantMemberId: deletedContact.memberId,
                 projectIds: [projectAId],
               }),
@@ -663,14 +748,14 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
               db,
               tenantId,
               'owner',
-              `测试-单位${condition === 'inactive' ? '停用' : '软删'}（测试）`,
+              `（测试）单位${condition === 'inactive' ? '停用' : '软删'}（测试）`,
             );
             await linkPartyToProject(db, pScope(tenantId, projectAId), partyId);
             const contactUnderParty = await createContact(
               db,
               tenantId,
               partyId,
-              '测试-单位状态联系人（测试）',
+              '（测试）单位状态联系人（测试）',
             );
             if (condition === 'inactive') {
               await db.query(`UPDATE parties SET is_active = FALSE WHERE tenant_id = $1 AND id = $2`, [
@@ -688,6 +773,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
               db.transaction(async (tx) =>
                 savePartyAccountProjects(tx, tScope(tenantId), {
                   mode: 'create',
+                  partyId: contactUnderParty.partyId,
                   tenantMemberId: contactUnderParty.memberId,
                   projectIds: [projectAId],
                   partyAccess: 0,
@@ -705,21 +791,22 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
       '他租户项目与服务失败不留下部分写入；调用方回滚时整体不落库',
       async () => {
         await withProjectService(database, 'atomic', async ({ db, fixture }) => {
-          const { tenantId, projectAId } = fixture.tenantA;
+          const { tenantId, projectAId, projectBId } = fixture.tenantA;
           const { tenantId: otherTenantId, projectId: otherProjectId } = fixture.tenantB;
 
           const partyId = await createTestParty(
             db,
             tenantId,
             'authority',
-            '测试-零部分写入单位（测试）',
+            '（测试）零部分写入单位（测试）',
           );
-          const contact = await createContact(db, tenantId, partyId, '测试-零部分写入联系人（测试）');
+          const contact = await createContact(db, tenantId, partyId, '（测试）零部分写入联系人（测试）');
 
           // 编辑时访问位合法、但项目集合含他租户项目：校验先失败，访问位与项目都不写。
           await db.transaction(async (tx) =>
             savePartyAccountProjects(tx, tScope(tenantId), {
               mode: 'create',
+              partyId: contact.partyId,
               tenantMemberId: contact.memberId,
               projectIds: [projectAId],
               partyAccess: 1,
@@ -729,6 +816,7 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'edit',
+                partyId: contact.partyId,
                 tenantMemberId: contact.memberId,
                 projectIds: [projectAId, otherProjectId],
                 partyAccess: 7,
@@ -753,11 +841,12 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
           expect(otherTenantProject.rows[0]?.tenant_id).toBe(otherTenantId);
 
           // 新建联系人的校验失败同样零部分写入。
-          const fresh = await createContact(db, tenantId, partyId, '测试-零部分新建联系人（测试）');
+          const fresh = await createContact(db, tenantId, partyId, '（测试）零部分新建联系人（测试）');
           await expect(
             db.transaction(async (tx) =>
               savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'create',
+                partyId: fresh.partyId,
                 tenantMemberId: fresh.memberId,
                 projectIds: [projectAId, otherProjectId],
                 partyAccess: 7,
@@ -772,13 +861,43 @@ describe('需要真实数据库：F-97-8 联系人项目授权与访问位', () 
             db.transaction(async (tx) => {
               await savePartyAccountProjects(tx, tScope(tenantId), {
                 mode: 'edit',
+                partyId: fresh.partyId,
                 tenantMemberId: fresh.memberId,
                 projectIds: [projectAId],
                 partyAccess: 5,
               });
-              throw new Error('测试-调用方主动回滚（测试）');
+              throw new Error('（测试）调用方主动回滚（测试）');
             }),
-          ).rejects.toThrow('测试-调用方主动回滚（测试）');
+          ).rejects.toThrow('（测试）调用方主动回滚（测试）');
+          expect(await membershipRows(db, tenantId, fresh.memberId)).toEqual([]);
+          expect(await memberAccess(db, tenantId, fresh.memberId)).toBeNull();
+
+          // 原先未与单位关联的项目：服务在同一事务内补建 project_parties 后调用方抛错，
+          // 单位关联、个人项目成员与访问位都必须随事务一起回滚（issue#331）。
+          const unlinkedBefore = await db.query<{ count: string }>(
+            `SELECT count(*)::text AS count FROM project_parties
+             WHERE tenant_id = $1 AND party_id = $2 AND project_id = $3`,
+            [tenantId, partyId, projectBId],
+          );
+          expect(unlinkedBefore.rows[0]?.count).toBe('0');
+          await expect(
+            db.transaction(async (tx) => {
+              await savePartyAccountProjects(tx, tScope(tenantId), {
+                mode: 'edit',
+                partyId: fresh.partyId,
+                tenantMemberId: fresh.memberId,
+                projectIds: [projectBId],
+                partyAccess: 6,
+              });
+              throw new Error('（测试）补建关联后回滚（测试）');
+            }),
+          ).rejects.toThrow('（测试）补建关联后回滚（测试）');
+          const unlinkedAfter = await db.query<{ count: string }>(
+            `SELECT count(*)::text AS count FROM project_parties
+             WHERE tenant_id = $1 AND party_id = $2 AND project_id = $3`,
+            [tenantId, partyId, projectBId],
+          );
+          expect(unlinkedAfter.rows[0]?.count).toBe('0');
           expect(await membershipRows(db, tenantId, fresh.memberId)).toEqual([]);
           expect(await memberAccess(db, tenantId, fresh.memberId)).toBeNull();
         });

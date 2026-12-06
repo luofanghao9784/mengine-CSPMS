@@ -63,6 +63,8 @@ export const ERROR_CODES = {
   partyProjectInvalid: 'PARTY_PROJECT_INVALID',
   /** 同公司同类型下单位名称重复。 */
   partyNameExists: 'PARTY_NAME_EXISTS',
+  /** 联系人账号属于多归属或受保护身份（平台管理员/他公司员工），本公司不能改其全局凭据。 */
+  partyAccountProtected: 'PARTY_ACCOUNT_PROTECTED',
   /** 施工人员不存在，或跨公司访问（不泄露别家数据是否存在）。 */
   workerNotFound: 'WORKER_NOT_FOUND',
   /** 花名册「所属单位」不存在、不属于本公司，或不是施工单位。 */

@@ -62,6 +62,7 @@ interface PartyBody {
   projectIds: string[];
   projectCount: number;
   workerCount: number;
+  accountStatus: 'opened' | 'unopened';
 }
 
 interface PartyListBody {
@@ -77,6 +78,8 @@ interface PartyDetailAccountBody {
   phoneMasked: string | null;
   isActive: boolean;
   partyAccess: number | null;
+  projectIds: string[];
+  accountStatus: 'opened';
 }
 
 interface PartyDetailProjectBody {
@@ -1307,10 +1310,11 @@ describe('F-36 参建单位接口', () => {
             'projectIds',
             'projectCount',
             'workerCount',
+            'accountStatus',
           ].sort(),
         );
         expect(Object.keys(body.accounts[0] ?? {}).sort()).toEqual(
-          ['memberId', 'name', 'phoneMasked', 'isActive', 'partyAccess'].sort(),
+          ['memberId', 'name', 'phoneMasked', 'isActive', 'partyAccess', 'projectIds', 'accountStatus'].sort(),
         );
         expect(Object.keys(body.projects[0] ?? {}).sort()).toEqual(['id', 'name'].sort());
 
@@ -1336,6 +1340,8 @@ describe('F-36 参建单位接口', () => {
           phoneMasked: redactPhone(earlyPhone),
           isActive: true,
           partyAccess: null,
+          projectIds: [],
+          accountStatus: 'opened',
         });
         expect(body.accounts[1]).toEqual({
           memberId: lateMember.rows[0]?.id,
@@ -1343,6 +1349,8 @@ describe('F-36 参建单位接口', () => {
           phoneMasked: redactPhone(latePhone),
           isActive: true,
           partyAccess: 5,
+          projectIds: [],
+          accountStatus: 'opened',
         });
 
         expect(body.projects).toEqual([
