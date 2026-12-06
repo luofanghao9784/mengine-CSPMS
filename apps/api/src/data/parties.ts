@@ -10,7 +10,8 @@ interface PartyRow {
   name: string;
   credit_code: string | null;
   region: string | null;
-  region_codes: string[] | null;
+  /** F-97-1 升级窗口里旧结构没有该列，此时投影不带它，读回为 undefined。 */
+  region_codes?: string[] | null;
   contact_name: string | null;
   contact_phone: string | null;
   remark: string | null;
@@ -25,24 +26,6 @@ interface PartyListRow extends PartyRow {
   worker_count: number;
   account_status: 'opened' | 'unopened';
 }
-
-const PARTY_COLUMNS = `id, tenant_id, type, name, credit_code, region, region_codes,
-  contact_name, contact_phone, remark, is_active, created_at, updated_at`;
-
-const PARTY_LIST_COLUMNS = `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.region, p.region_codes,
-  p.contact_name, p.contact_phone, p.remark, p.is_active, p.created_at, p.updated_at,
-  COALESCE(array_agg(pp.project_id::text) FILTER (WHERE pp.project_id IS NOT NULL), ARRAY[]::text[])
-    AS project_ids,
-  count(pp.project_id)::int AS project_count,
-  COALESCE((
-    SELECT count(*)::int FROM construction_workers cw
-    WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
-  ), 0) AS worker_count,
-  CASE WHEN EXISTS (
-    SELECT 1 FROM tenant_members tm
-    WHERE tm.tenant_id = p.tenant_id AND tm.party_id = p.id
-      AND tm.kind = 'external' AND tm.deleted_at IS NULL
-  ) THEN 'opened' ELSE 'unopened' END AS account_status`;
 
 /**
  * F-97-1 升级窗口兼容：`20261218000000_f97_party_accounts` 迁移之前 `parties.deleted_at`
@@ -72,6 +55,55 @@ function partiesHasDeletedAt(db: Db): Promise<boolean> {
   return probe;
 }
 
+/**
+ * F-97-1 升级窗口兼容：`parties.region_codes` 同样由 F-97-1 迁移新增，
+ * 演示种子会先于迁移在旧结构上执行。写入与回读必须在列缺失时退回「无结构化地区路径」，
+ * 不能无条件引用尚未存在的列。探测同样按 Db 实例缓存，理由见 `partiesHasDeletedAt`。
+ */
+const regionCodesColumnCache = new WeakMap<Db, Promise<boolean>>();
+
+function partiesHasRegionCodes(db: Db): Promise<boolean> {
+  const cached = regionCodesColumnCache.get(db);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const probe = db
+    .query<{ present: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM information_schema.columns
+         WHERE table_schema = ANY (current_schemas(false))
+           AND table_name = 'parties' AND column_name = 'region_codes'
+       ) AS present`,
+    )
+    .then((result) => result.rows[0]?.present === true);
+  regionCodesColumnCache.set(db, probe);
+  return probe;
+}
+
+/** 单条单位查询的投影；升级窗口里列缺失时不读取 `region_codes`。 */
+function partyColumns(hasRegionCodes: boolean): string {
+  return `id, tenant_id, type, name, credit_code, region,${hasRegionCodes ? ' region_codes,' : ''}
+  contact_name, contact_phone, remark, is_active, created_at, updated_at`;
+}
+
+/** 列表/详情查询的投影；升级窗口里列缺失时同样去掉 `region_codes`。 */
+function partyListColumns(hasRegionCodes: boolean): string {
+  return `p.id, p.tenant_id, p.type, p.name, p.credit_code, p.region,${hasRegionCodes ? ' p.region_codes,' : ''}
+  p.contact_name, p.contact_phone, p.remark, p.is_active, p.created_at, p.updated_at,
+  COALESCE(array_agg(pp.project_id::text) FILTER (WHERE pp.project_id IS NOT NULL), ARRAY[]::text[])
+    AS project_ids,
+  count(pp.project_id)::int AS project_count,
+  COALESCE((
+    SELECT count(*)::int FROM construction_workers cw
+    WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
+  ), 0) AS worker_count,
+  CASE WHEN EXISTS (
+    SELECT 1 FROM tenant_members tm
+    WHERE tm.tenant_id = p.tenant_id AND tm.party_id = p.id
+      AND tm.kind = 'external' AND tm.deleted_at IS NULL
+  ) THEN 'opened' ELSE 'unopened' END AS account_status`;
+}
+
 function toPartyRecord(row: PartyRow): PartyRecord {
   return {
     id: row.id,
@@ -80,7 +112,7 @@ function toPartyRecord(row: PartyRow): PartyRecord {
     name: row.name,
     creditCode: row.credit_code,
     region: row.region,
-    regionCodes: row.region_codes,
+    regionCodes: row.region_codes ?? null,
     contactName: row.contact_name,
     contactPhone: row.contact_phone,
     remark: row.remark,
@@ -117,23 +149,26 @@ export async function createParty(
   scope: TenantScope,
   input: CreatePartyInput,
 ): Promise<PartyRecord> {
+  const hasRegionCodes = await partiesHasRegionCodes(db);
+  const fields: Array<readonly [string, unknown]> = [
+    ['tenant_id', scope.tenantId],
+    ['type', input.type],
+    ['name', input.name],
+    ['credit_code', input.creditCode ?? null],
+    ['region', input.region ?? null],
+    // 升级窗口里列尚不存在，调用方也不会（种子路径）传结构化路径。
+    ...(hasRegionCodes ? [['region_codes', input.regionCodes ?? null] as const] : []),
+    ['contact_name', input.contactName ?? null],
+    ['contact_phone', input.contactPhone ?? null],
+    ['remark', input.remark ?? null],
+    ['is_active', input.isActive ?? true],
+  ];
   const result = await db.query<PartyRow>(
     `INSERT INTO parties
-       (tenant_id, type, name, credit_code, region, region_codes, contact_name, contact_phone, remark, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING ${PARTY_COLUMNS}`,
-    [
-      scope.tenantId,
-      input.type,
-      input.name,
-      input.creditCode ?? null,
-      input.region ?? null,
-      input.regionCodes ?? null,
-      input.contactName ?? null,
-      input.contactPhone ?? null,
-      input.remark ?? null,
-      input.isActive ?? true,
-    ],
+       (${fields.map(([column]) => column).join(', ')})
+     VALUES (${fields.map((_, index) => `$${index + 1}`).join(', ')})
+     RETURNING ${partyColumns(hasRegionCodes)}`,
+    fields.map(([, value]) => value),
   );
   const row = result.rows[0];
   if (row === undefined) {
@@ -193,8 +228,9 @@ export async function findPartyById(
     params.push(expectedType);
   }
   const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND deleted_at IS NULL' : '';
+  const hasRegionCodes = await partiesHasRegionCodes(db);
   const result = await db.query<PartyRow>(
-    `SELECT ${PARTY_COLUMNS}
+    `SELECT ${partyColumns(hasRegionCodes)}
      FROM parties
      WHERE tenant_id = $1 AND id = $2${deletedClause}${typeClause}`,
     params,
@@ -232,6 +268,7 @@ export async function listParties(
   const pattern = toLikePattern(filter.search.trim());
   const offset = (filter.page - 1) * filter.pageSize;
   const hasDeletedAt = await partiesHasDeletedAt(db);
+  const hasRegionCodes = await partiesHasRegionCodes(db);
   const deletedClause = hasDeletedAt ? ' AND deleted_at IS NULL' : '';
 
   const countResult = await db.query<{ total: number }>(
@@ -244,7 +281,7 @@ export async function listParties(
 
   const listDeletedClause = hasDeletedAt ? ' AND p.deleted_at IS NULL' : '';
   const result = await db.query<PartyListRow>(
-    `SELECT ${PARTY_LIST_COLUMNS}
+    `SELECT ${partyListColumns(hasRegionCodes)}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
      WHERE p.tenant_id = $1 AND p.type = $2${listDeletedClause}
@@ -269,8 +306,9 @@ export async function findPartyWithProjects(
   type: PartyType,
 ): Promise<PartyListItem | null> {
   const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND p.deleted_at IS NULL' : '';
+  const hasRegionCodes = await partiesHasRegionCodes(db);
   const result = await db.query<PartyListRow>(
-    `SELECT ${PARTY_LIST_COLUMNS}
+    `SELECT ${partyListColumns(hasRegionCodes)}
      FROM parties p
      LEFT JOIN project_parties pp ON pp.tenant_id = p.tenant_id AND pp.party_id = p.id
      WHERE p.tenant_id = $1 AND p.id = $2 AND p.type = $3${deletedClause}
@@ -309,7 +347,13 @@ export async function updateParty(
   if (input.name !== undefined) assign('name', input.name);
   if (input.creditCode !== undefined) assign('credit_code', input.creditCode);
   if (input.region !== undefined) assign('region', input.region);
-  if (input.regionCodes !== undefined) assign('region_codes', input.regionCodes);
+  if (input.regionCodes !== undefined) {
+    // 升级窗口里列尚不存在，说明结构未升级；不能静默丢弃，也不能写到不存在的列。
+    if (!(await partiesHasRegionCodes(db))) {
+      throw new Error('参建单位地区路径不可写：当前结构尚未升级（缺少 parties.region_codes）');
+    }
+    assign('region_codes', input.regionCodes);
+  }
   if (input.contactName !== undefined) assign('contact_name', input.contactName);
   if (input.contactPhone !== undefined) assign('contact_phone', input.contactPhone);
   if (input.remark !== undefined) assign('remark', input.remark);
@@ -319,11 +363,12 @@ export async function updateParty(
   }
 
   const deletedClause = (await partiesHasDeletedAt(db)) ? ' AND deleted_at IS NULL' : '';
+  const hasRegionCodes = await partiesHasRegionCodes(db);
   const result = await db.query<PartyRow>(
     `UPDATE parties
      SET ${assignments.join(', ')}
      WHERE tenant_id = $1 AND id = $2 AND type = $3${deletedClause}
-     RETURNING ${PARTY_COLUMNS}`,
+     RETURNING ${partyColumns(hasRegionCodes)}`,
     params,
   );
   const row = result.rows[0];
