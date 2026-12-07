@@ -177,7 +177,7 @@ async function inject(
 ) {
   const headers = {
     ...authHeaders(options.token, options.tenantHeader),
-    ...(options.extraHeaders ?? {}),
+    ...options.extraHeaders,
   };
   return h.app.inject({
     method,
