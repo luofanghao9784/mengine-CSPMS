@@ -41,8 +41,8 @@ function PlatformTypedPartiesPage({
       fixedType: type,
       tenants,
       canManage: true,
-      canEditParty: false,
-      canResetContactPassword: false,
+      canEditParty: true,
+      canResetContactPassword: true,
     }),
     [tenants, type],
   )

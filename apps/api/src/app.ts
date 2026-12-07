@@ -35,6 +35,7 @@ import { registerPlatformKnowledgeRoutes } from './routes/platform-knowledge.ts'
 import { registerPlatformPartyAccountRoutes } from './routes/platform-party-accounts.ts';
 import { registerPlatformPartyAccountWriteRoutes } from './routes/platform-party-account-writes.ts';
 import { registerPlatformPartyAccountStateRoutes } from './routes/platform-party-account-state.ts';
+import { registerPlatformPartyAccountEditRoutes } from './routes/platform-party-account-edit.ts';
 import { registerPlatformPartyAccountReadRoutes } from './routes/platform-party-account-reads.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
 import { registerPlatformProjectApprovalRoutes } from './routes/platform-project-approvals.ts';
@@ -297,6 +298,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPlatformPartyAccountRoutes(app, { db: appDb, logger });
   registerPlatformPartyAccountWriteRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformPartyAccountStateRoutes(app, { db: appDb, logger, env: options.env });
+  registerPlatformPartyAccountEditRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformPartyAccountReadRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformUserRoutes(app, { db: appDb, logger });
   registerPlatformUserBatchDeleteRoutes(app, { db: appDb, logger });

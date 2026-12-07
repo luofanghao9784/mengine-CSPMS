@@ -13,7 +13,7 @@ import {
 const EMPTY_PERMISSIONS: ReadonlySet<string> = new Set<string>()
 
 export interface PlatformAuthorityPageProps {
-  /** 省=1、市=2、区=3；只影响列表 level 与新建表单地区所需段数。 */
+  /** 省=1、市=2、区=3；用于列表级别及表单地区所需段数。 */
   readonly level: 1 | 2 | 3
   /** 数据源适配器；测试注入假实现，生产走 `/platform/*`。 */
   readonly api?: PartiesPageApi
@@ -38,8 +38,8 @@ export function PlatformAuthorityPage({ level, api, tenantsApi }: PlatformAuthor
       fixedLevel: level,
       tenants,
       canManage: true,
-      canEditParty: false,
-      canResetContactPassword: false,
+      canEditParty: true,
+      canResetContactPassword: true,
     }),
     [level, tenants],
   )
@@ -48,6 +48,7 @@ export function PlatformAuthorityPage({ level, api, tenantsApi }: PlatformAuthor
     <div className="space-y-3">
       <PlatformTenantOptionsNotice state={tenantsState} onRetry={retryTenants} />
       <PartiesPage
+        key={level}
         permissions={EMPTY_PERMISSIONS}
         projects={[]}
         api={resolvedApi}
