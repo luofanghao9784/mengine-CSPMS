@@ -71,17 +71,17 @@ const projectIdsSchema = z
   .array(z.string().uuid().transform((value) => value.toLowerCase()))
   .max(200);
 
-const partyIdParamSchema = z.object({
+export const partyIdParamSchema = z.object({
   partyId: z.string().uuid().transform((value) => value.toLowerCase()),
 });
-const memberIdParamSchema = z.object({
+export const memberIdParamSchema = z.object({
   partyId: z.string().uuid().transform((value) => value.toLowerCase()),
   memberId: z.string().uuid().transform((value) => value.toLowerCase()),
 });
 /** 单资源账号接口必须显式带单位类型，缺/非法/重复一律 400（先于查库）。 */
-const partyTypeQuerySchema = z.object({ type: partyTypeSchema });
+export const partyTypeQuerySchema = z.object({ type: partyTypeSchema });
 
-const openAccountBodySchema = z
+export const openAccountBodySchema = z
   .object({
     name: contactNameSchema,
     phone: accountPhoneSchema,
@@ -90,7 +90,7 @@ const openAccountBodySchema = z
   })
   .strict();
 
-const updateAccountBodySchema = z
+export const updateAccountBodySchema = z
   .object({
     name: contactNameSchema.optional(),
     phone: accountPhoneSchema.optional(),
@@ -144,7 +144,7 @@ function invalidRequest(reply: FastifyReply, requestId: string, message?: string
 }
 
 /** 对外账号白名单：电话一律脱敏，不返回 userId、租户列或凭据。 */
-function presentAccount(account: PartyAccountRecord) {
+export function presentAccount(account: PartyAccountRecord) {
   return {
     memberId: account.memberId,
     name: account.name,
@@ -197,13 +197,13 @@ function isUsersPhoneError(error: unknown): boolean {
   );
 }
 
-type AccountErrorContext = 'open' | 'edit' | 'reset';
+export type AccountErrorContext = 'open' | 'edit' | 'reset';
 
 /**
  * 账号接口的已知错误映射。受保护/多归属身份在编辑手机号与重置口令时都是 409；
  * 不区分具体原因，也不回传占用者、归属公司或内部标识。
  */
-function handleKnownAccountError(
+export function handleKnownAccountError(
   error: unknown,
   reply: FastifyReply,
   requestId: string,
