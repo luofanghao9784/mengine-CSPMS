@@ -157,6 +157,22 @@ const ROWS: Record<"authority" | "owner" | "contractor", PartyListItem> = {
 const VIEW_PERMISSIONS = new Set(["company.party.view"])
 const MANAGE_PERMISSIONS = new Set(["company.party.view", "company.party.manage"])
 
+async function pasteField(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, value: string) {
+  await user.click(field)
+  await user.paste(value)
+}
+
+async function openOwnerCreateDialog(projects = PROJECTS) {
+  const user = userEvent.setup()
+  render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={projects} />)
+  await screen.findByText("测试-主管部门（演示）")
+  await user.click(screen.getByRole("tab", { name: "建设单位" }))
+  await screen.findByText("测试-建设单位（演示）")
+  await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+  const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
+  return { user, dialog }
+}
+
 type DetailResult = Awaited<ReturnType<typeof getCompanyPartyDetail>>
 
 function deferred<T>() {
@@ -261,15 +277,13 @@ describe("F-36 参建单位页面", () => {
     expect(within(legacyRow as HTMLTableRowElement).getByText("—")).toBeInTheDocument()
   })
 
-  it("主管部门新建：逐级选择地区后提交 regionCodes，不覆盖旧文本", async () => {
+  it("主管部门新建：逐级选择省市区后展示完整地区路径", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
     await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
 
     const dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
-    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-级联新建主管（测试）")
-
     const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
     await waitFor(() => {
       expect(province).not.toBeDisabled()
@@ -292,6 +306,22 @@ describe("F-36 参建单位页面", () => {
     await user.click(await screen.findByRole("option", { name: "东城区" }))
 
     expect(within(dialog).getByText("已选地区：北京市 / 市辖区 / 东城区")).toBeInTheDocument()
+  })
+
+  it("主管部门新建：提交完整 regionCodes，不覆盖旧文本", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await screen.findByText("测试-主管部门（演示）")
+    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    const dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
+    await pasteField(user, within(dialog).getByLabelText(/单位名称/), "测试-级联新建主管（测试）")
+
+    await user.click(within(dialog).getByRole("combobox", { name: "地区 省级" }))
+    await user.click(await screen.findByRole("option", { name: "北京市" }))
+    await user.click(within(dialog).getByRole("combobox", { name: "地区 市级" }))
+    await user.click(await screen.findByRole("option", { name: "市辖区" }))
+    await user.click(within(dialog).getByRole("combobox", { name: "地区 区级" }))
+    await user.click(await screen.findByRole("option", { name: "东城区" }))
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -501,19 +531,27 @@ describe("F-36 参建单位页面", () => {
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument()
   })
 
-  it("新建建设单位提交名称、信用代码、首联系人与关联项目", async () => {
-    const user = userEvent.setup()
-    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
-    await screen.findByText("测试-主管部门（演示）")
-    await user.click(screen.getByRole("tab", { name: "建设单位" }))
-    await screen.findByText("测试-建设单位（演示）")
-    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+  it("新建建设单位首联系人项目候选只包含已选关联项目", async () => {
+    const { user, dialog } = await openOwnerCreateDialog()
+    const projectA = await within(dialog).findByRole("checkbox", {
+      name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+    })
+    expect(within(dialog).queryAllByRole("checkbox", { name: /^首联系人项目 /u })).toHaveLength(0)
+    await user.click(projectA)
+    const contactProject = await within(dialog).findByRole("checkbox", {
+      name: "首联系人项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+    })
+    expect(within(dialog).getAllByRole("checkbox", { name: /^首联系人项目 /u })).toEqual([
+      contactProject,
+    ])
+  })
 
-    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
-    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-新建单位（演示）")
-    await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
-    await user.type(within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
-    await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
+  it("新建建设单位保存时提交名称、信用代码、首联系人与关联项目的完整载荷", async () => {
+    const { user, dialog } = await openOwnerCreateDialog()
+    await pasteField(user, within(dialog).getByLabelText(/单位名称/), "测试-新建单位（演示）")
+    await pasteField(user, within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
+    await pasteField(user, within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
+    await pasteField(user, within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
     await user.click(
       await within(dialog).findByRole("checkbox", {
         name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
@@ -562,8 +600,7 @@ describe("F-36 参建单位页面", () => {
     expect(createCompanyParty).not.toHaveBeenCalled()
   })
 
-  it("首联系人开户成功用一次性口令弹窗展示，关闭即清", async () => {
-    const user = userEvent.setup()
+  async function createOwnerWithFirstContact() {
     vi.mocked(createCompanyParty).mockResolvedValue({
       ok: true,
       data: {
@@ -580,22 +617,25 @@ describe("F-36 参建单位页面", () => {
         temporaryPassword: "测试-临时口令-ABCD1234",
       },
     })
-    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
-    await screen.findByText("测试-主管部门（演示）")
-    await user.click(screen.getByRole("tab", { name: "建设单位" }))
-    await screen.findByText("测试-建设单位（演示）")
-    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
-    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
-    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-首联系人开户（测试）")
-    await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
-    await user.type(within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
-    await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
+    const { user, dialog } = await openOwnerCreateDialog()
+    await pasteField(user, within(dialog).getByLabelText(/单位名称/), "测试-首联系人开户（测试）")
+    await pasteField(user, within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
+    await pasteField(user, within(dialog).getByLabelText("首联系人姓名"), "测试-首联系人（测试）")
+    await pasteField(user, within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
-
     const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
+    return { user, credential }
+  }
+
+  it("首联系人开户成功：一次性口令弹窗展示接口返回的口令", async () => {
+    const { credential } = await createOwnerWithFirstContact()
     expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
       "测试-临时口令-ABCD1234",
     )
+  })
+
+  it("首联系人开户成功：关闭一次性口令弹窗即清除口令", async () => {
+    const { user, credential } = await createOwnerWithFirstContact()
     await user.click(within(credential).getByRole("button", { name: "我已记录" }))
     await waitFor(() => {
       expect(screen.queryByTestId("one-time-password")).not.toBeInTheDocument()
@@ -1230,8 +1270,7 @@ describe("F-36 参建单位页面", () => {
     expect(submitted?.projectIds).not.toContain(idB)
   })
 
-  it("CSP-321 对调改名：单位关联项目按最新名称展示并提交对应项目 ID", async () => {
-    const user = userEvent.setup()
+  async function openOwnerCreateDialogWithRenamedProjects() {
     const idA = "test-project-aaa"
     const idB = "test-project-bbb"
     const staleProjects = [
@@ -1245,16 +1284,15 @@ describe("F-36 参建单位页面", () => {
       ]),
     )
 
-    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={staleProjects} />)
-    await screen.findByText("测试-主管部门（演示）")
-    await user.click(screen.getByRole("tab", { name: "建设单位" }))
-    await screen.findByText("测试-建设单位（演示）")
-    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
-
-    const dialog = await screen.findByRole("dialog", { name: /新增建设单位/ })
-    const staleName = await within(dialog).findByRole("checkbox", {
+    const { user, dialog } = await openOwnerCreateDialog(staleProjects)
+    const renamedProject = await within(dialog).findByRole("checkbox", {
       name: "关联项目 乙（测试）（PRJ-TEST-AAAAAA）",
     })
+    return { user, dialog, renamedProject, idA, idB }
+  }
+
+  it("CSP-321 对调改名：单位关联项目按最新名称展示", async () => {
+    const { dialog } = await openOwnerCreateDialogWithRenamedProjects()
     expect(
       within(dialog).getByRole("checkbox", {
         name: "关联项目 丙（测试）（PRJ-TEST-BBBBBB）",
@@ -1263,10 +1301,13 @@ describe("F-36 参建单位页面", () => {
     expect(
       within(dialog).queryByRole("checkbox", { name: /关联项目 甲（测试）/u }),
     ).not.toBeInTheDocument()
+  })
 
-    await user.type(within(dialog).getByLabelText(/单位名称/), "测试-对调新建单位（测试）")
-    await user.type(within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
-    await user.click(staleName)
+  it("CSP-321 对调改名：选中最新名称后提交对应项目 ID", async () => {
+    const { user, dialog, renamedProject, idA, idB } = await openOwnerCreateDialogWithRenamedProjects()
+    await pasteField(user, within(dialog).getByLabelText(/单位名称/), "测试-对调新建单位（测试）")
+    await pasteField(user, within(dialog).getByLabelText(/统一社会信用代码/), "91350100MA0000000X")
+    await user.click(renamedProject)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
