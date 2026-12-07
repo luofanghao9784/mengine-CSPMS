@@ -46,7 +46,11 @@ export function usePlatformTenantOptions(tenantsApi?: PlatformTenantsApi): Platf
           return
         }
         collected.push(
-          ...result.data.items.map((tenant) => ({ id: tenant.id, name: tenant.name })),
+          ...result.data.items.map((tenant) => ({
+            id: tenant.id,
+            name: tenant.name,
+            isActive: tenant.isActive,
+          })),
         )
         if (result.data.items.length === 0 || collected.length >= result.data.total) break
         page += 1

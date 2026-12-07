@@ -206,6 +206,25 @@ beforeEach(() => {
 })
 
 describe("F-36 参建单位页面", () => {
+  it("新建建设单位可选择未提供启用状态的公司", async () => {
+    const user = userEvent.setup()
+    const tenant = { id: "test-tenant-default-active", name: "测试-缺省状态公司（测试）" }
+    render(
+      <PartiesPage
+        permissions={MANAGE_PERMISSIONS}
+        projects={PROJECTS}
+        platform={{ fixedType: "owner", tenants: [tenant] }}
+      />,
+    )
+
+    await user.click(await screen.findByRole("button", { name: "新增建设单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
+    const company = within(dialog).getByRole("combobox", { name: "所属公司" })
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: tenant.name }))
+    expect(company).toHaveTextContent(tenant.name)
+  })
+
   it("验收 9：三个 tab 切换显示不同列与不同数据", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)

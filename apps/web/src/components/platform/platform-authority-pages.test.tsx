@@ -95,16 +95,16 @@ function tenantRow(tenant: { id: string; name: string }): PlatformTenantRow {
   }
 }
 
-function createTenantsApi(): PlatformTenantsApi {
-  const list = vi.fn(async (): Promise<ApiResult<PlatformTenantList>> => ({
-    ok: true,
-    data: {
-      items: [tenantRow(TENANT_A), tenantRow(TENANT_B)],
-      total: 2,
-      page: 1,
-      pageSize: 100,
-    },
-  }))
+const INACTIVE_TENANT = {
+  ...tenantRow({ id: "99999999-9999-4999-8999-999999999999", name: "测试-停用公司（测试）" }),
+  isActive: false,
+}
+
+function createTenantsApi(additionalTenants: readonly PlatformTenantRow[] = []): PlatformTenantsApi {
+  const list = vi.fn(async (): Promise<ApiResult<PlatformTenantList>> => {
+    const items = [tenantRow(TENANT_A), tenantRow(TENANT_B), ...additionalTenants]
+    return { ok: true, data: { items, total: items.length, page: 1, pageSize: 100 } }
+  })
   return {
     list,
     detail: vi.fn(),
@@ -254,6 +254,32 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     await waitFor(() => {
       expect(fake.remove).toHaveBeenCalledWith(ROWS[0]!.id, "authority", TENANT_A.id)
     })
+  })
+
+  it("按所属公司筛选仍可选择停用公司", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi()
+    render(<PlatformAuthorityPage level={1} api={fake.api} tenantsApi={createTenantsApi([INACTIVE_TENANT])} />)
+
+    await user.click(await screen.findByRole("combobox", { name: "按所属公司筛选" }))
+    const option = await screen.findByRole("option", { name: INACTIVE_TENANT.name })
+    expect(option).toBeInTheDocument()
+    await user.click(option)
+    await waitFor(() => {
+      expect(fake.list).toHaveBeenLastCalledWith(expect.objectContaining({ tenantId: INACTIVE_TENANT.id }))
+    })
+  })
+
+  it("新建主管部门的所属公司只列启用公司", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi()
+    render(<PlatformAuthorityPage level={1} api={fake.api} tenantsApi={createTenantsApi([INACTIVE_TENANT])} />)
+
+    await user.click(await screen.findByRole("button", { name: "新增主管部门" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增省级主管部门" })
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    expect(await screen.findByRole("option", { name: TENANT_A.name })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: INACTIVE_TENANT.name })).not.toBeInTheDocument()
   })
 
   it("新建单位必须选所属公司，地区段数按级别，换公司清空已选项目并重新取候选", async () => {

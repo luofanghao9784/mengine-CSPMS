@@ -53,6 +53,7 @@ interface ProjectOption {
 export interface PartiesPageTenantOption {
   readonly id: string
   readonly name: string
+  readonly isActive?: boolean
 }
 
 /**
@@ -190,6 +191,10 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   const fixedType = platform?.fixedType
   const fixedLevel = platform?.fixedLevel
   const tenantOptions = useMemo(() => platform?.tenants ?? [], [platform?.tenants])
+  const createTenantOptions = useMemo(
+    () => tenantOptions.filter((tenant) => tenant.isActive !== false),
+    [tenantOptions],
+  )
   const api = useMemo(() => injectedApi ?? createCompanyPartiesPageApi(), [injectedApi])
   const canManage = platformMode
     ? platform?.canManage !== false
@@ -1006,7 +1011,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                   value={formTenantId.length === 0 ? "none" : formTenantId}
                   items={[
                     { value: "none", label: "请选择所属公司" },
-                    ...tenantOptions.map((tenant) => ({
+                    ...createTenantOptions.map((tenant) => ({
                       value: tenant.id,
                       label: tenant.name,
                     })),
@@ -1031,7 +1036,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">请选择所属公司</SelectItem>
-                    {tenantOptions.map((tenant) => (
+                    {createTenantOptions.map((tenant) => (
                       <SelectItem key={tenant.id} value={tenant.id}>
                         {tenant.name}
                       </SelectItem>
