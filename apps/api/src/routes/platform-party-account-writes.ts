@@ -90,11 +90,12 @@ function invalidRequest(
 }
 
 /** 不存在与停用同一安全文案：不回显公司 ID/名称，不泄露是否曾经存在。 */
-function targetTenantUnavailable(reply: FastifyReply, requestId: string): void {
+export function targetTenantUnavailable(reply: FastifyReply, requestId: string): void {
   sendError(reply, requestId, 404, ERROR_CODES.tenantNotFound, '公司不存在或已停用');
 }
 
-function parseOrReply<T>(
+/** F-90-3 状态入口复用同一严格解析与 400 文案，避免两侧校验口径分叉。 */
+export function parseOrReply<T>(
   schema: z.ZodType<T>,
   value: unknown,
   reply: FastifyReply,
@@ -117,8 +118,10 @@ type KnownErrorMapper = (
 /**
  * 与公司侧一致：数据库不可用 503；已知业务错误交给公司侧导出的同一映射函数；
  * 其他异常照常抛出，由全局错误处理记录（不在此吞异常）。
+ *
+ * F-90-3 状态入口复用同一 503 / 已知错误映射，不另写一套异常处理。
  */
-async function runWithDb<T>(
+export async function runWithDb<T>(
   request: FastifyRequest,
   reply: FastifyReply,
   deps: PlatformPartyAccountWriteRoutesDeps,

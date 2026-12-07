@@ -37,8 +37,10 @@ interface TenantLockRow {
 /**
  * 锁定显式目标公司并复核启用状态；不存在或停用返回 null（路由按 404 处理）。
  * 用 `FOR SHARE` 与公司启停/删除的 `FOR UPDATE` 互斥，避免「刚校验启用、写入时已停用」。
+ *
+ * F-90-3 的状态入口复用同一构造：锁目标公司后由 `scopeFromAccess` 得到租户范围。
  */
-async function lockActiveTargetTenantScope(
+export async function lockActiveTargetTenantScope(
   db: Db,
   scope: PlatformAdminScope,
   tenantId: string,
