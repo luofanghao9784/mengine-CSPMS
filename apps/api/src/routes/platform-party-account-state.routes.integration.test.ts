@@ -1051,7 +1051,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           const missing = await inject(h, entry.method, entry.url, {
             token,
             tenantHeader: tenantA,
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(missing.statusCode).toBe(400);
           expect(missing.json<ErrorBody>().code).toBe('INVALID_REQUEST');
@@ -1060,7 +1060,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           const invalidUrl = entry.url.replace('?', '?tenantId=not-a-uuid&');
           const invalid = await inject(h, entry.method, invalidUrl, {
             token,
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(invalid.statusCode).toBe(400);
         }
@@ -1140,7 +1140,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           const response = await inject(h, entry.method, entry.url, {
             token,
             extraHeaders: { 'x-tenant-id': tenantB },
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(response.statusCode).toBe(entry.method === 'PATCH' ? 200 : 204);
         }
@@ -1207,7 +1207,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         for (const entry of crossCases) {
           const response = await inject(h, entry.method, entry.url, {
             token,
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(response.statusCode).toBe(404);
           expect(response.json<ErrorBody>().code).toBe('NOT_FOUND');
@@ -1316,7 +1316,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         for (const entry of disabledCases) {
           const response = await inject(h, entry.method, entry.url, {
             token,
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(response.statusCode).toBe(404);
           expect(response.json<ErrorBody>()).toMatchObject({
@@ -1342,6 +1342,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         const plainToken = await loginToken(h.app, h.fixture.users.plainUser.phone);
 
         const party = await createPartyRecord(h.appDb, tenantId, 'owner', `${TAG}-权限单位`);
+        await linkPartyToProject(h.appDb, pScope(tenantId, h.fixture.tenantA.projectAId), party.id);
         const contact = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-权限联系人`);
         await addProjectMember(h.appDb, pScope(tenantId, h.fixture.tenantA.projectAId), {
           tenantMemberId: contact.memberId,
@@ -1374,7 +1375,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         const snapshotBeforeDenials = await partyStateSnapshot(h.appDb, tenantId, party.id);
         for (const entry of entries) {
           const anonymous = await inject(h, entry.method, entry.url, {
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(anonymous.statusCode).toBe(401);
         }
@@ -1388,7 +1389,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
             const response = await inject(h, entry.method, entry.url, {
               token: denial.token,
               tenantHeader: tenantId,
-              ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+              payload: entry.payload,
             });
             expect(response.statusCode).toBe(403);
           }
@@ -1472,7 +1473,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         for (const entry of entries) {
           const response = await inject(h, entry.method, entry.url, {
             token,
-            ...(entry.payload === undefined ? {} : { payload: entry.payload }),
+            payload: entry.payload,
           });
           expect(response.statusCode).toBe(404);
           expect(response.json<ErrorBody>().code).toBe('NOT_FOUND');
