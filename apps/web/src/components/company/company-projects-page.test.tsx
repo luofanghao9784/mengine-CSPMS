@@ -475,34 +475,59 @@ describe("公司项目管理页：普通人员维护", () => {
     "company.project.delete",
   ])
 
-  async function openStaffDialog(api: CompanyProjectsApi, project: CompanyProject) {
+  function renderStaffPage(api: CompanyProjectsApi) {
     const user = userEvent.setup()
     render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    return user
+  }
+
+  async function showStaffDialog(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
+    await user.click(within(row).getByRole("button", { name: "普通人员" }))
+    return screen.findByRole("dialog", { name: "普通人员维护" })
+  }
+
+  async function openStaffDialog(api: CompanyProjectsApi, project: CompanyProject) {
+    const user = renderStaffPage(api)
     await waitFor(() => {
       expect(screen.getByText(project.name)).toBeInTheDocument()
     })
     const row = screen.getByText(project.name).closest("tr")
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "普通人员" }))
-    const dialog = await screen.findByRole("dialog", { name: "普通人员维护" })
+    const dialog = await showStaffDialog(user, row as HTMLElement)
     await waitFor(() => {
       expect(api.listProjectStaff).toHaveBeenCalledWith(project.id)
     })
     return { user, dialog }
   }
 
-  it("有管理权限：可添加、改岗、移出，请求体正确且添加后同一人不再出现在候选", async () => {
-    const api = createApi([PENDING_PROJECT], {
+  function staffApi() {
+    return createApi([PENDING_PROJECT], {
       candidates: [CANDIDATE_A, CANDIDATE_B],
       staff: { [PENDING_PROJECT.id]: [STAFF_PROF, STAFF_INSPECTOR] },
     })
-    const { user, dialog } = await openStaffDialog(api, PENDING_PROJECT)
+  }
+
+  async function openProjectStaff(api: CompanyProjectsApi, project: CompanyProject) {
+    const user = renderStaffPage(api)
+    const row = (await screen.findByText(project.name)).closest("tr") as HTMLTableRowElement
+    const dialog = await showStaffDialog(user, row)
+    return { user, dialog }
+  }
+
+  it("有管理权限：普通人员按姓名和岗位中文名展示", async () => {
+    const api = staffApi()
+    const { dialog } = await openStaffDialog(api, PENDING_PROJECT)
 
     // 在册人员按姓名 + 岗位中文名展示。
     expect(within(dialog).getByText(STAFF_PROF.name)).toBeInTheDocument()
     expect(within(dialog).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()
     expect(within(dialog).getByText("专业监理工程师")).toBeInTheDocument()
     expect(within(dialog).getByText("监理员")).toBeInTheDocument()
+  })
+
+  it("有管理权限：添加普通人员提交正确请求体，添加后同一人不再出现在候选", async () => {
+    const api = staffApi()
+    const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
 
     // 添加人员：选候选人与岗位后 POST 的 body 只含 tenantMemberId + position。
     await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
@@ -528,10 +553,14 @@ describe("公司项目管理页：普通人员维护", () => {
     expect(
       screen.queryByRole("option", { name: CANDIDATE_A.displayName }),
     ).not.toBeInTheDocument()
-    await user.keyboard("{Escape}")
+  })
 
-    // 改岗：PATCH 只提交 position。
-    const profRow = within(dialog).getByText(STAFF_PROF.name).closest("li")
+  async function changeProfessionalToInspector(
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+    api: CompanyProjectsApi,
+  ) {
+    const profRow = (await within(dialog).findByText(STAFF_PROF.name)).closest("li")
     expect(profRow).not.toBeNull()
     await user.click(
       within(profRow as HTMLElement).getByRole("combobox", {
@@ -546,6 +575,19 @@ describe("公司项目管理页：普通人员维护", () => {
         { position: "inspector" },
       )
     })
+  }
+
+  it("有管理权限：普通人员改岗只提交 position", async () => {
+    const api = staffApi()
+    const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
+    await changeProfessionalToInspector(user, dialog, api)
+    expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
+  })
+
+  it("有管理权限：确认移出普通人员后发出正确请求并移除名单项", async () => {
+    const api = staffApi()
+    const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
+    await changeProfessionalToInspector(user, dialog, api)
 
     // 移出：确认后 DELETE。
     await user.click(
@@ -636,27 +678,37 @@ describe("公司项目管理页：普通人员维护", () => {
     expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
   })
 
-  it("添加或移出普通人员后关闭弹窗，列表按接口 memberCount 重新拉取并更新人数", async () => {
+  function staffCountFixture() {
     // workerCount 取不同值，避免与人数断言混淆。
     const project: CompanyProject = { ...PENDING_PROJECT, workerCount: 8 }
     const api = createApi([project], {
       candidates: [CANDIDATE_A],
       staff: { [project.id]: [STAFF_PROF, STAFF_INSPECTOR] },
     })
-    const { user, dialog } = await openStaffDialog(api, project)
+    return { project, api }
+  }
 
-    const currentRow = (): HTMLElement => {
-      const row = screen.getByText(project.name).closest("tr")
-      expect(row).not.toBeNull()
-      return row as HTMLElement
-    }
-    expect(within(currentRow()).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
-
+  async function addStaffForMemberCount(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
     await user.click(within(dialog).getByRole("combobox", { name: "待添加人员" }))
     await user.click(await screen.findByRole("option", { name: CANDIDATE_A.displayName }))
     await user.click(within(dialog).getByRole("combobox", { name: "岗位" }))
     await user.click(await screen.findByRole("option", { name: "专业监理工程师" }))
     await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+  }
+
+  function memberCountRow(project: CompanyProject) {
+    return screen.getByText(project.name).closest("tr")
+  }
+
+  it("添加普通人员后，列表重新拉取，关闭弹窗显示增加后的 memberCount", async () => {
+    const { project, api } = staffCountFixture()
+    const { user, dialog } = await openStaffDialog(api, project)
+
+    const row = memberCountRow(project)
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
+
+    await addStaffForMemberCount(user, dialog)
     await waitFor(() => {
       expect(api.addProjectStaffMember).toHaveBeenCalledTimes(1)
     })
@@ -669,10 +721,33 @@ describe("公司项目管理页：普通人员维护", () => {
       expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
     })
     await waitFor(() => {
-      expect(within(currentRow()).getByRole("cell", { name: "4" })).toBeInTheDocument()
+      const row = memberCountRow(project)
+      expect(row).not.toBeNull()
+      expect(within(row as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
     })
+  })
 
-    await user.click(within(currentRow()).getByRole("button", { name: "普通人员" }))
+  it("移出普通人员后，列表第三次拉取，关闭重开的弹窗显示减少后的 memberCount", async () => {
+    const { project, api } = staffCountFixture()
+    const { user, dialog } = await openProjectStaff(api, project)
+
+    // 在同一次渲染中先添加一人，保留初次查询与添加后的回读。
+    await addStaffForMemberCount(user, dialog)
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledTimes(1)
+      expect(api.listCompanyProjects).toHaveBeenCalledTimes(2)
+    })
+    await user.click(within(dialog).getByRole("button", { name: "关闭" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
+    })
+    const row = await waitFor(() => {
+      const currentRow = memberCountRow(project)
+      expect(currentRow).not.toBeNull()
+      expect(within(currentRow as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
+      return currentRow as HTMLElement
+    })
+    await user.click(within(row).getByRole("button", { name: "普通人员" }))
     const reopened = await screen.findByRole("dialog", { name: "普通人员维护" })
     await waitFor(() => {
       expect(within(reopened).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()
@@ -694,7 +769,9 @@ describe("公司项目管理页：普通人员维护", () => {
       expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
     })
     await waitFor(() => {
-      expect(within(currentRow()).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
+      const row = memberCountRow(project)
+      expect(row).not.toBeNull()
+      expect(within(row as HTMLElement).getByRole("cell", { name: "3", hidden: true })).toBeInTheDocument()
     })
   })
 

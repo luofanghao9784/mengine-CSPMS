@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -253,6 +253,14 @@ describe("F-90-6 平台建设单位账号页", () => {
   it("新建建设单位按所属公司加载项目，换公司清空勾选并重取候选", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi()
+    let resolveTenantBProjects!: (result: ApiResult<CompanyProjectOption[]>) => void
+    const tenantBProjects = new Promise<ApiResult<CompanyProjectOption[]>>((resolve) => {
+      resolveTenantBProjects = resolve
+    })
+    fake.listProjectOptions.mockImplementation(async (tenantId) => {
+      if (tenantId === TENANT_B.id) return tenantBProjects
+      return { ok: true, data: PROJECT_OPTIONS[tenantId ?? ""] ?? [] }
+    })
     render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
     await user.click(await screen.findByRole("button", { name: "新增建设单位" }))
     const form = within(await screen.findByRole("dialog", { name: "新增建设单位" }))
@@ -268,16 +276,25 @@ describe("F-90-6 平台建设单位账号页", () => {
     })
     await user.click(projectA)
     expect(projectA).toBeChecked()
-    await user.click(form.getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
+    const contactProjectA = form.getByRole("checkbox", {
+      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+    })
+    await user.click(contactProjectA)
+    expect(contactProjectA).toBeChecked()
 
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     await waitFor(() => {
       expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
     })
-    // 发出乙公司的候选请求后，立即检查甲公司的选项已移除。
+    // 乙公司的候选请求仍在进行，甲公司的项目与首联系人勾选已不可见。
     expect(form.queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
     expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(form.getByText("正在加载当前公司项目…")).toBeInTheDocument()
+
+    await act(async () => {
+      resolveTenantBProjects({ ok: true, data: [PROJECT_B] })
+    })
     const projectB = await form.findByRole("checkbox", {
       name: "关联项目 测试-项目乙（测试）（PRJ-乙）",
     })

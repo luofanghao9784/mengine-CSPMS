@@ -197,14 +197,21 @@ function createApi(
 
 const USER_INACTIVE: CompanyMemberRow = { ...MEMBER_ROW, status: "inactive" }
 
-async function renderPage(options: {
+type MemberPageOptions = {
   items: CompanyMemberRow[]
   canManage: boolean
   viewer?: CompanyMembersList["viewer"]
   roles?: CompanyMemberRoleOption[] | "error"
-}) {
+}
+
+function mountPage(options: MemberPageOptions) {
   const harness = createApi(options.items, options.viewer, options.roles)
   render(<CompanyMembersPage canManage={options.canManage} api={harness.api} />)
+  return harness
+}
+
+async function renderPage(options: MemberPageOptions) {
+  const harness = mountPage(options)
   await waitFor(() => {
     expect(screen.getByText(options.items[0]?.name ?? "")).toBeInTheDocument()
   })
@@ -212,6 +219,27 @@ async function renderPage(options: {
     expect(harness.listRoles).toHaveBeenCalledTimes(1)
   })
   return harness
+}
+
+async function pasteField(user: ReturnType<typeof userEvent.setup>, field: HTMLElement, value: string) {
+  await user.click(field)
+  await user.paste(value)
+}
+
+async function openCreateDialog(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "添加账号" }))
+  return screen.findByRole("dialog", { name: "添加账号" })
+}
+
+async function submitNewMember(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+  phone: string,
+  name: string,
+) {
+  await pasteField(user, within(dialog).getByLabelText(/^电话/), phone)
+  await pasteField(user, within(dialog).getByLabelText(/^姓名/), name)
+  await user.click(within(dialog).getByRole("button", { name: "保存" }))
 }
 
 /** jsdom 没有实现 object URL，用例里用递增的假地址验证预览与释放。 */
@@ -288,50 +316,55 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
     expect(roleOptionsFor(true).map((option) => option.value)).toContain("company_admin")
   })
 
-  it("正向：主管理员的新增/改角色下拉来自角色接口，可提交公司管理员", async () => {
-    const user = userEvent.setup()
-    const apiRoles = [
-      { code: "company_admin", name: "（测试）接口公司管理员", assignable: true },
-      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
-      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
-      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
-    ] as const
-    const assignableNames = ["（测试）接口公司管理员", "（测试）接口普通用户", "（测试）接口只读用户"]
-    const harness = await renderPage({
+  function memberRoleOptions(isOwner: boolean): MemberPageOptions {
+    return {
       items: [MEMBER_ROW],
       canManage: true,
-      roles: [...apiRoles],
-    })
-
-    const expectAssignableOptions = async () => {
-      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
-      expect(names).toEqual(assignableNames)
-      expect(screen.queryByRole("option", { name: "（测试）接口特殊用户" })).not.toBeInTheDocument()
-      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
-      expect(screen.queryByRole("option", { name: "特殊用户" })).not.toBeInTheDocument()
+      viewer: { isOwner, canManage: true },
+      roles: [
+        { code: "company_admin", name: "（测试）接口公司管理员", assignable: isOwner },
+        { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
+        { code: "company_user", name: "（测试）接口普通用户", assignable: true },
+        { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
+      ],
     }
+  }
 
+  it("正向：主管理员的改角色下拉来自角色接口，可提交公司管理员", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage(memberRoleOptions(true))
     const row = screen.getByText("测试-普通成员（演示）").closest("tr")
     await user.click(
       within(row as HTMLElement).getByRole("combobox", {
         name: "修改 测试-普通成员（演示） 的角色",
       }),
     )
-    await expectAssignableOptions()
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+    expect(names).toEqual(["（测试）接口公司管理员", "（测试）接口普通用户", "（测试）接口只读用户"])
+    expect(screen.queryByRole("option", { name: "（测试）接口特殊用户" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "特殊用户" })).not.toBeInTheDocument()
     await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
     await waitFor(() => {
       expect(harness.setRole).toHaveBeenCalledWith("m-user", "company_admin")
     })
     expect(harness.setRole).toHaveBeenCalledTimes(1)
+    expect(harness.create).not.toHaveBeenCalled()
+  })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
-    const ownerCreateDialog = await screen.findByRole("dialog", { name: "添加账号" })
-    await user.click(within(ownerCreateDialog).getByLabelText(/^员工角色/))
-    await expectAssignableOptions()
+  it("正向：主管理员的新增角色下拉来自角色接口，可创建公司管理员", async () => {
+    const user = userEvent.setup()
+    const harness = mountPage(memberRoleOptions(true))
+    await screen.findByText(MEMBER_ROW.name)
+    const dialog = await openCreateDialog(user)
+    await user.click(within(dialog).getByLabelText(/^员工角色/))
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+    expect(names).toEqual(["（测试）接口公司管理员", "（测试）接口普通用户", "（测试）接口只读用户"])
+    expect(screen.queryByRole("option", { name: "（测试）接口特殊用户" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "特殊用户" })).not.toBeInTheDocument()
     await user.click(screen.getByRole("option", { name: "（测试）接口公司管理员" }))
-    await user.type(within(ownerCreateDialog).getByLabelText(/^电话/), "19900000011")
-    await user.type(within(ownerCreateDialog).getByLabelText(/^姓名/), "测试-新管理员（测试）")
-    await user.click(within(ownerCreateDialog).getByRole("button", { name: "保存" }))
+    await submitNewMember(user, dialog, "19900000011", "测试-新管理员（测试）")
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledWith({
         phone: "19900000011",
@@ -343,42 +376,31 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
     expect(harness.create).toHaveBeenCalledTimes(1)
   })
 
-  it("反向：非主管理员的新增/改角色下拉不出现公司管理员", async () => {
+  it("反向：非主管理员的改角色下拉不出现公司管理员", async () => {
     const user = userEvent.setup()
-    const apiRoles = [
-      { code: "company_admin", name: "（测试）接口公司管理员", assignable: false },
-      { code: "company_special", name: "（测试）接口特殊用户", assignable: false },
-      { code: "company_user", name: "（测试）接口普通用户", assignable: true },
-      { code: "company_readonly", name: "（测试）接口只读用户", assignable: true },
-    ] as const
-    const assignableNames = ["（测试）接口普通用户", "（测试）接口只读用户"]
-    await renderPage({
-      items: [MEMBER_ROW],
-      canManage: true,
-      viewer: { isOwner: false, canManage: true },
-      roles: [...apiRoles],
-    })
-
-    const expectAssignableOptions = async () => {
-      const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
-      expect(names).toEqual(assignableNames)
-      expect(screen.queryByRole("option", { name: "（测试）接口公司管理员" })).not.toBeInTheDocument()
-      expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
-    }
-
+    await renderPage(memberRoleOptions(false))
     const row = screen.getByText("测试-普通成员（演示）").closest("tr")
     await user.click(
       within(row as HTMLElement).getByRole("combobox", {
         name: "修改 测试-普通成员（演示） 的角色",
       }),
     )
-    await expectAssignableOptions()
-    await user.keyboard("{Escape}")
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+    expect(names).toEqual(["（测试）接口普通用户", "（测试）接口只读用户"])
+    expect(screen.queryByRole("option", { name: "（测试）接口公司管理员" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
+  })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
-    const createDialog = await screen.findByRole("dialog", { name: "添加账号" })
-    await user.click(within(createDialog).getByLabelText(/^员工角色/))
-    await expectAssignableOptions()
+  it("反向：非主管理员的新增角色下拉不出现公司管理员", async () => {
+    const user = userEvent.setup()
+    mountPage(memberRoleOptions(false))
+    await screen.findByText(MEMBER_ROW.name)
+    const dialog = await openCreateDialog(user)
+    await user.click(within(dialog).getByLabelText(/^员工角色/))
+    const names = (await screen.findAllByRole("option")).map((option) => option.textContent)
+    expect(names).toEqual(["（测试）接口普通用户", "（测试）接口只读用户"])
+    expect(screen.queryByRole("option", { name: "（测试）接口公司管理员" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "公司管理员" })).not.toBeInTheDocument()
   })
 
   it("正向：角色筛选项使用接口返回的名称", async () => {
@@ -434,22 +456,33 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(harness.create).not.toHaveBeenCalled()
   })
 
-  it("正向：新增只填电话与姓名；初始口令由系统生成并只展示一次", async () => {
+  async function submitTooShortMemberPhone(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText(/^电话/), "12")
+    await pasteField(user, screen.getByLabelText(/^姓名/), "测试-新成员（演示）")
+    await user.click(screen.getByRole("button", { name: "保存" }))
+  }
+
+  it("正向：新增只填电话与姓名，表单无初始密码且拦截过短电话", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
     await user.click(screen.getByRole("button", { name: "添加账号" }))
     expect(screen.queryByLabelText(/^初始密码/)).not.toBeInTheDocument()
-    await user.type(screen.getByLabelText(/^电话/), "12")
-    await user.type(screen.getByLabelText(/^姓名/), "测试-新成员（演示）")
-    await user.click(screen.getByRole("button", { name: "保存" }))
-
+    await submitTooShortMemberPhone(user)
     expect(screen.getByRole("alert")).toHaveTextContent("电话长度需在 3–20 位")
     expect(harness.create).not.toHaveBeenCalled()
+  })
 
+  it("正向：新增只填电话与姓名，修正过短电话后提交并只展示一次系统口令", async () => {
+    const user = userEvent.setup()
+    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
+
+    await screen.findByText(MEMBER_ROW.name)
+    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await submitTooShortMemberPhone(user)
     const phone = screen.getByLabelText(/^电话/)
     await user.clear(phone)
-    await user.type(phone, "19900000001")
+    await user.paste("19900000001")
     await user.click(screen.getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -468,16 +501,19 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(screen.queryByRole("dialog", { name: "临时口令（仅显示一次）" })).not.toBeInTheDocument()
   })
 
-  it("正向：添加账号未选签名时保持原创建流程，不调用签名上传", async () => {
+  it("正向：添加账号未选签名时没有签名预览", async () => {
     const user = userEvent.setup()
-    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
-
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
-    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    await renderPage({ items: [MEMBER_ROW], canManage: true })
+    const dialog = await openCreateDialog(user)
     expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
-    await user.type(within(dialog).getByLabelText(/^电话/), "19900000021")
-    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-无签名成员（测试）")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+  })
+
+  it("正向：添加账号未选签名时正常创建并显示口令，不调用签名上传", async () => {
+    const user = userEvent.setup()
+    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
+    await screen.findByText(MEMBER_ROW.name)
+    const dialog = await openCreateDialog(user)
+    await submitNewMember(user, dialog, "19900000021", "测试-无签名成员（测试）")
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledWith({
@@ -494,13 +530,12 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     )
   })
 
-  it("正向：添加账号选签名后确认，先创建成员再按新 id 上传，且只保留 1 张", async () => {
+  it("正向：添加账号选签名时可替换，始终只留一张且保存前不上传", async () => {
     const user = userEvent.setup()
     stubObjectUrls()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
-    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    const dialog = await openCreateDialog(user)
     const input = within(dialog).getByLabelText("选择电子签名文件")
     expect(input).not.toHaveAttribute("accept")
     expect(input).not.toHaveAttribute("multiple")
@@ -524,10 +559,24 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(within(dialog).getAllByAltText("电子签名预览")).toHaveLength(1)
     expect(within(dialog).queryByText("新建签名一（测试）.txt")).not.toBeInTheDocument()
     expect(harness.uploadSignature).not.toHaveBeenCalled()
+  })
 
-    await user.type(within(dialog).getByLabelText(/^电话/), "19900000022")
-    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-带签名成员（测试）")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+  it("正向：添加账号选签名后确认，先创建成员再按新 id 上传替换后的文件", async () => {
+    const user = userEvent.setup()
+    stubObjectUrls()
+    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
+    await screen.findByText(MEMBER_ROW.name)
+    const dialog = await openCreateDialog(user)
+    const input = within(dialog).getByLabelText("选择电子签名文件")
+    await user.upload(
+      input,
+      new File(["测试-新建签名一"], "新建签名一（测试）.txt", { type: "text/plain" }),
+    )
+    const replacement = new File(["测试-新建签名二"], "新建签名二（测试）.bin", {
+      type: "application/octet-stream",
+    })
+    await user.upload(input, replacement)
+    await submitNewMember(user, dialog, "19900000022", "测试-带签名成员（测试）")
 
     await waitFor(() => {
       expect(harness.uploadSignature).toHaveBeenCalledWith(MEMBER_ROW.id, replacement)
@@ -592,10 +641,9 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(within(reopened).queryByText("新建后取消（测试）.txt")).not.toBeInTheDocument()
   })
 
-  it("反向：创建成功但签名上传失败时提示成员已创建、签名未保存，且照常展示一次性口令", async () => {
+  async function createMemberWithFailedSignature(harness: ReturnType<typeof createApi>) {
     const user = userEvent.setup()
     stubObjectUrls()
-    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
     harness.create.mockResolvedValue({
       ok: true,
       data: {
@@ -609,15 +657,17 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
       error: { message: "电子签名上传失败（测试）", code: "INVALID_REQUEST" },
     })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
-    const dialog = await screen.findByRole("dialog", { name: "添加账号" })
+    const dialog = await openCreateDialog(user)
     await user.upload(
       within(dialog).getByLabelText("选择电子签名文件"),
       new File(["测试-上传失败的签名"], "失败签名（测试）.txt", { type: "text/plain" }),
     )
-    await user.type(within(dialog).getByLabelText(/^电话/), "19900000023")
-    await user.type(within(dialog).getByLabelText(/^姓名/), "测试-签名失败成员（测试）")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await submitNewMember(user, dialog, "19900000023", "测试-签名失败成员（测试）")
+  }
+
+  it("反向：创建成功但签名上传失败时只请求一次并关闭添加账号弹窗", async () => {
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    await createMemberWithFailedSignature(harness)
 
     await waitFor(() => {
       expect(harness.uploadSignature).toHaveBeenCalledWith(MEMBER_ROW.id, expect.any(File))
@@ -625,7 +675,12 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     expect(harness.create).toHaveBeenCalledTimes(1)
     expect(harness.uploadSignature).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole("dialog", { name: "添加账号" })).not.toBeInTheDocument()
+  })
 
+  it("反向：创建成功但签名上传失败时在一次性口令弹窗内提示签名未保存", async () => {
+    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
+    await screen.findByText(MEMBER_ROW.name)
+    await createMemberWithFailedSignature(harness)
     // 一次性口令不能因为签名失败而丢失；提示与口令在同一弹窗里明确展示。
     const credential = await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" })
     expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
@@ -892,7 +947,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     expect(harness.get).not.toHaveBeenCalled()
   })
 
-  it("反向：身份证后 6 位拒绝完整 18 位证件与掩码手机号；清空提交 null", async () => {
+  it("反向：身份证后 6 位拒绝完整 18 位证件", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
@@ -900,18 +955,33 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
     await user.clear(idCard)
-    await user.type(idCard, "110101199001011234")
+    await user.paste("110101199001011234")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+  })
+
+  it("反向：先后拒绝完整证件与掩码手机号，清空后提交 idCardLast6: null 且省略 phone", async () => {
+    const user = userEvent.setup()
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+
+    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
+    const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
+    await user.clear(idCard)
+    await user.paste("110101199001011234")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
     expect(harness.updateProfile).not.toHaveBeenCalled()
 
     await user.clear(idCard)
-    await user.type(within(dialog).getByLabelText(/^手机号/), "199****0003")
+    const phone = within(dialog).getByLabelText(/^手机号/)
+    await pasteField(user, phone, "199****0003")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写新手机号，不要提交掩码")
     expect(harness.updateProfile).not.toHaveBeenCalled()
 
-    await user.clear(within(dialog).getByLabelText(/^手机号/))
+    await user.clear(phone)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
