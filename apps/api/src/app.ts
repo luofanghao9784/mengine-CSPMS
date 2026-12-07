@@ -30,6 +30,7 @@ import { registerMonthlyReportRoutes } from './routes/monthly-reports.ts';
 import { registerPartyRoutes } from './routes/parties.ts';
 import { registerPartyAccountRoutes } from './routes/party-accounts.ts';
 import { registerPlatformHomeStatsRoutes } from './routes/platform-home-stats.ts';
+import { registerPlatformPartyRegionRoutes } from './routes/platform-party-regions.ts';
 import { registerPlatformKnowledgeRoutes } from './routes/platform-knowledge.ts';
 import { registerPlatformPartyAccountRoutes } from './routes/platform-party-accounts.ts';
 import { registerPlatformPartyAccountWriteRoutes } from './routes/platform-party-account-writes.ts';
@@ -289,6 +290,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     fileMaxBytes: options.env.FILE_MAX_BYTES,
   });
   registerPlatformHomeStatsRoutes(app, { db: appDb, logger });
+  registerPlatformPartyRegionRoutes(app, { db: appDb, logger });
   registerPlatformTenantRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformPartyAccountRoutes(app, { db: appDb, logger });
   registerPlatformPartyAccountWriteRoutes(app, { db: appDb, logger, env: options.env });
