@@ -107,8 +107,8 @@ export const updateAccountBodySchema = z
     { message: '至少提交一项可编辑字段' },
   );
 
-/** 联系人启停只接受严格 `{ isActive: boolean }`，多余字段 400。 */
-const contactStatusBodySchema = z.object({ isActive: z.boolean() }).strict();
+/** 联系人启停只接受严格 `{ isActive: boolean }`，多余字段 400；平台单位启停入口复用同一 schema。 */
+export const contactStatusBodySchema = z.object({ isActive: z.boolean() }).strict();
 
 export interface PartyAccountRoutesDeps {
   readonly db: Db | null;
