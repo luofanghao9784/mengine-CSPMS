@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -9,7 +9,9 @@ import {
   listCompanyPartyRegions,
   listCompanyParties,
   openPartyContact,
+  setPartyContactActive,
   updateCompanyParty,
+  type PartyAccount,
   type PartyListItem,
 } from "@/lib/api/parties"
 import { ApiError } from "@/lib/api/errors"
@@ -20,6 +22,7 @@ import {
 } from "@/lib/api/company-projects"
 
 import { PartiesPage } from "./parties-page"
+import { createCompanyPartiesPageApi, type PartiesPageApi } from "./parties-page-api"
 
 vi.mock("@/lib/api/company-projects", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/company-projects")>()
@@ -1434,5 +1437,246 @@ describe("F-36 参建单位页面", () => {
     ).toBeInTheDocument()
     expect(listCompanyProjects).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 50 })
     expect(listCompanyProjects).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 50 })
+  })
+})
+
+describe("#393 列表上下文与详情一致性", () => {
+  const editTitle = "编辑参建单位"
+  const secondPageParty = { ...ROWS.authority, id: "test-page-2", name: "测试-第二页单位" }
+  const tenant = { id: "test-tenant-a", name: "测试-甲公司" }
+  const cityParty = {
+    ...ROWS.authority,
+    tenantId: tenant.id,
+    tenantName: tenant.name,
+    regionCodes: ["11", "1101"],
+    regionPath: [{ code: "11", name: "北京市" }, { code: "1101", name: "市辖区" }],
+    level: 2,
+  } satisfies PartyListItem
+  const contact: PartyAccount = {
+    memberId: "test-panel-contact",
+    name: "测试-面板联系人",
+    phoneMasked: "199****0000",
+    isActive: true,
+    partyAccess: 1,
+    projectIds: PROJECTS.map(({ id }) => id),
+    accountStatus: "opened",
+  }
+
+  function mockPaginatedList() {
+    const firstPage = [ROWS.authority, ...Array.from({ length: 9 }, (_, index) => ({
+      ...ROWS.authority,
+      id: `test-page-1-${index}`,
+      name: `测试-第一页单位 ${index}`,
+    }))]
+    vi.mocked(listCompanyParties).mockImplementation(async ({ page, pageSize }) => ({
+      ok: true,
+      data: { items: page === 1 ? firstPage : [secondPageParty], total: 11, page, pageSize },
+    }))
+  }
+
+  function detailFor(party: PartyListItem, accounts: readonly PartyAccount[] = []): DetailResult {
+    return { ok: true, data: { party, accounts, legacyContact: null, projects: PROJECTS } }
+  }
+
+  async function openCityAuthorityEdit(party: PartyListItem) {
+    const user = userEvent.setup()
+    vi.mocked(listCompanyParties).mockResolvedValueOnce({
+      ok: true, data: { items: [cityParty], total: 1, page: 1, pageSize: 10 },
+    })
+    vi.mocked(getCompanyPartyDetail).mockResolvedValueOnce(detailFor(party))
+    render(
+      <PartiesPage
+        permissions={MANAGE_PERMISSIONS}
+        projects={PROJECTS}
+        platform={{ fixedType: "authority", fixedLevel: 2, tenants: [tenant], canEditParty: true }}
+      />,
+    )
+    const city = await screen.findByRole("cell", { name: "市级" })
+    const row = within(city.closest("tr")!)
+    expect(row.getByRole("cell", { name: cityParty.name })).toBeInTheDocument()
+    await user.click(row.getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: editTitle })
+    expect(within(dialog).getByRole("textbox", { name: "单位名称" })).toHaveValue(party.name)
+    return { user, dialog }
+  }
+
+  it("翻页后丢弃尚未返回的编辑详情", async () => {
+    const user = userEvent.setup()
+    const pending = deferred<DetailResult>()
+    mockPaginatedList()
+    vi.mocked(getCompanyPartyDetail).mockReturnValueOnce(pending.promise)
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    const name = await screen.findByRole("cell", { name: ROWS.authority.name })
+    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    expect(getCompanyPartyDetail).toHaveBeenCalledExactlyOnceWith(ROWS.authority.id, "authority")
+    expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+    expect(await screen.findByRole("cell", { name: secondPageParty.name })).toBeInTheDocument()
+    await act(async () => pending.resolve(detailFor(ROWS.authority)))
+
+    expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
+  })
+
+  it("切换所属公司筛选后丢弃尚未返回的编辑详情", async () => {
+    const user = userEvent.setup()
+    const pending = deferred<DetailResult>()
+    const nextTenant = { id: "test-tenant-b", name: "测试-乙公司" }
+    const nextRow = {
+      ...cityParty, id: "test-party-b", name: "测试-乙公司单位",
+      tenantId: nextTenant.id, tenantName: nextTenant.name,
+    }
+    const api = {
+      ...createCompanyPartiesPageApi(),
+      list: vi.fn<PartiesPageApi["list"]>(async ({ tenantId, page, pageSize }) => {
+        const items = tenantId === nextTenant.id ? [nextRow] : [cityParty, nextRow]
+        return { ok: true, data: { items, total: items.length, page, pageSize } }
+      }),
+      detail: vi.fn<PartiesPageApi["detail"]>(() => pending.promise),
+    }
+    render(
+      <PartiesPage
+        permissions={MANAGE_PERMISSIONS}
+        projects={PROJECTS}
+        api={api}
+        platform={{ fixedType: "authority", fixedLevel: 2, tenants: [tenant, nextTenant], canEditParty: true }}
+      />,
+    )
+    const name = await screen.findByRole("cell", { name: cityParty.name })
+    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    expect(api.detail).toHaveBeenCalledExactlyOnceWith(cityParty.id, "authority", tenant.id)
+    expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
+
+    const filter = screen.getByRole("combobox", { name: "按所属公司筛选" })
+    expect(filter).toHaveTextContent("全部公司")
+    await user.click(filter)
+    await user.click(await screen.findByRole("option", { name: nextTenant.name }))
+    expect(await screen.findByRole("cell", { name: nextRow.name })).toBeInTheDocument()
+    expect(screen.queryByRole("cell", { name: cityParty.name })).not.toBeInTheDocument()
+    expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({ tenantId: nextTenant.id, page: 1 }))
+    await act(async () => pending.resolve(detailFor(cityParty)))
+
+    expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
+  })
+
+  it("翻页后保留已打开的编辑表单和输入", async () => {
+    const user = userEvent.setup()
+    mockPaginatedList()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    const name = await screen.findByRole("cell", { name: ROWS.authority.name })
+    const nextPage = screen.getByRole("button", { name: "下一页" })
+    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: editTitle })
+    const input = within(dialog).getByRole("textbox", { name: "单位名称" })
+    expect(input).toHaveValue(ROWS.authority.name)
+    await user.type(input, "（测试-未保存）")
+
+    // 直接派发底层翻页事件，模拟模态表单保持打开时的列表上下文变化。
+    fireEvent.click(nextPage)
+    expect(listCompanyParties).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+    const stillOpen = screen.getByRole("dialog", { name: editTitle })
+    expect(within(stillOpen).getByRole("textbox", { name: "单位名称" })).toHaveValue(`${ROWS.authority.name}（测试-未保存）`)
+  })
+
+  it.each([
+    { action: "停用", isActive: true },
+    { action: "启用", isActive: false },
+  ])("单位$action成功后收起已展开的联系人面板", async ({ action, isActive }) => {
+    const user = userEvent.setup()
+    const party = { ...ROWS.authority, isActive }
+    const updated = { ...party, isActive: !isActive }
+    const panelName = `${party.name} 的联系人账号`
+    vi.mocked(listCompanyParties)
+      .mockResolvedValueOnce({ ok: true, data: { items: [party], total: 1, page: 1, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [updated], total: 1, page: 1, pageSize: 10 } })
+    vi.mocked(getCompanyPartyDetail).mockResolvedValueOnce(detailFor(party, [{ ...contact, isActive }]))
+    const pending = deferred<Awaited<ReturnType<typeof updateCompanyParty>>>()
+    vi.mocked(updateCompanyParty).mockReturnValueOnce(pending.promise)
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(await screen.findByRole("button", { name: "联系人" }))
+    const panel = within(await screen.findByRole("region", { name: panelName }))
+    const contactCell = panel.getByRole("cell", { name: contact.name })
+    const cells = within(contactCell.closest("tr")!).getAllByRole("cell")
+    expect(cells[3]).toHaveTextContent(isActive ? "启用" : "停用")
+    expect(cells[4]).toHaveTextContent(/^2$/)
+    expect(screen.getByRole("button", { name: "收起联系人" })).toHaveAttribute("aria-expanded", "true")
+
+    const toggleName = `${party.name} 启用状态`
+    const toggle = screen.getByRole("switch", { name: toggleName })
+    expect(toggle).toHaveAttribute("aria-checked", String(isActive))
+    await user.click(toggle)
+    if (action === "停用") {
+      const dialog = await screen.findByRole("dialog", { name: "停用参建单位？" })
+      await user.click(within(dialog).getByRole("button", { name: "确认停用" }))
+    }
+    expect(contactCell).toBeInTheDocument()
+    expect(updateCompanyParty).toHaveBeenCalledExactlyOnceWith(party.id, "authority", { isActive: !isActive })
+    await act(async () => pending.resolve({ ok: true, data: updated }))
+
+    expect(await screen.findByRole("switch", { name: toggleName })).toHaveAttribute("aria-checked", String(!isActive))
+    expect(screen.getByRole("button", { name: "联系人" })).toHaveAttribute("aria-expanded", "false")
+    expect(screen.queryByRole("region", { name: panelName })).not.toBeInTheDocument()
+  })
+
+  it("停用联系人后详情重读失败，显示错误并保留已显示的联系人信息", async () => {
+    const user = userEvent.setup()
+    const party = ROWS.authority
+    const reload = deferred<DetailResult>()
+    vi.mocked(getCompanyPartyDetail)
+      .mockResolvedValueOnce(detailFor(party, [contact]))
+      .mockReturnValueOnce(reload.promise)
+    vi.mocked(setPartyContactActive).mockResolvedValueOnce({
+      ok: true, data: { account: { ...contact, isActive: false, projectIds: [] } },
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(await screen.findByRole("button", { name: "联系人" }))
+    const panel = within(await screen.findByRole("region", { name: `${party.name} 的联系人账号` }))
+    const contactCell = panel.getByRole("cell", { name: contact.name })
+    expect(panel.getByRole("cell", { name: contact.phoneMasked! })).toBeInTheDocument()
+    expect(panel.queryByRole("alert")).not.toBeInTheDocument()
+
+    await user.click(within(contactCell.closest("tr")!).getByRole("button", { name: "停用" }))
+    const dialog = await screen.findByRole("dialog", { name: "停用联系人？" })
+    await user.click(within(dialog).getByRole("button", { name: "确认停用" }))
+    expect(setPartyContactActive).toHaveBeenCalledExactlyOnceWith(party.id, "authority", contact.memberId, false)
+    expect(getCompanyPartyDetail).toHaveBeenCalledTimes(2)
+    expect(getCompanyPartyDetail).toHaveBeenLastCalledWith(party.id, "authority")
+    await act(async () => reload.resolve({
+      ok: false,
+      error: new ApiError("测试-详情服务暂不可用", {
+        code: "TEST_UNAVAILABLE", status: 503, requestId: "test-detail-reload",
+      }),
+    }))
+
+    expect(await panel.findByRole("alert")).toHaveTextContent("联系人账号刷新失败：测试-详情服务暂不可用")
+    expect(contactCell).toBeInTheDocument()
+    expect(panel.getByRole("cell", { name: contact.phoneMasked! })).toBeInTheDocument()
+  })
+
+  it("主管部门无变更保存时，名册与详情级别不一致则提示并保留表单", async () => {
+    const provinceParty = {
+      ...cityParty, level: 1, regionCodes: cityParty.regionCodes.slice(0, 1),
+      regionPath: cityParty.regionPath.slice(0, 1),
+    } satisfies PartyListItem
+    const { user, dialog } = await openCityAuthorityEdit(provinceParty)
+    const form = within(dialog)
+    expect(form.getByRole("combobox", { name: "地区 省级" })).toHaveTextContent("北京市")
+    expect(form.getByRole("combobox", { name: "地区 市级" })).toHaveTextContent("请选择城市")
+    await user.click(form.getByRole("button", { name: "保存" }))
+
+    expect(await form.findByRole("alert")).toHaveTextContent("主管部门级别与名册不一致（名册：市级，详情：省级）")
+    expect(screen.getByRole("dialog", { name: editTitle })).toBe(dialog)
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+    expect(listCompanyParties).toHaveBeenCalledTimes(1)
+  })
+
+  it("主管部门无变更保存时，名册与详情级别一致则直接关窗", async () => {
+    const { user, dialog } = await openCityAuthorityEdit(cityParty)
+    expect(within(dialog).getByRole("combobox", { name: "地区 市级" })).toHaveTextContent("市辖区")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument())
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+    expect(listCompanyParties).toHaveBeenCalledTimes(1)
   })
 })
