@@ -555,13 +555,12 @@ describe("公司项目管理页：普通人员维护", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("有管理权限：普通人员改岗只提交 position", async () => {
-    const api = staffApi()
-    const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
-    await within(dialog).findByText(STAFF_PROF.name)
-
-    // 改岗：PATCH 只提交 position。
-    const profRow = within(dialog).getByText(STAFF_PROF.name).closest("li")
+  async function changeProfessionalToInspector(
+    user: ReturnType<typeof userEvent.setup>,
+    dialog: HTMLElement,
+    api: CompanyProjectsApi,
+  ) {
+    const profRow = (await within(dialog).findByText(STAFF_PROF.name)).closest("li")
     expect(profRow).not.toBeNull()
     await user.click(
       within(profRow as HTMLElement).getByRole("combobox", {
@@ -576,12 +575,19 @@ describe("公司项目管理页：普通人员维护", () => {
         { position: "inspector" },
       )
     })
+  }
+
+  it("有管理权限：普通人员改岗只提交 position", async () => {
+    const api = staffApi()
+    const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
+    await changeProfessionalToInspector(user, dialog, api)
+    expect(api.removeProjectStaffMember).not.toHaveBeenCalled()
   })
 
   it("有管理权限：确认移出普通人员后发出正确请求并移除名单项", async () => {
     const api = staffApi()
     const { user, dialog } = await openProjectStaff(api, PENDING_PROJECT)
-    await within(dialog).findByText(STAFF_INSPECTOR.name)
+    await changeProfessionalToInspector(user, dialog, api)
 
     // 移出：确认后 DELETE。
     await user.click(
@@ -727,10 +733,21 @@ describe("公司项目管理页：普通人员维护", () => {
 
     // 在同一次渲染中先添加一人，保留初次查询与添加后的回读。
     await addStaffForMemberCount(user, dialog)
+    await waitFor(() => {
+      expect(api.addProjectStaffMember).toHaveBeenCalledTimes(1)
+      expect(api.listCompanyProjects).toHaveBeenCalledTimes(2)
+    })
     await user.click(within(dialog).getByRole("button", { name: "关闭" }))
-    const row = memberCountRow(project)
-    expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "普通人员" }))
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "普通人员维护" })).not.toBeInTheDocument()
+    })
+    const row = await waitFor(() => {
+      const currentRow = memberCountRow(project)
+      expect(currentRow).not.toBeNull()
+      expect(within(currentRow as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
+      return currentRow as HTMLElement
+    })
+    await user.click(within(row).getByRole("button", { name: "普通人员" }))
     const reopened = await screen.findByRole("dialog", { name: "普通人员维护" })
     await waitFor(() => {
       expect(within(reopened).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()

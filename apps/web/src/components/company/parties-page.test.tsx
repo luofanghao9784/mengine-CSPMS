@@ -636,6 +636,9 @@ describe("F-36 参建单位页面", () => {
 
   it("首联系人开户成功：关闭一次性口令弹窗即清除口令", async () => {
     const { user, credential } = await createOwnerWithFirstContact()
+    expect(within(credential).getByTestId("one-time-password")).toHaveTextContent(
+      "测试-临时口令-ABCD1234",
+    )
     await user.click(within(credential).getByRole("button", { name: "我已记录" }))
     await waitFor(() => {
       expect(screen.queryByTestId("one-time-password")).not.toBeInTheDocument()

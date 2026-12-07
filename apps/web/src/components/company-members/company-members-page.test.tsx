@@ -349,6 +349,7 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
       expect(harness.setRole).toHaveBeenCalledWith("m-user", "company_admin")
     })
     expect(harness.setRole).toHaveBeenCalledTimes(1)
+    expect(harness.create).not.toHaveBeenCalled()
   })
 
   it("正向：主管理员的新增角色下拉来自角色接口，可创建公司管理员", async () => {
@@ -960,31 +961,27 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     expect(harness.updateProfile).not.toHaveBeenCalled()
   })
 
-  it("反向：身份证后 6 位清空时仍拒绝掩码手机号", async () => {
+  it("反向：先后拒绝完整证件与掩码手机号，清空后提交 idCardLast6: null 且省略 phone", async () => {
     const user = userEvent.setup()
-    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
+    const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await screen.findByText(MEMBER_ROW.name)
     await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
-    await user.clear(within(dialog).getByLabelText(/^身份证后 6 位/))
-    await pasteField(user, within(dialog).getByLabelText(/^手机号/), "199****0003")
+    const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
+    await user.clear(idCard)
+    await user.paste("110101199001011234")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
+    expect(harness.updateProfile).not.toHaveBeenCalled()
+
+    await user.clear(idCard)
+    const phone = within(dialog).getByLabelText(/^手机号/)
+    await pasteField(user, phone, "199****0003")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     expect(within(dialog).getByRole("alert")).toHaveTextContent("请填写新手机号，不要提交掩码")
     expect(harness.updateProfile).not.toHaveBeenCalled()
-  })
 
-  it("反向：身份证后 6 位与掩码手机号清空后提交 null", async () => {
-    const user = userEvent.setup()
-    const harness = mountPage({ items: [MEMBER_ROW], canManage: true })
-
-    await screen.findByText(MEMBER_ROW.name)
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
-    const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
-    await user.clear(within(dialog).getByLabelText(/^身份证后 6 位/))
-    await pasteField(user, within(dialog).getByLabelText(/^手机号/), "199****0003")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
-    await user.clear(within(dialog).getByLabelText(/^手机号/))
+    await user.clear(phone)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
