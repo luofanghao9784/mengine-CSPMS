@@ -7,7 +7,7 @@ import type {
   PartiesPageListParams,
 } from "@/components/company/parties-page-api"
 import type { ApiResult } from "@/lib/api/client"
-import type { CompanyProjectOption } from "@/lib/api/company-project-options"
+import { formatCompanyProjectOption, type CompanyProjectOption } from "@/lib/api/company-project-options"
 import { ApiError } from "@/lib/api/errors"
 import type {
   PartyAccount,
@@ -777,9 +777,6 @@ describe("F-90-3b 平台建设与施工单位编辑和重置口令", () => {
       expect(new Headers(patchInit.headers).has("X-Tenant-Id")).toBe(false)
       expect(JSON.parse(String(patchInit.body))).toStrictEqual({
         name: updatedName,
-        remark: null,
-        region: null,
-        projectIds: [PROJECT_B.id],
         ...(type === "owner" ? { creditCode: newCredit } : {}),
       })
 
@@ -816,6 +813,117 @@ describe("F-90-3b 平台建设与施工单位编辑和重置口令", () => {
       expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1)
     } finally {
       setApiActiveTenantId(previousTenantId)
+      clearToken()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe("平台建设单位编辑按详情快照提交变更", () => {
+  const updatedName = "（测试）改名后建设单位"
+
+  it.each([
+    { title: "只改名称时只提交名称", name: updatedName, expectedPatch: { name: updatedName } },
+    {
+      title: "新增项目选择时提交完整的新集合",
+      toggleProjects: [UNLINKED_PROJECT],
+      expectedPatch: { projectIds: [PROJECT_A.id, UNLINKED_PROJECT.id] },
+    },
+    {
+      title: "全部取消项目时提交空集合",
+      toggleProjects: [PROJECT_A],
+      expectedPatch: { projectIds: [] },
+    },
+    { title: "无改动时关闭弹窗且不发 PATCH" },
+    {
+      title: "恢复项目选择时忽略集合顺序差异",
+      initialProjectIds: [PROJECT_A.id, UNLINKED_PROJECT.id],
+      toggleProjects: [PROJECT_A, PROJECT_A],
+    },
+    {
+      title: "另一页签新增关联后，只改名称仍保留新关联",
+      name: updatedName,
+      concurrentLink: true,
+      expectedPatch: { name: updatedName },
+    },
+  ])("$title", async ({
+    name: nextName,
+    initialProjectIds = [PROJECT_A.id],
+    toggleProjects = [],
+    concurrentLink,
+    expectedPatch,
+  }) => {
+    const user = userEvent.setup()
+    const projects = [PROJECT_A, UNLINKED_PROJECT]
+    const detailPath = `/platform/parties/${OWNER_ROW.id}`
+    let party: PartyListItem = {
+      ...OWNER_ROW,
+      region: "（测试）旧地区",
+      remark: "（测试）旧备注",
+      projectIds: initialProjectIds,
+    }
+    const fetchMock = vi.fn(async (input: string, init: RequestInit) => {
+      const { pathname } = new URL(input, window.location.origin)
+      if (pathname.endsWith("/platform/party-accounts") && init.method === "GET") {
+        return Response.json({ items: [{ ...OWNER_ROW, name: party.name }], total: 1, page: 1, pageSize: 10 })
+      }
+      if (pathname.endsWith("/platform/project-options") && init.method === "GET") {
+        return Response.json({ items: projects, total: projects.length })
+      }
+      if (pathname.endsWith(detailPath) && init.method === "GET") {
+        return Response.json({
+          party,
+          legacyContact: null,
+          accounts: [],
+          projects: projects.filter((project) => party.projectIds.includes(project.id)),
+        })
+      }
+      if (pathname.endsWith(detailPath) && init.method === "PATCH") {
+        const patch = JSON.parse(String(init.body)) as Partial<Pick<PartyListItem, "name" | "projectIds">>
+        party = { ...party, ...patch }
+        return Response.json(party)
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    setToken("test-platform-edit-snapshot", false)
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      render(<PlatformOwnerPage tenantsApi={createTenantsApi()} />)
+      await user.click(await screen.findByRole("button", { name: "编辑" }))
+      const dialogName = "编辑参建单位"
+      const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
+      const projectLabel = (project: CompanyProjectOption) => `关联项目 ${formatCompanyProjectOption(project)}`
+      expect(await dialog.findByRole("checkbox", { name: projectLabel(PROJECT_A) })).toBeChecked()
+      expect(dialog.getByRole("textbox", { name: "备注" })).toHaveValue(party.remark)
+      if (concurrentLink) {
+        // 模拟另一页签在当前表单回填后已保存新增关联。
+        party = { ...party, projectIds: [...party.projectIds, UNLINKED_PROJECT.id] }
+        expect(dialog.getByRole("checkbox", { name: projectLabel(UNLINKED_PROJECT) })).not.toBeChecked()
+      }
+      if (nextName !== undefined) {
+        const name = dialog.getByRole("textbox", { name: "单位名称" })
+        await user.clear(name)
+        await user.type(name, nextName)
+      }
+      for (const project of toggleProjects) {
+        await user.click(dialog.getByRole("checkbox", { name: projectLabel(project) }))
+      }
+
+      await user.click(dialog.getByRole("button", { name: "保存" }))
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+      const patches = fetchMock.mock.calls.filter(([, init]) => init.method === "PATCH")
+      if (expectedPatch === undefined) {
+        expect(patches).toHaveLength(0)
+      } else {
+        expect(patches).toHaveLength(1)
+        expect(JSON.parse(String(patches[0]![1].body))).toStrictEqual(expectedPatch)
+      }
+      if (concurrentLink) {
+        expect(party.projectIds).toStrictEqual([PROJECT_A.id, UNLINKED_PROJECT.id])
+      }
+      expect(fetchMock.mock.calls.filter(([url, init]) => init.method === "GET" && url.includes(detailPath))).toHaveLength(1)
+    } finally {
       clearToken()
       vi.unstubAllGlobals()
     }

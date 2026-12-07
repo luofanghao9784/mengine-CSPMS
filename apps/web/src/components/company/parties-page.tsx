@@ -175,6 +175,43 @@ function buildWritePayload(
   return { ...withRegion, projectIds }
 }
 
+/** 平台编辑只提交相对打开时详情的变更，避免覆盖其他会话已保存的资料。 */
+function buildPlatformEditPayload(
+  snapshot: PartyListItem,
+  values: FormDialogValues,
+  projectIds: readonly string[],
+  authorityRegionCodes: readonly string[] | null | undefined,
+): Partial<PartyWritePayload> {
+  const initialValues = valuesFromRow(snapshot)
+  const name = values.name?.trim() ?? ""
+  const remark = textOrNull(values.remark)
+  const payload = {
+    ...(name !== snapshot.name.trim() ? { name } : {}),
+    ...(remark !== textOrNull(initialValues.remark) ? { remark } : {}),
+  }
+  if (snapshot.type === "authority") {
+    if (authorityRegionCodes === undefined) return payload
+    const initialCodes = snapshot.regionCodes ?? []
+    const nextCodes = authorityRegionCodes ?? []
+    const regionChanged = nextCodes.length !== initialCodes.length ||
+      nextCodes.some((code, index) => code !== initialCodes[index])
+    return regionChanged ? { ...payload, regionCodes: authorityRegionCodes } : payload
+  }
+
+  const region = textOrNull(values.region)
+  const creditCode = textOrNull(values.creditCode)
+  const initialProjects = new Set(snapshot.projectIds)
+  const selectedProjects = new Set(projectIds)
+  const projectsChanged = selectedProjects.size !== initialProjects.size ||
+    projectIds.some((id) => !initialProjects.has(id))
+  return {
+    ...payload,
+    ...(region !== textOrNull(initialValues.region) ? { region } : {}),
+    ...(snapshot.type === "owner" && creditCode !== textOrNull(initialValues.creditCode) ? { creditCode } : {}),
+    ...(projectsChanged ? { projectIds } : {}),
+  }
+}
+
 function regionText(row: PartyListItem): string {
   if (row.regionPath !== null && row.regionPath.length > 0) {
     return row.regionPath.map((entry) => entry.name).join(" / ")
@@ -541,6 +578,18 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       setFormError("请选择所属公司")
       return false
     }
+    const authorityRegionCodes =
+      formType !== "authority" || (!regionTouched && !(platformMode && editing === null))
+        ? undefined
+        : regionCodes.length === 0
+          ? null
+          : regionCodes
+    const platformEditPayload = platformMode && editing !== null
+      ? buildPlatformEditPayload(editing, formValues, selectedProjectIds, authorityRegionCodes)
+      : undefined
+    if (platformEditPayload !== undefined && Object.keys(platformEditPayload).length === 0) {
+      return undefined
+    }
     if (platformMode && formType === "authority") {
       const requiredLevel = fixedLevel ?? 3
       if (regionCodes.length !== requiredLevel) {
@@ -557,35 +606,19 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       )
       return false
     }
-    const authorityRegionCodes =
-      formType !== "authority" || (!regionTouched && !(platformMode && editing === null))
-        ? undefined
-        : regionCodes.length === 0
-          ? null
-          : regionCodes
-    let firstContact: PartyFirstContactPayload | null = null
     if (editing === null) {
-      const built = buildFirstContact(formType)
-      if (typeof built === "string") {
-        setFirstContactError(built)
+      const firstContact = buildFirstContact(formType)
+      if (typeof firstContact === "string") {
+        setFirstContactError(firstContact)
         return false
       }
-      firstContact = built
       setFirstContactError(undefined)
-    }
-    const payload = {
-      ...buildWritePayload(
-        formType,
-        formValues,
-        selectedProjectIds,
-        platformMode && editing !== null ? undefined : formActive,
-        authorityRegionCodes,
-      ),
-      ...(firstContact === null ? {} : { firstContact }),
-    }
-    if (editing === null) {
       const result = await api.create(
-        { type: formType, ...payload },
+        {
+          type: formType,
+          ...buildWritePayload(formType, formValues, selectedProjectIds, formActive, authorityRegionCodes),
+          ...(firstContact === null ? {} : { firstContact }),
+        },
         targetTenantId,
       )
       if (!result.ok) {
@@ -606,7 +639,9 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       const result = await api.update(
         editing.id,
         editing.type,
-        payload,
+        platformEditPayload ?? buildWritePayload(
+          formType, formValues, selectedProjectIds, formActive, authorityRegionCodes,
+        ),
         targetTenantId,
       )
       if (!result.ok) {

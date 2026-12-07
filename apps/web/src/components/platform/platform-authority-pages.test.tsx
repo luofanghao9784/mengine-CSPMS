@@ -543,7 +543,6 @@ describe("F-90-3b 平台主管部门编辑与重置口令", () => {
       expect(patches[0]![0]).toContain(`/platform/parties/${second.id}?type=authority&tenantId=${TENANT_B.id}`)
       expect(JSON.parse(String(patches[0]![1].body))).toStrictEqual({
         name: updatedName,
-        remark: null,
         regionCodes: ["31", "3101"],
       })
 
