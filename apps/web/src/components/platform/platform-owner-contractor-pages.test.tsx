@@ -232,51 +232,85 @@ describe("F-90-6 平台建设单位账号页", () => {
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
   })
 
-  it("新建必须选所属公司；选公司后加载项目、换公司清空项目并重取候选，口令只显示一次", async () => {
+  it("新建建设单位未选所属公司时提示必填且不提交", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi()
     render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
-    await screen.findByText(OWNER_ROW.name)
+    await user.click(await screen.findByRole("button", { name: "新增建设单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增建设单位" }))
 
-    await user.click(screen.getByRole("button", { name: "新增建设单位" }))
-    const dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
-
-    await user.type(within(dialog).getByLabelText(/单位名称/u), "测试-新增建设单位（测试）")
-    await user.type(within(dialog).getByLabelText(/统一社会信用代码/u), "91350100MA0000000X")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请选择所属公司")
-    expect(within(dialog).getByRole("combobox", { name: "所属公司" })).toHaveAccessibleDescription("请选择所属公司")
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste("测试-新增建设单位（测试）")
+    await user.click(form.getByLabelText(/统一社会信用代码/u))
+    await user.paste("91350100MA0000000X")
+    await user.click(form.getByRole("button", { name: "保存" }))
+    expect(await form.findByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(form.getByRole("combobox", { name: "所属公司" })).toHaveAccessibleDescription("请选择所属公司")
     expect(fake.create).not.toHaveBeenCalled()
     expect(fake.listProjectOptions).not.toHaveBeenCalled()
+  })
 
-    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+  it("新建建设单位按所属公司加载项目，换公司清空勾选并重取候选", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi()
+    render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "新增建设单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增建设单位" }))
+    const company = form.getByRole("combobox", { name: "所属公司" })
+
+    await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
     await waitFor(() => {
       expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
     })
-    const projectA = await within(dialog).findByRole("checkbox", {
+    const projectA = await form.findByRole("checkbox", {
       name: "关联项目 测试-项目甲（测试）（PRJ-甲）",
     })
     await user.click(projectA)
     expect(projectA).toBeChecked()
-    await user.click(within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
-    await user.type(within(dialog).getByLabelText("首联系人姓名"), ACCOUNT.name)
-    await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
+    await user.click(form.getByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）"))
 
-    // 换公司：已选项目清空，候选只显示新公司的项目。
-    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     await waitFor(() => {
       expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
     })
-    expect(within(dialog).queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
-    expect(within(dialog).queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
-    const projectB = await within(dialog).findByRole("checkbox", {
+    const projectB = await form.findByRole("checkbox", {
       name: "关联项目 测试-项目乙（测试）（PRJ-乙）",
     })
+    expect(form.queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
     expect(projectB).not.toBeChecked()
+    expect(form.getAllByRole("checkbox", { name: /^关联项目 /u })).toEqual([projectB])
+  })
 
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+  it("新建建设单位换公司后提交空项目与首联系人，口令只显示一次", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [] })
+    render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByText("新增建设单位", { selector: "button" }))
+    const form = within(await screen.findByLabelText("新增建设单位", { selector: '[role="dialog"]' }))
+    const company = form.getByLabelText("所属公司")
+
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste("测试-新增建设单位（测试）")
+    await user.click(form.getByLabelText(/统一社会信用代码/u))
+    await user.paste("91350100MA0000000X")
+    await user.click(form.getByLabelText("首联系人姓名"))
+    await user.paste(ACCOUNT.name)
+    await user.click(form.getByLabelText("首联系人联系电话"))
+    await user.paste("19900001234")
+
+    // 先勾选甲公司的单位项目和首联系人项目，再验证切换后的提交参数。
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    await user.click(await form.findByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）"))
+    await user.click(form.getByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）"))
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    await form.findByLabelText("关联项目 测试-项目乙（测试）（PRJ-乙）")
+
+    await user.click(form.getByText("保存", { selector: "button" }))
     await waitFor(() => {
       expect(fake.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -289,12 +323,12 @@ describe("F-90-6 平台建设单位账号页", () => {
       )
     })
 
-    // 一次性口令只在当次内存 state 显示，关闭后清除，且不落浏览器存储。
+    // 一次性口令关闭后清除，也不会写入浏览器存储或 URL。
     expect(await screen.findByText("TestOnlyTempPass2345")).toBeInTheDocument()
     expect(window.localStorage.length).toBe(0)
     expect(window.sessionStorage.length).toBe(0)
     expect(window.location.href).not.toContain("TestOnlyTempPass2345")
-    await user.click(screen.getByRole("button", { name: "我已记录" }))
+    await user.click(screen.getByText("我已记录", { selector: "button" }))
     expect(screen.queryByText("TestOnlyTempPass2345")).not.toBeInTheDocument()
   })
 })
@@ -332,7 +366,22 @@ describe("F-90-6 平台施工单位账号页", () => {
     expect(within(dialog).queryByRole("combobox", { name: "地区 省级" })).not.toBeInTheDocument()
   })
 
-  it("未选公司时提示必填；项目加载失败后按选定公司重试，可带首联系人新建施工单位", async () => {
+  it("新建施工单位未选所属公司时提示必填且不提交", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
+
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste(CONTRACTOR_ROW.name)
+    await user.click(form.getByRole("button", { name: "保存" }))
+    expect(await form.findByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(fake.create).not.toHaveBeenCalled()
+    expect(fake.listProjectOptions).not.toHaveBeenCalled()
+  })
+
+  it("新建施工单位加载项目失败时禁用保存，按所选公司重试", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
     fake.listProjectOptions.mockResolvedValueOnce({
@@ -340,15 +389,8 @@ describe("F-90-6 平台施工单位账号页", () => {
       error: new ApiError("测试-项目候选不可用", { code: "INTERNAL", status: 500, requestId: "test-project-options" }),
     })
     render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
-    await screen.findByText(CONTRACTOR_ROW.name)
-    await user.click(screen.getByRole("button", { name: "新增施工单位" }))
-    const dialog = await screen.findByRole("dialog", { name: "新增施工单位" })
-    const form = within(dialog)
-    await user.type(form.getByLabelText(/单位名称/u), CONTRACTOR_ROW.name)
-    await user.click(form.getByRole("button", { name: "保存" }))
-    expect(await form.findByRole("alert")).toHaveTextContent("请选择所属公司")
-    expect(fake.create).not.toHaveBeenCalled()
-    expect(fake.listProjectOptions).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
 
     await user.click(form.getByRole("combobox", { name: "所属公司" }))
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
@@ -357,13 +399,30 @@ describe("F-90-6 平台施工单位账号页", () => {
     expect(form.getByRole("button", { name: "保存" })).toBeDisabled()
     await user.click(retry)
     expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_B.id], [TENANT_B.id]])
+    await form.findByRole("checkbox", { name: "关联项目 测试-项目乙（测试）（PRJ-乙）" })
+  })
+
+  it("新建施工单位提交关联项目与首联系人项目到所选公司", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
+
+    await user.click(form.getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
 
     const projectLabel = "测试-项目乙（测试）（PRJ-乙）"
+    const projectB = await form.findByRole("checkbox", { name: `关联项目 ${projectLabel}` })
     expect(form.queryByRole("checkbox", { name: `首联系人项目 ${projectLabel}` })).not.toBeInTheDocument()
-    await user.click(await form.findByRole("checkbox", { name: `关联项目 ${projectLabel}` }))
-    await user.click(form.getByRole("checkbox", { name: `首联系人项目 ${projectLabel}` }))
-    await user.type(form.getByLabelText("首联系人姓名"), ACCOUNT.name)
-    await user.type(form.getByLabelText("首联系人联系电话"), "19900001234")
+    await user.click(projectB)
+    await user.click(form.getByLabelText(`首联系人项目 ${projectLabel}`))
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste(CONTRACTOR_ROW.name)
+    await user.click(form.getByLabelText("首联系人姓名"))
+    await user.paste(ACCOUNT.name)
+    await user.click(form.getByLabelText("首联系人联系电话"))
+    await user.paste("19900001234")
     await user.click(form.getByRole("button", { name: "保存" }))
     expect(fake.create).toHaveBeenCalledWith(
       expect.objectContaining({
