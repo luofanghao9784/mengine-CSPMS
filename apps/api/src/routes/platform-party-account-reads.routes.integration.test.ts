@@ -240,7 +240,7 @@ registerDatabaseSuite('routes/platform-party-account-reads', (database) => {
       expect(account.phoneMasked).not.toBe(h.fixture.users.extAuthority.phone);
       expect(account.phoneMasked).toMatch(/\*/u);
       expect(account.accountStatus).toBe('opened');
-      expect(account.projectIds).toEqual([]);
+      expect(account.projectIds).toEqual([projectAId]);
       expect(body.projects.map((project) => project.id)).toEqual([projectAId]);
       expect(body.projects.map((project) => project.name)).toEqual(['测试-项目甲（演示）']);
       expect(response.body).not.toContain(h.fixture.users.extAuthority.phone);
@@ -260,6 +260,7 @@ registerDatabaseSuite('routes/platform-party-account-reads', (database) => {
       expect(Object.keys(body).sort()).toEqual(Object.keys(companyBody).sort());
       expect(Object.keys(body.party).sort()).toEqual(Object.keys(companyBody.party).sort());
       expect(Object.keys(account).sort()).toEqual(Object.keys(companyBody.accounts[0]!).sort());
+      expect(account.projectIds).toEqual(companyBody.accounts[0]!.projectIds);
     });
   });
 
