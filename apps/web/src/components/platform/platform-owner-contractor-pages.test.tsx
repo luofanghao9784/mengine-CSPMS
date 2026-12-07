@@ -229,7 +229,7 @@ describe("F-90-6 平台建设单位账号页", () => {
     expect(screen.getByRole("columnheader", { name: "旧联系方式" })).toBeInTheDocument()
     expect(screen.getByText("按所属公司维护建设单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "新增建设单位" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
   })
 
   it("新建必须选所属公司；选公司后加载项目、换公司清空项目并重取候选，口令只显示一次", async () => {
@@ -406,7 +406,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     const panel = within(await screen.findByRole("region", { name: `${CONTRACTOR_ROW.name} 的联系人账号` }))
     expect(fake.detail).toHaveBeenCalledWith(CONTRACTOR_ROW.id, "contractor", TENANT_A.id)
     expect(panel.getByRole("cell", { name: ACCOUNT.phoneMasked ?? "" })).toBeInTheDocument()
-    expect(panel.queryByRole("button", { name: "重置口令" })).not.toBeInTheDocument()
+    expect(panel.getByRole("button", { name: "重置口令" })).toBeInTheDocument()
 
     await user.click(panel.getByRole("button", { name: "新增联系人" }))
     const add = within(await screen.findByRole("dialog", { name: "新增联系人" }))
@@ -659,4 +659,165 @@ it("平台适配器读取项目候选及新建单位时只用显式目标公司"
     clearToken()
     vi.unstubAllGlobals()
   }
+})
+
+describe("F-90-3b 平台建设与施工单位编辑和重置口令", () => {
+  it.each([
+    { type: "owner", Page: PlatformOwnerPage, detail: OWNER_ROW },
+    { type: "contractor", Page: PlatformContractorPage, detail: CONTRACTOR_ROW },
+  ] as const)("$type 编辑和重置取点击行的公司，详情只用于回填资料", async ({ type, Page, detail }) => {
+    const user = userEvent.setup()
+    const previousTenantId = getApiActiveTenantId()
+    const first = {
+      id: detail.id,
+      tenantId: TENANT_A.id,
+      tenantName: TENANT_A.name,
+      type,
+      name: "（测试）甲名册单位",
+      regionCodes: null,
+      regionPath: null,
+      level: null,
+      isActive: true,
+      workerCount: 0,
+      projectCount: 0,
+      accountStatus: "opened",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }
+    const second = {
+      ...first,
+      id: "99999999-9999-4999-8999-999999999999",
+      name: "（测试）乙名册单位",
+      tenantId: TENANT_B.id,
+      tenantName: TENANT_B.name,
+      projectCount: 1,
+    }
+    const updatedName = "（测试）乙编辑后单位"
+    const oldCredit = "00000000000000000X"
+    const newCredit = "00000000000000000Y"
+    const temporaryPassword = "TestOnlyResetF90Case2345"
+    const json = (data: unknown, status = 200) => Response.json(data, { status })
+    let saved = false
+    const fetchMock = vi.fn(async (input: string, init: RequestInit) => {
+      const url = new URL(input, window.location.origin)
+      const tenantId = url.searchParams.get("tenantId")
+      if (url.pathname.endsWith("/platform/party-accounts")) {
+        const rows = [first, saved ? { ...second, name: updatedName } : second]
+        const items = tenantId === null ? rows : rows.filter((row) => row.tenantId === tenantId)
+        return json({ items, total: items.length, page: 1, pageSize: 10 })
+      }
+      if (url.pathname.endsWith("/platform/project-options") && tenantId === TENANT_B.id) {
+        return json({ items: [PROJECT_B], total: 1 })
+      }
+      const pathname = `/platform/parties/${second.id}`
+      if (!url.pathname.includes(pathname) || tenantId !== TENANT_B.id) {
+        return json({ code: "NOT_FOUND", message: "（测试）目标公司不匹配" }, 404)
+      }
+      const party = {
+        id: second.id,
+        type,
+        name: saved ? updatedName : second.name,
+        isActive: true,
+        accountStatus: "opened",
+        creditCode: type === "owner" ? (saved ? newCredit : oldCredit) : null,
+        region: null,
+        regionCodes: null,
+        regionPath: null,
+        level: null,
+        contactName: null,
+        contactPhone: null,
+        remark: null,
+        projectIds: [PROJECT_B.id],
+        projectCount: 1,
+        workerCount: 0,
+      }
+      if (url.pathname.endsWith(pathname) && init.method === "GET") {
+        return json({ party, legacyContact: null, accounts: [ACCOUNT], projects: [PROJECT_B] })
+      }
+      if (url.pathname.endsWith(pathname) && init.method === "PATCH") {
+        saved = true
+        return json({ ...party, name: updatedName })
+      }
+      if (url.pathname.endsWith(`${pathname}/contacts/${ACCOUNT.memberId}/reset-password`) && init.method === "POST") {
+        return json({ temporaryPassword })
+      }
+      return json({ code: "NOT_FOUND", message: "（测试）路径不匹配" }, 404)
+    })
+
+    setApiActiveTenantId(TENANT_A.id)
+    setToken("test-platform-f90-edit-reset", false)
+    vi.stubGlobal("fetch", fetchMock)
+    try {
+      render(<Page tenantsApi={createTenantsApi()} />)
+      expect(await screen.findByText(first.name)).toBeInTheDocument()
+      const row = await screen.findByRole("row", { name: new RegExp(second.name, "u") })
+      await user.click(within(row).getByRole("button", { name: "编辑" }))
+      const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
+      const tenant = dialog.getByRole("textbox", { name: "所属公司" })
+      expect(tenant).toHaveValue(TENANT_B.name)
+      expect(tenant).toHaveAttribute("readonly")
+      expect(dialog.queryByRole("switch", { name: "启用该单位" })).not.toBeInTheDocument()
+      const project = await dialog.findByRole("checkbox", { name: /关联项目.*项目乙/u })
+      expect(project).toBeChecked()
+      const name = dialog.getByRole("textbox", { name: "单位名称" })
+      await user.clear(name)
+      await user.type(name, updatedName)
+      if (type === "owner") {
+        const credit = dialog.getByRole("textbox", { name: "统一社会信用代码" })
+        expect(credit).toHaveValue(oldCredit)
+        await user.clear(credit)
+        await user.type(credit, newCredit)
+      }
+      await user.click(dialog.getByRole("button", { name: "保存" }))
+      const updatedRow = await screen.findByRole("row", { name: new RegExp(updatedName, "u") })
+      expect(within(updatedRow).getByRole("cell", { name: TENANT_B.name })).toBeInTheDocument()
+      const patches = fetchMock.mock.calls.filter(([, init]) => init.method === "PATCH")
+      expect(patches).toHaveLength(1)
+      const [patchUrl, patchInit] = patches[0]!
+      expect(new URL(patchUrl, window.location.origin).searchParams.get("tenantId")).toBe(TENANT_B.id)
+      expect(new Headers(patchInit.headers).has("X-Tenant-Id")).toBe(false)
+      expect(JSON.parse(String(patchInit.body))).toStrictEqual({
+        name: updatedName,
+        remark: null,
+        region: null,
+        projectIds: [PROJECT_B.id],
+        ...(type === "owner" ? { creditCode: newCredit } : {}),
+      })
+
+      await user.click(within(updatedRow).getByRole("button", { name: "联系人" }))
+      const panel = within(await screen.findByRole("region", { name: `${updatedName} 的联系人账号` }))
+      await user.click(panel.getByRole("button", { name: "重置口令" }))
+      const confirm = within(await screen.findByRole("dialog", { name: "重置联系人口令？" }))
+      expect(confirm.getByText(/旧口令与现有登录会立即失效/u)).toBeInTheDocument()
+      expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0)
+      await user.click(confirm.getByRole("button", { name: "确认重置" }))
+      const credential = within(await screen.findByRole("dialog", { name: "临时口令（仅显示一次）" }))
+      expect(credential.getByTestId("one-time-password")).toHaveTextContent(temporaryPassword)
+      expect(screen.getAllByText(temporaryPassword)).toHaveLength(1)
+      const resets = fetchMock.mock.calls.filter(([, init]) => init.method === "POST")
+      expect(resets).toHaveLength(1)
+      const [resetUrl, resetInit] = resets[0]!
+      expect(resetUrl).toContain(`/platform/parties/${second.id}/contacts/${ACCOUNT.memberId}/reset-password?type=${type}&tenantId=${TENANT_B.id}`)
+      expect(new Headers(resetInit.headers).has("X-Tenant-Id")).toBe(false)
+      expect(window.location.href).not.toContain(temporaryPassword)
+      expect(JSON.stringify(window.localStorage)).not.toContain(temporaryPassword)
+      expect(JSON.stringify(window.sessionStorage)).not.toContain(temporaryPassword)
+      await user.click(credential.getByRole("button", { name: "我已记录" }))
+      expect(screen.queryByText(temporaryPassword)).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole("combobox", { name: "按所属公司筛选" }))
+      await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+      await waitFor(() => expect(screen.queryByText(updatedName)).not.toBeInTheDocument())
+      await user.click(screen.getByRole("combobox", { name: "按所属公司筛选" }))
+      await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+      const secondRow = await screen.findByRole("row", { name: new RegExp(updatedName, "u") })
+      await user.click(within(secondRow).getByRole("button", { name: "联系人" }))
+      expect(await screen.findByRole("region", { name: `${updatedName} 的联系人账号` })).toBeInTheDocument()
+      expect(screen.queryByTestId("one-time-password")).not.toBeInTheDocument()
+      expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(1)
+    } finally {
+      setApiActiveTenantId(previousTenantId)
+      clearToken()
+      vi.unstubAllGlobals()
+    }
+  })
 })

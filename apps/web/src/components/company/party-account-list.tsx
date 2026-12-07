@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Plus, Trash2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
@@ -52,7 +52,7 @@ export interface PartyAccountListProps {
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects: readonly PartyAccountListProject[]
   readonly canManage: boolean
-  /** 平台侧暂不提供重置口令（随 F-90-3b），按能力开关隐藏。 */
+  /** 联系人重置口令能力。 */
   readonly canResetPassword?: boolean
   readonly api?: PartyAccountListApi
   readonly onReload: () => void
@@ -115,6 +115,14 @@ export function PartyAccountList({
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null)
+  const mounted = useRef(false)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   const selectedAccounts = accounts.filter((account) => selected.has(account.memberId))
 
@@ -155,6 +163,8 @@ export function PartyAccountList({
                 partyType,
                 confirmTarget.account.memberId,
               )
+        // 平台切公司或离开页面后，旧请求不能展示口令，也不能重新展开旧名册行。
+        if (tenantId !== undefined && !mounted.current) return
         if (!result.ok) {
           setConfirmError(errorMessage(result.error))
           return

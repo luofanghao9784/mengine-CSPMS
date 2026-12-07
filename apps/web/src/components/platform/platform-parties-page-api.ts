@@ -88,11 +88,11 @@ function typeAndTenantQuery(type: PartyType, tenantId: string | undefined): stri
   return params.toString()
 }
 
-function unsupported(): ApiResult<never> {
+function missingTargetTenant(): ApiResult<never> {
   return {
     ok: false,
-    error: new ApiError("当前页面暂不支持该平台操作", {
-      code: "UNSUPPORTED",
+    error: new ApiError("缺少目标公司", {
+      code: "INVALID_REQUEST",
       status: 400,
       requestId: "platform-parties-page",
     }),
@@ -173,14 +173,12 @@ export function createPlatformPartiesPageApi(): PartiesPageApi {
         body: payload,
       }),
     update: (partyId, type, payload: Partial<PartyWritePayload>, tenantId) => {
-      // 平台本期只提供启停（F-90-3），单位资料编辑随 F-90-3b，页面已隐藏编辑入口。
-      const keys = Object.keys(payload)
-      if (keys.length !== 1 || payload.isActive === undefined) {
-        return Promise.resolve(unsupported())
-      }
+      if (!tenantId) return Promise.resolve(missingTargetTenant())
+      const statusOnly = Object.keys(payload).length === 1 && payload.isActive !== undefined
+      const suffix = statusOnly ? "/status" : ""
       return apiRequest<PartyListItem>(
-        `/platform/parties/${partyId}/status?${typeAndTenantQuery(type, tenantId)}`,
-        { method: "PATCH", body: { isActive: payload.isActive } },
+        `/platform/parties/${partyId}${suffix}?${typeAndTenantQuery(type, tenantId)}`,
+        { method: "PATCH", body: payload },
       )
     },
     delete: (partyId, type, tenantId) =>
@@ -198,6 +196,13 @@ export function createPlatformPartiesPageApi(): PartiesPageApi {
         `/platform/parties/${partyId}/contacts/${memberId}?${typeAndTenantQuery(type, tenantId)}`,
         { method: "PATCH", body },
       ),
+    resetPassword: (partyId, type, memberId, tenantId) => {
+      if (!tenantId) return Promise.resolve(missingTargetTenant())
+      return apiRequest<{ readonly temporaryPassword: string }>(
+        `/platform/parties/${partyId}/contacts/${memberId}/reset-password?${typeAndTenantQuery(type, tenantId)}`,
+        { method: "POST" },
+      )
+    },
     setContactActive: (partyId, type, memberId, isActive, tenantId) =>
       apiRequest<{ readonly account: PartyAccount }>(
         `/platform/parties/${partyId}/contacts/${memberId}/status?${typeAndTenantQuery(

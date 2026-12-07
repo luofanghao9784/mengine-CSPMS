@@ -236,8 +236,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
       )
     })
 
-    // 单位资料编辑随 F-90-3b，平台页不显示单位「编辑」入口。
-    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
 
     await user.click(screen.getByRole("switch", { name: `${ROWS[0]!.name} 启用状态` }))
     await user.click(await screen.findByRole("button", { name: "确认停用" }))
@@ -344,7 +343,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     expect(screen.queryByText("TestOnlyTempPass2345")).not.toBeInTheDocument()
   })
 
-  it("展开联系人可加/改/启停/删除，目标公司取该行 tenantId；平台不显示重置口令", async () => {
+  it("展开联系人显示重置口令，新增联系人使用名册行的 tenantId", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi({
       list: async (params) => ({
@@ -363,7 +362,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     await user.click(screen.getByRole("button", { name: "联系人" }))
     const panel = await screen.findByRole("region", { name: `${ROWS[0]!.name} 的联系人账号` })
     expect(within(panel).getByText(ACCOUNT.name)).toBeInTheDocument()
-    expect(within(panel).queryByRole("button", { name: "重置口令" })).not.toBeInTheDocument()
+    expect(within(panel).getByRole("button", { name: "重置口令" })).toBeInTheDocument()
 
     await user.click(within(panel).getByRole("button", { name: "新增联系人" }))
     const dialog = await screen.findByRole("dialog")
@@ -426,6 +425,143 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
       expect(url).toContain("/platform/party-accounts?")
       expect(url).toContain("type=authority")
       expect(url).toContain("level=2")
+    } finally {
+      clearToken()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe("F-90-3b 平台主管部门编辑与重置口令", () => {
+  it("市级编辑必须选到市，按乙公司名册行保存；切到省级清除重置口令", async () => {
+    const user = userEvent.setup()
+    const [base] = ROWS
+    const first = {
+      ...base!,
+      name: "（测试）甲主管部门",
+      level: 2,
+      regionCodes: ["11", "1101"],
+    }
+    const second = {
+      ...first,
+      id: "88888888-8888-4888-8888-888888888888",
+      tenantId: TENANT_B.id,
+      tenantName: TENANT_B.name,
+      name: "（测试）乙主管部门",
+    }
+    const updatedName = "（测试）乙主管部门新名称"
+    const temporaryPassword = "TestOnlyAuthorityReset5678"
+    const json = (data: unknown, status = 200) => Response.json(data, { status })
+    let saved = false
+    const fetchMock = vi.fn(async (input: string, init: RequestInit) => {
+      const url = new URL(input, window.location.origin)
+      const tenantId = url.searchParams.get("tenantId")
+      if (url.pathname.endsWith("/platform/party-accounts")) {
+        const items = url.searchParams.get("level") === "1"
+          ? [base]
+          : [first, saved ? { ...second, name: updatedName } : second]
+        return json({ items, total: items.length, page: 1, pageSize: 10 })
+      }
+      if (url.pathname.endsWith("/platform/party-regions")) {
+        const parent = url.searchParams.get("parent")
+        return json({
+          ...REGION_OPTIONS,
+          items: parent === "31"
+            ? [{ code: "3101", name: "市辖区", hasChildren: true }]
+            : parent === "11"
+              ? [{ code: "1101", name: "市辖区", hasChildren: true }]
+              : [...REGION_OPTIONS.items, { code: "31", name: "上海市", hasChildren: true }],
+        })
+      }
+      const pathname = `/platform/parties/${second.id}`
+      if (!url.pathname.includes(pathname) || tenantId !== TENANT_B.id) {
+        return json({ code: "NOT_FOUND", message: "（测试）目标公司不匹配" }, 404)
+      }
+      const party = {
+        id: second.id,
+        type: "authority",
+        name: saved ? updatedName : second.name,
+        creditCode: null,
+        region: null,
+        regionCodes: saved ? ["31", "3101"] : ["11", "1101"],
+        regionPath: [
+          saved ? { code: "31", name: "上海市" } : { code: "11", name: "北京市" },
+          saved ? { code: "3101", name: "市辖区" } : { code: "1101", name: "市辖区" },
+        ],
+        level: 2,
+        contactName: null,
+        contactPhone: null,
+        remark: null,
+        isActive: true,
+        projectIds: [],
+        projectCount: 0,
+        workerCount: 0,
+        accountStatus: "opened",
+      }
+      if (url.pathname.endsWith(pathname) && init.method === "GET") {
+        return json({ party, legacyContact: null, accounts: [ACCOUNT], projects: [] })
+      }
+      if (url.pathname.endsWith(pathname) && init.method === "PATCH") {
+        saved = true
+        return json({ ...party, name: updatedName })
+      }
+      if (url.pathname.endsWith(`${pathname}/contacts/${ACCOUNT.memberId}/reset-password`) && init.method === "POST") {
+        return json({ temporaryPassword })
+      }
+      return json({ code: "NOT_FOUND", message: "（测试）路径不匹配" }, 404)
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-platform-authority-edit-reset", false)
+    const tenantsApi = createTenantsApi()
+    try {
+      const view = render(<PlatformAuthorityPage level={2} tenantsApi={tenantsApi} />)
+      expect(await screen.findByText(first.name)).toBeInTheDocument()
+      const row = await screen.findByRole("row", { name: new RegExp(second.name, "u") })
+      await user.click(within(row).getByRole("button", { name: "编辑" }))
+      const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
+      expect(dialog.getByRole("textbox", { name: "所属公司" })).toHaveValue(TENANT_B.name)
+      expect(dialog.getByRole("textbox", { name: "所属公司" })).toHaveAttribute("readonly")
+      expect(dialog.queryByRole("combobox", { name: "地区 区级" })).not.toBeInTheDocument()
+      const name = dialog.getByRole("textbox", { name: "单位名称" })
+      await user.clear(name)
+      await user.type(name, updatedName)
+
+      await user.click(dialog.getByRole("combobox", { name: "地区 省级" }))
+      await user.click(await screen.findByRole("option", { name: "上海市" }))
+      await user.click(dialog.getByRole("button", { name: "保存" }))
+      expect(await dialog.findByText("地区须选择到省级、市级")).toBeInTheDocument()
+      expect(fetchMock.mock.calls.filter(([, init]) => init.method === "PATCH")).toHaveLength(0)
+
+      await waitFor(() => expect(dialog.getByRole("combobox", { name: "地区 市级" })).toBeEnabled())
+      await user.click(dialog.getByRole("combobox", { name: "地区 市级" }))
+      await user.click(await screen.findByRole("option", { name: "市辖区" }))
+      await user.click(dialog.getByRole("button", { name: "保存" }))
+      const updated = await screen.findByRole("row", { name: new RegExp(updatedName, "u") })
+      expect(within(updated).getByRole("cell", { name: TENANT_B.name })).toBeInTheDocument()
+      const patches = fetchMock.mock.calls.filter(([, init]) => init.method === "PATCH")
+      expect(patches).toHaveLength(1)
+      expect(patches[0]![0]).toContain(`/platform/parties/${second.id}?type=authority&tenantId=${TENANT_B.id}`)
+      expect(JSON.parse(String(patches[0]![1].body))).toStrictEqual({
+        name: updatedName,
+        remark: null,
+        regionCodes: ["31", "3101"],
+      })
+
+      await user.click(within(updated).getByRole("button", { name: "联系人" }))
+      const panel = within(await screen.findByRole("region", { name: `${updatedName} 的联系人账号` }))
+      await user.click(panel.getByRole("button", { name: "重置口令" }))
+      await user.click(await screen.findByRole("button", { name: "确认重置" }))
+      expect(await screen.findByTestId("one-time-password")).toHaveTextContent(temporaryPassword)
+      const resets = fetchMock.mock.calls.filter(([, init]) => init.method === "POST")
+      expect(resets).toHaveLength(1)
+      expect(resets[0]![0]).toContain(`/platform/parties/${second.id}/contacts/${ACCOUNT.memberId}/reset-password?type=authority&tenantId=${TENANT_B.id}`)
+
+      view.rerender(<PlatformAuthorityPage level={1} tenantsApi={tenantsApi} />)
+      expect(await screen.findByText(base!.name)).toBeInTheDocument()
+      expect(screen.queryByText(temporaryPassword)).not.toBeInTheDocument()
+      view.rerender(<PlatformAuthorityPage level={2} tenantsApi={tenantsApi} />)
+      expect(await screen.findByText(updatedName)).toBeInTheDocument()
+      expect(screen.queryByTestId("one-time-password")).not.toBeInTheDocument()
     } finally {
       clearToken()
       vi.unstubAllGlobals()

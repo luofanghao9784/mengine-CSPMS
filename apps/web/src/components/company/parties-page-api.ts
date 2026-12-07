@@ -59,12 +59,12 @@ export interface PartiesPageApi extends PartyAccountOperations {
   list(params: PartiesPageListParams): Promise<ApiResult<PartyListResponse>>
   detail(partyId: string, type: PartyType, tenantId?: string): Promise<ApiResult<PartyDetail>>
   create(payload: PartiesPageCreatePayload, tenantId?: string): Promise<ApiResult<PartyCreateResult>>
-  /** 公司侧可编辑单位资料；平台侧未提供该接口，页面按能力开关隐藏。 */
+  /** 平台调用必须传入名册行的公司 ID。 */
   update?(
     partyId: string,
     type: PartyType,
     payload: Partial<PartyWritePayload>,
-    tenantId?: string,
+    tenantId: string | undefined,
   ): Promise<ApiResult<PartyListItem>>
   delete(partyId: string, type: PartyType, tenantId?: string): Promise<ApiResult<undefined>>
 }
@@ -97,12 +97,12 @@ export interface PartyAccountOperations {
     memberId: string,
     tenantId?: string,
   ): Promise<ApiResult<undefined>>
-  /** 平台侧不提供重置口令（随 F-90-3b）；页面按能力开关隐藏。 */
+  /** 平台调用必须传入名册行的公司 ID。 */
   resetPassword?(
     partyId: string,
     type: PartyType,
     memberId: string,
-    tenantId?: string,
+    tenantId: string | undefined,
   ): Promise<ApiResult<{ readonly temporaryPassword: string }>>
   /** 表单项目候选：公司侧取当前公司全量项目；平台侧按显式目标公司取。 */
   listProjectOptions(tenantId?: string): Promise<ApiResult<readonly CompanyProjectOption[]>>

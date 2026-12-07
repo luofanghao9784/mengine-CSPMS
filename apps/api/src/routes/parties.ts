@@ -76,7 +76,7 @@ export const createPartyBodySchema = z.object({
   firstContact: firstContactSchema.optional(),
 });
 
-const patchPartyBodySchema = z.object({
+export const patchPartyBodySchema = z.object({
   type: partyTypeSchema.optional(),
   name: z.string().trim().min(1).max(120).optional(),
   creditCode: nullableText(64),

@@ -64,9 +64,9 @@ export interface PartiesPagePlatformConfig {
   readonly tenants: readonly PartiesPageTenantOption[]
   /** 平台管理员默认可管理；测试可显式关闭。 */
   readonly canManage?: boolean
-  /** 单位资料编辑随 F-90-3b，平台默认隐藏。 */
+  /** 平台单位资料编辑能力。 */
   readonly canEditParty?: boolean
-  /** 联系人重置口令随 F-90-3b，平台默认隐藏。 */
+  /** 平台联系人重置口令能力。 */
   readonly canResetContactPassword?: boolean
 }
 
@@ -94,15 +94,15 @@ function textOrNull(value: string | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed
 }
 
-function buildFields(tab: PartyType, requireTenant: boolean): FormDialogField[] {
+function buildFields(tab: PartyType, platformMode: boolean, isEditing: boolean): FormDialogField[] {
   const fields: FormDialogField[] = []
-  if (requireTenant) {
+  if (platformMode) {
     fields.push({
       id: "tenant",
       groupId: "basic",
       label: "所属公司",
-      type: "select",
-      required: true,
+      type: isEditing ? "custom" : "select",
+      required: !isEditing,
       requiredMessage: "请选择所属公司",
     })
   }
@@ -154,13 +154,13 @@ function buildWritePayload(
   tab: PartyType,
   values: FormDialogValues,
   projectIds: readonly string[],
-  isActive: boolean,
+  isActive: boolean | undefined,
   authorityRegionCodes: readonly string[] | null | undefined,
 ): Omit<PartyWritePayload, "type"> {
   const payload: Omit<PartyWritePayload, "type"> = {
     name: values.name?.trim() ?? "",
     remark: textOrNull(values.remark),
-    isActive,
+    ...(isActive === undefined ? {} : { isActive }),
   }
   if (tab === "authority") {
     // 行业主管部门：旧 region 文本只读保留，只有用户动过级联才携带 regionCodes。
@@ -398,6 +398,10 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     expandRequestRef.current += 1
     setExpanded(null)
     setActionError(undefined)
+    if (platformMode && !row.tenantId) {
+      setActionError("缺少目标公司")
+      return
+    }
     // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
     const result = await api.detail(row.id, row.type, row.tenantId)
     // 等待期间用户已新增、改点另一行、切 tab 或关闭表单时，过期响应一律丢弃。
@@ -407,7 +411,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       return
     }
     const party = result.data.party
-    setEditing(party)
+    // 名册提供单位归属，详情提供可编辑资料。
+    setEditing(platformMode ? { ...party, tenantId: row.tenantId, tenantName: row.tenantName } : party)
     setValues(valuesFromRow(party))
     setSelectedProjectIds([...party.projectIds])
     setFormActive(party.isActive)
@@ -529,7 +534,9 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
-    const targetTenantId = platformMode ? (editing?.tenantId ?? formValues.tenant) : undefined
+    const targetTenantId = platformMode
+      ? (editing === null ? formValues.tenant : editing.tenantId)
+      : undefined
     if (platformMode && !targetTenantId) {
       setFormError("请选择所属公司")
       return false
@@ -544,20 +551,14 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       }
     }
     // 需要项目候选的表单（关联项目/首联系人项目）在最新列表未就绪时禁止提交。
-    const requiresProjects = platformMode
-      ? formType !== "authority" ||
-        firstContactName.trim().length > 0 ||
-        firstContactPhone.trim().length > 0 ||
-        firstContactProjectIds.length > 0
-      : editing === null || formType !== "authority"
-    if (requiresProjects && formProjectsState !== "ready") {
+    if (formRequiresProjects && formProjectsState !== "ready") {
       setFormError(
         platformMode ? "所选公司项目尚未加载完成，请稍后重试" : "当前公司项目尚未加载完成，请稍后重试",
       )
       return false
     }
     const authorityRegionCodes =
-      formType !== "authority" || (!regionTouched && !platformMode)
+      formType !== "authority" || (!regionTouched && !(platformMode && editing === null))
         ? undefined
         : regionCodes.length === 0
           ? null
@@ -577,7 +578,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         formType,
         formValues,
         selectedProjectIds,
-        formActive,
+        platformMode && editing !== null ? undefined : formActive,
         authorityRegionCodes,
       ),
       ...(firstContact === null ? {} : { firstContact }),
@@ -832,21 +833,21 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }, [canEditParty, canManage, expanded?.party.id, platformMode, tab])
 
   const formType = editing?.type ?? fixedType ?? tab
-  const requireTenant = platformMode && editing === null
-  const formFields = useMemo(() => buildFields(formType, requireTenant), [formType, requireTenant])
+  const isEditing = editing !== null
+  const formFields = useMemo(
+    () => buildFields(formType, platformMode, isEditing),
+    [formType, isEditing, platformMode],
+  )
   const formGroups = [{ id: "basic", title: "基本信息" }]
   const projectSelectable = formType !== "authority"
-  const projectTenantId = editing?.tenantId ?? formTenantId
+  const projectTenantId = editing === null ? formTenantId : editing.tenantId
+  const hasFirstContactInput = firstContactName.trim().length > 0 ||
+    firstContactPhone.trim().length > 0 || firstContactProjectIds.length > 0
   // 先允许表单提示必选公司，选定后才用项目候选加载状态限制提交。
   const formRequiresProjects =
     formOpen &&
-    (!platformMode || projectTenantId.length > 0) &&
-    (platformMode
-      ? formType !== "authority" ||
-        firstContactName.trim().length > 0 ||
-        firstContactPhone.trim().length > 0 ||
-        firstContactProjectIds.length > 0
-      : editing === null || formType !== "authority")
+    (!platformMode || Boolean(projectTenantId)) &&
+    (projectSelectable || (!isEditing && (!platformMode || hasFirstContactInput)))
   const typeLabel = TABS.find((item) => item.value === tab)?.label ?? ""
   const platformHeading = fixedType === "authority" ? `${levelText(fixedLevel ?? null)}${typeLabel}` : typeLabel
   const pageHeading = platformMode ? platformHeading : "参建单位"
@@ -988,7 +989,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             ? `新增${platformMode ? platformHeading : typeLabel}`
             : "编辑参建单位"
         }
-        description={platformMode ? "显式选择所属公司后维护单位资料与联系人账号。" : "单位资料与项目关联。"}
+        description={platformMode && !isEditing ? "显式选择所属公司后维护单位资料与联系人账号。" : "单位资料与项目关联。"}
         groups={formGroups}
         fields={formFields}
         values={values}
@@ -1000,6 +1001,11 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         disableSubmit={formRequiresProjects && formProjectsState !== "ready"}
         renderField={(field, context) => {
           if (field.id === "tenant" && platformMode) {
+            if (editing !== null) {
+              const tenantName = editing.tenantName ??
+                tenantOptions.find((tenant) => tenant.id === editing.tenantId)?.name
+              return <Input id={context.fieldId} value={tenantName ?? editing.tenantId ?? ""} readOnly />
+            }
             return (
               <div className="space-y-1.5">
                 <Select<string>
@@ -1191,20 +1197,24 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               </div>
             </div>
           ) : null}
-          <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
-            <span className="text-sm">启用该单位</span>
-            <Switch
-              aria-label="启用该单位"
-              checked={formActive}
-              onCheckedChange={(checked) => {
-                setFormActive(checked)
-                setDirty(true)
-              }}
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">
-            停用后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。
-          </p>
+          {!platformMode || !isEditing ? (
+            <>
+              <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
+                <span className="text-sm">启用该单位</span>
+                <Switch
+                  aria-label="启用该单位"
+                  checked={formActive}
+                  onCheckedChange={(checked) => {
+                    setFormActive(checked)
+                    setDirty(true)
+                  }}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                停用后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。
+              </p>
+            </>
+          ) : null}
         </div>
       </FormDialog>
 
