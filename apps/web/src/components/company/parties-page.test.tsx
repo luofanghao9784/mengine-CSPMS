@@ -670,9 +670,9 @@ describe("F-36 参建单位页面", () => {
     // 未动地区选择：不携带 regionCodes，也不回写旧 region 文本。
     expect(payload).not.toHaveProperty("region")
     expect(payload).not.toHaveProperty("regionCodes")
+    expect(payload).not.toHaveProperty("isActive")
     expect(payload).toMatchObject({
       name: "测试-主管部门改名（演示）",
-      isActive: true,
     })
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "编辑参建单位" })).not.toBeInTheDocument()
@@ -707,10 +707,79 @@ describe("F-36 参建单位页面", () => {
     expect(call?.[1]).toBe("contractor")
     const payload = call?.[2]
     expect(payload).not.toHaveProperty("type")
-    expect(payload).toMatchObject({
+    expect(payload).toStrictEqual({
       isActive: true,
       projectIds: [PROJECTS[0]!.id],
     })
+  })
+
+  it("公司侧编辑打开后他处新增项目，只改名称时只提交名称", async () => {
+    const user = userEvent.setup()
+    let party = ROWS.owner
+    vi.mocked(getCompanyPartyDetail).mockImplementation(async () => ({
+      ok: true,
+      data: { party, legacyContact: null, accounts: [], projects: [] },
+    }))
+    vi.mocked(updateCompanyParty).mockImplementation(async (_id, _type, payload) => {
+      party = { ...party, ...payload }
+      return { ok: true, data: party }
+    })
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(screen.getByRole("tab", { name: "建设单位" }))
+    await screen.findByText(ROWS.owner.name)
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+
+    const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
+    const projectB = await dialog.findByRole("checkbox", { name: /关联项目.*演示项目-乙/ })
+    party = { ...party, projectIds: [PROJECTS[0]!.id, PROJECTS[1]!.id] }
+    expect(projectB).not.toBeChecked()
+    const name = "（测试）建设单位并发改名"
+    await user.clear(dialog.getByRole("textbox", { name: "单位名称" }))
+    await user.paste(name)
+    await user.click(dialog.getByRole("button", { name: "保存" }))
+
+    expect(updateCompanyParty).toHaveBeenCalledExactlyOnceWith(ROWS.owner.id, "owner", { name })
+    expect(party.projectIds).toStrictEqual([PROJECTS[0]!.id, PROJECTS[1]!.id])
+  })
+
+  it("公司侧编辑改项目才提交项目集合，清空时提交空数组", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(screen.getByRole("tab", { name: "施工单位" }))
+    await screen.findByText(ROWS.contractor.name)
+    const dialogName = "编辑参建单位"
+    await user.click(screen.getByRole("button", { name: "编辑" }))
+    const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
+    await user.click(await dialog.findByRole("checkbox", { name: /关联项目.*演示项目-乙/ }))
+    await user.click(dialog.getByRole("button", { name: "保存" }))
+
+    const projectIds = [PROJECTS[0]!.id]
+    expect(updateCompanyParty).toHaveBeenNthCalledWith(1, ROWS.contractor.id, "contractor", { projectIds })
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+    vi.mocked(getCompanyPartyDetail).mockResolvedValueOnce({
+      ok: true,
+      data: { party: { ...ROWS.contractor, projectIds }, legacyContact: null, accounts: [], projects: [] },
+    })
+    await user.click(await screen.findByRole("button", { name: "编辑" }))
+    const reopened = within(await screen.findByRole("dialog", { name: dialogName }))
+    await user.click(await reopened.findByRole("checkbox", { name: /关联项目.*演示项目-甲/ }))
+    await user.click(reopened.getByRole("button", { name: "保存" }))
+
+    expect(updateCompanyParty).toHaveBeenNthCalledWith(2, ROWS.contractor.id, "contractor", { projectIds: [] })
+    expect(updateCompanyParty).toHaveBeenCalledTimes(2)
+  })
+
+  it("公司侧编辑无任何改动时关闭弹窗且不发请求", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(await screen.findByRole("button", { name: "编辑" }))
+    const dialogName = "编辑参建单位"
+    const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
+
+    await user.click(dialog.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+    expect(updateCompanyParty).not.toHaveBeenCalled()
   })
 
   it("删除需二次确认，确认后调用删除接口", async () => {
@@ -828,6 +897,12 @@ describe("F-36 参建单位页面", () => {
       }),
     ).toBeChecked()
 
+    // 只新增勾选甲项目：载荷相对详情快照只含项目集合（详情为乙），其余未改字段全部省略。
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      }),
+    )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(updateCompanyParty).toHaveBeenCalledTimes(1)
@@ -839,12 +914,13 @@ describe("F-36 参建单位页面", () => {
     expect(payload).not.toHaveProperty("type")
     expect(payload).not.toHaveProperty("contactPhone")
     expect(payload).not.toHaveProperty("contactName")
-    expect(payload).toMatchObject({
-      name: "测试-详情回填施工单位（测试）",
-      remark: "测试-详情备注（测试）",
-      isActive: true,
-      projectIds: [PROJECTS[1]!.id],
+    expect(payload).not.toHaveProperty("name")
+    expect(payload).not.toHaveProperty("remark")
+    expect(payload).not.toHaveProperty("isActive")
+    expect(payload).toEqual({
+      projectIds: expect.arrayContaining([PROJECTS[0]!.id, PROJECTS[1]!.id]),
     })
+    expect((payload as { projectIds: string[] }).projectIds).toHaveLength(2)
   })
 
   it("详情加载失败（含 404）显示错误且不打开空表单", async () => {
@@ -1037,6 +1113,10 @@ describe("F-36 参建单位页面", () => {
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     expect(within(dialog).getByLabelText(/单位名称/)).toHaveValue("测试-乙详情（测试）")
 
+    const nameInput = within(dialog).getByLabelText(/单位名称/)
+    await user.clear(nameInput)
+    await user.click(nameInput)
+    await user.paste("测试-乙详情改名（测试）")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(updateCompanyParty).toHaveBeenCalledTimes(1)
@@ -1044,7 +1124,7 @@ describe("F-36 参建单位页面", () => {
     const call = vi.mocked(updateCompanyParty).mock.calls[0]
     expect(call?.[0]).toBe("party-authority-b")
     expect(call?.[1]).toBe("authority")
-    expect(call?.[2]).toMatchObject({ name: "测试-乙详情（测试）" })
+    expect(call?.[2]).toEqual({ name: "测试-乙详情改名（测试）" })
   })
 
   it("CSP-321 对调改名：联系人项目授权按最新名称展示并提交对应项目 ID", async () => {

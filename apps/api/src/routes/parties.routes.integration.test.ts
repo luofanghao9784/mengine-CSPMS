@@ -794,6 +794,55 @@ describe('F-36 参建单位接口', () => {
       });
     });
 
+    it('CSP-344：公司管理员只改名称时保留他处新增的关联与原资料', async () => {
+      await withPartiesApp(database, 'patch_changed_fields', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const adminHeaders = headers(tokens.admin, tenantA.tenantId);
+        const originalFields = {
+          remark: '（测试）原备注',
+          region: '（测试）原地区',
+          creditCode: VALID_CREDIT_CODE,
+        };
+        const created = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'owner',
+          name: '（测试）并发编辑建设单位',
+          ...originalFields,
+          projectIds: [tenantA.projectAId],
+        });
+        expect(created.projectIds).toEqual([tenantA.projectAId]);
+
+        const url = `/company/parties/${created.id}?type=owner`;
+        const projectIds = [tenantA.projectAId, tenantA.projectBId].sort();
+        const linked = await handle.app.inject({
+          method: 'PATCH', url, headers: adminHeaders, payload: { projectIds },
+        });
+        expect(linked.statusCode).toBe(200);
+        expect([...linked.json<PartyBody>().projectIds].sort()).toEqual(projectIds);
+
+        const name = '（测试）并发编辑后新名称';
+        const renamed = await handle.app.inject({
+          method: 'PATCH', url, headers: adminHeaders, payload: { name },
+        });
+        expect(renamed.statusCode).toBe(200);
+        const body = renamed.json<PartyBody>();
+        expect(body).toMatchObject({ name, ...originalFields });
+        expect([...body.projectIds].sort()).toEqual(projectIds);
+
+        const party = await db.query<Pick<PartyBody, 'name' | 'remark' | 'region' | 'creditCode'>>(
+          `SELECT name, remark, region, credit_code AS "creditCode"
+           FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, created.id],
+        );
+        expect(party.rows).toEqual([{ name, ...originalFields }]);
+        const links = await db.query<{ project_id: string }>(
+          `SELECT project_id FROM project_parties
+           WHERE tenant_id = $1 AND party_id = $2 ORDER BY project_id`,
+          [tenantA.tenantId, created.id],
+        );
+        expect(links.rows.map((row) => row.project_id)).toEqual(projectIds);
+      });
+    });
+
     it('验收 5：无挂靠可删并清理关联，有挂靠成员 409', async () => {
       await withPartiesApp(database, 'delete', async ({ db, handle, fixture, tokens }) => {
         const { tenantA } = fixture;
