@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { describeRegionCodes } from '../data/authority-regions.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import {
@@ -53,6 +54,8 @@ const listQuerySchema = z.object({
 
 /** 列表字段白名单：只返回只读名册需要的字段，不返回联系电话、口令或平台标记。 */
 function listItemResponse(item: PlatformPartyAccountListItem) {
+  const regionCodes =
+    item.regionCodes === null || item.regionCodes.length === 0 ? null : [...item.regionCodes];
   return {
     id: item.id,
     tenantId: item.tenantId,
@@ -62,7 +65,8 @@ function listItemResponse(item: PlatformPartyAccountListItem) {
     isActive: item.isActive,
     accountStatus: item.accountStatus,
     workerCount: item.workerCount,
-    regionCodes: item.regionCodes === null ? null : [...item.regionCodes],
+    regionCodes,
+    regionPath: regionCodes === null ? null : describeRegionCodes(regionCodes),
     level: item.level,
     projectCount: item.projectCount,
     createdAt: item.createdAt,

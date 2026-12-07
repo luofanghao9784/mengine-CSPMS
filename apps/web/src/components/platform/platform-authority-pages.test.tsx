@@ -16,12 +16,14 @@ import type {
   PartyRegionChildrenResponse,
 } from "@/lib/api/parties"
 import type { ApiResult } from "@/lib/api/client"
+import { clearToken, setToken } from "@/lib/api/token-store"
 import type {
   PlatformTenantList,
   PlatformTenantRow,
   PlatformTenantsApi,
 } from "./platform-tenant-accounts-api"
 import { PlatformAuthorityPage } from "./platform-authority-pages"
+import { createPlatformPartiesPageApi } from "./platform-parties-page-api"
 
 const TENANT_A = { id: "11111111-1111-4111-8111-111111111111", name: "测试-甲公司（测试）" }
 const TENANT_B = { id: "22222222-2222-4222-8222-222222222222", name: "测试-乙公司（测试）" }
@@ -375,5 +377,56 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
         TENANT_A.id,
       )
     })
+  })
+
+  it("真实名册形状经平台适配器归一化后渲染，缺资料字段也不崩溃", async () => {
+    const rosterItem = {
+      id: "77777777-7777-4777-8777-777777777777",
+      tenantId: TENANT_A.id,
+      tenantName: TENANT_A.name,
+      type: "authority",
+      name: "测试-真实名册主管部门（测试）",
+      isActive: true,
+      accountStatus: "unopened",
+      workerCount: 0,
+      regionCodes: ["11", "1101"],
+      regionPath: [
+        { code: "11", name: "北京市" },
+        { code: "1101", name: "市辖区" },
+      ],
+      level: 2,
+      projectCount: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }
+    const fetchMock = vi.fn(async (_input: string, _init?: RequestInit) =>
+      new Response(
+        JSON.stringify({ items: [rosterItem], total: 1, page: 1, pageSize: 10 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-platform-authority-token-0123456789", false)
+    try {
+      render(
+        <PlatformAuthorityPage
+          level={2}
+          api={createPlatformPartiesPageApi()}
+          tenantsApi={createTenantsApi()}
+        />,
+      )
+
+      expect(await screen.findByText(rosterItem.name)).toBeInTheDocument()
+      expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
+      expect(screen.getByText("北京市 / 市辖区")).toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+
+      const [url] = fetchMock.mock.calls[0] as [string, RequestInit?]
+      expect(url).toContain("/platform/party-accounts?")
+      expect(url).toContain("type=authority")
+      expect(url).toContain("level=2")
+    } finally {
+      clearToken()
+      vi.unstubAllGlobals()
+    }
   })
 })

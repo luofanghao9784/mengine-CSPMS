@@ -9,6 +9,7 @@ import type {
   PartyListItem,
   PartyListResponse,
   PartyRegionChildrenResponse,
+  PartyRegionEntry,
   PartyType,
   PartyWritePayload,
 } from "@/lib/api/parties"
@@ -20,6 +21,62 @@ import type {
 
 /** F-90-5 平台侧项目候选分页大小：与公司侧候选一致。 */
 export const PLATFORM_PROJECT_OPTIONS_PAGE_SIZE = 50
+
+/**
+ * F-90-1 名册条目原始形状：平台后端只返回只读名册字段，不含公司侧资料字段。
+ * 适配器在这里归一化为 `PartyListItem`，页面不感知平台与公司数据源的字段差异。
+ */
+interface PlatformPartyAccountRosterItem {
+  readonly id: string
+  readonly tenantId: string
+  readonly tenantName: string
+  readonly type: PartyType
+  readonly name: string
+  readonly isActive: boolean
+  readonly accountStatus: "opened" | "unopened"
+  readonly workerCount: number
+  readonly regionCodes: readonly string[] | null
+  readonly regionPath?: readonly PartyRegionEntry[] | null
+  readonly level: 1 | 2 | 3 | null
+  readonly projectCount: number
+  readonly createdAt: string
+  readonly creditCode?: string | null
+  readonly region?: string | null
+  readonly contactName?: string | null
+  readonly contactPhone?: string | null
+  readonly remark?: string | null
+  readonly projectIds?: readonly string[]
+}
+
+interface PlatformPartyAccountRosterResponse {
+  readonly items: readonly PlatformPartyAccountRosterItem[]
+  readonly total: number
+  readonly page: number
+  readonly pageSize: number
+}
+
+/** 名册条目缺省字段按空值补齐；后端已返回的地区路径与计数原样保留。 */
+function normalizeRosterItem(item: PlatformPartyAccountRosterItem): PartyListItem {
+  return {
+    id: item.id,
+    type: item.type,
+    tenantId: item.tenantId,
+    tenantName: item.tenantName,
+    name: item.name,
+    creditCode: item.creditCode ?? null,
+    region: item.region ?? null,
+    regionCodes: item.regionCodes,
+    regionPath: item.regionPath ?? null,
+    level: item.level,
+    contactName: item.contactName ?? null,
+    contactPhone: item.contactPhone ?? null,
+    remark: item.remark ?? null,
+    isActive: item.isActive,
+    projectIds: item.projectIds ?? [],
+    projectCount: item.projectCount,
+    workerCount: item.workerCount,
+  }
+}
 
 function tenantQuery(tenantId: string | undefined): string {
   return tenantId === undefined ? "" : `?tenantId=${encodeURIComponent(tenantId)}`
@@ -90,8 +147,20 @@ export function createPlatformPartiesPageApi(): PartiesPageApi {
       if (params.tenantId !== undefined) {
         query.set("tenantId", params.tenantId)
       }
-      return apiRequest<PartyListResponse>(`/platform/party-accounts?${query.toString()}`, {
-        signal: params.signal,
+      return apiRequest<PlatformPartyAccountRosterResponse>(
+        `/platform/party-accounts?${query.toString()}`,
+        { signal: params.signal },
+      ).then((result): ApiResult<PartyListResponse> => {
+        if (!result.ok) return result
+        return {
+          ok: true,
+          data: {
+            items: result.data.items.map(normalizeRosterItem),
+            total: result.data.total,
+            page: result.data.page,
+            pageSize: result.data.pageSize,
+          },
+        }
       })
     },
     detail: (partyId, type, tenantId) =>
