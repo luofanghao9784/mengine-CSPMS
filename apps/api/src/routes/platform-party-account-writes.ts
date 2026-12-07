@@ -118,8 +118,9 @@ type KnownErrorMapper = (
 /**
  * 与公司侧一致：数据库不可用 503；已知业务错误交给公司侧导出的同一映射函数；
  * 其他异常照常抛出，由全局错误处理记录（不在此吞异常）。
+ *
+ * F-90-3 状态入口复用同一 503 / 已知错误映射，不另写一套异常处理。
  */
-/** F-90-3 状态入口复用同一 503 / 已知错误映射，不另写一套异常处理。 */
 export async function runWithDb<T>(
   request: FastifyRequest,
   reply: FastifyReply,
