@@ -147,7 +147,7 @@ export function presentParty(party: PartyListItem) {
 }
 
 /** 详情里的单位资料只保留白名单字段，不返回租户内部列与时间戳。 */
-function presentPartyDetail(party: PartyListItem) {
+export function presentPartyDetail(party: PartyListItem) {
   return {
     id: party.id,
     type: party.type,
@@ -170,7 +170,7 @@ function presentPartyDetail(party: PartyListItem) {
  * 「历史联系人文字」：parties.contact_name / contact_phone 旧文字，不是账号。
  * 两项都空返回 null；电话沿用公共脱敏工具。
  */
-function presentLegacyContact(party: PartyListItem) {
+export function presentLegacyContact(party: PartyListItem) {
   const name =
     party.contactName === null || party.contactName.length === 0 ? null : party.contactName;
   const phone =

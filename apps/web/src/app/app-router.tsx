@@ -18,6 +18,7 @@ import type { LedgersApi } from "@/components/ledgers/types"
 import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
+import { PlatformAuthorityPage } from "@/components/platform/platform-authority-pages"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
 import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
 import { PlatformUsersPage } from "@/components/platform/platform-users-page"
@@ -566,6 +567,15 @@ function renderPlatformPage(
   }
   if (section === "projects") {
     return <PlatformProjectsPage />
+  }
+  if (section === "authority/province") {
+    return <PlatformAuthorityPage level={1} />
+  }
+  if (section === "authority/city") {
+    return <PlatformAuthorityPage level={2} />
+  }
+  if (section === "authority/district") {
+    return <PlatformAuthorityPage level={3} />
   }
   // 其余平台分区仍由 F-86 占位页承接，等 F-87/F-88/F-90～F-92 逐个替换。
   return <PlatformPlaceholderPage title={title} />

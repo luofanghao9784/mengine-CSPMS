@@ -31,14 +31,20 @@ import {
   type PartyDetailLegacyContact,
   type PartyType,
 } from "@/lib/api/parties"
+import type { PartyAccountOperations } from "@/components/company/parties-page-api"
 
 export interface PartyAccountListProject {
   readonly id: string
   readonly name: string
 }
 
+/** 联系人操作适配器：公司侧默认用现有 `/company/*`，平台侧注入 `/platform/*`。 */
+export type PartyAccountListApi = PartyAccountOperations
+
 export interface PartyAccountListProps {
   readonly partyId: string
+  /** 平台侧行的显式目标公司；公司侧省略。 */
+  readonly tenantId?: string
   readonly partyType: PartyType
   readonly partyName: string
   readonly accounts: readonly PartyAccount[]
@@ -46,6 +52,9 @@ export interface PartyAccountListProps {
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects: readonly PartyAccountListProject[]
   readonly canManage: boolean
+  /** 平台侧暂不提供重置口令（随 F-90-3b），按能力开关隐藏。 */
+  readonly canResetPassword?: boolean
+  readonly api?: PartyAccountListApi
   readonly onReload: () => void
 }
 
@@ -86,12 +95,15 @@ export function partyAccessText(value: number | null): string {
 
 export function PartyAccountList({
   partyId,
+  tenantId,
   partyType,
   partyName,
   accounts,
   legacyContact,
   partyProjects,
   canManage,
+  canResetPassword = true,
+  api,
   onReload,
 }: PartyAccountListProps) {
   const [dialogTarget, setDialogTarget] = useState<DialogTarget | null>(null)
@@ -135,11 +147,14 @@ export function PartyAccountList({
     setConfirmError(undefined)
     try {
       if (confirmTarget.kind === "reset") {
-        const result = await resetPartyContactPassword(
-          partyId,
-          partyType,
-          confirmTarget.account.memberId,
-        )
+        const result =
+          api?.resetPassword !== undefined
+            ? await api.resetPassword(partyId, partyType, confirmTarget.account.memberId, tenantId)
+            : await resetPartyContactPassword(
+                partyId,
+                partyType,
+                confirmTarget.account.memberId,
+              )
         if (!result.ok) {
           setConfirmError(errorMessage(result.error))
           return
@@ -153,12 +168,21 @@ export function PartyAccountList({
         return
       }
       if (confirmTarget.kind === "toggle") {
-        const result = await setPartyContactActive(
-          partyId,
-          partyType,
-          confirmTarget.account.memberId,
-          !confirmTarget.account.isActive,
-        )
+        const result =
+          api !== undefined
+            ? await api.setContactActive(
+                partyId,
+                partyType,
+                confirmTarget.account.memberId,
+                !confirmTarget.account.isActive,
+                tenantId,
+              )
+            : await setPartyContactActive(
+                partyId,
+                partyType,
+                confirmTarget.account.memberId,
+                !confirmTarget.account.isActive,
+              )
         if (!result.ok) {
           setConfirmError(errorMessage(result.error))
           return
@@ -167,7 +191,10 @@ export function PartyAccountList({
         onReload()
         return
       }
-      const result = await deletePartyContact(partyId, partyType, confirmTarget.account.memberId)
+      const result =
+        api !== undefined
+          ? await api.deleteContact(partyId, partyType, confirmTarget.account.memberId, tenantId)
+          : await deletePartyContact(partyId, partyType, confirmTarget.account.memberId)
       if (!result.ok) {
         setConfirmError(errorMessage(result.error))
         return
@@ -188,7 +215,10 @@ export function PartyAccountList({
     let successCount = 0
     const failures: BatchFailure[] = []
     for (const account of selectedAccounts) {
-      const result = await deletePartyContact(partyId, partyType, account.memberId)
+      const result =
+        api !== undefined
+          ? await api.deleteContact(partyId, partyType, account.memberId, tenantId)
+          : await deletePartyContact(partyId, partyType, account.memberId)
       if (result.ok) {
         successCount += 1
       } else {
@@ -311,16 +341,18 @@ export function PartyAccountList({
                       >
                         {account.isActive ? "停用" : "启用"}
                       </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setConfirmError(undefined)
-                          setConfirmTarget({ kind: "reset", account })
-                        }}
-                      >
-                        重置口令
-                      </Button>
+                      {canResetPassword ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setConfirmError(undefined)
+                            setConfirmTarget({ kind: "reset", account })
+                          }}
+                        >
+                          重置口令
+                        </Button>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -388,11 +420,13 @@ export function PartyAccountList({
           open
           mode={dialogTarget.mode}
           partyId={partyId}
+          tenantId={tenantId}
           partyType={partyType}
           partyName={partyName}
           account={dialogTarget.account}
           legacyContact={legacyContact}
           partyProjects={partyProjects}
+          api={api}
           onCompleted={handleCompleted}
           onClose={() => setDialogTarget(null)}
         />

@@ -1,0 +1,379 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import type {
+  PartiesPageApi,
+  PartiesPageListParams,
+} from "@/components/company/parties-page-api"
+import type { CompanyProjectOption } from "@/lib/api/company-project-options"
+import type {
+  PartyAccount,
+  PartyCreateResult,
+  PartyDetail,
+  PartyListItem,
+  PartyListResponse,
+  PartyRegionChildrenResponse,
+} from "@/lib/api/parties"
+import type { ApiResult } from "@/lib/api/client"
+import type {
+  PlatformTenantList,
+  PlatformTenantRow,
+  PlatformTenantsApi,
+} from "./platform-tenant-accounts-api"
+import { PlatformAuthorityPage } from "./platform-authority-pages"
+
+const TENANT_A = { id: "11111111-1111-4111-8111-111111111111", name: "测试-甲公司（测试）" }
+const TENANT_B = { id: "22222222-2222-4222-8222-222222222222", name: "测试-乙公司（测试）" }
+
+const ACCOUNT: PartyAccount = {
+  memberId: "33333333-3333-4333-8333-333333333333",
+  name: "测试-联系人（测试）",
+  phoneMasked: "199****1001",
+  isActive: true,
+  partyAccess: 1,
+  projectIds: [],
+  accountStatus: "opened",
+}
+
+const ROWS: PartyListItem[] = [
+  {
+    id: "44444444-4444-4444-8444-444444444444",
+    type: "authority",
+    tenantId: TENANT_A.id,
+    tenantName: TENANT_A.name,
+    name: "测试-省主管部门（测试）",
+    creditCode: null,
+    region: null,
+    regionCodes: ["11"],
+    regionPath: [{ code: "11", name: "北京市" }],
+    level: 1,
+    contactName: null,
+    contactPhone: null,
+    remark: null,
+    isActive: true,
+    projectIds: [],
+    projectCount: 0,
+    workerCount: 0,
+  },
+]
+
+const DETAIL: PartyDetail = {
+  party: ROWS[0]!,
+  legacyContact: null,
+  accounts: [ACCOUNT],
+  projects: [],
+}
+
+const PROJECT_OPTIONS: Record<string, CompanyProjectOption[]> = {
+  [TENANT_A.id]: [
+    { id: "55555555-5555-4555-8555-555555555555", name: "测试-项目甲（测试）", code: "PRJ-甲" },
+  ],
+  [TENANT_B.id]: [
+    { id: "66666666-6666-4666-8666-666666666666", name: "测试-项目乙（测试）", code: "PRJ-乙" },
+  ],
+}
+
+const REGION_OPTIONS: PartyRegionChildrenResponse = {
+  meta: { version: "测试", source: "测试目录" },
+  items: [{ code: "11", name: "北京市", hasChildren: true }],
+}
+
+function tenantRow(tenant: { id: string; name: string }): PlatformTenantRow {
+  return {
+    id: tenant.id,
+    name: tenant.name,
+    contactName: "测试-联系人（测试）",
+    contactPhoneMasked: "199****1001",
+    remark: null,
+    projectCount: 0,
+    totalFee: null,
+    isActive: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  }
+}
+
+function createTenantsApi(): PlatformTenantsApi {
+  const list = vi.fn(async (): Promise<ApiResult<PlatformTenantList>> => ({
+    ok: true,
+    data: {
+      items: [tenantRow(TENANT_A), tenantRow(TENANT_B)],
+      total: 2,
+      page: 1,
+      pageSize: 100,
+    },
+  }))
+  return {
+    list,
+    detail: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    setActive: vi.fn(),
+    remove: vi.fn(),
+  }
+}
+
+interface FakeApiOptions {
+  readonly list?: (params: PartiesPageListParams) => Promise<ApiResult<PartyListResponse>>
+  readonly createResult?: ApiResult<PartyCreateResult>
+}
+
+function createFakeApi(options: FakeApiOptions = {}) {
+  const list = vi.fn(
+    options.list ??
+      (async (params: PartiesPageListParams) => ({
+        ok: true as const,
+        data: { items: ROWS, total: ROWS.length, page: params.page, pageSize: params.pageSize },
+      })),
+  )
+  const detail = vi.fn(async () => ({ ok: true as const, data: DETAIL }))
+  const create = options.createResult !== undefined
+    ? vi.fn(async (): Promise<ApiResult<PartyCreateResult>> => options.createResult!)
+    : vi.fn(
+        async (): Promise<ApiResult<PartyCreateResult>> => ({
+          ok: true as const,
+          data: {
+            ...ROWS[0]!,
+            account: ACCOUNT,
+            temporaryPassword: "TestOnlyTempPass2345",
+          },
+        }),
+      )
+  const update = vi.fn(async () => ({ ok: true as const, data: ROWS[0]! }))
+  const remove = vi.fn(async () => ({ ok: true as const, data: undefined }))
+  const openContact = vi.fn(async () => ({
+    ok: true as const,
+    data: { account: ACCOUNT, temporaryPassword: "TestOnlyTempPass2345" },
+  }))
+  const updateContact = vi.fn(async () => ({ ok: true as const, data: { account: ACCOUNT } }))
+  const setContactActive = vi.fn(async () => ({
+    ok: true as const,
+    data: { account: ACCOUNT },
+  }))
+  const deleteContact = vi.fn(async () => ({ ok: true as const, data: undefined }))
+  const resetPassword = vi.fn(async () => ({
+    ok: true as const,
+    data: { temporaryPassword: "TestOnlyTempPass2345" },
+  }))
+  const listProjectOptions = vi.fn(async (tenantId?: string) => ({
+    ok: true as const,
+    data: PROJECT_OPTIONS[tenantId ?? ""] ?? [],
+  }))
+  const listRegions = vi.fn(async () => ({ ok: true as const, data: REGION_OPTIONS }))
+
+  const api: PartiesPageApi = {
+    list,
+    detail,
+    create: create as unknown as PartiesPageApi["create"],
+    update,
+    delete: remove,
+    openContact,
+    updateContact,
+    setContactActive,
+    deleteContact,
+    resetPassword,
+    listProjectOptions,
+    listRegions,
+  }
+  return {
+    api,
+    list,
+    detail,
+    create,
+    update,
+    remove,
+    openContact,
+    updateContact,
+    setContactActive,
+    deleteContact,
+    resetPassword,
+    listProjectOptions,
+    listRegions,
+  }
+}
+
+function renderPage(level: 1 | 2 | 3, fake = createFakeApi()) {
+  const tenantsApi = createTenantsApi()
+  const view = render(
+    <PlatformAuthorityPage level={level} api={fake.api} tenantsApi={tenantsApi} />,
+  )
+  return { ...fake, tenantsApi, view }
+}
+
+describe("F-90-5 平台主管部门省/市/区页面", () => {
+  it.each([
+    { level: 1 as const, heading: "省级主管部门" },
+    { level: 2 as const, heading: "市级主管部门" },
+    { level: 3 as const, heading: "区级主管部门" },
+  ])("level=$level 固定类型与级别，不显示分类 tab", async ({ level, heading }) => {
+    const fake = renderPage(level)
+
+    expect(screen.getByRole("heading", { level: 2, name: heading })).toBeInTheDocument()
+    expect(screen.queryByRole("tab", { name: "建设单位" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("tab", { name: "施工单位" })).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(fake.list).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "authority", level, page: 1, pageSize: 10 }),
+      )
+    })
+    expect(screen.getByRole("columnheader", { name: "所属公司" })).toBeInTheDocument()
+    expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
+  })
+
+  it("按所属公司筛选传 tenantId，且行内写操作取该行 tenantId", async () => {
+    const user = userEvent.setup()
+    const fake = renderPage(1)
+    await screen.findByText(TENANT_A.name)
+
+    const filter = screen.getByRole("combobox", { name: "按所属公司筛选" })
+    await user.click(filter)
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    await waitFor(() => {
+      expect(fake.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "authority", level: 1, tenantId: TENANT_A.id }),
+      )
+    })
+
+    // 单位资料编辑随 F-90-3b，平台页不显示单位「编辑」入口。
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("switch", { name: `${ROWS[0]!.name} 启用状态` }))
+    await user.click(await screen.findByRole("button", { name: "确认停用" }))
+    await waitFor(() => {
+      expect(fake.update).toHaveBeenCalledWith(
+        ROWS[0]!.id,
+        "authority",
+        { isActive: false },
+        TENANT_A.id,
+      )
+    })
+
+    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(await screen.findByRole("button", { name: "确认删除" }))
+    await waitFor(() => {
+      expect(fake.remove).toHaveBeenCalledWith(ROWS[0]!.id, "authority", TENANT_A.id)
+    })
+  })
+
+  it("新建单位必须选所属公司，地区段数按级别，换公司清空已选项目并重新取候选", async () => {
+    const user = userEvent.setup()
+    const fake = renderPage(2)
+    await screen.findByText(TENANT_A.name)
+
+    await user.click(screen.getByRole("button", { name: "新增主管部门" }))
+    const dialog = await screen.findByRole("dialog")
+
+    // 市级页：只展示省/市两级地区选择，区级不出现。
+    expect(within(dialog).getByRole("combobox", { name: "地区 省级" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("combobox", { name: "地区 市级" })).toBeInTheDocument()
+    expect(within(dialog).queryByRole("combobox", { name: "地区 区级" })).not.toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText(/单位名称/u), "测试-新增主管部门（测试）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(fake.create).not.toHaveBeenCalled()
+
+    // 选择目标公司后才加载项目候选。
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    await waitFor(() => {
+      expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
+    })
+    const projectACheckbox = await within(dialog).findByRole("checkbox", {
+      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+    })
+    await user.click(projectACheckbox)
+    expect(projectACheckbox).toBeChecked()
+
+    await user.click(within(dialog).getByRole("combobox", { name: "地区 省级" }))
+    await user.click(await screen.findByRole("option", { name: "北京市" }))
+
+    // 地区只到省级时保存被拒，提示必须选到市级。
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(await within(dialog).findByText("地区须选择到省级、市级")).toBeInTheDocument()
+
+    // 换公司后清空项目候选并重新加载目标公司的候选。
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    await waitFor(() => {
+      expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
+    })
+
+    // 首联系人项目候选来自所选公司，且同一时间只显示一家公司的项目。
+    expect(within(dialog).queryByText("测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    const projectBCheckbox = await within(dialog).findByRole("checkbox", {
+      name: "首联系人项目 测试-项目乙（测试）（PRJ-乙）",
+    })
+    expect(projectBCheckbox).not.toBeChecked()
+  })
+
+  it("新建成功的一次性口令只在当次界面显示，关闭后清除且不落浏览器存储", async () => {
+    const user = userEvent.setup()
+    const fake = renderPage(1)
+    await screen.findByText(TENANT_A.name)
+
+    await user.click(screen.getByRole("button", { name: "新增主管部门" }))
+    const dialog = await screen.findByRole("dialog")
+    await user.type(within(dialog).getByLabelText(/单位名称/u), "测试-新增主管部门（测试）")
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    await user.click(within(dialog).getByRole("combobox", { name: "地区 省级" }))
+    await user.click(await screen.findByRole("option", { name: "北京市" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+
+    await waitFor(() => {
+      expect(fake.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "authority",
+          name: "测试-新增主管部门（测试）",
+          regionCodes: ["11"],
+        }),
+        TENANT_A.id,
+      )
+    })
+    expect(await screen.findByText("TestOnlyTempPass2345")).toBeInTheDocument()
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    expect(window.location.href).not.toContain("TestOnlyTempPass2345")
+
+    await user.click(screen.getByRole("button", { name: "我已记录" }))
+    expect(screen.queryByText("TestOnlyTempPass2345")).not.toBeInTheDocument()
+  })
+
+  it("展开联系人可加/改/启停/删除，目标公司取该行 tenantId；平台不显示重置口令", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({
+      list: async (params) => ({
+        ok: true,
+        data: {
+          items: ROWS,
+          total: ROWS.length,
+          page: params.page,
+          pageSize: params.pageSize,
+        },
+      }),
+    })
+    renderPage(1, fake)
+    await screen.findByText(TENANT_A.name)
+
+    await user.click(screen.getByRole("button", { name: "联系人" }))
+    const panel = await screen.findByRole("region", { name: `${ROWS[0]!.name} 的联系人账号` })
+    expect(within(panel).getByText(ACCOUNT.name)).toBeInTheDocument()
+    expect(within(panel).queryByRole("button", { name: "重置口令" })).not.toBeInTheDocument()
+
+    await user.click(within(panel).getByRole("button", { name: "新增联系人" }))
+    const dialog = await screen.findByRole("dialog")
+    await user.type(within(dialog).getByLabelText("姓名"), "测试-新联系人（测试）")
+    await user.type(within(dialog).getByLabelText("联系电话"), "19900001234")
+    await within(dialog).findByText("测试-项目甲（测试）（PRJ-甲）")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(fake.openContact).toHaveBeenCalledWith(
+        ROWS[0]!.id,
+        "authority",
+        expect.objectContaining({ name: "测试-新联系人（测试）", phone: "19900001234" }),
+        TENANT_A.id,
+      )
+    })
+  })
+})
