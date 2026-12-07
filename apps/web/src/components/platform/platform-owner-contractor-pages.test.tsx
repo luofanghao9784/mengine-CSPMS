@@ -139,6 +139,19 @@ function createTenantsApi(list?: PlatformTenantsApi["list"]): PlatformTenantsApi
   }
 }
 
+const INACTIVE_TENANT = {
+  ...tenantRow({ id: "99999999-9999-4999-8999-999999999999", name: "测试-停用公司（测试）" }),
+  isActive: false,
+}
+
+function createTenantsApiWithInactiveTenant(): PlatformTenantsApi {
+  const items = [tenantRow(TENANT_A), INACTIVE_TENANT]
+  return createTenantsApi(async () => ({
+    ok: true,
+    data: { items, total: items.length, page: 1, pageSize: 100 },
+  }))
+}
+
 interface FakeApiOptions {
   readonly rows?: readonly PartyListItem[]
 }
@@ -544,6 +557,22 @@ describe("F-90-6 平台施工单位账号页", () => {
 })
 
 describe("F-90-6 所属公司候选（与主管部门页共用）", () => {
+  it.each([
+    ["建设单位", PlatformOwnerPage, OWNER_ROW],
+    ["施工单位", PlatformContractorPage, CONTRACTOR_ROW],
+  ] as const)("新建%s的所属公司只列启用公司", async (label, Page, row) => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [row] })
+    render(<Page api={fake.api} tenantsApi={createTenantsApiWithInactiveTenant()} />)
+
+    const title = `新增${label}`
+    await user.click(await screen.findByRole("button", { name: title }))
+    const dialog = await screen.findByRole("dialog", { name: title })
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    expect(await screen.findByRole("option", { name: TENANT_A.name })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: INACTIVE_TENANT.name })).not.toBeInTheDocument()
+  })
+
   it.each([
     { Page: PlatformOwnerPage, row: OWNER_ROW },
     { Page: PlatformContractorPage, row: CONTRACTOR_ROW },
