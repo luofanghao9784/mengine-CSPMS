@@ -254,7 +254,9 @@ export function AuthorityRegionField({
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          选择到省、市、区任一级即可保存；换上级会清空下级。
+          {levels === 3
+            ? "选择到省、市、区任一级即可保存；换上级会清空下级。"
+            : `须选择到${levels === 1 ? "省级" : "市级"}；换上级会清空下级。`}
         </p>
         <Button
           type="button"

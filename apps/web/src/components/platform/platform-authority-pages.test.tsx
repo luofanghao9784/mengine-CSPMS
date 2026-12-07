@@ -269,6 +269,8 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     expect(within(dialog).getByRole("combobox", { name: "地区 省级" })).toBeInTheDocument()
     expect(within(dialog).getByRole("combobox", { name: "地区 市级" })).toBeInTheDocument()
     expect(within(dialog).queryByRole("combobox", { name: "地区 区级" })).not.toBeInTheDocument()
+    // 市级页保存要求路径两段，提示与固定级别一致。
+    expect(within(dialog).getByText("须选择到市级；换上级会清空下级。")).toBeInTheDocument()
 
     await user.type(within(dialog).getByLabelText(/单位名称/u), "测试-新增主管部门（测试）")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
