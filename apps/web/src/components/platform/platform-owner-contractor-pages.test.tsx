@@ -268,23 +268,24 @@ describe("F-90-6 平台建设单位账号页", () => {
     })
     await user.click(projectA)
     expect(projectA).toBeChecked()
-    await user.click(form.getByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）"))
+    await user.click(form.getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
 
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     await waitFor(() => {
       expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
     })
+    // 发出乙公司的候选请求后，立即检查甲公司的选项已移除。
+    expect(form.queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
     const projectB = await form.findByRole("checkbox", {
       name: "关联项目 测试-项目乙（测试）（PRJ-乙）",
     })
-    expect(form.queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
-    expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
     expect(projectB).not.toBeChecked()
     expect(form.getAllByRole("checkbox", { name: /^关联项目 /u })).toEqual([projectB])
   })
 
-  it("新建建设单位换公司后提交空项目与首联系人，口令只显示一次", async () => {
+  it("新建建设单位换公司后提交，单位与首联系人项目为空，口令只显示一次", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi({ rows: [] })
     render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
@@ -305,7 +306,7 @@ describe("F-90-6 平台建设单位账号页", () => {
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
     await user.click(await form.findByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）"))
-    await user.click(form.getByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）"))
+    await user.click(form.getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     await form.findByLabelText("关联项目 测试-项目乙（测试）（PRJ-乙）")
@@ -392,6 +393,8 @@ describe("F-90-6 平台施工单位账号页", () => {
     await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
     const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
 
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste(CONTRACTOR_ROW.name)
     await user.click(form.getByRole("combobox", { name: "所属公司" }))
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     const retry = await form.findByRole("button", { name: "重试" })
@@ -405,20 +408,25 @@ describe("F-90-6 平台施工单位账号页", () => {
   it("新建施工单位提交关联项目与首联系人项目到所选公司", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    fake.listProjectOptions.mockResolvedValueOnce({
+      ok: false,
+      error: new ApiError("测试-项目候选不可用", { code: "INTERNAL", status: 500, requestId: "test-project-options" }),
+    })
     render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
     await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
     const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
 
+    await user.click(form.getByLabelText(/单位名称/u))
+    await user.paste(CONTRACTOR_ROW.name)
     await user.click(form.getByRole("combobox", { name: "所属公司" }))
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    await user.click(await form.findByRole("button", { name: "重试" }))
 
     const projectLabel = "测试-项目乙（测试）（PRJ-乙）"
     const projectB = await form.findByRole("checkbox", { name: `关联项目 ${projectLabel}` })
     expect(form.queryByRole("checkbox", { name: `首联系人项目 ${projectLabel}` })).not.toBeInTheDocument()
     await user.click(projectB)
-    await user.click(form.getByLabelText(`首联系人项目 ${projectLabel}`))
-    await user.click(form.getByLabelText(/单位名称/u))
-    await user.paste(CONTRACTOR_ROW.name)
+    await user.click(form.getByRole("checkbox", { name: `首联系人项目 ${projectLabel}` }))
     await user.click(form.getByLabelText("首联系人姓名"))
     await user.paste(ACCOUNT.name)
     await user.click(form.getByLabelText("首联系人联系电话"))
