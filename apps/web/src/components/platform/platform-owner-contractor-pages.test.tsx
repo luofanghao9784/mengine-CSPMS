@@ -1,0 +1,662 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import type {
+  PartiesPageApi,
+  PartiesPageListParams,
+} from "@/components/company/parties-page-api"
+import type { ApiResult } from "@/lib/api/client"
+import type { CompanyProjectOption } from "@/lib/api/company-project-options"
+import { ApiError } from "@/lib/api/errors"
+import type {
+  PartyAccount,
+  PartyCreateResult,
+  PartyDetail,
+  PartyListItem,
+  PartyListResponse,
+  PartyRegionChildrenResponse,
+} from "@/lib/api/parties"
+import { getApiActiveTenantId, setApiActiveTenantId } from "@/lib/api/session-tenant"
+import { clearToken, setToken } from "@/lib/api/token-store"
+
+import { createPlatformPartiesPageApi } from "./platform-parties-page-api"
+import {
+  PlatformContractorPage,
+  PlatformOwnerPage,
+} from "./platform-owner-contractor-pages"
+import type {
+  PlatformTenantList,
+  PlatformTenantRow,
+  PlatformTenantsApi,
+} from "./platform-tenant-accounts-api"
+
+const TENANT_A = { id: "11111111-1111-4111-8111-111111111111", name: "测试-甲公司（测试）" }
+const TENANT_B = { id: "22222222-2222-4222-8222-222222222222", name: "测试-乙公司（测试）" }
+
+const ACCOUNT: PartyAccount = {
+  memberId: "33333333-3333-4333-8333-333333333333",
+  name: "测试-联系人（测试）",
+  phoneMasked: "199****1001",
+  isActive: true,
+  partyAccess: 1,
+  projectIds: [],
+  accountStatus: "opened",
+}
+
+const OWNER_ROW: PartyListItem = {
+  id: "44444444-4444-4444-8444-444444444444",
+  type: "owner",
+  tenantId: TENANT_A.id,
+  tenantName: TENANT_A.name,
+  name: "测试-建设单位（测试）",
+  creditCode: "91350100MA0000000X",
+  region: null,
+  regionCodes: null,
+  regionPath: null,
+  level: null,
+  contactName: null,
+  contactPhone: null,
+  remark: null,
+  isActive: true,
+  projectIds: [],
+  projectCount: 3,
+  workerCount: 0,
+}
+
+const CONTRACTOR_ROW: PartyListItem = {
+  id: "55555555-5555-4555-8555-555555555555",
+  type: "contractor",
+  tenantId: TENANT_A.id,
+  tenantName: TENANT_A.name,
+  name: "测试-施工单位（测试）",
+  creditCode: null,
+  region: null,
+  regionCodes: null,
+  regionPath: null,
+  level: null,
+  contactName: null,
+  contactPhone: null,
+  remark: null,
+  isActive: true,
+  projectIds: [],
+  projectCount: 1,
+  workerCount: 7,
+}
+
+const CONTRACTOR_EMPTY_ROW: PartyListItem = {
+  ...CONTRACTOR_ROW,
+  id: "66666666-6666-4666-8666-666666666666",
+  name: "测试-零人施工单位（测试）",
+  workerCount: 0,
+}
+
+const PROJECT_A = { id: "77777777-7777-4777-8777-777777777777", name: "测试-项目甲（测试）", code: "PRJ-甲" }
+const PROJECT_B = { id: "88888888-8888-4888-8888-888888888888", name: "测试-项目乙（测试）", code: "PRJ-乙" }
+const UNLINKED_PROJECT = { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", name: "测试-未关联项目（测试）", code: "PRJ-未关联" }
+const PROJECT_OPTIONS: Record<string, CompanyProjectOption[]> = {
+  [TENANT_A.id]: [PROJECT_A, UNLINKED_PROJECT],
+  [TENANT_B.id]: [PROJECT_B],
+}
+
+const REGION_OPTIONS: PartyRegionChildrenResponse = {
+  meta: { version: "测试", source: "测试目录" },
+  items: [{ code: "11", name: "北京市", hasChildren: true }],
+}
+
+function tenantRow(tenant: { id: string; name: string }): PlatformTenantRow {
+  return {
+    id: tenant.id,
+    name: tenant.name,
+    contactName: "测试-联系人（测试）",
+    contactPhoneMasked: "199****1001",
+    remark: null,
+    projectCount: 0,
+    totalFee: null,
+    isActive: true,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  }
+}
+
+function createTenantsApi(list?: PlatformTenantsApi["list"]): PlatformTenantsApi {
+  return {
+    list:
+      list ??
+      vi.fn(async (): Promise<ApiResult<PlatformTenantList>> => ({
+        ok: true,
+        data: {
+          items: [tenantRow(TENANT_A), tenantRow(TENANT_B)],
+          total: 2,
+          page: 1,
+          pageSize: 100,
+        },
+      })),
+    detail: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    setActive: vi.fn(),
+    remove: vi.fn(),
+  }
+}
+
+interface FakeApiOptions {
+  readonly rows?: readonly PartyListItem[]
+}
+
+function createFakeApi(options: FakeApiOptions = {}) {
+  const rows = options.rows ?? [OWNER_ROW]
+  const party = rows[0] ?? OWNER_ROW
+  const detailData: PartyDetail = {
+    party,
+    legacyContact: null,
+    accounts: [ACCOUNT],
+    projects: [PROJECT_A],
+  }
+  const list = vi.fn(
+    async (params: PartiesPageListParams): Promise<ApiResult<PartyListResponse>> => ({
+      ok: true,
+      data: { items: [...rows], total: rows.length, page: params.page, pageSize: params.pageSize },
+    }),
+  )
+  const detail = vi.fn(async (): Promise<ApiResult<PartyDetail>> => ({
+    ok: true,
+    data: detailData,
+  }))
+  const create = vi.fn<PartiesPageApi["create"]>(async (): Promise<ApiResult<PartyCreateResult>> => ({
+    ok: true,
+    data: {
+      ...party,
+      account: ACCOUNT,
+      temporaryPassword: "TestOnlyTempPass2345",
+    },
+  }))
+  const update = vi.fn(async () => ({ ok: true as const, data: party }))
+  const remove = vi.fn<PartiesPageApi["delete"]>(async () => ({ ok: true, data: undefined }))
+  const openContact = vi.fn(async () => ({
+    ok: true as const,
+    data: { account: ACCOUNT, temporaryPassword: "TestOnlyTempPass2345" },
+  }))
+  const updateContact = vi.fn(async () => ({ ok: true as const, data: { account: ACCOUNT } }))
+  const setContactActive = vi.fn(async () => ({
+    ok: true as const,
+    data: { account: ACCOUNT },
+  }))
+  const deleteContact = vi.fn(async () => ({ ok: true as const, data: undefined }))
+  const listProjectOptions = vi.fn<PartiesPageApi["listProjectOptions"]>(async (tenantId) => ({
+    ok: true,
+    data: PROJECT_OPTIONS[tenantId ?? ""] ?? [],
+  }))
+  const listRegions = vi.fn(async () => ({ ok: true as const, data: REGION_OPTIONS }))
+
+  const api: PartiesPageApi = {
+    list,
+    detail,
+    create,
+    update,
+    delete: remove,
+    openContact,
+    updateContact,
+    setContactActive,
+    deleteContact,
+    listProjectOptions,
+    listRegions,
+  }
+  return { api, list, detail, create, update, remove, openContact, updateContact, setContactActive, deleteContact, listProjectOptions }
+}
+
+describe("F-90-6 平台建设单位账号页", () => {
+  it("固定 owner 类型、不显示分类 tab，隐藏平台名册没有的信用代码列", async () => {
+    const fake = createFakeApi()
+    render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
+
+    expect(screen.getByRole("heading", { level: 2, name: "建设单位" })).toBeInTheDocument()
+    expect(screen.queryAllByRole("tab")).toHaveLength(0)
+    await screen.findByText(OWNER_ROW.name)
+    await waitFor(() => {
+      expect(fake.list).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "owner", page: 1, pageSize: 10 }),
+      )
+    })
+    // 建设/施工页不传 level，且不出现主管部门的地区字段。
+    expect(fake.list.mock.calls[0]?.[0]).not.toHaveProperty("level")
+    expect(screen.getByRole("columnheader", { name: "所属公司" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "关联项目数" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "级别" })).not.toBeInTheDocument()
+    expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "旧联系人" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "旧联系方式" })).toBeInTheDocument()
+    expect(screen.getByText("按所属公司维护建设单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "新增建设单位" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+  })
+
+  it("新建必须选所属公司；选公司后加载项目、换公司清空项目并重取候选，口令只显示一次", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi()
+    render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await screen.findByText(OWNER_ROW.name)
+
+    await user.click(screen.getByRole("button", { name: "新增建设单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
+
+    await user.type(within(dialog).getByLabelText(/单位名称/u), "测试-新增建设单位（测试）")
+    await user.type(within(dialog).getByLabelText(/统一社会信用代码/u), "91350100MA0000000X")
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(within(dialog).getByRole("combobox", { name: "所属公司" })).toHaveAccessibleDescription("请选择所属公司")
+    expect(fake.create).not.toHaveBeenCalled()
+    expect(fake.listProjectOptions).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    await waitFor(() => {
+      expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
+    })
+    const projectA = await within(dialog).findByRole("checkbox", {
+      name: "关联项目 测试-项目甲（测试）（PRJ-甲）",
+    })
+    await user.click(projectA)
+    expect(projectA).toBeChecked()
+    await user.click(within(dialog).getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
+    await user.type(within(dialog).getByLabelText("首联系人姓名"), ACCOUNT.name)
+    await user.type(within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
+
+    // 换公司：已选项目清空，候选只显示新公司的项目。
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    await waitFor(() => {
+      expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
+    })
+    expect(within(dialog).queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    const projectB = await within(dialog).findByRole("checkbox", {
+      name: "关联项目 测试-项目乙（测试）（PRJ-乙）",
+    })
+    expect(projectB).not.toBeChecked()
+
+    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    await waitFor(() => {
+      expect(fake.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "owner",
+          name: "测试-新增建设单位（测试）",
+          projectIds: [],
+          firstContact: { name: ACCOUNT.name, phone: "19900001234", partyAccess: 1, projectIds: [] },
+        }),
+        TENANT_B.id,
+      )
+    })
+
+    // 一次性口令只在当次内存 state 显示，关闭后清除，且不落浏览器存储。
+    expect(await screen.findByText("TestOnlyTempPass2345")).toBeInTheDocument()
+    expect(window.localStorage.length).toBe(0)
+    expect(window.sessionStorage.length).toBe(0)
+    expect(window.location.href).not.toContain("TestOnlyTempPass2345")
+    await user.click(screen.getByRole("button", { name: "我已记录" }))
+    expect(screen.queryByText("TestOnlyTempPass2345")).not.toBeInTheDocument()
+  })
+})
+
+describe("F-90-6 平台施工单位账号页", () => {
+  it("固定 contractor 类型，施工人数显示名册真实施工计数且零人显示 0", async () => {
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW, CONTRACTOR_EMPTY_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+
+    expect(screen.getByRole("heading", { level: 2, name: "施工单位" })).toBeInTheDocument()
+    expect(screen.getByText("按所属公司维护施工单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "新增施工单位" })).toBeInTheDocument()
+    await screen.findByText(CONTRACTOR_ROW.name)
+    await waitFor(() => {
+      expect(fake.list).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "contractor", page: 1, pageSize: 10 }),
+      )
+    })
+    expect(fake.list.mock.calls[0]?.[0]).not.toHaveProperty("level")
+
+    expect(screen.getByRole("columnheader", { name: "施工人数" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
+
+    const workerRow = screen.getByRole("row", { name: new RegExp(CONTRACTOR_ROW.name, "u") })
+    expect(within(workerRow).getByRole("cell", { name: "7" })).toBeInTheDocument()
+    const emptyRow = screen.getByRole("row", { name: new RegExp(CONTRACTOR_EMPTY_ROW.name, "u") })
+    expect(within(emptyRow).getByRole("cell", { name: "0" })).toBeInTheDocument()
+
+    // 新建弹窗按施工类型提交，不再出现主管部门的地区字段。
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "新增施工单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增施工单位" })
+    expect(within(dialog).queryByRole("checkbox", { name: "首联系人访问位 首页" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("combobox", { name: "地区 省级" })).not.toBeInTheDocument()
+  })
+
+  it("未选公司时提示必填；项目加载失败后按选定公司重试，可带首联系人新建施工单位", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    fake.listProjectOptions.mockResolvedValueOnce({
+      ok: false,
+      error: new ApiError("测试-项目候选不可用", { code: "INTERNAL", status: 500, requestId: "test-project-options" }),
+    })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await screen.findByText(CONTRACTOR_ROW.name)
+    await user.click(screen.getByRole("button", { name: "新增施工单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增施工单位" })
+    const form = within(dialog)
+    await user.type(form.getByLabelText(/单位名称/u), CONTRACTOR_ROW.name)
+    await user.click(form.getByRole("button", { name: "保存" }))
+    expect(await form.findByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(fake.create).not.toHaveBeenCalled()
+    expect(fake.listProjectOptions).not.toHaveBeenCalled()
+
+    await user.click(form.getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    const retry = await form.findByRole("button", { name: "重试" })
+    expect(retry.closest('[role="alert"]')).toHaveTextContent("测试-项目候选不可用")
+    expect(form.getByRole("button", { name: "保存" })).toBeDisabled()
+    await user.click(retry)
+    expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_B.id], [TENANT_B.id]])
+
+    const projectLabel = "测试-项目乙（测试）（PRJ-乙）"
+    expect(form.queryByRole("checkbox", { name: `首联系人项目 ${projectLabel}` })).not.toBeInTheDocument()
+    await user.click(await form.findByRole("checkbox", { name: `关联项目 ${projectLabel}` }))
+    await user.click(form.getByRole("checkbox", { name: `首联系人项目 ${projectLabel}` }))
+    await user.type(form.getByLabelText("首联系人姓名"), ACCOUNT.name)
+    await user.type(form.getByLabelText("首联系人联系电话"), "19900001234")
+    await user.click(form.getByRole("button", { name: "保存" }))
+    expect(fake.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "contractor",
+        projectIds: [PROJECT_B.id],
+        firstContact: { name: ACCOUNT.name, phone: "19900001234", projectIds: [PROJECT_B.id] },
+      }),
+      TENANT_B.id,
+    )
+  })
+
+  it("单位停用和软删按行指定公司，删除冲突沿用确认框与接口原因", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    const conflict = "该单位仍有关联施工人员，不能删除"
+    fake.remove.mockResolvedValueOnce({
+      ok: false,
+      error: new ApiError(conflict, { code: "CONFLICT", status: 409, requestId: "test-delete-party" }),
+    })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("switch", { name: `${CONTRACTOR_ROW.name} 启用状态` }))
+    const deactivate = await screen.findByRole("dialog", { name: "停用参建单位？" })
+    expect(fake.update).not.toHaveBeenCalled()
+    await user.click(within(deactivate).getByRole("button", { name: "确认停用" }))
+    expect(fake.update).toHaveBeenCalledWith(CONTRACTOR_ROW.id, "contractor", { isActive: false }, TENANT_A.id)
+
+    await user.click(await screen.findByRole("button", { name: "删除" }))
+    const remove = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    expect(fake.remove).not.toHaveBeenCalled()
+    await user.click(within(remove).getByRole("button", { name: "确认删除" }))
+    expect(await within(remove).findByRole("alert")).toHaveTextContent(conflict)
+    expect(fake.remove).toHaveBeenCalledExactlyOnceWith(CONTRACTOR_ROW.id, "contractor", TENANT_A.id)
+  })
+
+  it("展开、添加和编辑联系人均按行指定公司，只能授权单位已关联项目", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "联系人" }))
+    const panel = within(await screen.findByRole("region", { name: `${CONTRACTOR_ROW.name} 的联系人账号` }))
+    expect(fake.detail).toHaveBeenCalledWith(CONTRACTOR_ROW.id, "contractor", TENANT_A.id)
+    expect(panel.getByRole("cell", { name: ACCOUNT.phoneMasked ?? "" })).toBeInTheDocument()
+    expect(panel.queryByRole("button", { name: "重置口令" })).not.toBeInTheDocument()
+
+    await user.click(panel.getByRole("button", { name: "新增联系人" }))
+    const add = within(await screen.findByRole("dialog", { name: "新增联系人" }))
+    await user.type(add.getByLabelText("姓名"), ACCOUNT.name)
+    await user.type(add.getByLabelText("联系电话"), "19900001234")
+    const projectA = await add.findByRole("checkbox", { name: /测试-项目甲/u })
+    expect(add.queryByRole("checkbox", { name: /测试-未关联项目/u })).not.toBeInTheDocument()
+    expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
+    await user.click(projectA)
+    await user.click(add.getByRole("button", { name: "保存" }))
+    expect(fake.openContact).toHaveBeenCalledWith(
+      CONTRACTOR_ROW.id,
+      "contractor",
+      { name: ACCOUNT.name, phone: "19900001234", projectIds: [PROJECT_A.id] },
+      TENANT_A.id,
+    )
+    await user.click(await screen.findByRole("button", { name: "我已记录" }))
+
+    await user.click(panel.getByRole("button", { name: "编辑" }))
+    const edit = within(await screen.findByRole("dialog", { name: "编辑联系人" }))
+    await user.click(await edit.findByRole("checkbox", { name: /测试-项目甲/u }))
+    await user.click(edit.getByRole("button", { name: "保存" }))
+    expect(fake.updateContact).toHaveBeenCalledWith(
+      CONTRACTOR_ROW.id, "contractor", ACCOUNT.memberId, { projectIds: [PROJECT_A.id] }, TENANT_A.id,
+    )
+  })
+
+  it("联系人停用和软删需确认，且按行指定公司", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "联系人" }))
+    const panel = within(await screen.findByRole("region", { name: `${CONTRACTOR_ROW.name} 的联系人账号` }))
+
+    await user.click(panel.getByRole("button", { name: "停用" }))
+    const deactivate = within(await screen.findByRole("dialog", { name: "停用联系人？" }))
+    expect(fake.setContactActive).not.toHaveBeenCalled()
+    await user.click(deactivate.getByRole("button", { name: "确认停用" }))
+    expect(fake.setContactActive).toHaveBeenCalledExactlyOnceWith(
+      CONTRACTOR_ROW.id, "contractor", ACCOUNT.memberId, false, TENANT_A.id,
+    )
+
+    await user.click(panel.getByRole("button", { name: "删除" }))
+    const remove = within(await screen.findByRole("dialog", { name: "删除联系人账号？" }))
+    expect(fake.deleteContact).not.toHaveBeenCalled()
+    await user.click(remove.getByRole("button", { name: "确认删除" }))
+    expect(fake.deleteContact).toHaveBeenCalledExactlyOnceWith(
+      CONTRACTOR_ROW.id, "contractor", ACCOUNT.memberId, TENANT_A.id,
+    )
+  })
+})
+
+describe("F-90-6 所属公司候选（与主管部门页共用）", () => {
+  it.each([
+    { Page: PlatformOwnerPage, row: OWNER_ROW },
+    { Page: PlatformContractorPage, row: CONTRACTOR_ROW },
+  ])("$row.type 取完公司分页后可按第二页公司筛选，清除筛选时不传 tenantId", async ({ Page, row }) => {
+    const user = userEvent.setup()
+    const list = vi.fn<PlatformTenantsApi["list"]>(async ({ page, pageSize }) => ({
+      ok: true,
+      data: { items: [tenantRow(page === 1 ? TENANT_A : TENANT_B)], page, pageSize, total: 2 },
+    }))
+    const fake = createFakeApi({ rows: [row] })
+    render(<Page api={fake.api} tenantsApi={createTenantsApi(list)} />)
+    expect(screen.getByText("所属公司候选加载中…")).toBeInTheDocument()
+    await screen.findByText(row.name)
+
+    const filter = screen.getByRole("combobox", { name: "按所属公司筛选" })
+    await user.click(filter)
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    expect(list.mock.calls).toEqual([[{ page: 1, pageSize: 100 }], [{ page: 2, pageSize: 100 }]])
+    expect(fake.list).toHaveBeenLastCalledWith(expect.objectContaining({ type: row.type, tenantId: TENANT_B.id, page: 1 }))
+
+    await user.click(filter)
+    await user.click(await screen.findByRole("option", { name: "全部公司" }))
+    expect(fake.list.mock.lastCall?.[0]).not.toHaveProperty("tenantId")
+  })
+  it("候选加载失败给出重试，重试成功后可用于新建单位", async () => {
+    const user = userEvent.setup()
+    const list = vi
+      .fn<PlatformTenantsApi["list"]>()
+      .mockResolvedValueOnce({
+        ok: false,
+        error: new ApiError("公司列表暂时无法加载", {
+          code: "INTERNAL",
+          status: 500,
+          requestId: "test-platform-tenants",
+        }),
+      })
+      .mockResolvedValue({
+        ok: true,
+        data: {
+          items: [tenantRow(TENANT_A)],
+          total: 1,
+          page: 1,
+          pageSize: 100,
+        },
+      })
+    const fake = createFakeApi()
+    render(<PlatformOwnerPage api={fake.api} tenantsApi={createTenantsApi(list)} />)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("所属公司候选加载失败")
+    await user.click(screen.getByRole("button", { name: "重试" }))
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2)
+    })
+
+    await user.click(await screen.findByRole("button", { name: "新增建设单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
+    await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
+    expect(await screen.findByRole("option", { name: TENANT_A.name })).toBeInTheDocument()
+  })
+})
+
+describe("F-90-6 与真实平台名册同形状的适配器归一化", () => {
+  const OWNER_ROSTER = {
+    id: "99999999-9999-4999-8999-999999999999",
+    tenantId: TENANT_A.id,
+    tenantName: TENANT_A.name,
+    type: "owner",
+    name: "测试-真实名册建设单位（测试）",
+    isActive: true,
+    accountStatus: "unopened",
+    workerCount: 0,
+    regionCodes: null,
+    // 后端 `listItemResponse`：regionCodes 为 null 时 regionPath 与 level 都为 null。
+    regionPath: null,
+    level: null,
+    projectCount: 4,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  }
+
+  const CONTRACTOR_ROSTER = {
+    id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    tenantId: TENANT_B.id,
+    tenantName: TENANT_B.name,
+    type: "contractor",
+    name: "测试-真实名册施工单位（测试）",
+    isActive: true,
+    accountStatus: "unopened",
+    workerCount: 9,
+    regionCodes: null,
+    regionPath: null,
+    level: null,
+    projectCount: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  }
+
+  function stubRosterFetch(rosterItem: typeof OWNER_ROSTER | typeof CONTRACTOR_ROSTER) {
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = new URL(input, window.location.origin)
+      if (!url.pathname.endsWith("/platform/party-accounts")) return new Response(null, { status: 404 })
+      return new Response(
+        JSON.stringify({ items: [rosterItem], total: 1, page: 1, pageSize: 10 }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-platform-owner-contractor-token-0123456789", false)
+    return fetchMock
+  }
+
+  it("owner 行（regionCodes/regionPath/level 均为 null、无 creditCode）渲染所属公司与关联项目数", async () => {
+    const fetchMock = stubRosterFetch(OWNER_ROSTER)
+    try {
+      render(
+        <PlatformOwnerPage api={createPlatformPartiesPageApi()} tenantsApi={createTenantsApi()} />,
+      )
+
+      const row = await screen.findByRole("row", { name: new RegExp(OWNER_ROSTER.name, "u") })
+      expect(within(row).getByRole("cell", { name: TENANT_A.name })).toBeInTheDocument()
+      expect(within(row).getByRole("cell", { name: "4" })).toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+      expect(screen.queryByRole("columnheader", { name: "信用代码" })).not.toBeInTheDocument()
+
+      const urls = fetchMock.mock.calls.map(([input]) => String(input))
+      const rosterUrl = urls.find((url) => url.includes("/platform/party-accounts?"))
+      expect(rosterUrl).toContain("type=owner")
+      expect(rosterUrl).not.toContain("level=")
+    } finally {
+      clearToken()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("contractor 行渲染真实 workerCount（非 0）与所属公司", async () => {
+    const fetchMock = stubRosterFetch(CONTRACTOR_ROSTER)
+    const api = createPlatformPartiesPageApi()
+    const list = vi.spyOn(api, "list")
+    try {
+      render(<PlatformContractorPage api={api} tenantsApi={createTenantsApi()} />)
+
+      const row = await screen.findByRole("row", { name: new RegExp(CONTRACTOR_ROSTER.name, "u") })
+      expect(within(row).getByRole("cell", { name: TENANT_B.name })).toBeInTheDocument()
+      expect(within(row).getByRole("cell", { name: "9" })).toBeInTheDocument()
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+      await expect(list.mock.results[0]?.value).resolves.toMatchObject({
+        ok: true,
+        data: { items: [{ id: CONTRACTOR_ROSTER.id, regionCodes: null, regionPath: null, level: null, projectCount: 1, workerCount: 9 }] },
+      })
+
+      const urls = fetchMock.mock.calls.map(([input]) => String(input))
+      const rosterUrl = urls.find((url) => url.includes("/platform/party-accounts?"))
+      expect(rosterUrl).toContain("type=contractor")
+      expect(rosterUrl).not.toContain("level=")
+    } finally {
+      clearToken()
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+it("平台适配器读取项目候选及新建单位时只用显式目标公司", async () => {
+  const previousTenantId = getApiActiveTenantId()
+  const fetchMock = vi.fn(async (input: string, init: RequestInit) => {
+    const url = new URL(input, window.location.origin)
+    const headers = { "content-type": "application/json" }
+    if (url.pathname.endsWith("/platform/project-options") && init.method === "GET") {
+      return new Response(JSON.stringify({ items: [PROJECT_B], total: 1, page: 1, pageSize: 50 }), { headers })
+    }
+    if (url.pathname.endsWith("/platform/parties") && init.method === "POST") {
+      return new Response(JSON.stringify(CONTRACTOR_ROW), { status: 201, headers })
+    }
+    return new Response(null, { status: 404 })
+  })
+  setApiActiveTenantId(TENANT_A.id)
+  setToken("test-platform-target-tenant", false)
+  vi.stubGlobal("fetch", fetchMock)
+  try {
+    const api = createPlatformPartiesPageApi()
+    const payload = { type: "contractor" as const, name: CONTRACTOR_ROW.name, projectIds: [PROJECT_B.id] }
+    expect(await api.listProjectOptions(TENANT_B.id)).toEqual({ ok: true, data: [PROJECT_B] })
+    expect(await api.create(payload, TENANT_B.id)).toMatchObject({ ok: true, data: { id: CONTRACTOR_ROW.id } })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining(`/platform/project-options?tenantId=${TENANT_B.id}&page=1&pageSize=50`),
+      expect.objectContaining({ method: "GET" }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining(`/platform/parties?tenantId=${TENANT_B.id}`),
+      expect.objectContaining({ method: "POST", body: JSON.stringify(payload) }),
+    )
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(new Headers(init.headers).has("X-Tenant-Id")).toBe(false)
+    }
+  } finally {
+    setApiActiveTenantId(previousTenantId)
+    clearToken()
+    vi.unstubAllGlobals()
+  }
+})
