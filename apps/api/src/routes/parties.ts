@@ -62,7 +62,7 @@ const firstContactSchema = z
   })
   .strict();
 
-const createPartyBodySchema = z.object({
+export const createPartyBodySchema = z.object({
   type: partyTypeSchema,
   name: z.string().trim().min(1).max(120),
   creditCode: nullableText(64),
@@ -113,7 +113,7 @@ const FORBIDDEN_REGION_DERIVED_KEYS = [
   'regionNames',
 ] as const;
 
-function rawBodyHasKey(body: unknown, key: string): boolean {
+export function rawBodyHasKey(body: unknown, key: string): boolean {
   return (
     typeof body === 'object' &&
     body !== null &&
@@ -121,7 +121,7 @@ function rawBodyHasKey(body: unknown, key: string): boolean {
   );
 }
 
-function hasDerivedRegionField(body: unknown): boolean {
+export function hasDerivedRegionField(body: unknown): boolean {
   return FORBIDDEN_REGION_DERIVED_KEYS.some((key) => rawBodyHasKey(body, key));
 }
 
@@ -137,7 +137,7 @@ function presentRegion(party: PartyListItem) {
 }
 
 /** 对外响应里的联系电话一律脱敏（前 3 后 4）。 */
-function presentParty(party: PartyListItem) {
+export function presentParty(party: PartyListItem) {
   return {
     ...party,
     ...presentRegion(party),
@@ -227,7 +227,7 @@ function pgConstraintName(error: unknown): string | null {
   return null;
 }
 
-function handleKnownError(
+export function handleKnownError(
   error: unknown,
   reply: FastifyReply,
   requestId: string,
@@ -287,14 +287,14 @@ function tenantScopeOf(request: FastifyRequest) {
   return scope;
 }
 
-function normalized(value: string | null | undefined): string | null {
+export function normalized(value: string | null | undefined): string | null {
   if (value === null || value === undefined) {
     return null;
   }
   return value.length === 0 ? null : value;
 }
 
-function validateCreditCode(value: string | null, required: boolean): string | null {
+export function validateCreditCode(value: string | null, required: boolean): string | null {
   if (value === null) {
     return required ? '建设单位必须填写统一社会信用代码' : null;
   }
@@ -304,7 +304,7 @@ function validateCreditCode(value: string | null, required: boolean): string | n
   return null;
 }
 
-function validatePhone(value: string | null): string | null {
+export function validatePhone(value: string | null): string | null {
   if (value !== null && !PHONE_PATTERN.test(value)) {
     return '联系电话格式不正确';
   }
