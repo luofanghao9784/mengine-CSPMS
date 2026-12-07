@@ -35,6 +35,7 @@ import type {
 } from "@/lib/api/parties"
 import { validateAccountPhone } from "@/lib/login-validation"
 import { createCompanyPartiesPageApi, type PartiesPageApi } from "./parties-page-api"
+import { buildPartyEditPayload, textOrNull } from "./party-edit-payload"
 
 const PAGE_SIZE = 10
 
@@ -87,11 +88,6 @@ function isPartyType(value: string): value is PartyType {
 
 function errorMessage(error: ApiError | { readonly message: string }): string {
   return error.message.length > 0 ? error.message : "操作失败，请稍后再试"
-}
-
-function textOrNull(value: string | undefined): string | null {
-  const trimmed = value?.trim() ?? ""
-  return trimmed.length === 0 ? null : trimmed
 }
 
 function buildFields(tab: PartyType, platformMode: boolean, isEditing: boolean): FormDialogField[] {
@@ -173,43 +169,6 @@ function buildWritePayload(
     return { ...withRegion, creditCode: textOrNull(values.creditCode), projectIds }
   }
   return { ...withRegion, projectIds }
-}
-
-/** 平台编辑只提交相对打开时详情的变更，避免覆盖其他会话已保存的资料。 */
-function buildPlatformEditPayload(
-  snapshot: PartyListItem,
-  values: FormDialogValues,
-  projectIds: readonly string[],
-  authorityRegionCodes: readonly string[] | null | undefined,
-): Partial<PartyWritePayload> {
-  const initialValues = valuesFromRow(snapshot)
-  const name = values.name?.trim() ?? ""
-  const remark = textOrNull(values.remark)
-  const payload = {
-    ...(name !== snapshot.name.trim() ? { name } : {}),
-    ...(remark !== textOrNull(initialValues.remark) ? { remark } : {}),
-  }
-  if (snapshot.type === "authority") {
-    if (authorityRegionCodes === undefined) return payload
-    const initialCodes = snapshot.regionCodes ?? []
-    const nextCodes = authorityRegionCodes ?? []
-    const regionChanged = nextCodes.length !== initialCodes.length ||
-      nextCodes.some((code, index) => code !== initialCodes[index])
-    return regionChanged ? { ...payload, regionCodes: authorityRegionCodes } : payload
-  }
-
-  const region = textOrNull(values.region)
-  const creditCode = textOrNull(values.creditCode)
-  const initialProjects = new Set(snapshot.projectIds)
-  const selectedProjects = new Set(projectIds)
-  const projectsChanged = selectedProjects.size !== initialProjects.size ||
-    projectIds.some((id) => !initialProjects.has(id))
-  return {
-    ...payload,
-    ...(region !== textOrNull(initialValues.region) ? { region } : {}),
-    ...(snapshot.type === "owner" && creditCode !== textOrNull(initialValues.creditCode) ? { creditCode } : {}),
-    ...(projectsChanged ? { projectIds } : {}),
-  }
 }
 
 function regionText(row: PartyListItem): string {
@@ -584,10 +543,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         : regionCodes.length === 0
           ? null
           : regionCodes
-    const platformEditPayload = platformMode && editing !== null
-      ? buildPlatformEditPayload(editing, formValues, selectedProjectIds, authorityRegionCodes)
-      : undefined
-    if (platformEditPayload !== undefined && Object.keys(platformEditPayload).length === 0) {
+    const editPayload = editing === null
+      ? {}
+      : buildPartyEditPayload(
+          editing, formValues, selectedProjectIds, authorityRegionCodes, platformMode ? undefined : formActive,
+        )
+    if (editing !== null && Object.keys(editPayload).length === 0) {
       return undefined
     }
     if (platformMode && formType === "authority") {
@@ -639,9 +600,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       const result = await api.update(
         editing.id,
         editing.type,
-        platformEditPayload ?? buildWritePayload(
-          formType, formValues, selectedProjectIds, formActive, authorityRegionCodes,
-        ),
+        editPayload,
         targetTenantId,
       )
       if (!result.ok) {
