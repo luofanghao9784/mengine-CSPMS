@@ -103,7 +103,8 @@ const partyTypeQuerySchema = z.object({ type: partyTypeSchema });
 
 /** F-97-10：地区选项接口只接受省级(2 位)或市级(4 位)代码作为 parent。 */
 const regionQuerySchema = z.object({ parent: z.string().optional() });
-const REGION_PARENT_PATTERN = /^(?:\d{2}|\d{4})$/u;
+/** F-90-4 平台侧选项接口复用同一 parent 规则，避免两边格式口径漂移。 */
+export const REGION_PARENT_PATTERN = /^(?:\d{2}|\d{4})$/u;
 
 /** 派生的地区字段只由服务端计算，请求体出现即视为伪造 level。 */
 const FORBIDDEN_REGION_DERIVED_KEYS = [
