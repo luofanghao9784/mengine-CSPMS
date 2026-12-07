@@ -28,6 +28,9 @@ export interface PartyRegionChildrenResponse {
 export interface PartyListItem {
   readonly id: string
   readonly type: PartyType
+  /** 平台跨租户名册/详情返回所属公司；公司侧接口不返回。 */
+  readonly tenantId?: string
+  readonly tenantName?: string
   readonly name: string
   readonly creditCode: string | null
   readonly region: string | null

@@ -547,6 +547,20 @@ describe("匿名访问来源", () => {
     expect(params.get("returnTo")).toBe("/platform/home/prices")
   })
 
+  it.each([
+    "/platform/authority/province",
+    "/platform/authority/city",
+    "/platform/authority/district",
+  ])("匿名直达平台主管部门 %s 回到登录并带 returnTo", async (path) => {
+    window.history.pushState({}, "", path)
+    render(<AppRouter initialPathname={path} />)
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/login")
+    })
+    const params = new URLSearchParams(window.location.search)
+    expect(params.get("returnTo")).toBe(path)
+  })
+
   it.each(["/projects/demo-pid-001", "/projects/demo-pid-001/"])(
     "匿名直达项目根路径 %s：returnTo 保留项目根而不是首页",
     async (rootPath) => {
@@ -1070,6 +1084,22 @@ describe("非平台用户访问平台分区", () => {
       const view = render(<AppRouter accessSource={source} initialPathname={path} />)
       expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
       expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
+      view.unmount()
+    }
+  })
+
+  it("公司管理员深链三个平台主管部门入口均为 403", () => {
+    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    for (const path of [
+      "/platform/authority/province",
+      "/platform/authority/city",
+      "/platform/authority/district",
+    ]) {
+      window.history.pushState({}, "", path)
+      const view = render(<AppRouter accessSource={source} initialPathname={path} />)
+      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+      expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
+      expect(document.querySelector('[data-slot="party-platform-page"]')).toBeNull()
       view.unmount()
     }
   })

@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
+import { describeRegionCodes } from '../data/authority-regions.ts';
 import { createConstructionWorker } from '../data/construction-workers.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
@@ -82,6 +83,7 @@ interface ItemBody {
   readonly accountStatus: 'opened' | 'unopened';
   readonly workerCount: number;
   readonly regionCodes: readonly string[] | null;
+  readonly regionPath: readonly { readonly code: string; readonly name: string }[] | null;
   readonly level: LevelLiteral | null;
   readonly projectCount: number;
   readonly createdAt: string;
@@ -109,6 +111,7 @@ const LIST_ITEM_KEYS = [
   'accountStatus',
   'workerCount',
   'regionCodes',
+  'regionPath',
   'level',
   'projectCount',
   'createdAt',
@@ -438,6 +441,11 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
             expect(item.level).toBe(expectedItem.level);
             expect(item.regionCodes).toStrictEqual(
               expectedItem.regionCodes === null ? null : [...expectedItem.regionCodes],
+            );
+            expect(item.regionPath).toStrictEqual(
+              expectedItem.regionCodes === null
+                ? null
+                : describeRegionCodes(expectedItem.regionCodes),
             );
             expect(new Date(item.createdAt).toISOString()).toBe(item.createdAt);
           }

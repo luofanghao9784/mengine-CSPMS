@@ -10,15 +10,27 @@ import {
 } from "@/components/ui/select"
 import {
   listCompanyPartyRegions,
+  type PartyRegionChildrenResponse,
   type PartyRegionOption,
 } from "@/lib/api/parties"
+import type { ApiResult } from "@/lib/api/client"
+
+/** 地区选项加载函数：默认公司侧接口，平台页注入 `/platform/party-regions`。 */
+export type LoadPartyRegions = (
+  parent?: string,
+  signal?: AbortSignal,
+) => Promise<ApiResult<PartyRegionChildrenResponse>>
 
 interface RegionOptionsState {
   readonly status: "idle" | "loading" | "ready" | "error"
   readonly items: readonly PartyRegionOption[]
 }
 
-function useRegionOptions(parent: string | undefined, enabled: boolean) {
+function useRegionOptions(
+  parent: string | undefined,
+  enabled: boolean,
+  loadRegions: LoadPartyRegions,
+) {
   const [state, setState] = useState<RegionOptionsState>({ status: "idle", items: [] })
   const [reloadKey, setReloadKey] = useState(0)
 
@@ -29,7 +41,7 @@ function useRegionOptions(parent: string | undefined, enabled: boolean) {
     }
     const controller = new AbortController()
     setState({ status: "loading", items: [] })
-    void listCompanyPartyRegions(parent, controller.signal).then((result) => {
+    void loadRegions(parent, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (!result.ok) {
         setState({ status: "error", items: [] })
@@ -40,7 +52,7 @@ function useRegionOptions(parent: string | undefined, enabled: boolean) {
     return () => {
       controller.abort()
     }
-  }, [enabled, parent, reloadKey])
+  }, [enabled, loadRegions, parent, reloadKey])
 
   const reload = useCallback(() => {
     setReloadKey((current) => current + 1)
@@ -74,18 +86,30 @@ export interface AuthorityRegionFieldProps {
   /** 旧 `region` 自由文本：只读展示，不参与编辑。 */
   readonly legacyText?: string | null
   readonly onChange: (codes: string[]) => void
+  /** 只展示的级联层数（平台主管部门按路由固定 1/2/3 级）；默认 3。 */
+  readonly levels?: 1 | 2 | 3
+  /** 地区选项加载函数；默认公司侧 `listCompanyPartyRegions`。 */
+  readonly loadRegions?: LoadPartyRegions
 }
 
 /**
  * F-97-10 主管部门地区省/市/区级联选择。
  *
- * 选项通过 `GET /company/party-regions?parent=` 逐级加载；换上级清空下级，
- * 任一级都可作为路径终点。旧自由文本原样只读展示，选新路径不会覆盖它。
+ * 选项通过 `GET /company/party-regions?parent=` 逐级加载；平台页可注入
+ * `GET /platform/party-regions` 并按固定级别只展示所需层数。换上级清空下级，
+ * 旧自由文本原样只读展示，选新路径不会覆盖它。
  */
-export function AuthorityRegionField({ id, value, legacyText, onChange }: AuthorityRegionFieldProps) {
-  const province = useRegionOptions(undefined, true)
-  const city = useRegionOptions(value[0], value[0] !== undefined)
-  const district = useRegionOptions(value[1], value[1] !== undefined)
+export function AuthorityRegionField({
+  id,
+  value,
+  legacyText,
+  onChange,
+  levels = 3,
+  loadRegions = listCompanyPartyRegions,
+}: AuthorityRegionFieldProps) {
+  const province = useRegionOptions(undefined, true, loadRegions)
+  const city = useRegionOptions(value[0], value[0] !== undefined, loadRegions)
+  const district = useRegionOptions(value[1], value[1] !== undefined, loadRegions)
 
   const levelOptions = [province, city, district] as const
   const selectedNames = value.map((code, index) => {
@@ -116,6 +140,7 @@ export function AuthorityRegionField({ id, value, legacyText, onChange }: Author
   }
 
   const statusMessages = levelOptions.map((state, index) => {
+    if (index >= levels) return null
     if (index > 0 && value[index - 1] === undefined) return null
     if (state.status === "error") {
       return (
@@ -165,53 +190,57 @@ export function AuthorityRegionField({ id, value, legacyText, onChange }: Author
           </SelectContent>
         </Select>
 
-        <Select<string>
-          value={value[1] ?? ""}
-          items={city.items.map((option) => ({ value: option.code, label: option.name }))}
-          onValueChange={(code) => handleCityChange(code ?? "")}
-        >
-          <SelectTrigger
-            aria-label="地区 市级"
-            className="w-full"
-            disabled={value[0] === undefined || city.status === "loading"}
+        {levels >= 2 ? (
+          <Select<string>
+            value={value[1] ?? ""}
+            items={city.items.map((option) => ({ value: option.code, label: option.name }))}
+            onValueChange={(code) => handleCityChange(code ?? "")}
           >
-            <SelectValue>
-              {selectedName(city.items, value[1]) ??
-                placeholderFor(1, city, value[0] !== undefined)}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {city.items.map((option) => (
-              <SelectItem key={option.code} value={option.code}>
-                {option.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              aria-label="地区 市级"
+              className="w-full"
+              disabled={value[0] === undefined || city.status === "loading"}
+            >
+              <SelectValue>
+                {selectedName(city.items, value[1]) ??
+                  placeholderFor(1, city, value[0] !== undefined)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {city.items.map((option) => (
+                <SelectItem key={option.code} value={option.code}>
+                  {option.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
 
-        <Select<string>
-          value={value[2] ?? ""}
-          items={district.items.map((option) => ({ value: option.code, label: option.name }))}
-          onValueChange={(code) => handleDistrictChange(code ?? "")}
-        >
-          <SelectTrigger
-            aria-label="地区 区级"
-            className="w-full"
-            disabled={value[1] === undefined || district.status === "loading"}
+        {levels >= 3 ? (
+          <Select<string>
+            value={value[2] ?? ""}
+            items={district.items.map((option) => ({ value: option.code, label: option.name }))}
+            onValueChange={(code) => handleDistrictChange(code ?? "")}
           >
-            <SelectValue>
-              {selectedName(district.items, value[2]) ??
-                placeholderFor(2, district, value[1] !== undefined)}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {district.items.map((option) => (
-              <SelectItem key={option.code} value={option.code}>
-                {option.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+            <SelectTrigger
+              aria-label="地区 区级"
+              className="w-full"
+              disabled={value[1] === undefined || district.status === "loading"}
+            >
+              <SelectValue>
+                {selectedName(district.items, value[2]) ??
+                  placeholderFor(2, district, value[1] !== undefined)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {district.items.map((option) => (
+                <SelectItem key={option.code} value={option.code}>
+                  {option.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null}
       </div>
 
       {statusMessages}
@@ -225,7 +254,9 @@ export function AuthorityRegionField({ id, value, legacyText, onChange }: Author
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          选择到省、市、区任一级即可保存；换上级会清空下级。
+          {levels === 3
+            ? "选择到省、市、区任一级即可保存；换上级会清空下级。"
+            : `须选择到${levels === 1 ? "省级" : "市级"}；换上级会清空下级。`}
         </p>
         <Button
           type="button"

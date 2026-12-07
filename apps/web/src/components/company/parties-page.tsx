@@ -14,28 +14,27 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { COMPANY_PARTY_MANAGE_PERMISSION } from "@/app/permission-codes"
 import type { ApiError } from "@/lib/api/errors"
-import {
-  formatCompanyProjectOption,
-  listAllCompanyProjectOptions,
-  type CompanyProjectOption,
-} from "@/lib/api/company-project-options"
-import {
-  createCompanyParty,
-  deleteCompanyParty,
-  getCompanyPartyDetail,
-  listCompanyParties,
-  updateCompanyParty,
-  type PartyDetail,
-  type PartyFirstContactPayload,
-  type PartyListItem,
-  type PartyType,
-  type PartyWritePayload,
+import { formatCompanyProjectOption, type CompanyProjectOption } from "@/lib/api/company-project-options"
+import type {
+  PartyDetail,
+  PartyFirstContactPayload,
+  PartyListItem,
+  PartyType,
+  PartyWritePayload,
 } from "@/lib/api/parties"
 import { validateAccountPhone } from "@/lib/login-validation"
+import { createCompanyPartiesPageApi, type PartiesPageApi } from "./parties-page-api"
 
 const PAGE_SIZE = 10
 
@@ -50,11 +49,36 @@ interface ProjectOption {
   readonly name: string
 }
 
+export interface PartiesPageTenantOption {
+  readonly id: string
+  readonly name: string
+}
+
+/**
+ * 平台主管部门页配置：固定类型/级别、所属公司候选与能力开关。
+ * 三个省/市/区入口只按路由改 `fixedLevel`，组件与交互保持与公司侧一致。
+ */
+export interface PartiesPagePlatformConfig {
+  readonly fixedType: PartyType
+  readonly fixedLevel?: 1 | 2 | 3
+  readonly tenants: readonly PartiesPageTenantOption[]
+  /** 平台管理员默认可管理；测试可显式关闭。 */
+  readonly canManage?: boolean
+  /** 单位资料编辑随 F-90-3b，平台默认隐藏。 */
+  readonly canEditParty?: boolean
+  /** 联系人重置口令随 F-90-3b，平台默认隐藏。 */
+  readonly canResetContactPassword?: boolean
+}
+
 interface PartiesPageProps {
   /** 当前公司有效权限点；写操作按钮按 `company.party.manage` 显隐。 */
   readonly permissions: ReadonlySet<string>
   /** 可关联项目（当前公司可见项目）；仅保留给非表单用途，项目表单不再用它做候选或回退。 */
   readonly projects: readonly ProjectOption[]
+  /** 数据源适配器；省略时走公司侧现有 `/company/*` 调用。 */
+  readonly api?: PartiesPageApi
+  /** 平台主管部门配置；省略时为公司侧参建单位页。 */
+  readonly platform?: PartiesPagePlatformConfig
 }
 
 function isPartyType(value: string): value is PartyType {
@@ -70,10 +94,12 @@ function textOrNull(value: string | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed
 }
 
-function buildFields(tab: PartyType): FormDialogField[] {
-  const fields: FormDialogField[] = [
-    { id: "name", groupId: "basic", label: "单位名称", required: true },
-  ]
+function buildFields(tab: PartyType, platformMode: boolean): FormDialogField[] {
+  const fields: FormDialogField[] = []
+  if (platformMode) {
+    fields.push({ id: "tenant", groupId: "basic", label: "所属公司", type: "custom" })
+  }
+  fields.push({ id: "name", groupId: "basic", label: "单位名称", required: true })
   if (tab === "authority") {
     fields.push({
       id: "region",
@@ -156,9 +182,22 @@ function levelText(level: PartyListItem["level"]): string {
   return "—"
 }
 
-export function PartiesPage({ permissions }: PartiesPageProps) {
-  const canManage = permissions.has(COMPANY_PARTY_MANAGE_PERMISSION)
-  const [tab, setTab] = useState<PartyType>("authority")
+export function PartiesPage({ permissions, api: injectedApi, platform }: PartiesPageProps) {
+  const platformMode = platform !== undefined
+  const fixedType = platform?.fixedType
+  const fixedLevel = platform?.fixedLevel
+  const tenantOptions = useMemo(() => platform?.tenants ?? [], [platform?.tenants])
+  const api = useMemo(() => injectedApi ?? createCompanyPartiesPageApi(), [injectedApi])
+  const canManage = platformMode
+    ? platform?.canManage !== false
+    : permissions.has(COMPANY_PARTY_MANAGE_PERMISSION)
+  const canEditParty = platformMode ? platform?.canEditParty === true : canManage
+  const canResetContactPassword = platformMode
+    ? platform?.canResetContactPassword === true
+    : canManage
+  const [tab, setTab] = useState<PartyType>(fixedType ?? "authority")
+  const [tenantFilter, setTenantFilter] = useState("")
+  const [formTenantId, setFormTenantId] = useState("")
   const [searchInput, setSearchInput] = useState("")
   const [search, setSearch] = useState("")
   const [page, setPage] = useState(1)
@@ -217,23 +256,32 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     setFormProjectsError(undefined)
   }, [])
 
-  const loadFormProjects = useCallback(async () => {
-    const requestId = formProjectsRequestRef.current + 1
-    formProjectsRequestRef.current = requestId
-    // 先清空并进入 loading，避免加载期间显示上一次打开时的旧名称。
-    setFormProjects([])
-    setFormProjectsState("loading")
-    setFormProjectsError(undefined)
-    const result = await listAllCompanyProjectOptions()
-    if (formProjectsRequestRef.current !== requestId) return
-    if (!result.ok) {
-      setFormProjectsState("error")
-      setFormProjectsError(errorMessage(result.error))
-      return
-    }
-    setFormProjects(result.data)
-    setFormProjectsState("ready")
-  }, [])
+  const loadFormProjects = useCallback(
+    async (tenantId?: string) => {
+      const requestId = formProjectsRequestRef.current + 1
+      formProjectsRequestRef.current = requestId
+      if (platformMode && (tenantId === undefined || tenantId.length === 0)) {
+        setFormProjects([])
+        setFormProjectsState("idle")
+        setFormProjectsError(undefined)
+        return
+      }
+      // 先清空并进入 loading，避免加载期间显示上一次打开时的旧名称。
+      setFormProjects([])
+      setFormProjectsState("loading")
+      setFormProjectsError(undefined)
+      const result = await api.listProjectOptions(platformMode ? tenantId : undefined)
+      if (formProjectsRequestRef.current !== requestId) return
+      if (!result.ok) {
+        setFormProjectsState("error")
+        setFormProjectsError(errorMessage(result.error))
+        return
+      }
+      setFormProjects(result.data)
+      setFormProjectsState("ready")
+    },
+    [api, platformMode],
+  )
 
   const [deleteTarget, setDeleteTarget] = useState<PartyListItem | null>(null)
   const [deleteError, setDeleteError] = useState<string | undefined>()
@@ -246,34 +294,40 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
   useEffect(() => {
     const controller = new AbortController()
     setLoadState("loading")
-    void listCompanyParties({
-      type: tab,
-      search,
-      page,
-      pageSize: PAGE_SIZE,
-      signal: controller.signal,
-    }).then((result) => {
-      if (controller.signal.aborted) return
-      if (!result.ok) {
-        setActionError(undefined)
-        setLoadState("error")
-        return
-      }
-      const nextItems = [...result.data.items]
-      setItems(nextItems)
-      setTotal(result.data.total)
-      setLoadState(nextItems.length === 0 ? "empty" : "ready")
-    })
+    void api
+      .list({
+        type: tab,
+        search,
+        name: search,
+        ...(fixedLevel === undefined ? {} : { level: fixedLevel }),
+        ...(tenantFilter.length === 0 ? {} : { tenantId: tenantFilter }),
+        page,
+        pageSize: PAGE_SIZE,
+        signal: controller.signal,
+      })
+      .then((result) => {
+        if (controller.signal.aborted) return
+        if (!result.ok) {
+          setActionError(undefined)
+          setLoadState("error")
+          return
+        }
+        const nextItems = [...result.data.items]
+        setItems(nextItems)
+        setTotal(result.data.total)
+        setLoadState(nextItems.length === 0 ? "empty" : "ready")
+      })
     return () => {
       controller.abort()
     }
-  }, [page, reloadKey, search, tab])
+  }, [api, fixedLevel, page, reloadKey, search, tab, tenantFilter])
 
   const refresh = useCallback(() => {
     setReloadKey((value) => value + 1)
   }, [])
 
   const handleTabChange = (value: string) => {
+    if (fixedType !== undefined) return
     if (!isPartyType(value)) return
     invalidateDetailRequest()
     expandRequestRef.current += 1
@@ -281,6 +335,16 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     setTab(value)
     setPage(1)
     setActionError(undefined)
+  }
+
+  const handleTenantFilterChange = (value: string) => {
+    expandRequestRef.current += 1
+    setExpanded(null)
+    setTenantFilter(value)
+    setPage(1)
+    setActionError(undefined)
+    // 切换公司/路由重挂都清掉一次性口令，只存内存 state。
+    setCredential(null)
   }
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
@@ -309,13 +373,17 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     setDirty(false)
     setRegionCodes([])
     setRegionTouched(false)
+    setFormTenantId("")
     setFirstContactName("")
     setFirstContactPhone("")
     setFirstContactAccess(1)
     setFirstContactProjectIds([])
     setFirstContactError(undefined)
+    resetFormProjects()
     setFormOpen(true)
-    void loadFormProjects()
+    if (!platformMode) {
+      void loadFormProjects()
+    }
   }
 
   const openEdit = async (row: PartyListItem) => {
@@ -325,7 +393,7 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     setExpanded(null)
     setActionError(undefined)
     // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
-    const result = await getCompanyPartyDetail(row.id, row.type)
+    const result = await api.detail(row.id, row.type, row.tenantId)
     // 等待期间用户已新增、改点另一行、切 tab 或关闭表单时，过期响应一律丢弃。
     if (detailRequestRef.current !== requestId) return
     if (!result.ok) {
@@ -346,7 +414,7 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     if (party.type === "authority") {
       resetFormProjects()
     } else {
-      void loadFormProjects()
+      void loadFormProjects(platformMode ? row.tenantId : undefined)
     }
   }
 
@@ -381,6 +449,23 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     setRegionTouched(true)
     setDirty(true)
     setFormError(undefined)
+  }
+
+  /** 平台新建单位：显式选择目标公司；换公司清空已选项目并按新公司重新加载候选。 */
+  const handleFormTenantChange = (tenantId: string) => {
+    if (tenantId === formTenantId) return
+    setFormTenantId(tenantId)
+    setDirty(true)
+    setFormError(undefined)
+    setFirstContactError(undefined)
+    setSelectedProjectIds([])
+    setFirstContactProjectIds([])
+    resetFormProjects()
+    // 切换目标公司时一次性口令与已选项目一起清空。
+    setCredential(null)
+    if (tenantId.length > 0) {
+      void loadFormProjects(tenantId)
+    }
   }
 
   const toggleProject = (projectId: string, checked: boolean) => {
@@ -440,13 +525,34 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
+    if (platformMode && editing === null && formTenantId.length === 0) {
+      setFormError("请选择所属公司")
+      return false
+    }
+    if (platformMode && formType === "authority") {
+      const requiredLevel = fixedLevel ?? 3
+      if (regionCodes.length !== requiredLevel) {
+        const label =
+          requiredLevel === 1 ? "省级" : requiredLevel === 2 ? "省级、市级" : "省级、市级、区级"
+        setFormError(`地区须选择到${label}`)
+        return false
+      }
+    }
     // 需要项目候选的表单（关联项目/首联系人项目）在最新列表未就绪时禁止提交。
-    if ((editing === null || formType !== "authority") && formProjectsState !== "ready") {
-      setFormError("当前公司项目尚未加载完成，请稍后重试")
+    const requiresProjects = platformMode
+      ? formType !== "authority" ||
+        firstContactName.trim().length > 0 ||
+        firstContactPhone.trim().length > 0 ||
+        firstContactProjectIds.length > 0
+      : editing === null || formType !== "authority"
+    if (requiresProjects && formProjectsState !== "ready") {
+      setFormError(
+        platformMode ? "所选公司项目尚未加载完成，请稍后重试" : "当前公司项目尚未加载完成，请稍后重试",
+      )
       return false
     }
     const authorityRegionCodes =
-      formType !== "authority" || !regionTouched
+      formType !== "authority" || (!regionTouched && !platformMode)
         ? undefined
         : regionCodes.length === 0
           ? null
@@ -472,7 +578,10 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
       ...(firstContact === null ? {} : { firstContact }),
     }
     if (editing === null) {
-      const result = await createCompanyParty({ type: formType, ...payload })
+      const result = await api.create(
+        { type: formType, ...payload },
+        platformMode ? formTenantId : undefined,
+      )
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
@@ -484,7 +593,16 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
         })
       }
     } else {
-      const result = await updateCompanyParty(editing.id, editing.type, payload)
+      if (api.update === undefined) {
+        setFormError("当前页面暂不支持编辑单位资料")
+        return false
+      }
+      const result = await api.update(
+        editing.id,
+        editing.type,
+        payload,
+        platformMode ? formTenantId : undefined,
+      )
       if (!result.ok) {
         setFormError(errorMessage(result.error))
         return false
@@ -497,7 +615,11 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
   }
 
   const applyToggleActive = async (row: PartyListItem, checked: boolean) => {
-    const result = await updateCompanyParty(row.id, row.type, { isActive: checked })
+    if (api.update === undefined) {
+      setActionError("当前页面暂不支持修改单位启用状态")
+      return
+    }
+    const result = await api.update(row.id, row.type, { isActive: checked }, row.tenantId)
     if (!result.ok) {
       setActionError(errorMessage(result.error))
       return
@@ -517,8 +639,17 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
 
   const confirmDeactivate = async () => {
     if (deactivateTarget === null) return
+    if (api.update === undefined) {
+      setDeactivateError("当前页面暂不支持修改单位启用状态")
+      return
+    }
     setDeactivating(true)
-    const result = await updateCompanyParty(deactivateTarget.id, deactivateTarget.type, { isActive: false })
+    const result = await api.update(
+      deactivateTarget.id,
+      deactivateTarget.type,
+      { isActive: false },
+      deactivateTarget.tenantId,
+    )
     setDeactivating(false)
     if (!result.ok) {
       setDeactivateError(errorMessage(result.error))
@@ -533,7 +664,7 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
   const confirmDelete = async () => {
     if (deleteTarget === null) return
     setDeleting(true)
-    const result = await deleteCompanyParty(deleteTarget.id, deleteTarget.type)
+    const result = await api.delete(deleteTarget.id, deleteTarget.type, deleteTarget.tenantId)
     setDeleting(false)
     if (!result.ok) {
       setDeleteError(errorMessage(result.error))
@@ -550,7 +681,7 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     const requestId = expandRequestRef.current + 1
     expandRequestRef.current = requestId
     setExpanded({ party: row, detail: null, loading: true })
-    const result = await getCompanyPartyDetail(row.id, row.type)
+    const result = await api.detail(row.id, row.type, row.tenantId)
     if (expandRequestRef.current !== requestId) return
     if (!result.ok) {
       setExpanded({
@@ -582,7 +713,7 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
     const current = expanded
     const requestId = expandRequestRef.current + 1
     expandRequestRef.current = requestId
-    const result = await getCompanyPartyDetail(current.party.id, current.party.type)
+    const result = await api.detail(current.party.id, current.party.type, current.party.tenantId)
     if (expandRequestRef.current !== requestId) return
     if (!result.ok) {
       setExpanded({
@@ -609,6 +740,13 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
         ),
       },
     ]
+    if (platformMode) {
+      base.push({
+        id: "tenantName",
+        header: "所属公司",
+        render: (row) => row.tenantName ?? "—",
+      })
+    }
     if (tab === "authority") {
       base.push(
         { id: "region", header: "地区", render: (row) => regionText(row) },
@@ -663,9 +801,11 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
           )}
           {canManage ? (
             <>
-              <Button variant="ghost" size="sm" onClick={() => void openEdit(row)}>
-                编辑
-              </Button>
+              {canEditParty ? (
+                <Button variant="ghost" size="sm" onClick={() => void openEdit(row)}>
+                  编辑
+                </Button>
+              ) : null}
               <Button
                 variant="ghost"
                 size="sm"
@@ -683,31 +823,45 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
       ),
     })
     return base
-  }, [canManage, expanded?.party.id, tab])
+  }, [canEditParty, canManage, expanded?.party.id, platformMode, tab])
 
-  const formFields = useMemo(() => buildFields(editing?.type ?? tab), [editing, tab])
+  const formFields = useMemo(
+    () => buildFields(editing?.type ?? tab, platformMode),
+    [editing, platformMode, tab],
+  )
   const formGroups = [{ id: "basic", title: "基本信息" }]
-  const formType = editing?.type ?? tab
+  const formType = editing?.type ?? fixedType ?? tab
   const projectSelectable = formType !== "authority"
-  const formRequiresProjects = formOpen && (editing === null || formType !== "authority")
+  const formRequiresProjects =
+    formOpen &&
+    (platformMode
+      ? formType !== "authority" ||
+        firstContactName.trim().length > 0 ||
+        firstContactPhone.trim().length > 0 ||
+        firstContactProjectIds.length > 0
+      : editing === null || formType !== "authority")
+  const pageHeading = platformMode ? `${levelText(fixedLevel ?? null)}主管部门` : "参建单位"
+  const pageDescription = platformMode
+    ? "按所属公司维护主管部门资料与联系人账号；三个入口分别对应省、市、区级。"
+    : "按主管部门、建设单位、施工单位分类维护单位资料与项目关联。"
 
   return (
     <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
       <div>
-        <h2 className="text-lg font-semibold text-foreground">参建单位</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          按主管部门、建设单位、施工单位分类维护单位资料与项目关联。
-        </p>
+        <h2 className="text-lg font-semibold text-foreground">{pageHeading}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{pageDescription}</p>
       </div>
 
       <Tabs value={tab} onValueChange={handleTabChange}>
-        <TabsList variant="line" aria-label="参建单位分类">
-          {TABS.map((item) => (
-            <TabsTrigger key={item.value} value={item.value}>
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        {platformMode ? null : (
+          <TabsList variant="line" aria-label="参建单位分类">
+            {TABS.map((item) => (
+              <TabsTrigger key={item.value} value={item.value}>
+                {item.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        )}
         <TabsContent value={tab} className="mt-4">
           <ListPage
             loadState={loadState}
@@ -721,22 +875,56 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
             }}
             filters={
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <form className="flex items-center gap-2" onSubmit={handleSearch}>
-                  <Input
-                    aria-label="按单位名称筛选"
-                    placeholder="输入单位名称"
-                    value={searchInput}
-                    onChange={(event) => setSearchInput(event.target.value)}
-                    className="w-56"
-                  />
-                  <Button type="submit" variant="outline" size="sm">
-                    筛选
-                  </Button>
-                </form>
+                <div className="flex flex-wrap items-center gap-2">
+                  <form className="flex items-center gap-2" onSubmit={handleSearch}>
+                    <Input
+                      aria-label="按单位名称筛选"
+                      placeholder="输入单位名称"
+                      value={searchInput}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                      className="w-56"
+                    />
+                    <Button type="submit" variant="outline" size="sm">
+                      筛选
+                    </Button>
+                  </form>
+                  {platformMode ? (
+                    <Select<string>
+                      value={tenantFilter.length === 0 ? "all" : tenantFilter}
+                      items={[
+                        { value: "all", label: "全部公司" },
+                        ...tenantOptions.map((tenant) => ({
+                          value: tenant.id,
+                          label: tenant.name,
+                        })),
+                      ]}
+                      onValueChange={(value) =>
+                        handleTenantFilterChange(value === null || value === "all" ? "" : value)
+                      }
+                    >
+                      <SelectTrigger aria-label="按所属公司筛选" className="w-56">
+                        <SelectValue>
+                          {tenantFilter.length === 0
+                            ? "全部公司"
+                            : (tenantOptions.find((tenant) => tenant.id === tenantFilter)?.name ??
+                              "全部公司")}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">全部公司</SelectItem>
+                        {tenantOptions.map((tenant) => (
+                          <SelectItem key={tenant.id} value={tenant.id}>
+                            {tenant.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : null}
+                </div>
                 {canManage ? (
                   <Button size="sm" onClick={openCreate}>
                     <Plus className="size-3.5" aria-hidden="true" />
-                    新增参建单位
+                    {platformMode ? "新增主管部门" : "新增参建单位"}
                   </Button>
                 ) : null}
               </div>
@@ -759,12 +947,15 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
               ) : (
                 <PartyAccountList
                   partyId={expanded.party.id}
+                  tenantId={expanded.party.tenantId}
                   partyType={expanded.party.type}
                   partyName={expanded.party.name}
                   accounts={expanded.detail.accounts}
                   legacyContact={expanded.detail.legacyContact}
                   partyProjects={expanded.detail.projects}
                   canManage={canManage}
+                  canResetPassword={canResetContactPassword}
+                  api={api}
                   onReload={reloadExpanded}
                 />
               )}
@@ -781,8 +972,14 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
       <FormDialog
         open={formOpen}
         onOpenChange={handleFormOpenChange}
-        title={editing === null ? `新增${TABS.find((item) => item.value === tab)?.label ?? ""}` : "编辑参建单位"}
-        description="单位资料与项目关联。"
+        title={
+          editing === null
+            ? platformMode
+              ? `新增${levelText(fixedLevel ?? null)}主管部门`
+              : `新增${TABS.find((item) => item.value === tab)?.label ?? ""}`
+            : "编辑参建单位"
+        }
+        description={platformMode ? "显式选择所属公司后维护单位资料与联系人账号。" : "单位资料与项目关联。"}
         groups={formGroups}
         fields={formFields}
         values={values}
@@ -792,16 +989,54 @@ export function PartiesPage({ permissions }: PartiesPageProps) {
         onDraft={() => undefined}
         onSave={handleSave}
         disableSubmit={formRequiresProjects && formProjectsState !== "ready"}
-        renderField={(field, context) =>
-          field.id === "region" && (editing?.type ?? tab) === "authority" ? (
+        renderField={(field, context) => {
+          if (field.id === "tenant" && platformMode) {
+            return (
+              <div className="space-y-1.5">
+                <Select<string>
+                  value={formTenantId.length === 0 ? "none" : formTenantId}
+                  items={[
+                    { value: "none", label: "请选择所属公司" },
+                    ...tenantOptions.map((tenant) => ({
+                      value: tenant.id,
+                      label: tenant.name,
+                    })),
+                  ]}
+                  onValueChange={(value) =>
+                    handleFormTenantChange(value === null || value === "none" ? "" : value)
+                  }
+                >
+                  <SelectTrigger id={context.fieldId} aria-label="所属公司">
+                    <SelectValue>
+                      {formTenantId.length === 0
+                        ? "请选择所属公司"
+                        : (tenantOptions.find((tenant) => tenant.id === formTenantId)?.name ??
+                          "请选择所属公司")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">请选择所属公司</SelectItem>
+                    {tenantOptions.map((tenant) => (
+                      <SelectItem key={tenant.id} value={tenant.id}>
+                        {tenant.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )
+          }
+          return field.id === "region" && (editing?.type ?? tab) === "authority" ? (
             <AuthorityRegionField
               id={context.fieldId}
               value={regionCodes}
               legacyText={editing?.region ?? null}
+              levels={fixedLevel ?? 3}
+              loadRegions={api.listRegions}
               onChange={handleRegionChange}
             />
           ) : undefined
-        }
+        }}
       >
         <div className="space-y-3">
           {formRequiresProjects && formProjectsState === "loading" ? (

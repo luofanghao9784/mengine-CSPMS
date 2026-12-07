@@ -25,6 +25,7 @@ import {
   type PartyDetailLegacyContact,
   type PartyType,
 } from "@/lib/api/parties"
+import type { PartyAccountOperations } from "@/components/company/parties-page-api"
 import { validateAccountPhone } from "@/lib/login-validation"
 
 export interface PartyAccountDialogProject {
@@ -38,6 +39,8 @@ export interface PartyAccountDialogProps {
   readonly open: boolean
   readonly mode: PartyAccountDialogMode
   readonly partyId: string
+  /** 平台侧行的显式目标公司；公司侧省略。 */
+  readonly tenantId?: string
   readonly partyType: PartyType
   readonly partyName: string
   /** 编辑目标；新增/补录时为 null。 */
@@ -46,6 +49,8 @@ export interface PartyAccountDialogProps {
   readonly legacyContact?: PartyDetailLegacyContact | null
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects?: readonly PartyAccountDialogProject[]
+  /** 联系人操作与项目候选来源；省略时走现有公司侧接口。 */
+  readonly api?: PartyAccountOperations
   /** 成功回调：开户带一次性口令，编辑只回账号摘要。 */
   readonly onCompleted: (
     result:
@@ -97,11 +102,13 @@ export function PartyAccountDialog({
   open,
   mode,
   partyId,
+  tenantId,
   partyType,
   partyName,
   account = null,
   legacyContact = null,
   partyProjects = [],
+  api,
   onCompleted,
   onClose,
 }: PartyAccountDialogProps) {
@@ -126,7 +133,8 @@ export function PartyAccountDialog({
     setCompanyProjects([])
     setProjectsState("loading")
     setProjectsError(undefined)
-    const result = await listAllCompanyProjectOptions()
+    const result =
+      api !== undefined ? await api.listProjectOptions(tenantId) : await listAllCompanyProjectOptions()
     if (projectsRequestRef.current !== requestId) return
     if (!result.ok) {
       setProjectsState("error")
@@ -135,7 +143,7 @@ export function PartyAccountDialog({
     }
     setCompanyProjects(result.data)
     setProjectsState("ready")
-  }, [])
+  }, [api, tenantId])
 
   useEffect(() => {
     if (!open) return
@@ -239,7 +247,10 @@ export function PartyAccountDialog({
         onClose()
         return
       }
-      const result = await updatePartyContact(partyId, partyType, accountId, patch)
+      const result =
+        api !== undefined
+          ? await api.updateContact(partyId, partyType, accountId, patch, tenantId)
+          : await updatePartyContact(partyId, partyType, accountId, patch)
       setPending(false)
       if (!result.ok) {
         setError(errorMessage(result.error))
@@ -256,7 +267,10 @@ export function PartyAccountDialog({
       projectIds: selectedProjectIds,
       ...(showAccess ? { partyAccess: accessBits } : {}),
     }
-    const result = await openPartyContact(partyId, partyType, body)
+    const result =
+      api !== undefined
+        ? await api.openContact(partyId, partyType, body, tenantId)
+        : await openPartyContact(partyId, partyType, body)
     setPending(false)
     if (!result.ok) {
       setError(errorMessage(result.error))
