@@ -2,7 +2,6 @@ import type { PlatformAdminScope } from './platform-scope.ts';
 import type { Db } from './db.ts';
 import { findPartyDetail } from './party-detail.ts';
 import { lockActiveTargetTenantScope } from './platform-party-account-writes.ts';
-import { listProjectsForTenant } from './projects.ts';
 import type { PartyDetail, PartyType } from './types.ts';
 
 /**
@@ -68,10 +67,16 @@ export type ListPlatformProjectOptionsOutcome =
     }
   | { readonly kind: 'tenantNotFound' };
 
+interface ProjectOptionRow {
+  readonly id: string;
+  readonly name: string;
+  readonly code: string;
+}
+
 /**
- * 目标公司的项目候选：复用 `listProjectsForTenant`（稳定按创建时间排序），
- * 只取 id/name/code 并在内存分页。`projects` 表没有软删列（删除是物理删除），
- * 因此查询本身不会包含已删除项目。
+ * 目标公司的项目候选：最小只读查询，只取 id/name/code，限定 tenant_id，
+ * 按 code、id 稳定排序并在 DB 分页。`projects` 表没有软删列（删除是物理删除），
+ * 因此查询本身不会包含已删除项目；不返回项目状态等页面未用字段。
  */
 export async function listPlatformProjectOptions(
   db: Db,
@@ -83,13 +88,23 @@ export async function listPlatformProjectOptions(
     if (tenantScope === null) {
       return { kind: 'tenantNotFound' } as const;
     }
-    const projects = await listProjectsForTenant(tx, tenantScope);
     const offset = (input.page - 1) * input.pageSize;
-    const items = projects.slice(offset, offset + input.pageSize).map((project) => ({
-      id: project.id,
-      name: project.name,
-      code: project.code,
-    }));
-    return { kind: 'ok' as const, items, total: projects.length };
+    const items = await tx.query<ProjectOptionRow>(
+      `SELECT id, name, code
+       FROM projects
+       WHERE tenant_id = $1
+       ORDER BY code, id
+       LIMIT $2 OFFSET $3`,
+      [input.tenantId, input.pageSize, offset],
+    );
+    const totalRow = await tx.query<{ total: number }>(
+      `SELECT COUNT(*)::int AS total FROM projects WHERE tenant_id = $1`,
+      [input.tenantId],
+    );
+    return {
+      kind: 'ok' as const,
+      items: items.rows.map((row) => ({ id: row.id, name: row.name, code: row.code })),
+      total: totalRow.rows[0]?.total ?? 0,
+    };
   });
 }
