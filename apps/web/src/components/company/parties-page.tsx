@@ -55,8 +55,8 @@ export interface PartiesPageTenantOption {
 }
 
 /**
- * 平台主管部门页配置：固定类型/级别、所属公司候选与能力开关。
- * 三个省/市/区入口只按路由改 `fixedLevel`，组件与交互保持与公司侧一致。
+ * 平台参建单位页配置：固定类型、所属公司候选与能力开关。
+ * 仅主管部门省/市/区入口需要固定级别。
  */
 export interface PartiesPagePlatformConfig {
   readonly fixedType: PartyType
@@ -77,7 +77,7 @@ interface PartiesPageProps {
   readonly projects: readonly ProjectOption[]
   /** 数据源适配器；省略时走公司侧现有 `/company/*` 调用。 */
   readonly api?: PartiesPageApi
-  /** 平台主管部门配置；省略时为公司侧参建单位页。 */
+  /** 平台参建单位配置；省略时为公司侧参建单位页。 */
   readonly platform?: PartiesPagePlatformConfig
 }
 
@@ -94,10 +94,17 @@ function textOrNull(value: string | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed
 }
 
-function buildFields(tab: PartyType, platformMode: boolean): FormDialogField[] {
+function buildFields(tab: PartyType, requireTenant: boolean): FormDialogField[] {
   const fields: FormDialogField[] = []
-  if (platformMode) {
-    fields.push({ id: "tenant", groupId: "basic", label: "所属公司", type: "custom" })
+  if (requireTenant) {
+    fields.push({
+      id: "tenant",
+      groupId: "basic",
+      label: "所属公司",
+      type: "select",
+      required: true,
+      requiredMessage: "请选择所属公司",
+    })
   }
   fields.push({ id: "name", groupId: "basic", label: "单位名称", required: true })
   if (tab === "authority") {
@@ -197,7 +204,6 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     : canManage
   const [tab, setTab] = useState<PartyType>(fixedType ?? "authority")
   const [tenantFilter, setTenantFilter] = useState("")
-  const [formTenantId, setFormTenantId] = useState("")
   const [searchInput, setSearchInput] = useState("")
   const [search, setSearch] = useState("")
   const [page, setPage] = useState(1)
@@ -210,6 +216,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<PartyListItem | null>(null)
   const [values, setValues] = useState<FormDialogValues>(() => emptyValues())
+  const formTenantId = values.tenant ?? ""
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([])
   /** 表单候选项目：每次打开表单重新取当前公司全量项目，不使用会话快照。 */
   const [formProjects, setFormProjects] = useState<readonly CompanyProjectOption[]>([])
@@ -373,7 +380,6 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     setDirty(false)
     setRegionCodes([])
     setRegionTouched(false)
-    setFormTenantId("")
     setFirstContactName("")
     setFirstContactPhone("")
     setFirstContactAccess(1)
@@ -454,9 +460,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   /** 平台新建单位：显式选择目标公司；换公司清空已选项目并按新公司重新加载候选。 */
   const handleFormTenantChange = (tenantId: string) => {
     if (tenantId === formTenantId) return
-    setFormTenantId(tenantId)
-    setDirty(true)
-    setFormError(undefined)
+    handleFieldChange("tenant", tenantId)
     setFirstContactError(undefined)
     setSelectedProjectIds([])
     setFirstContactProjectIds([])
@@ -525,7 +529,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
     const formType = editing?.type ?? tab
-    if (platformMode && editing === null && formTenantId.length === 0) {
+    const targetTenantId = platformMode ? (editing?.tenantId ?? formValues.tenant) : undefined
+    if (platformMode && !targetTenantId) {
       setFormError("请选择所属公司")
       return false
     }
@@ -580,7 +585,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     if (editing === null) {
       const result = await api.create(
         { type: formType, ...payload },
-        platformMode ? formTenantId : undefined,
+        targetTenantId,
       )
       if (!result.ok) {
         setFormError(errorMessage(result.error))
@@ -601,7 +606,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         editing.id,
         editing.type,
         payload,
-        platformMode ? formTenantId : undefined,
+        targetTenantId,
       )
       if (!result.ok) {
         setFormError(errorMessage(result.error))
@@ -753,7 +758,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         { id: "level", header: "级别", render: (row) => levelText(row.level) },
       )
     }
-    if (tab === "owner") {
+    // 平台名册不返回信用代码，建设单位页仅在公司侧显示该列。
+    if (tab === "owner" && !platformMode) {
       base.push({ id: "creditCode", header: "信用代码", render: (row) => row.creditCode ?? "—" })
     }
     if (tab === "contractor") {
@@ -825,24 +831,29 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     return base
   }, [canEditParty, canManage, expanded?.party.id, platformMode, tab])
 
-  const formFields = useMemo(
-    () => buildFields(editing?.type ?? tab, platformMode),
-    [editing, platformMode, tab],
-  )
-  const formGroups = [{ id: "basic", title: "基本信息" }]
   const formType = editing?.type ?? fixedType ?? tab
+  const requireTenant = platformMode && editing === null
+  const formFields = useMemo(() => buildFields(formType, requireTenant), [formType, requireTenant])
+  const formGroups = [{ id: "basic", title: "基本信息" }]
   const projectSelectable = formType !== "authority"
+  const projectTenantId = editing?.tenantId ?? formTenantId
+  // 先允许表单提示必选公司，选定后才用项目候选加载状态限制提交。
   const formRequiresProjects =
     formOpen &&
+    (!platformMode || projectTenantId.length > 0) &&
     (platformMode
       ? formType !== "authority" ||
         firstContactName.trim().length > 0 ||
         firstContactPhone.trim().length > 0 ||
         firstContactProjectIds.length > 0
       : editing === null || formType !== "authority")
-  const pageHeading = platformMode ? `${levelText(fixedLevel ?? null)}主管部门` : "参建单位"
+  const typeLabel = TABS.find((item) => item.value === tab)?.label ?? ""
+  const platformHeading = fixedType === "authority" ? `${levelText(fixedLevel ?? null)}${typeLabel}` : typeLabel
+  const pageHeading = platformMode ? platformHeading : "参建单位"
   const pageDescription = platformMode
-    ? "按所属公司维护主管部门资料与联系人账号；三个入口分别对应省、市、区级。"
+    ? fixedType === "authority"
+      ? "按所属公司维护主管部门资料与联系人账号；三个入口分别对应省、市、区级。"
+      : `按所属公司维护${typeLabel}资料与联系人账号；项目授权只能选择所属公司已有项目。`
     : "按主管部门、建设单位、施工单位分类维护单位资料与项目关联。"
 
   return (
@@ -924,7 +935,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                 {canManage ? (
                   <Button size="sm" onClick={openCreate}>
                     <Plus className="size-3.5" aria-hidden="true" />
-                    {platformMode ? "新增主管部门" : "新增参建单位"}
+                    {platformMode ? `新增${typeLabel}` : "新增参建单位"}
                   </Button>
                 ) : null}
               </div>
@@ -974,9 +985,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         onOpenChange={handleFormOpenChange}
         title={
           editing === null
-            ? platformMode
-              ? `新增${levelText(fixedLevel ?? null)}主管部门`
-              : `新增${TABS.find((item) => item.value === tab)?.label ?? ""}`
+            ? `新增${platformMode ? platformHeading : typeLabel}`
             : "编辑参建单位"
         }
         description={platformMode ? "显式选择所属公司后维护单位资料与联系人账号。" : "单位资料与项目关联。"}
@@ -1006,7 +1015,13 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                     handleFormTenantChange(value === null || value === "none" ? "" : value)
                   }
                 >
-                  <SelectTrigger id={context.fieldId} aria-label="所属公司">
+                  <SelectTrigger
+                    id={context.fieldId}
+                    aria-label="所属公司"
+                    aria-required="true"
+                    aria-invalid={context.invalid}
+                    aria-describedby={context.invalid ? `${context.fieldId}-error` : undefined}
+                  >
                     <SelectValue>
                       {formTenantId.length === 0
                         ? "请选择所属公司"
@@ -1052,7 +1067,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void loadFormProjects()}
+                onClick={() => void loadFormProjects(platformMode ? projectTenantId : undefined)}
               >
                 重试
               </Button>

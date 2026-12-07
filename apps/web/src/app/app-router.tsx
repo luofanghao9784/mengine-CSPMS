@@ -19,6 +19,10 @@ import { KnowledgePage } from "@/components/knowledge/knowledge-page"
 import { PartiesPage } from "@/components/company/parties-page"
 import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
 import { PlatformAuthorityPage } from "@/components/platform/platform-authority-pages"
+import {
+  PlatformContractorPage,
+  PlatformOwnerPage,
+} from "@/components/platform/platform-owner-contractor-pages"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
 import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
 import { PlatformUsersPage } from "@/components/platform/platform-users-page"
@@ -532,6 +536,7 @@ export function AppRouter({
  * F-87：平台分支只按 section 替换已实现的统计页，其余 section 继续走占位页。
  * F-92：知识库 section 渲染平台知识管理库。
  * F-91-7：全系统用户管理 section 渲染平台用户页。
+ * F-90-6：建设单位/施工单位账号 section 渲染复用参建单位组件的平台页。
  * 平台门闸在调用前已校验 `accessSource.isPlatformAdmin`。
  */
 function renderPlatformPage(
@@ -576,6 +581,13 @@ function renderPlatformPage(
   }
   if (section === "authority/district") {
     return <PlatformAuthorityPage level={3} />
+  }
+  // PC-73 ⑤：菜单名与路径交叉——建设单位账号设置挂在 construction，施工挂在 build。
+  if (section === "construction/accounts") {
+    return <PlatformOwnerPage />
+  }
+  if (section === "build/accounts") {
+    return <PlatformContractorPage />
   }
   // 其余平台分区仍由 F-86 占位页承接，等 F-87/F-88/F-90～F-92 逐个替换。
   return <PlatformPlaceholderPage title={title} />

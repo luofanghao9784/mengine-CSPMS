@@ -489,6 +489,11 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+const platformPartyRoutes = [
+  { path: "/platform/construction/accounts", label: "建设单位", type: "owner" },
+  { path: "/platform/build/accounts", label: "施工单位", type: "contractor" },
+]
+
 const noopLoginSuccess = () => {}
 
 function SessionRoutedApp({ initialPathname }: { readonly initialPathname: string }) {
@@ -559,6 +564,15 @@ describe("匿名访问来源", () => {
     })
     const params = new URLSearchParams(window.location.search)
     expect(params.get("returnTo")).toBe(path)
+  })
+
+  it.each(platformPartyRoutes)("匿名直达 $path 回到登录并带 returnTo", async ({ path }) => {
+    window.history.pushState({}, "", path)
+    render(<AppRouter initialPathname={path} />)
+
+    expect(await screen.findByRole("heading", { level: 2, name: "登录" })).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/login")
+    expect(new URLSearchParams(window.location.search).get("returnTo")).toBe(path)
   })
 
   it.each(["/projects/demo-pid-001", "/projects/demo-pid-001/"])(
@@ -1042,6 +1056,28 @@ describe("平台管理员（演示）", () => {
       expect(window.location.pathname).toBe("/platform/projects")
     })
   })
+
+  it.each(platformPartyRoutes)("平台管理员直达 $path 可打开 $label 新建表单", async ({ path, label, type }) => {
+    const fetchMock = vi.fn(async () => jsonResponse({ items: [], total: 0, page: 1, pageSize: 10 }))
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-platform-party-route", false)
+    window.history.pushState({}, "", path)
+    render(<AppRouter accessSource={source} initialPathname={path} />)
+
+    expect(window.location.pathname).toBe(path)
+    expect(within(rail()).getByRole("link", { name: `${label}账号设置` })).toHaveAttribute("href", path)
+    expect(screen.getByRole("heading", { level: 2, name: label })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
+    expect(await screen.findByText("暂无数据")).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining(`/platform/party-accounts?type=${type}&`),
+      expect.objectContaining({ method: "GET" }),
+    )
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: `新增${label}` }))
+    expect(await screen.findByRole("dialog", { name: `新增${label}` })).toBeInTheDocument()
+  })
 })
 
 describe("非平台用户访问平台分区", () => {
@@ -1102,6 +1138,21 @@ describe("非平台用户访问平台分区", () => {
       expect(document.querySelector('[data-slot="party-platform-page"]')).toBeNull()
       view.unmount()
     }
+  })
+
+  it.each(platformPartyRoutes)("非平台管理员直达 $path 为 403，无法操作", ({ path, label }) => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-company-party-route", false)
+    window.history.pushState({}, "", path)
+    render(<AppRouter accessSource={createDemoAccessSource(DEMO_COMPANY_ADMIN)} initialPathname={path} />)
+
+    expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
+    expect(screen.getByText("403")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: `${label}账号设置` })).not.toBeInTheDocument()
+    expect(screen.queryByRole("heading", { level: 2, name: label })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: `新增${label}` })).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it("公司管理员、普通、只读、特殊、外部账号深链 /platform/home/prices 均为 403", () => {
