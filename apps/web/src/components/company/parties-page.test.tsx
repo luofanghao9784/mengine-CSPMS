@@ -1440,6 +1440,96 @@ describe("F-36 参建单位页面", () => {
   })
 })
 
+describe("#395 项目候选未就绪时编辑保存", () => {
+  const dialogName = "编辑参建单位"
+  const unitTypes = [
+    { type: "owner", label: "建设单位" },
+    { type: "contractor", label: "施工单位" },
+  ] as const
+  const failedProjects = {
+    ok: false,
+    error: new ApiError("测试-项目候选不可用", {
+      code: "PROJECT_LIST_FAILED",
+      status: 500,
+      requestId: "test-edit-project-options",
+    }),
+  } as const
+
+  async function openEditForm(type: "owner" | "contractor") {
+    const user = userEvent.setup()
+    const party = ROWS[type]
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    await user.click(screen.getByRole("tab", { name: type === "owner" ? "建设单位" : "施工单位" }))
+    const row = within(await screen.findByRole("row", { name: new RegExp(party.name, "u") }))
+    await user.click(row.getByRole("button", { name: "编辑" }))
+    const form = within(await screen.findByRole("dialog", { name: dialogName }))
+    expect(getCompanyPartyDetail).toHaveBeenCalledWith(party.id, type)
+    expect(form.getByRole("textbox", { name: "单位名称" })).toHaveValue(party.name)
+    return { user, form }
+  }
+
+  it.each(unitTypes)("编辑$label候选加载中，无改动保存不更新并关闭", async ({ type }) => {
+    const pending = deferred<Awaited<ReturnType<typeof listCompanyProjects>>>()
+    vi.mocked(listCompanyProjects).mockReturnValueOnce(pending.promise)
+    const { user, form } = await openEditForm(type)
+    const projects = within(form.getByRole("group", { name: "关联项目" }))
+    expect(projects.getByText("正在加载项目…")).toBeInTheDocument()
+    expect(projects.queryByRole("checkbox")).not.toBeInTheDocument()
+
+    const save = form.getByRole("button", { name: "保存" })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+
+    await act(async () => pending.resolve(companyProjectPage(FRESH_PROJECTS)))
+  })
+
+  it.each(unitTypes)("编辑$label候选加载失败，无改动保存不更新并关闭", async ({ type }) => {
+    vi.mocked(listCompanyProjects).mockResolvedValueOnce(failedProjects)
+    const { user, form } = await openEditForm(type)
+    const projects = within(form.getByRole("group", { name: "关联项目" }))
+    expect(await projects.findByText("项目加载失败，请点击重试。")).toBeInTheDocument()
+    expect(projects.queryByRole("checkbox")).not.toBeInTheDocument()
+
+    const save = form.getByRole("button", { name: "保存" })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+  })
+
+  it("编辑施工单位候选加载失败，改名保存提示候选未就绪并保留表单", async () => {
+    vi.mocked(listCompanyProjects).mockResolvedValueOnce(failedProjects)
+    const { user, form } = await openEditForm("contractor")
+    expect(await form.findByRole("alert")).toHaveTextContent("测试-项目候选不可用")
+    const name = form.getByRole("textbox", { name: "单位名称" })
+    await user.clear(name)
+    await pasteField(user, name, "测试-改名后的施工单位（演示）")
+    await user.click(form.getByRole("button", { name: "保存" }))
+
+    expect(await form.findByText("当前公司项目尚未加载完成，请稍后重试")).toHaveAttribute("role", "alert")
+    expect(screen.getByRole("dialog", { name: dialogName })).toBeInTheDocument()
+    expect(name).toHaveValue("测试-改名后的施工单位（演示）")
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+  })
+
+  it("编辑建设单位候选加载失败，清空信用代码仍触发必填校验", async () => {
+    vi.mocked(listCompanyProjects).mockResolvedValueOnce(failedProjects)
+    const { user, form } = await openEditForm("owner")
+    expect(await form.findByRole("alert")).toHaveTextContent("测试-项目候选不可用")
+    const creditCode = form.getByRole("textbox", { name: "统一社会信用代码" })
+    expect(creditCode).toHaveValue(ROWS.owner.creditCode)
+    await user.clear(creditCode)
+    await user.click(form.getByRole("button", { name: "保存" }))
+
+    expect(creditCode).toHaveAttribute("aria-invalid", "true")
+    expect(creditCode).toHaveAccessibleDescription("请填写此项")
+    expect(screen.getByRole("dialog", { name: dialogName })).toBeInTheDocument()
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+  })
+})
+
 describe("#393 列表上下文与详情一致性", () => {
   const editTitle = "编辑参建单位"
   const secondPageParty = { ...ROWS.authority, id: "test-page-2", name: "测试-第二页单位" }

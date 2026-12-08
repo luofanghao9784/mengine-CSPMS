@@ -16,6 +16,7 @@ import type {
   PartyRegionChildrenResponse,
 } from "@/lib/api/parties"
 import type { ApiResult } from "@/lib/api/client"
+import { ApiError } from "@/lib/api/errors"
 import { clearToken, setToken } from "@/lib/api/token-store"
 import type {
   PlatformTenantList,
@@ -157,8 +158,8 @@ function createFakeApi(options: FakeApiOptions = {}) {
     ok: true as const,
     data: { temporaryPassword: "TestOnlyTempPass2345" },
   }))
-  const listProjectOptions = vi.fn(async (tenantId?: string) => ({
-    ok: true as const,
+  const listProjectOptions = vi.fn<PartiesPageApi["listProjectOptions"]>(async (tenantId) => ({
+    ok: true,
     data: PROJECT_OPTIONS[tenantId ?? ""] ?? [],
   }))
   const listRegions = vi.fn(async () => ({ ok: true as const, data: REGION_OPTIONS }))
@@ -280,6 +281,39 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     await user.click(within(dialog).getByRole("combobox", { name: "所属公司" }))
     expect(await screen.findByRole("option", { name: TENANT_A.name })).toBeInTheDocument()
     expect(screen.queryByRole("option", { name: INACTIVE_TENANT.name })).not.toBeInTheDocument()
+  })
+
+  it("新建主管部门未填首联系人时显示候选加载失败，重试后展示项目", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi()
+    fake.listProjectOptions.mockResolvedValueOnce({
+      ok: false,
+      error: new ApiError("测试-项目候选不可用", {
+        code: "INTERNAL", status: 500, requestId: "test-authority-project-options",
+      }),
+    })
+    renderPage(1, fake)
+    await user.click(await screen.findByRole("button", { name: "新增主管部门" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增省级主管部门" }))
+    const projects = within(form.getByRole("group", { name: "首联系人项目" }))
+    expect(projects.getByText("请先选择所属公司。")).toBeInTheDocument()
+    expect(form.getByRole("textbox", { name: "首联系人姓名" })).toHaveValue("")
+    expect(form.getByRole("textbox", { name: "首联系人联系电话" })).toHaveValue("")
+
+    await user.click(form.getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
+    const retry = await form.findByRole("button", { name: "重试" })
+    expect(form.getByRole("alert")).toHaveTextContent("测试-项目候选不可用")
+    expect(projects.getByText("项目加载失败，请点击重试。")).toBeInTheDocument()
+    expect(projects.queryByText("当前公司暂无可选项目。")).not.toBeInTheDocument()
+    expect(form.getByRole("button", { name: "保存" })).toBeEnabled()
+
+    await user.click(retry)
+    expect(await projects.findByRole("checkbox", {
+      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+    })).not.toBeChecked()
+    expect(projects.queryByText("项目加载失败，请点击重试。")).not.toBeInTheDocument()
+    expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_A.id], [TENANT_A.id]])
   })
 
   it("新建单位必须选所属公司，地区段数按级别，换公司清空已选项目并重新取候选", async () => {

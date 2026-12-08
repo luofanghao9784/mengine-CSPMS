@@ -435,6 +435,26 @@ describe("F-90-6 平台施工单位账号页", () => {
     await form.findByRole("checkbox", { name: "关联项目 测试-项目乙（测试）（PRJ-乙）" })
   })
 
+  it("新建施工单位候选成功返回空列表时显示两个项目区的空态", async () => {
+    const user = userEvent.setup()
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    fake.listProjectOptions.mockResolvedValueOnce({ ok: true, data: [] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    await user.click(await screen.findByRole("button", { name: "新增施工单位" }))
+    const form = within(await screen.findByRole("dialog", { name: "新增施工单位" }))
+    const projects = within(form.getByRole("group", { name: "关联项目" }))
+    const contactProjects = within(form.getByRole("group", { name: "首联系人项目" }))
+    expect(projects.getByText("请先选择所属公司。")).toBeInTheDocument()
+
+    await user.click(form.getByRole("combobox", { name: "所属公司" }))
+    await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
+    expect(await projects.findByText("当前公司暂无可关联项目。")).toBeInTheDocument()
+    expect(contactProjects.getByText("当前公司暂无可选项目。")).toBeInTheDocument()
+    expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_B.id]])
+    expect(form.queryByRole("button", { name: "重试" })).not.toBeInTheDocument()
+    expect(form.getByRole("button", { name: "保存" })).toBeEnabled()
+  })
+
   it("新建施工单位提交关联项目与首联系人项目到所选公司", async () => {
     const user = userEvent.setup()
     const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
