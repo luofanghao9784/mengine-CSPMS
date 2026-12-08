@@ -201,7 +201,7 @@ export type UpdatePlatformTenantOutcome =
 /** 停用公司时吊销全部成员已发出的会话；启用不回填旧会话，用户须重新登录。 */
 async function revokeTenantMemberSessions(db: Db, tenantId: string): Promise<void> {
   const members = await db.query<{ user_id: string }>(
-    `SELECT DISTINCT user_id FROM tenant_members WHERE tenant_id = $1`,
+    `SELECT DISTINCT user_id FROM tenant_members WHERE tenant_id = $1 ORDER BY user_id`,
     [tenantId],
   );
   for (const member of members.rows) {
@@ -315,8 +315,8 @@ export type DeletePlatformTenantOutcome =
 /**
  * 删除公司：仅当公司下没有未结束项目（状态不是 `closed`）时允许。
  *
- * 删除前吊销全部成员会话；删除后若某成员已不属于任何公司且不是平台管理员，
- * 同时停用该账号并递增 token_version，避免「公司删了、旧账号还能登录」。
+ * 在同一事务内删除公司并吊销全部原成员的会话。若某成员已不属于任何公司且不是平台管理员，
+ * 先停用该账号并递增 token_version，再吊销其会话，避免「公司删了、旧账号还能登录」。
  * 平台管理员即使曾是该公司成员也不停用。
  */
 export async function deletePlatformTenant(
@@ -327,6 +327,11 @@ export async function deletePlatformTenant(
   // 平台删除动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
   void scope;
   return db.transaction(async (tx) => {
+    // 两家公司可能有同一个成员。吊销改到更新用户之后，会话行不再顺带串行两个删除事务；
+    // 这里先串行删除公司，避免两个事务都误判还有剩余归属（加固-6b R1）。
+    await tx.query(
+      `SELECT pg_advisory_xact_lock(hashtext(current_schema()::text), hashtext('platform-tenants.delete'))`,
+    );
     const current = await lockPlatformTenant(tx, tenantId);
     if (current === null) {
       return { kind: 'notFound' } as const;
@@ -347,12 +352,10 @@ export async function deletePlatformTenant(
       `SELECT DISTINCT tm.user_id, u.is_platform_admin
        FROM tenant_members tm
        INNER JOIN users u ON u.id = tm.user_id
-       WHERE tm.tenant_id = $1`,
+       WHERE tm.tenant_id = $1
+       ORDER BY tm.user_id`,
       [tenantId],
     );
-    for (const member of members.rows) {
-      await revokeAllAuthSessionsForUser(tx, member.user_id);
-    }
 
     // project_status_events 对 tenant_members(actor) 是 NO ACTION（迁移
     // 20261129010000_f16b），且事件本身没有 tenants 外键：删除租户时成员会被级联删除，
@@ -363,21 +366,21 @@ export async function deletePlatformTenant(
     await tx.query(`DELETE FROM tenants WHERE id = $1`, [tenantId]);
 
     for (const member of members.rows) {
-      if (member.is_platform_admin) {
-        continue;
-      }
-      const remaining = await tx.query<{ exists: boolean }>(
-        `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1) AS exists`,
-        [member.user_id],
-      );
-      if (remaining.rows[0]?.exists !== true) {
-        await tx.query(
-          `UPDATE users
-           SET is_active = FALSE, token_version = token_version + 1
-           WHERE id = $1`,
+      if (!member.is_platform_admin) {
+        const remaining = await tx.query<{ exists: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1) AS exists`,
           [member.user_id],
         );
+        if (remaining.rows[0]?.exists !== true) {
+          await tx.query(
+            `UPDATE users
+             SET is_active = FALSE, token_version = token_version + 1
+             WHERE id = $1`,
+            [member.user_id],
+          );
+        }
       }
+      await revokeAllAuthSessionsForUser(tx, member.user_id);
     }
 
     return { kind: 'deleted' } as const;

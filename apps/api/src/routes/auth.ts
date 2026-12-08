@@ -74,6 +74,13 @@ function databaseUnavailable(reply: FastifyReply, requestId: string): void {
     .send(buildErrorBody(ERROR_CODES.databaseUnavailable, '数据库不可用，服务未就绪', requestId));
 }
 
+function passwordChangeConflict(reply: FastifyReply, requestId: string): void {
+  reply
+    .code(409)
+    .type('application/json; charset=utf-8')
+    .send(buildErrorBody(ERROR_CODES.passwordChangeConflict, '密码已变更，请重新登录后再试', requestId));
+}
+
 function parseBody<T>(schema: z.ZodType<T>, body: unknown): { ok: true; data: T } | { ok: false } {
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -419,12 +426,18 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    const sessionTokenVersion = request.session.tokenVersion;
     const credential = await findCredentialById(db, request.session.userId);
     if (credential === null || !credential.isActive) {
       reply
         .code(401)
         .type('application/json; charset=utf-8')
         .send(buildErrorBody(ERROR_CODES.unauthenticated, '未认证', request.id));
+      return;
+    }
+    // F-90-HD-6c：以通过鉴权的会话版本为准；鉴权后版本已变（重置口令、强制下线等）即视为冲突。
+    if (credential.tokenVersion !== sessionTokenVersion) {
+      passwordChangeConflict(reply, request.id);
       return;
     }
 
@@ -521,7 +534,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       changed = await db.transaction(async (tx) => {
         const updated = await changeUserPassword(tx, {
           userId: sessionUserId,
-          expectedTokenVersion: credential.tokenVersion,
+          expectedTokenVersion: sessionTokenVersion,
           expectedPasswordHash: credential.passwordHash,
           passwordHash: newHash,
         });
@@ -556,10 +569,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       throw error;
     }
     if (changed === null) {
-      reply
-        .code(409)
-        .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.passwordChangeConflict, '密码已变更，请重新登录后再试', request.id));
+      passwordChangeConflict(reply, request.id);
       return;
     }
     if (changed.issued !== null) {

@@ -413,7 +413,7 @@ export async function setCompanyMemberActive(
  * 4. 与停用路径同口径决定登录边界：如果该用户在**其他启用公司仍有启用成员关系**，
  *    只停用本公司关系，不吊销会话、不递增 `token_version`；其其他公司登录保持有效，
  *    本公司上下文由 `findActiveTenantMemberForUser` 拒绝（403）。
- *    仅当该用户已无任何可用归属时，才吊销全部服务端会话并递增 `token_version`，
+ *    仅当该用户已无任何可用归属时，才先递增 `token_version`，再吊销全部服务端会话，
  *    旧令牌立即 401。
  *
  * 会话表没有租户列，无法只吊销某一个公司的会话；因此不把「全局登出」当作满足本租户边界，
@@ -453,8 +453,8 @@ export async function deleteCompanyMember(
     );
 
     if (!(await hasActiveTenantMembership(tx, current.userId))) {
-      await revokeAllAuthSessionsForUser(tx, current.userId);
       await bumpTokenVersion(tx, current.userId);
+      await revokeAllAuthSessionsForUser(tx, current.userId);
     }
   });
 }
