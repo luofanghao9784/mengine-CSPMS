@@ -238,8 +238,8 @@ describe("F-90-6 平台建设单位账号页", () => {
     expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "级别" })).not.toBeInTheDocument()
     expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "旧联系人" })).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "旧联系方式" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "旧联系人" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "旧联系方式" })).not.toBeInTheDocument()
     expect(screen.getByText("按所属公司维护建设单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "新增建设单位" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
@@ -365,6 +365,19 @@ describe("F-90-6 平台建设单位账号页", () => {
 })
 
 describe("F-90-6 平台施工单位账号页", () => {
+  it("平台施工单位名册隐藏旧联系人两列", async () => {
+    const fake = createFakeApi({ rows: [CONTRACTOR_ROW] })
+    render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
+    expect(await screen.findByRole("cell", { name: CONTRACTOR_ROW.name })).toBeInTheDocument()
+
+    expect(screen.queryByRole("columnheader", { name: "旧联系人" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "旧联系方式" })).not.toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "所属公司" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "施工人数" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "联系人账号" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "单位操作" })).toBeInTheDocument()
+  })
+
   it("固定 contractor 类型，施工人数显示名册真实施工计数且零人显示 0", async () => {
     const fake = createFakeApi({ rows: [CONTRACTOR_ROW, CONTRACTOR_EMPTY_ROW] })
     render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)

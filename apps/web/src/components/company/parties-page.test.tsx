@@ -256,6 +256,31 @@ describe("F-36 参建单位页面", () => {
     expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
   })
 
+  it.each([
+    { type: "authority", tab: "主管部门" },
+    { type: "owner", tab: "建设单位" },
+    { type: "contractor", tab: "施工单位" },
+  ] as const)("公司侧$tab名册保留旧联系人列的顺序与内容", async ({ type, tab }) => {
+    render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
+    if (type !== "authority") {
+      await screen.findByRole("cell", { name: ROWS.authority.name })
+      await userEvent.setup().click(screen.getByRole("tab", { name: tab }))
+    }
+
+    const party = ROWS[type]
+    const row = await screen.findByRole("row", { name: new RegExp(party.name, "u") })
+    const headers = screen.getAllByRole("columnheader")
+    const nameIndex = headers.indexOf(screen.getByRole("columnheader", { name: "旧联系人" }))
+    const phoneIndex = headers.indexOf(screen.getByRole("columnheader", { name: "旧联系方式" }))
+    const accountsIndex = headers.indexOf(screen.getByRole("columnheader", { name: "联系人账号" }))
+    expect(phoneIndex).toBe(nameIndex + 1)
+    expect(phoneIndex).toBeLessThan(accountsIndex)
+
+    const cells = within(row).getAllByRole("cell")
+    expect(cells[nameIndex]?.textContent).toBe(party.contactName)
+    expect(cells[phoneIndex]?.textContent).toBe(party.contactPhone)
+  })
+
   it("主管部门列表：有结构化路径显示省/市/区与级别，无路径回退旧文本与「—」", async () => {
     const structured: PartyListItem = {
       ...ROWS.authority,

@@ -205,6 +205,28 @@ function renderPage(level: 1 | 2 | 3, fake = createFakeApi()) {
 
 describe("F-90-5 平台主管部门省/市/区页面", () => {
   it.each([
+    { level: 1, label: "省级" },
+    { level: 2, label: "市级" },
+    { level: 3, label: "区级" },
+  ] as const)("平台$label主管部门名册隐藏旧联系人两列", async ({ level, label }) => {
+    const party = {
+      ...ROWS[0]!, name: `测试-${label}主管部门（测试）`, level, regionCodes: null, regionPath: null,
+    }
+    const fake = createFakeApi()
+    fake.list.mockResolvedValueOnce({ ok: true, data: { items: [party], total: 1, page: 1, pageSize: 10 } })
+    renderPage(level, fake)
+    expect(await screen.findByRole("cell", { name: party.name })).toBeInTheDocument()
+
+    expect(screen.queryByRole("columnheader", { name: "旧联系人" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "旧联系方式" })).not.toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "所属公司" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "地区" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "级别" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "联系人账号" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "单位操作" })).toBeInTheDocument()
+  })
+
+  it.each([
     { level: 1 as const, heading: "省级主管部门" },
     { level: 2 as const, heading: "市级主管部门" },
     { level: 3 as const, heading: "区级主管部门" },
