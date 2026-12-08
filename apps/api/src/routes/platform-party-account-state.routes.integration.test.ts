@@ -21,10 +21,10 @@ import { randomUUID } from 'node:crypto';
 import { redactPhone } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
-import { buildApp, type AppHandle } from '../app.ts';
+import type { AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import { createConstructionWorker } from '../data/construction-workers.ts';
-import { createDb, type Db } from '../data/db.ts';
+import type { Db } from '../data/db.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addTenantMember } from '../data/tenant-members.ts';
@@ -32,12 +32,7 @@ import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import type { PartyType } from '../data/types.ts';
 import { createUser } from '../data/users.ts';
-import { createSchema, dropSchema, withSchema } from '../db/test-database.ts';
-import {
-  type DatabaseSuite,
-  registerDatabaseSuite,
-  runCli,
-} from '../db/test-support.ts';
+import { type DatabaseSuite, registerDatabaseSuite } from '../db/test-support.ts';
 import {
   DEFAULT_FILE_BATCH_MAX_BYTES,
   DEFAULT_FILE_MAX_BYTES,
@@ -50,6 +45,11 @@ import {
   seedAccessFixture,
   type AccessFixture,
 } from './access-test-seed.ts';
+import {
+  expectRouteError,
+  partyAccountWriteSnapshot,
+  withPartyAccountApp,
+} from './platform-party-account-edit.test-support.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -90,33 +90,10 @@ async function withHarness(
   suffix: string,
   run: (harness: Harness) => Promise<void>,
 ): Promise<void> {
-  const schema = `${database.schema}_${suffix}`;
-  const url = withSchema(database.config.migrationUrl, schema);
-  const logs: string[] = [];
-  let db: Db | null = null;
-  let handle: AppHandle | null = null;
-  try {
-    await createSchema(database.config.migrationUrl, schema);
-    expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
-    db = createDb(url);
-    handle = buildApp({
-      env: BASE_ENV,
-      db,
-      sink: { write: (chunk) => logs.push(chunk) },
-    });
-    await handle.app.ready();
+  await withPartyAccountApp(database, suffix, BASE_ENV, async ({ app, db, logs }) => {
     const fixture = await seedAccessFixture(db);
-    await run({ app: handle.app, appDb: db, fixture, logs });
-  } finally {
-    if (handle !== null) {
-      await handle.app.close();
-      await handle.database.close();
-    }
-    if (db !== null) {
-      await db.close();
-    }
-    await dropSchema(database.config.migrationUrl, schema);
-  }
+    await run({ app, appDb: db, fixture, logs });
+  });
 }
 
 function authHeaders(token?: string, tenantId?: string): Record<string, string> {
@@ -313,10 +290,25 @@ interface PartyStateSnapshot {
     readonly is_active: boolean;
     readonly deleted_at: Date | null;
   }>;
-  readonly projectMembers: ReadonlyArray<{ readonly id: string; readonly is_active: boolean }>;
-  readonly projectLinks: number;
+  readonly projectMembers: ReadonlyArray<{
+    readonly id: string;
+    readonly tenant_member_id: string;
+    readonly project_id: string;
+    readonly position: string;
+    readonly role_id: string;
+    readonly is_active: boolean;
+  }>;
+  readonly projectLinks: readonly string[];
   readonly workers: number;
   readonly sessions: ReadonlyArray<{ readonly userId: string; readonly state: SessionState }>;
+}
+
+async function partyProjectIds(db: Db, tenantId: string, partyId: string): Promise<string[]> {
+  const result = await db.query<{ project_id: string }>(
+    `SELECT project_id FROM project_parties WHERE tenant_id = $1 AND party_id = $2 ORDER BY project_id`,
+    [tenantId, partyId],
+  );
+  return result.rows.map((row) => row.project_id);
 }
 
 /** 失败路径的完整快照：单位、成员、成员用户与会话、项目关系、工人引用一起比较。 */
@@ -329,6 +321,7 @@ async function partyStateSnapshot(
     `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
     [tenantId, partyId],
   );
+  expect(party.rows).toHaveLength(1);
   const members = await db.query<{
     id: string;
     user_id: string;
@@ -339,8 +332,8 @@ async function partyStateSnapshot(
      WHERE tenant_id = $1 AND party_id = $2 ORDER BY id`,
     [tenantId, partyId],
   );
-  const projectMembers = await db.query<{ id: string; is_active: boolean }>(
-    `SELECT id, is_active FROM project_members
+  const projectMembers = await db.query<PartyStateSnapshot['projectMembers'][number]>(
+    `SELECT id, tenant_member_id, project_id, position, role_id, is_active FROM project_members
      WHERE tenant_id = $1 AND party_id = $2 ORDER BY id`,
     [tenantId, partyId],
   );
@@ -349,14 +342,10 @@ async function partyStateSnapshot(
     sessions.push({ userId: member.user_id, state: await sessionState(db, member.user_id) });
   }
   return {
-    party: party.rows[0] ?? { is_active: true, deleted_at: null },
+    party: party.rows[0]!,
     members: members.rows,
     projectMembers: projectMembers.rows,
-    projectLinks: await count(
-      db,
-      `SELECT count(*)::int AS count FROM project_parties WHERE tenant_id = $1 AND party_id = $2`,
-      [tenantId, partyId],
-    ),
+    projectLinks: await partyProjectIds(db, tenantId, partyId),
     workers: await count(
       db,
       `SELECT count(*)::int AS count FROM construction_workers WHERE tenant_id = $1 AND party_id = $2`,
@@ -527,14 +516,30 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         expect(await sessionState(h.appDb, second.userId)).toEqual(secondBefore);
 
         // 重复启用同样不递增版本。
+        const beforeOnAgain = await partyStateSnapshot(h.appDb, tenantId, party.id);
         const onAgain = await inject(h, 'PATCH', contactStatusUrl(party.id, first.memberId, {
           type: 'contractor',
           tenantId,
         }), { token, payload: { isActive: true } });
         expect(onAgain.statusCode).toBe(200);
+        expect(onAgain.json<{ account: AccountBody }>().account.isActive).toBe(true);
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(beforeOnAgain);
         expect((await sessionState(h.appDb, first.userId)).tokenVersion).toBe(
           firstBefore.tokenVersion + 2,
         );
+        const freshToken = await loginToken(h.app, first.phone);
+        expect(freshToken).not.toBe(reloginToken);
+        const freshMe = await h.app.inject({
+          method: 'GET', url: '/auth/me', headers: authHeaders(freshToken),
+        });
+        expect(freshMe.statusCode).toBe(200);
+        const workspace = freshMe.json<{ tenants: { tenantId: string }[]; projects: unknown[] }>();
+        expect(workspace.tenants.map((tenant) => tenant.tenantId)).toEqual([tenantId]);
+        expect(workspace.projects).toEqual([]);
+        expect(await sessionState(h.appDb, first.userId)).toEqual({
+          tokenVersion: firstBefore.tokenVersion + 2,
+          revoked: [true, true, false, false],
+        });
 
         // 归属核对：错单位 / 错类型 / 他公司单位一律 404，且零变更。
         const otherParty = await createPartyRecord(
@@ -544,6 +549,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `${TAG}-联系人状态他单位`,
         );
         const crossSnapshot = await partyStateSnapshot(h.appDb, tenantId, otherParty.id);
+        const contactsSnapshot = await partyStateSnapshot(h.appDb, tenantId, party.id);
         const wrongParty = await inject(h, 'PATCH', contactStatusUrl(
           otherParty.id,
           first.memberId,
@@ -551,6 +557,8 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         ), { token, payload: { isActive: false } });
         expect(wrongParty.statusCode).toBe(404);
         expect(wrongParty.json<ErrorBody>().message).toBe('联系人不存在');
+        expect(await partyStateSnapshot(h.appDb, tenantId, otherParty.id)).toEqual(crossSnapshot);
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(contactsSnapshot);
         const wrongType = await inject(h, 'PATCH', contactStatusUrl(
           party.id,
           first.memberId,
@@ -558,6 +566,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         ), { token, payload: { isActive: false } });
         expect(wrongType.statusCode).toBe(404);
         expect(await partyStateSnapshot(h.appDb, tenantId, otherParty.id)).toEqual(crossSnapshot);
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(contactsSnapshot);
         const firstStillActive = await h.appDb.query<{ is_active: boolean }>(
           `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
           [tenantId, first.memberId],
@@ -641,6 +650,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT is_active, deleted_at FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
           [tenantId, first.memberId],
         );
+        expect(deletedRow.rows).toHaveLength(1);
         expect(deletedRow.rows[0]?.is_active).toBe(false);
         expect(deletedRow.rows[0]?.deleted_at).not.toBeNull();
         const deletedProject = await h.appDb.query<{ is_active: boolean }>(
@@ -669,9 +679,21 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT is_active, deleted_at FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
           [tenantId, second.memberId],
         );
+        expect(secondMemberRow.rows).toHaveLength(1);
         expect(secondMemberRow.rows[0]?.is_active).toBe(true);
         expect(secondMemberRow.rows[0]?.deleted_at).toBeNull();
         expect(secondSnapshot.members).toHaveLength(2);
+        const afterDelete = await partyStateSnapshot(h.appDb, tenantId, party.id);
+        expect(afterDelete.party).toEqual(secondSnapshot.party);
+        expect(afterDelete.projectLinks).toEqual(secondSnapshot.projectLinks);
+        expect(afterDelete.members.filter((row) => row.id === second.memberId)).toEqual(
+          secondSnapshot.members.filter((row) => row.id === second.memberId),
+        );
+        const secondPositions = secondSnapshot.projectMembers.filter((row) => row.tenant_member_id === second.memberId);
+        expect(secondPositions).toHaveLength(1);
+        expect(afterDelete.projectMembers.filter((row) => row.tenant_member_id === second.memberId)).toEqual(
+          secondPositions,
+        );
 
         // 名册：仍有未软删联系人 → opened（与 F-97-7 同口径）。
         const rosterOpened = await inject(h, 'GET', rosterUrl({
@@ -690,12 +712,14 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         }), { token });
         expect(deleteAgain.statusCode).toBe(404);
         expect(deleteAgain.json<ErrorBody>().code).toBe('NOT_FOUND');
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(afterDelete);
         const statusDeleted = await inject(h, 'PATCH', contactStatusUrl(
           party.id,
           first.memberId,
           { type: 'owner', tenantId },
         ), { token, payload: { isActive: true } });
         expect(statusDeleted.statusCode).toBe(404);
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(afterDelete);
         expect((await sessionState(h.appDb, first.userId)).tokenVersion).toBe(versionAfterDelete);
 
         // 删掉第二个联系人后名册变 unopened，单位本身仍在名册里。
@@ -746,7 +770,11 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         expect(before.members).toEqual([{
           id: contact.memberId, user_id: contact.userId, is_active: true, deleted_at: null,
         }]);
-        expect(before.projectMembers).toEqual([{ id: projectMember.id, is_active: true }]);
+        const position = {
+          id: projectMember.id, tenant_member_id: contact.memberId, project_id: projectAId,
+          position: 'external', role_id: projectMember.roleId, is_active: true,
+        };
+        expect(before.projectMembers).toEqual([position]);
         expect(sessionBefore.revoked).toEqual([false]);
 
         const target = { type: 'contractor', tenantId };
@@ -768,7 +796,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           members: [{
             id: contact.memberId, user_id: contact.userId, is_active: false, deleted_at: expect.any(Date),
           }],
-          projectMembers: [{ id: projectMember.id, is_active: false }],
+          projectMembers: [{ ...position, is_active: false }],
           sessions: [{
             userId: contact.userId,
             state: { tokenVersion: sessionBefore.tokenVersion + 1, revoked: [true] },
@@ -779,7 +807,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
 
     it('单位停用/启用/软删：级联与吊销、启用只恢复单位、三类 409、成功 204、名册不再返回', async () => {
       await withHarness(database, 'party_state', async (h) => {
-        const { tenantId, projectAId } = h.fixture.tenantA;
+        const { tenantId, projectAId, projectBId } = h.fixture.tenantA;
         const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
         const legacyPhone = '13900000000';
         const partyName = `${TAG}-单位状态单位`;
@@ -811,6 +839,10 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           bystander.id,
           `${TAG}-不误伤联系人`,
         );
+        await linkPartyToProject(h.appDb, pScope(tenantId, projectAId), bystander.id);
+        await addProjectMember(h.appDb, pScope(tenantId, projectAId), {
+          tenantMemberId: bystanderContact.memberId, position: 'external',
+        });
         const bystanderTokens = await loginTwice(h, bystanderContact.phone);
         const bystanderSnapshot = await partyStateSnapshot(h.appDb, tenantId, bystander.id);
 
@@ -857,6 +889,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         expect(blocked.statusCode).toBe(403);
 
         // 单位已停用：平台入口启用联系人必须 409（与公司侧同一文案），且不写关系、不递增版本。
+        const beforeRefusedEnable = await partyStateSnapshot(h.appDb, tenantId, party.id);
         const versionBeforeRefusedEnable = (await sessionState(h.appDb, first.userId)).tokenVersion;
         const refusedEnable = await inject(h, 'PATCH', contactStatusUrl(
           party.id,
@@ -868,6 +901,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           code: 'ACCOUNT_DISABLED',
           message: '该联系人当前不可用',
         });
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(beforeRefusedEnable);
         expect((await sessionState(h.appDb, first.userId)).tokenVersion).toBe(
           versionBeforeRefusedEnable,
         );
@@ -938,6 +972,9 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           }), { token });
           expect(response.statusCode).toBe(204);
         }
+        // 甲项目有停用的历史岗位，乙项目只关联单位。
+        await linkPartyToProject(h.appDb, pScope(tenantId, projectBId), party.id);
+        expect(await partyProjectIds(h.appDb, tenantId, party.id)).toEqual([projectAId, projectBId].sort());
         const deleted = await inject(h, 'DELETE', partyUrl(party.id, {
           type: 'owner',
           tenantId,
@@ -951,8 +988,10 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantId, party.id],
         );
+        expect(deletedParty.rows).toHaveLength(1);
         expect(deletedParty.rows[0]?.is_active).toBe(false);
         expect(deletedParty.rows[0]?.deleted_at).not.toBeNull();
+        expect(await partyProjectIds(h.appDb, tenantId, party.id)).toEqual([projectAId]);
         const deletedProject = await h.appDb.query<{ count: number }>(
           `SELECT count(*)::int AS count FROM projects WHERE tenant_id = $1 AND id = $2`,
           [tenantId, projectAId],
@@ -1065,6 +1104,85 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
       });
     });
 
+    it('启停混合的联系人阻止单位软删，停用单位只级联仍启用的联系人', async () => {
+      await withHarness(database, 'mixed_contact_state', async (h) => {
+        const { tenantId, projectAId } = h.fixture.tenantA;
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const party = await createPartyRecord(h.appDb, tenantId, 'owner', `${TAG}-混合状态单位`);
+        const active = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-仍启用联系人`);
+        const inactive = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-已停用联系人`);
+        const project = pScope(tenantId, projectAId);
+        await linkPartyToProject(h.appDb, project, party.id);
+        for (const contact of [active, inactive]) {
+          await addProjectMember(h.appDb, project, { tenantMemberId: contact.memberId, position: 'external' });
+          await loginToken(h.app, contact.phone);
+        }
+        const target = { type: 'owner', tenantId };
+        const contactOff = await inject(h, 'PATCH', contactStatusUrl(party.id, inactive.memberId, target), {
+          token, payload: { isActive: false },
+        });
+        expect(contactOff.statusCode).toBe(200);
+        const before = await partyStateSnapshot(h.appDb, tenantId, party.id);
+        expect(before.members.map(({ id, is_active }) => [id, is_active])).toEqual([
+          [active.memberId, true], [inactive.memberId, false],
+        ].sort());
+        expect(before.projectMembers.map(({ tenant_member_id, is_active }) => [tenant_member_id, is_active]).sort()).toEqual([
+          [active.memberId, true], [inactive.memberId, false],
+        ].sort());
+        const activeSession = await sessionState(h.appDb, active.userId);
+        const inactiveSession = await sessionState(h.appDb, inactive.userId);
+        expect(activeSession.revoked).toEqual([false]);
+        expect(inactiveSession.revoked).toEqual([true]);
+
+        const rejected = await inject(h, 'DELETE', partyUrl(party.id, target), { token });
+        expectRouteError(rejected, 409, 'PARTY_IN_USE', '该单位仍有外部联系人账号，不能删除');
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(before);
+
+        const partyOff = await inject(h, 'PATCH', partyStatusUrl(party.id, target), {
+          token, payload: { isActive: false },
+        });
+        expect(partyOff.statusCode).toBe(200);
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual({
+          ...before,
+          party: { is_active: false, deleted_at: null },
+          members: before.members.map((member) => ({ ...member, is_active: false })),
+          projectMembers: before.projectMembers.map((position) => ({ ...position, is_active: false })),
+          sessions: before.sessions.map((entry) => entry.userId === active.userId ? {
+            userId: active.userId,
+            state: { tokenVersion: activeSession.tokenVersion + 1, revoked: [true] },
+          } : entry),
+        });
+      });
+    });
+
+    it('不存在的合法 tenantId 在四个状态入口均返回 404 且零写入', async () => {
+      await withHarness(database, 'missing_target_tenant', async (h) => {
+        const { tenantId, projectAId } = h.fixture.tenantA;
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const party = await createPartyRecord(h.appDb, tenantId, 'owner', `${TAG}-查无公司单位`);
+        const contact = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-查无公司联系人`);
+        await linkPartyToProject(h.appDb, pScope(tenantId, projectAId), party.id);
+        await addProjectMember(h.appDb, pScope(tenantId, projectAId), {
+          tenantMemberId: contact.memberId, position: 'external',
+        });
+        await loginToken(h.app, contact.phone);
+        const target = { type: 'owner', tenantId: randomUUID() };
+        const before = await partyAccountWriteSnapshot(h.appDb);
+        const options = { token, tenantHeader: tenantId };
+        const statusOptions = { ...options, payload: { isActive: false } };
+        const requests = [
+          () => inject(h, 'PATCH', partyStatusUrl(party.id, target), statusOptions),
+          () => inject(h, 'DELETE', partyUrl(party.id, target), options),
+          () => inject(h, 'PATCH', contactStatusUrl(party.id, contact.memberId, target), statusOptions),
+          () => inject(h, 'DELETE', contactUrl(party.id, contact.memberId, target), options),
+        ];
+        for (const request of requests) {
+          expectRouteError(await request(), 404, 'TENANT_NOT_FOUND', '公司不存在或已停用');
+          expect(await partyAccountWriteSnapshot(h.appDb)).toEqual(before);
+        }
+      });
+    });
+
     it('tenantId 与归属矩阵：缺失/非法 400、租户头不生效、错租户 404 且零变更、停用公司 404、多余字段 400', async () => {
       await withHarness(database, 'target_matrix', async (h) => {
         const { tenantId: tenantA } = h.fixture.tenantA;
@@ -1072,12 +1190,19 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
         const partyA = await createPartyRecord(h.appDb, tenantA, 'owner', `${TAG}-矩阵甲单位`);
         const contactA = await createExternalContact(h.appDb, tenantA, partyA.id, `${TAG}-矩阵甲联系人`);
+        const projectA = pScope(tenantA, h.fixture.tenantA.projectAId);
+        await linkPartyToProject(h.appDb, projectA, partyA.id);
+        await addProjectMember(h.appDb, projectA, { tenantMemberId: contactA.memberId, position: 'external' });
         const contactATokens = await loginTwice(h, contactA.phone);
         const partyA2 = await createPartyRecord(h.appDb, tenantA, 'owner', `${TAG}-矩阵甲二单位`);
         const partyB = await createPartyRecord(h.appDb, tenantB, 'owner', `${TAG}-矩阵乙单位`);
-        await linkPartyToProject(h.appDb, pScope(tenantB, h.fixture.tenantB.projectId), partyB.id);
+        const projectB = pScope(tenantB, h.fixture.tenantB.projectId);
+        await linkPartyToProject(h.appDb, projectB, partyB.id);
         const contactB = await createExternalContact(h.appDb, tenantB, partyB.id, `${TAG}-矩阵乙联系人`);
+        await addProjectMember(h.appDb, projectB, { tenantMemberId: contactB.memberId, position: 'external' });
         const contactBTokens = await loginTwice(h, contactB.phone);
+        const partyASnapshot = await partyStateSnapshot(h.appDb, tenantA, partyA.id);
+        const partyA2Snapshot = await partyStateSnapshot(h.appDb, tenantA, partyA2.id);
         const partyBSnapshot = await partyStateSnapshot(h.appDb, tenantB, partyB.id);
 
         // tenantId 缺失或非 UUID：四个入口一律 400，先于查库（即使带合法租户头）。
@@ -1110,6 +1235,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           });
           expect(missing.statusCode).toBe(400);
           expect(missing.json<ErrorBody>().code).toBe('INVALID_REQUEST');
+          expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
         }
         for (const entry of missingCases) {
           const invalidUrl = entry.url.replace('?', '?tenantId=not-a-uuid&');
@@ -1118,6 +1244,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
             payload: entry.payload,
           });
           expect(invalid.statusCode).toBe(400);
+          expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
         }
         expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toMatchObject({
           party: { is_active: true, deleted_at: null },
@@ -1208,6 +1335,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantA, headerPartyDelete.id],
         );
+        expect(headerPartyDeleteRow.rows).toHaveLength(1);
         expect(headerPartyDeleteRow.rows[0]?.deleted_at).not.toBeNull();
         const headerContactStatusRow = await h.appDb.query<{ is_active: boolean }>(
           `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
@@ -1218,6 +1346,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT deleted_at FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
           [tenantA, headerContactDelete.memberId],
         );
+        expect(headerContactDeleteRow.rows).toHaveLength(1);
         expect(headerContactDeleteRow.rows[0]?.deleted_at).not.toBeNull();
         expect(await partyStateSnapshot(h.appDb, tenantB, partyB.id)).toEqual(partyBSnapshot);
         for (const issued of contactBTokens) {
@@ -1266,8 +1395,9 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           });
           expect(response.statusCode).toBe(404);
           expect(response.json<ErrorBody>().code).toBe('NOT_FOUND');
+          expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
+          expect(await partyStateSnapshot(h.appDb, tenantB, partyB.id)).toEqual(partyBSnapshot);
         }
-        expect(await partyStateSnapshot(h.appDb, tenantB, partyB.id)).toEqual(partyBSnapshot);
         for (const issued of contactBTokens) {
           await expectAuthenticated(h, issued);
         }
@@ -1280,16 +1410,20 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           { type: 'owner', tenantId: tenantA },
         ), { token, payload: { isActive: false } });
         expect(wrongParty.statusCode).toBe(404);
+        expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
+        expect(await partyStateSnapshot(h.appDb, tenantA, partyA2.id)).toEqual(partyA2Snapshot);
         const wrongType = await inject(h, 'DELETE', contactUrl(partyA.id, contactA.memberId, {
           type: 'authority',
           tenantId: tenantA,
         }), { token });
         expect(wrongType.statusCode).toBe(404);
+        expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
         const wrongPartyType = await inject(h, 'DELETE', partyUrl(partyA2.id, {
           type: 'contractor',
           tenantId: tenantA,
         }), { token });
         expect(wrongPartyType.statusCode).toBe(404);
+        expect(await partyStateSnapshot(h.appDb, tenantA, partyA2.id)).toEqual(partyA2Snapshot);
         expect(await sessionState(h.appDb, contactA.userId)).toEqual(contactBefore);
         for (const issued of contactATokens) {
           await expectAuthenticated(h, issued);
@@ -1331,6 +1465,8 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           const response = await inject(h, 'PATCH', entry.url, { token, payload: entry.payload });
           expect(response.statusCode).toBe(400);
           expect(response.json<ErrorBody>().code).toBe('INVALID_REQUEST');
+          expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
+          expect(await partyStateSnapshot(h.appDb, tenantB, partyB.id)).toEqual(partyBSnapshot);
         }
         const partyStillOk = await inject(h, 'PATCH', partyStatusUrl(partyA.id, {
           type: 'owner',
@@ -1378,8 +1514,8 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
             code: 'TENANT_NOT_FOUND',
             message: '公司不存在或已停用',
           });
+          expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(disabledSnapshot);
         }
-        expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(disabledSnapshot);
         const contactStillActive = await h.appDb.query<{ is_active: boolean }>(
           `SELECT is_active FROM tenant_members WHERE tenant_id = $1 AND id = $2`,
           [tenantA, contactA.memberId],
@@ -1490,6 +1626,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           `SELECT is_active, deleted_at FROM parties WHERE tenant_id = $1 AND id = $2`,
           [tenantId, party.id],
         );
+        expect(partyRow.rows).toHaveLength(1);
         expect(partyRow.rows[0]?.is_active).toBe(false);
         expect(partyRow.rows[0]?.deleted_at).not.toBeNull();
       });

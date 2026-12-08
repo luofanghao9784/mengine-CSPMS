@@ -7,10 +7,11 @@ import type { Db } from '../data/db.ts';
 import { DATA_ERROR_CODES } from '../data/errors.ts';
 import { updatePartyAccount } from '../data/party-accounts.ts';
 import { createParty } from '../data/parties.ts';
+import { addProjectMember } from '../data/project-members.ts';
 import { createProject } from '../data/projects.ts';
 import { addTenantMember } from '../data/tenant-members.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
-import { tScope } from '../data/test-scope.ts';
+import { pScope, tScope } from '../data/test-scope.ts';
 import type { PartyType } from '../data/types.ts';
 import { registerDatabaseSuite } from '../db/test-support.ts';
 import { ERROR_CODES } from '../errors.ts';
@@ -18,6 +19,7 @@ import {
   expectRouteError,
   headers,
   onlyRow,
+  partyAccountWriteSnapshot,
   withPartyEditHarness,
 } from './platform-party-account-edit.test-support.ts';
 
@@ -295,6 +297,29 @@ registerDatabaseSuite('平台参建单位资料编辑', (database) => {
       expect((await readSessions()).rows).toEqual(sessionsBefore);
       const me = await app.inject({ method: 'GET', url: '/auth/me', headers: headers(contactToken) });
       expect(me.statusCode).toBe(200);
+    });
+  });
+
+  it('同时改名改号并提交跨公司项目时整笔编辑回滚', async () => {
+    await withPartyEditHarness(database, 'contact_edit_rollback', async ({ app, db, fixture }) => {
+      const { a, b, platformToken } = fixture;
+      await addProjectMember(db, pScope(a.tenantId, a.project.id), {
+        tenantMemberId: a.member.id, position: 'external',
+      });
+      const before = await partyAccountWriteSnapshot(db);
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/platform${contactPath(a.party.id, a.member.id)}&tenantId=${a.tenantId}`,
+        headers: headers(platformToken),
+        payload: {
+          name: '（测试）不应写入的联系人姓名',
+          phone: nextUniqueTestPhone(),
+          projectIds: [b.project.id],
+          partyAccess: 5,
+        },
+      });
+      expectRouteError(response, 404, ERROR_CODES.partyProjectInvalid);
+      expect(await partyAccountWriteSnapshot(db)).toEqual(before);
     });
   });
 
