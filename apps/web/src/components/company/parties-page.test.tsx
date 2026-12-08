@@ -330,6 +330,16 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByText("已选地区：北京市 / 市辖区 / 东城区")).toBeInTheDocument()
   })
 
+  it("公司侧新增主管部门仍提示任选省市区一级即可保存", async () => {
+    const user = userEvent.setup()
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+    expect(await screen.findByRole("cell", { name: ROWS.authority.name })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "新增参建单位" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增主管部门" })
+    expect(within(dialog).getByText("选择到省、市、区任一级即可保存；换上级会清空下级。")).toBeInTheDocument()
+  })
+
   it("主管部门新建：提交完整 regionCodes，不覆盖旧文本", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
@@ -1527,6 +1537,78 @@ describe("#395 项目候选未就绪时编辑保存", () => {
     expect(creditCode).toHaveAccessibleDescription("请填写此项")
     expect(screen.getByRole("dialog", { name: dialogName })).toBeInTheDocument()
     expect(updateCompanyParty).not.toHaveBeenCalled()
+  })
+})
+
+describe("#396 删除后的名册分页", () => {
+  const firstPage = Array.from({ length: 10 }, (_, index) => ({
+    ...ROWS.authority,
+    id: `test-delete-first-page-${index}`,
+    name: `测试-删除分页第一页单位 ${index + 1}`,
+  }))
+  const deletedParty = { ...ROWS.authority, id: "test-delete-party", name: "测试-第二页待删单位" }
+
+  it("删除末页唯一一行后回到上一页并保持加载到数据返回", async () => {
+    const user = userEvent.setup()
+    const fallback = deferred<Awaited<ReturnType<PartiesPageApi["list"]>>>()
+    const list = vi.fn<PartiesPageApi["list"]>()
+      .mockResolvedValueOnce({ ok: true, data: { items: firstPage, total: 11, page: 1, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [deletedParty], total: 11, page: 2, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [], total: 10, page: 2, pageSize: 10 } })
+      .mockReturnValueOnce(fallback.promise)
+    const api = { ...createCompanyPartiesPageApi(), list }
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} api={api} />)
+    expect(await screen.findByRole("cell", { name: firstPage[0]!.name })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+    expect(await screen.findByRole("cell", { name: deletedParty.name })).toBeInTheDocument()
+    expect(screen.getAllByRole("row")).toHaveLength(2)
+    expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
+    expect(list.mock.lastCall?.[0].page).toBe(2)
+
+    await user.click(screen.getByRole("button", { name: "删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+    await waitFor(() => expect(list.mock.calls.map(([query]) => query.page)).toEqual([1, 2, 2, 1]))
+    expect(deleteCompanyParty).toHaveBeenCalledWith(deletedParty.id, "authority")
+    expect(within(screen.getByRole("navigation", { name: "分页" })).getByText("加载中…")).toBeInTheDocument()
+    expect(screen.queryByText("暂无数据")).not.toBeInTheDocument()
+
+    await act(async () => fallback.resolve({ ok: true, data: { items: firstPage, total: 10, page: 1, pageSize: 10 } }))
+    expect(screen.getByRole("cell", { name: firstPage[0]!.name })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "第 1 页", current: "page" })).toBeInTheDocument()
+    expect(list.mock.lastCall?.[0].page).toBe(1)
+  })
+
+  it("删除后当前页仍有行时保留请求页与显示页", async () => {
+    const user = userEvent.setup()
+    const remaining = { ...deletedParty, id: "test-remaining-party", name: "测试-第二页保留单位" }
+    const list = vi.fn<PartiesPageApi["list"]>()
+      .mockResolvedValueOnce({ ok: true, data: { items: firstPage, total: 12, page: 1, pageSize: 10 } })
+      .mockResolvedValueOnce({
+        ok: true, data: { items: [deletedParty, remaining], total: 12, page: 2, pageSize: 10 },
+      })
+      .mockResolvedValueOnce({ ok: true, data: { items: [remaining], total: 11, page: 2, pageSize: 10 } })
+    const api = { ...createCompanyPartiesPageApi(), list }
+
+    render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} api={api} />)
+    expect(await screen.findByRole("cell", { name: firstPage[0]!.name })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+    const target = await screen.findByRole("cell", { name: deletedParty.name })
+    expect(screen.getByRole("cell", { name: remaining.name })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
+    expect(list.mock.lastCall?.[0].page).toBe(2)
+
+    await user.click(within(target.closest("tr")!).getByRole("button", { name: "删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    expect(await screen.findByText("第 11–11 条，共 11 条")).toBeInTheDocument()
+    expect(deleteCompanyParty).toHaveBeenCalledWith(deletedParty.id, "authority")
+    expect(screen.getByRole("cell", { name: remaining.name })).toBeInTheDocument()
+    expect(screen.queryByRole("cell", { name: deletedParty.name })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
+    expect(list.mock.calls.map(([query]) => query.page)).toEqual([1, 2, 2])
   })
 })
 
