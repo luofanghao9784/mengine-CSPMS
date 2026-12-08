@@ -19,17 +19,12 @@ import { randomUUID } from 'node:crypto';
 import { redactPhone } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
-import { buildApp, type AppHandle } from '../app.ts';
-import { createDb, type Db } from '../data/db.ts';
+import type { AppHandle } from '../app.ts';
+import type { Db } from '../data/db.ts';
 import { createParty } from '../data/parties.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
-import { createSchema, dropSchema, withSchema } from '../db/test-database.ts';
-import {
-  type DatabaseSuite,
-  registerDatabaseSuite,
-  runCli,
-} from '../db/test-support.ts';
+import { type DatabaseSuite, registerDatabaseSuite } from '../db/test-support.ts';
 import {
   DEFAULT_FILE_BATCH_MAX_BYTES,
   DEFAULT_FILE_MAX_BYTES,
@@ -37,6 +32,11 @@ import {
   type ApiEnv,
 } from '../env.ts';
 import { loginToken, seedAccessFixture, type AccessFixture } from './access-test-seed.ts';
+import {
+  onlyRow,
+  partyAccountWriteSnapshot,
+  withPartyAccountApp,
+} from './platform-party-account-edit.test-support.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -128,27 +128,10 @@ async function withHarness(
   suffix: string,
   run: (harness: Harness) => Promise<void>,
 ): Promise<void> {
-  const schema = `${database.schema}_${suffix}`;
-  const url = withSchema(database.config.migrationUrl, schema);
-  await createSchema(database.config.migrationUrl, schema);
-  expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
-  const db = createDb(url);
-  const logs: string[] = [];
-  const handle = buildApp({
-    env: BASE_ENV,
-    db,
-    sink: { write: (chunk) => logs.push(chunk) },
-  });
-  await handle.app.ready();
-  try {
+  await withPartyAccountApp(database, suffix, BASE_ENV, async ({ app, db, logs }) => {
     const fixture = await seedAccessFixture(db);
-    await run({ app: handle.app, appDb: db, fixture, logs });
-  } finally {
-    await handle.app.close();
-    await handle.database.close();
-    await db.close();
-    await dropSchema(database.config.migrationUrl, schema);
-  }
+    await run({ app, appDb: db, fixture, logs });
+  });
 }
 
 function authHeaders(token?: string, tenantId?: string): Record<string, string> {
@@ -223,6 +206,14 @@ function contactUrl(
     params.set('tenantId', query.tenantId);
   }
   return `/platform/parties/${partyId}/contacts/${memberId}?${params.toString()}`;
+}
+
+async function fixtureOwnerContactUrl(h: Harness, tenantId: string): Promise<string> {
+  const { memberId } = h.fixture.users.extOwner;
+  const { party_id } = await onlyRow<{ party_id: string }>(
+    h.appDb, 'SELECT party_id FROM tenant_members WHERE id = $1', memberId,
+  );
+  return contactUrl(party_id, memberId, { type: 'owner', tenantId });
 }
 
 async function count(
@@ -370,6 +361,32 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
       });
     });
 
+    it('首联系人项目跨公司时回滚单位、开户和合法单位项目', async () => {
+      await withHarness(database, 'first_contact_rollback', async (h) => {
+        const { tenantA, tenantB, users } = h.fixture;
+        const token = await loginToken(h.app, users.platformAdmin.phone);
+        const before = await partyAccountWriteSnapshot(h.appDb);
+        const response = await inject(h, 'POST', createPartyUrl(tenantA.tenantId), {
+          token,
+          payload: {
+            type: 'owner',
+            name: `${TAG}-首联系人开户回滚单位`,
+            creditCode: VALID_CREDIT_CODE,
+            projectIds: [tenantA.projectAId],
+            firstContact: {
+              name: `${TAG}-首联系人开户回滚`,
+              phone: nextUniqueTestPhone(),
+              projectIds: [tenantB.projectId],
+              partyAccess: 3,
+            },
+          },
+        });
+        expect(response.statusCode).toBe(404);
+        expect(response.json<ErrorBody>().code).toBe('PARTY_PROJECT_INVALID');
+        expect(await partyAccountWriteSnapshot(h.appDb)).toEqual(before);
+      });
+    });
+
     it('加联系人与编辑联系人成功，库内回读项目授权与访问位', async () => {
       await withHarness(database, 'add_edit', async (h) => {
         const { tenantA } = h.fixture;
@@ -383,11 +400,15 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         const party = created.json<PartyBody>();
 
         const phone = nextUniqueTestPhone();
-        const added = await inject(h, 'POST', contactsUrl(party.id, {
+        const addUrl = contactsUrl(party.id, {
           type: 'authority',
           tenantId: tenantA.tenantId,
-        }), {
+        });
+        const requestId = 'test-add-contact-log';
+        const logStart = h.logs.length;
+        const added = await inject(h, 'POST', addUrl, {
           token,
+          extraHeaders: { 'x-request-id': requestId },
           payload: {
             name: `${TAG}-联系人甲`,
             phone,
@@ -400,6 +421,11 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         expect(addedBody.account.projectIds).toEqual([tenantA.projectAId]);
         expect(addedBody.account.partyAccess).toBe(0);
         expect(addedBody.temporaryPassword).toBeDefined();
+        const addLogs = h.logs.slice(logStart);
+        expect(addLogs.map((entry) => JSON.parse(entry))).toContainEqual(expect.objectContaining({
+          requestId, method: 'POST', statusCode: 201,
+        }));
+        expect(addLogs.join('')).not.toContain(phone);
 
         const user = await userByPhone(h.appDb, phone);
         expect(user).not.toBeNull();
@@ -440,6 +466,11 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         expect(editedBody.account.phoneMasked).toBe(redactPhone(newPhone));
         expect(editedBody.account.partyAccess).toBe(5);
         expect(editedBody.account.projectIds).toEqual([tenantA.projectBId]);
+        expect(Object.keys(editedBody)).toEqual(['account']);
+        expect(Object.keys(editedBody.account).sort()).toEqual([
+          'accountStatus', 'isActive', 'memberId', 'name', 'partyAccess', 'phoneMasked', 'projectIds',
+        ]);
+        expect(await passwordHashLeak(edited.body)).toBe(false);
 
         const newUser = await userByPhone(h.appDb, newPhone);
         expect(newUser?.display_name).toBe(`${TAG}-联系人甲改`);
@@ -504,7 +535,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         const editInvalid = await inject(
           h,
           'PATCH',
-          contactUrl(somePartyId, randomUUID(), { type: 'authority', tenantId: 'bad' }),
+          await fixtureOwnerContactUrl(h, 'bad'),
           { token, payload: { name: `${TAG}-改名` } },
         );
         expect(editInvalid.statusCode).toBe(400);
@@ -572,6 +603,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
 
         // 建单位携带他公司/不存在项目：404 且零写入。
         const otherProjectName = `${TAG}-他公司项目不应创建`;
+        const beforeInvalidProject = await partyAccountWriteSnapshot(h.appDb);
         const otherProject = await inject(h, 'POST', createPartyUrl(tenantA.tenantId), {
           token,
           payload: {
@@ -583,6 +615,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         });
         expect(otherProject.statusCode).toBe(404);
         expect(otherProject.json<ErrorBody>().code).toBe('PARTY_PROJECT_INVALID');
+        expect(await partyAccountWriteSnapshot(h.appDb)).toEqual(beforeInvalidProject);
         const missingProject = await inject(h, 'POST', createPartyUrl(tenantA.tenantId), {
           token,
           payload: {
@@ -594,6 +627,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         });
         expect(missingProject.statusCode).toBe(404);
         expect(missingProject.json<ErrorBody>().code).toBe('PARTY_PROJECT_INVALID');
+        expect(await partyAccountWriteSnapshot(h.appDb)).toEqual(beforeInvalidProject);
         expect(
           await count(
             h.appDb,
@@ -710,7 +744,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
         const passwordInEdit = await inject(
           h,
           'PATCH',
-          contactUrl(party.id, randomUUID(), { type: 'authority', tenantId: tenantA.tenantId }),
+          await fixtureOwnerContactUrl(h, tenantA.tenantId),
           { token, payload: { name: `${TAG}-口令字段`, password: '测试-不应接受' } },
         );
         expect(passwordInEdit.statusCode).toBe(400);
@@ -749,10 +783,7 @@ describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
           },
           {
             method: 'PATCH',
-            url: contactUrl(party.id, randomUUID(), {
-              type: 'authority',
-              tenantId: tenantA.tenantId,
-            }),
+            url: await fixtureOwnerContactUrl(h, tenantA.tenantId),
             payload: { name: `${TAG}-无权改名` },
           },
         ];

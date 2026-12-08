@@ -98,17 +98,21 @@ async function seed(db: Db, app: AppHandle['app']) {
   return { a, b, platform, companyAdmin, platformToken, companyToken, contactToken };
 }
 
-interface Harness {
+interface PartyAccountApp {
   readonly app: AppHandle['app'];
   readonly db: Db;
   readonly logs: string[];
+}
+
+interface Harness extends PartyAccountApp {
   readonly fixture: Awaited<ReturnType<typeof seed>>;
 }
 
-export async function withPartyEditHarness(
+export async function withPartyAccountApp(
   database: DatabaseSuite,
   suffix: string,
-  run: (h: Harness) => Promise<void>,
+  appEnv: ApiEnv,
+  run: (h: PartyAccountApp) => Promise<void>,
 ): Promise<void> {
   const schema = `${database.schema}_${suffix}`;
   const url = withSchema(database.config.migrationUrl, schema);
@@ -118,11 +122,10 @@ export async function withPartyEditHarness(
     const db = createDb(url);
     const logs: string[] = [];
     try {
-      const handle = buildApp({ env, db, sink: { write: (chunk) => logs.push(chunk) } });
+      const handle = buildApp({ env: appEnv, db, sink: { write: (chunk) => logs.push(chunk) } });
       try {
         await handle.app.ready();
-        const fixture = await seed(db, handle.app);
-        await run({ app: handle.app, db, logs, fixture });
+        await run({ app: handle.app, db, logs });
       } finally {
         try {
           await handle.app.close();
@@ -136,6 +139,37 @@ export async function withPartyEditHarness(
   } finally {
     await dropSchema(database.config.migrationUrl, schema);
   }
+}
+
+export async function withPartyEditHarness(
+  database: DatabaseSuite,
+  suffix: string,
+  run: (h: Harness) => Promise<void>,
+): Promise<void> {
+  await withPartyAccountApp(database, suffix, env, async ({ app, db, logs }) => {
+    const fixture = await seed(db, app);
+    await run({ app, db, logs, fixture });
+  });
+}
+
+/** 每条用例独占 schema，快照覆盖目标与非目标公司的全部行。 */
+export async function partyAccountWriteSnapshot(db: Db) {
+  const [parties, users, members, projectParties, projectMembers, sessions] = await Promise.all([
+    db.query('SELECT * FROM parties ORDER BY id'),
+    db.query('SELECT * FROM users ORDER BY id'),
+    db.query('SELECT * FROM tenant_members ORDER BY id'),
+    db.query('SELECT * FROM project_parties ORDER BY tenant_id, project_id, party_id'),
+    db.query('SELECT * FROM project_members ORDER BY id'),
+    db.query('SELECT * FROM auth_sessions ORDER BY id'),
+  ]);
+  return {
+    parties: parties.rows,
+    users: users.rows,
+    members: members.rows,
+    projectParties: projectParties.rows,
+    projectMembers: projectMembers.rows,
+    sessions: sessions.rows,
+  };
 }
 
 export function headers(token?: string, tenantId?: string): Record<string, string> {
