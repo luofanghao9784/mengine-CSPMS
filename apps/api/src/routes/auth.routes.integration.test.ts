@@ -3,7 +3,7 @@
  */
 
 import { SignJWT } from 'jose';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import {
@@ -11,8 +11,9 @@ import {
   createTokenService,
   type TokenService,
 } from '../auth/token.ts';
-import { tokenServiceConfigFrom } from '../auth/config.ts';
+import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.ts';
 import { hashPassword } from '../auth/password.ts';
+import * as passwords from '../auth/password.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   DATABASE_INTEGRATION_TIMEOUT_MS,
@@ -22,6 +23,7 @@ import {
 } from '../db/test-support.ts';
 import { createDb } from '../data/db.ts';
 import { createUser, deactivateUser, findCredentialByPhone } from '../data/users.ts';
+import * as usersData from '../data/users.ts';
 import { setLoginRateLimitNowForTests } from '../session/rate-limit.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 
@@ -135,15 +137,17 @@ describe('F-18a 鉴权路由', () => {
       run: (ctx: {
         app: ReturnType<typeof buildApp>['app'];
         db: ReturnType<typeof createDb>;
+        dbUrl: string;
         phone: string;
         tokenService: TokenService;
         logs: () => string;
       }) => Promise<void>,
+      testPhone?: string,
     ): Promise<void> {
       const schema = `${config.schema}_${schemaSuffix}`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const db = createDb(url);
-      const phone = `1000000${Math.floor(10000 + Math.random() * 89999)}`;
+      const phone = testPhone ?? `1000000${Math.floor(10000 + Math.random() * 89999)}`;
       let logBuffer = '';
       const handle = buildApp({
         env: BASE_ENV,
@@ -157,6 +161,7 @@ describe('F-18a 鉴权路由', () => {
         await run({
           app: handle.app,
           db,
+          dbUrl: url,
           phone,
           tokenService: createTokenService(tokenServiceConfigFrom(BASE_ENV)),
           logs: () => logBuffer,
@@ -700,6 +705,141 @@ describe('F-18a 鉴权路由', () => {
         });
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it.each([
+      {
+        name: '普通会话在重读凭据前版本递增',
+        suffix: 'pw_version_before_read',
+        mutation: 'version',
+        readBeforeMutation: false,
+      },
+      {
+        name: '首登强制改密在重读凭据前被重置口令',
+        suffix: 'pw_reset_before_read',
+        mutation: 'reset',
+        readBeforeMutation: false,
+      },
+      {
+        name: '普通会话在重读凭据后版本递增',
+        suffix: 'pw_version_after_read',
+        mutation: 'version',
+        readBeforeMutation: true,
+      },
+      {
+        name: '普通会话在重读凭据后只有哈希改变',
+        suffix: 'pw_hash_after_read',
+        mutation: 'hash',
+        readBeforeMutation: true,
+      },
+    ] as const)(
+      'F-90-HD-6c $name → 409，保留并发变更且不签发会话',
+      async ({ suffix, mutation, readBeforeMutation }) => {
+        const mustChangePassword = mutation === 'reset';
+        const passwordPolicy = passwordHashPolicyFrom(BASE_ENV);
+        const initialHash = await hashPassword(TEST_PASSWORD, passwordPolicy);
+        await withUserHarness(suffix, async (dbUrl, phone) => {
+          const db = createDb(dbUrl);
+          try {
+            await createUser(db, {
+              phone,
+              displayName: '改密并发账号（测试）',
+              passwordHash: initialHash,
+              mustChangePassword,
+            });
+          } finally {
+            await db.close();
+          }
+        }, async ({ app, db, dbUrl, phone, tokenService }) => {
+          const login = await app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: TEST_PASSWORD },
+          });
+          expect(login.statusCode).toBe(200);
+          const loginBody = login.json<{ token: string; mustChangePassword: boolean }>();
+          expect(loginBody.mustChangePassword).toBe(mustChangePassword);
+          const { sub: userId, sid, tv } = await tokenService.verify(loginBody.token);
+
+          const writer = createDb(dbUrl);
+          const findCredential = usersData.findCredentialById;
+          const verifyOldPassword = vi.spyOn(passwords, 'verifyPassword');
+          let concurrentHash: string | undefined;
+          // 请求通过鉴权后才重读凭据。另一连接提交后，按用例返回变更前或变更后的真实查询结果。
+          const read = vi.spyOn(usersData, 'findCredentialById').mockImplementationOnce(async (routeDb, id) => {
+            const previous = readBeforeMutation ? await findCredential(routeDb, id) : null;
+            if (mutation === 'reset') {
+              await usersData.resetUserPassword(writer, {
+                targetUserId: id,
+                actorUserId: null,
+                passwordPolicy,
+                ipAddress: null,
+              });
+            } else if (mutation === 'hash') {
+              const newHash = await hashPassword(TEST_PASSWORD, passwordPolicy);
+              await usersData.updatePasswordHash(writer, id, initialHash, newHash);
+            } else {
+              await usersData.bumpTokenVersion(writer, id);
+            }
+            const current = await findCredential(writer, id);
+            concurrentHash = current?.passwordHash;
+            return readBeforeMutation ? previous : current;
+          });
+
+          try {
+            const change = await app.inject({
+              method: 'POST',
+              url: '/auth/change_password',
+              headers: { authorization: `Bearer ${loginBody.token}` },
+              payload: {
+                oldPassword: TEST_PASSWORD,
+                newPassword: TEST_PASSWORD_NEW,
+                confirmPassword: TEST_PASSWORD_NEW,
+              },
+            });
+            expect(read).toHaveBeenCalledExactlyOnceWith(db, userId);
+            expect(verifyOldPassword).toHaveBeenCalledTimes(readBeforeMutation ? 1 : 0);
+            expect(change.statusCode).toBe(409);
+            expect(stripRequestId(change.json())).toEqual({
+              code: 'PASSWORD_CHANGE_CONFLICT',
+              message: '密码已变更，请重新登录后再试',
+            });
+
+            if (mutation === 'version') {
+              expect(concurrentHash).toBe(initialHash);
+            } else {
+              expect(concurrentHash).toEqual(expect.any(String));
+              expect(concurrentHash).not.toBe(initialHash);
+            }
+            const stored = await findCredential(db, userId);
+            expect(stored?.passwordHash).toBe(concurrentHash);
+            expect(stored?.tokenVersion).toBe(tv + (mutation === 'hash' ? 0 : 1));
+            expect((await usersData.findUserById(db, userId))?.mustChangePassword).toBe(mustChangePassword);
+
+            const sessions = await db.query<{ id: string; revoked_at: Date | null }>(
+              'SELECT id, revoked_at FROM auth_sessions WHERE user_id = $1',
+              [userId],
+            );
+            expect(sessions.rows).toEqual([
+              { id: sid, revoked_at: mustChangePassword ? expect.any(Date) : null },
+            ]);
+            const failures = await db.query(
+              `SELECT key_type, fail_count FROM login_attempts
+               WHERE key_type IN ('password_change_user', 'password_change_ip')`,
+            );
+            expect(failures.rows).toEqual([]);
+            const audit = await db.query<{ event_type: string }>(
+              'SELECT event_type FROM auth_events WHERE target_user_id = $1',
+              [userId],
+            );
+            expect(audit.rows.map((row) => row.event_type)).toEqual(mustChangePassword ? ['password_reset'] : []);
+          } finally {
+            read.mockRestore();
+            verifyOldPassword.mockRestore();
+            await writer.close();
+          }
+        }, '19900000382');
+      },
     );
 
     it(
