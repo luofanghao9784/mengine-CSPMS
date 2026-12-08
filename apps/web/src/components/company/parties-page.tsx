@@ -434,7 +434,6 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     })
     setValues(valuesFromRow(party))
     setSelectedProjectIds([...party.projectIds])
-    setFormActive(party.isActive)
     setFormError(undefined)
     setDirty(false)
     setRegionCodes(party.regionCodes === null ? [] : [...party.regionCodes])
@@ -572,9 +571,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
           : regionCodes
     const editPayload = editing === null
       ? {}
-      : buildPartyEditPayload(
-          editing, formValues, selectedProjectIds, authorityRegionCodes, platformMode ? undefined : formActive,
-        )
+      : buildPartyEditPayload(editing, formValues, selectedProjectIds, authorityRegionCodes)
     if (editing !== null && Object.keys(editPayload).length === 0) {
       if (editing.type === "authority" && editing.level !== editing.listLevel) {
         setFormError(
@@ -1229,7 +1226,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               </div>
             </fieldset>
           ) : null}
-          {!platformMode || !isEditing ? (
+          {!isEditing ? (
             <>
               <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
                 <span className="text-sm">启用该单位</span>
