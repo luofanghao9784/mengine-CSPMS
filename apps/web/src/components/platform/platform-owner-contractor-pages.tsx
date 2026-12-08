@@ -40,6 +40,7 @@ function PlatformTypedPartiesPage({
     () => ({
       fixedType: type,
       tenants,
+      showLegacyContact: false,
       canManage: true,
       canEditParty: true,
       canResetContactPassword: true,

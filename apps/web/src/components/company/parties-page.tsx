@@ -64,6 +64,8 @@ export interface PartiesPagePlatformConfig {
   readonly fixedType: PartyType
   readonly fixedLevel?: 1 | 2 | 3
   readonly tenants: readonly PartiesPageTenantOption[]
+  /** 默认 true；平台名册不返回旧文字联系人字段，平台入口传 false 隐藏两列。 */
+  readonly showLegacyContact?: boolean
   /** 平台管理员默认可管理；测试可显式关闭。 */
   readonly canManage?: boolean
   /** 平台单位资料编辑能力。 */
@@ -188,6 +190,7 @@ function levelText(level: PartyListItem["level"]): string {
 
 export function PartiesPage({ permissions, api: injectedApi, platform }: PartiesPageProps) {
   const platformMode = platform !== undefined
+  const showLegacyContact = platform?.showLegacyContact !== false
   const fixedType = platform?.fixedType
   const fixedLevel = platform?.fixedLevel
   const tenantOptions = useMemo(() => platform?.tenants ?? [], [platform?.tenants])
@@ -786,10 +789,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       // 施工人数来自后端按本租户花名册行数的统计；零人时展示 0。
       base.push({ id: "workerCount", header: "施工人数", render: (row) => String(row.workerCount) })
     }
-    base.push(
-      { id: "contactName", header: "旧联系人", render: (row) => row.contactName ?? "—" },
-      { id: "contactPhone", header: "旧联系方式", render: (row) => row.contactPhone ?? "—" },
-    )
+    if (showLegacyContact) {
+      base.push(
+        { id: "contactName", header: "旧联系人", render: (row) => row.contactName ?? "—" },
+        { id: "contactPhone", header: "旧联系方式", render: (row) => row.contactPhone ?? "—" },
+      )
+    }
     if (tab === "owner") {
       base.push({ id: "projectCount", header: "关联项目数", render: (row) => String(row.projectCount) })
     }
@@ -849,7 +854,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       ),
     })
     return base
-  }, [canEditParty, canManage, expanded?.party.id, platformMode, tab])
+  }, [canEditParty, canManage, expanded?.party.id, platformMode, showLegacyContact, tab])
 
   const formType = editing?.type ?? fixedType ?? tab
   const isEditing = editing !== null

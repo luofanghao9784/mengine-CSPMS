@@ -37,6 +37,7 @@ export function PlatformAuthorityPage({ level, api, tenantsApi }: PlatformAuthor
       fixedType: "authority" as const,
       fixedLevel: level,
       tenants,
+      showLegacyContact: false,
       canManage: true,
       canEditParty: true,
       canResetContactPassword: true,
