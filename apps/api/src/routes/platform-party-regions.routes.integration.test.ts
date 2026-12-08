@@ -59,7 +59,7 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const TAG = '测试-F90-4';
+const TAG = '（测试）F90-4';
 
 type LevelLiteral = 1 | 2 | 3;
 
@@ -110,26 +110,27 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
       const schema = `${config.schema}_${tag}`;
       const url = withSchema(config.migrationUrl, schema);
       await createSchema(config.migrationUrl, schema);
-      expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
-      const db = createDb(url);
-      const logs: string[] = [];
-      const handle = buildApp({
-        env: BASE_ENV,
-        db,
-        sink: {
-          write: (chunk) => {
-            logs.push(chunk);
-          },
-        },
-      });
-      await handle.app.ready();
       try {
-        const fixture = await seedAccessFixture(db);
-        await run({ app: handle.app, appDb: db, fixture, logs });
+        expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+        const db = createDb(url);
+        try {
+          const logs: string[] = [];
+          const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
+          try {
+            await handle.app.ready();
+            const fixture = await seedAccessFixture(db);
+            await run({ app: handle.app, appDb: db, fixture, logs });
+          } finally {
+            try {
+              await handle.app.close();
+            } finally {
+              await handle.database.close();
+            }
+          }
+        } finally {
+          await db.close();
+        }
       } finally {
-        await handle.app.close();
-        await handle.database.close();
-        await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     }
@@ -348,25 +349,27 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
           { level: 3 as const, codes: [province.code, city.code, district.code], label: '区' },
         ];
 
+        const seededAuthorities = [];
         for (const levelCase of levelCases) {
-          await createParty(h.appDb, tScope(tenantId), {
+          const name = `${TAG}-主管${levelCase.label}级`;
+          const party = await createParty(h.appDb, tScope(tenantId), {
             type: 'authority',
-            name: `${TAG}-主管${levelCase.label}级（测试）`,
+            name,
             regionCodes: levelCase.codes,
           });
+          seededAuthorities.push({ ...levelCase, id: party.id, name });
         }
 
-        for (const levelCase of levelCases) {
+        for (const levelCase of seededAuthorities) {
           const response = await listAuthorities(h, token, levelCase.level);
           expect(response.statusCode, `level=${levelCase.level}`).toBe(200);
           const body = response.json<ListBody>();
           expect(body.total, `level=${levelCase.level}`).toBe(1);
           expect(body.items, `level=${levelCase.level}`).toHaveLength(1);
           const item = body.items[0];
+          expect(item?.id, `level=${levelCase.level}`).toBe(levelCase.id);
           expect(item?.type, `level=${levelCase.level}`).toBe('authority');
-          expect(item?.name, `level=${levelCase.level}`).toBe(
-            `${TAG}-主管${levelCase.label}级（测试）`,
-          );
+          expect(item?.name, `level=${levelCase.level}`).toBe(levelCase.name);
           expect(item?.level, `level=${levelCase.level}`).toBe(levelCase.level);
           expect(item?.regionCodes, `level=${levelCase.level}`).toStrictEqual(levelCase.codes);
         }
@@ -382,16 +385,20 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
         expect(anonymous.statusCode).toBe(401);
         expect(anonymous.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
 
-        const tenantHeaders = { 'x-tenant-id': h.fixture.tenantA.tenantId };
-        const deniedPhones = {
-          companyAdminA: h.fixture.tenantA.ownerPhone,
-          companyAdminB: h.fixture.users.otherTenantAdmin.phone,
-          externalContractor: h.fixture.users.extContractor.phone,
-        } as const;
-        for (const [label, phone] of Object.entries(deniedPhones)) {
+        const { tenantA, tenantB, users } = h.fixture;
+        const deniedCases = [
+          ['甲公司管理员带本公司头', tenantA.ownerPhone, tenantA.tenantId],
+          ['乙公司管理员带甲公司头', users.otherTenantAdmin.phone, tenantA.tenantId],
+          ['乙公司管理员带本公司头', users.otherTenantAdmin.phone, tenantB.tenantId],
+          ['施工外部联系人', users.extContractor.phone, tenantA.tenantId],
+          ['普通成员', users.plainUser.phone, tenantA.tenantId],
+          ['特殊角色成员', users.specialUser.phone, tenantA.tenantId],
+          ['只读成员', users.readonlyInspector.phone, tenantA.tenantId],
+        ] as const;
+        for (const [label, phone, tenantId] of deniedCases) {
           const deniedToken = await loginToken(h.app, phone);
           for (const parent of [undefined, '52']) {
-            const denied = await getRegions(h, deniedToken, parent, tenantHeaders);
+            const denied = await getRegions(h, deniedToken, parent, { 'x-tenant-id': tenantId });
             expect(denied.statusCode, `${label} parent=${parent ?? '无'}`).toBe(403);
             expect(denied.json<ErrorBody>().code, `${label} parent=${parent ?? '无'}`).toBe(
               'FORBIDDEN',
@@ -399,8 +406,8 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
           }
         }
 
-        const platformToken = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
-        const allowed = await getRegions(h, platformToken, '52', tenantHeaders);
+        const platformToken = await loginToken(h.app, users.platformAdmin.phone);
+        const allowed = await getRegions(h, platformToken, '52', { 'x-tenant-id': tenantA.tenantId });
         expect(allowed.statusCode).toBe(200);
         expect(allowed.json<RegionChildrenBody>().items).toEqual(
           expect.arrayContaining([expect.objectContaining({ code: '5201' })]),

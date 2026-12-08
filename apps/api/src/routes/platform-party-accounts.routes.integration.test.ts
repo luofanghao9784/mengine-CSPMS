@@ -21,7 +21,7 @@ import { createParty, linkPartyToProject } from '../data/parties.ts';
 import { addTenantMember } from '../data/tenant-members.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
-import { createUser } from '../data/users.ts';
+import { createUser, setUserActive } from '../data/users.ts';
 import { createSchema, dropSchema, withSchema } from '../db/test-database.ts';
 import {
   type DatabaseSuite,
@@ -65,7 +65,7 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const TAG = '测试-F90-1';
+const TAG = '（测试）F90-1';
 const AUTHORITY_PROVINCE_CODES = ['11'];
 const AUTHORITY_CITY_CODES = ['11', '1101'];
 const AUTHORITY_DISTRICT_CODES = ['11', '1101', '110101'];
@@ -156,7 +156,7 @@ async function addWorker(
   label: string,
 ): Promise<void> {
   await createConstructionWorker(db, tScope(tenantId), {
-    name: `${TAG}-工人${label}（测试）`,
+    name: `${TAG}-工人${label}`,
     gender: null,
     idCardLast6: null,
     hometown: null,
@@ -180,79 +180,105 @@ async function seedParties(db: Db, fixture: AccessFixture): Promise<SeedResult> 
 
   const extOwnerUserA = await createUser(db, {
     phone: nextUniqueTestPhone(),
-    displayName: `${TAG}-外部联系人甲（测试）`,
+    displayName: `${TAG}-外部联系人甲`,
     passwordHash,
   });
   const extContractorUserB = await createUser(db, {
     phone: nextUniqueTestPhone(),
-    displayName: `${TAG}-外部联系人乙（测试）`,
+    displayName: `${TAG}-外部联系人乙`,
+    passwordHash,
+  });
+  const deletedContactUser = await createUser(db, {
+    phone: nextUniqueTestPhone(),
+    displayName: `${TAG}-已删外部联系人`,
     passwordHash,
   });
 
   const authorityAProvince = await createParty(db, tScope(tenantAId), {
     type: 'authority',
-    name: `${TAG}-主管省甲（测试）`,
+    name: `${TAG}-主管省甲`,
     regionCodes: AUTHORITY_PROVINCE_CODES,
   });
   const authorityACity = await createParty(db, tScope(tenantAId), {
     type: 'authority',
-    name: `${TAG}-主管市甲（测试）`,
+    name: `${TAG}-主管市甲`,
     regionCodes: AUTHORITY_CITY_CODES,
   });
   const authorityADistrict = await createParty(db, tScope(tenantAId), {
     type: 'authority',
-    name: `${TAG}-主管区甲（测试）`,
+    name: `${TAG}-主管区甲`,
     regionCodes: AUTHORITY_DISTRICT_CODES,
   });
   const authorityB = await createParty(db, tScope(tenantBId), {
     type: 'authority',
-    name: `${TAG}-主管乙（测试）`,
+    name: `${TAG}-主管乙`,
   });
 
   const ownerA = await createParty(db, tScope(tenantAId), {
     type: 'owner',
-    name: `${TAG}-建设甲（测试）`,
+    name: `${TAG}-建设甲`,
   });
   const percentOwnerA = await createParty(db, tScope(tenantAId), {
     type: 'owner',
-    name: `${TAG}-百分号%（测试）`,
+    name: `${TAG}-百分号%`,
+  });
+  const percentDistractorA = await createParty(db, tScope(tenantAId), {
+    type: 'owner',
+    name: `${TAG}-百分号干扰项`,
   });
   const underscoreOwnerA = await createParty(db, tScope(tenantAId), {
     type: 'owner',
-    name: `${TAG}-下划线_（测试）`,
+    name: `${TAG}-下划线_`,
+  });
+  const underscoreDistractorA = await createParty(db, tScope(tenantAId), {
+    type: 'owner',
+    name: `${TAG}-下划线干扰项`,
   });
   const ownerB = await createParty(db, tScope(tenantBId), {
     type: 'owner',
-    name: `${TAG}-建设乙（测试）`,
+    name: `${TAG}-建设乙`,
+  });
+  const ownerWithDeletedContact = await createParty(db, tScope(tenantAId), {
+    type: 'owner',
+    name: `${TAG}-建设单位唯一联系人已删`,
   });
 
   const contractorA = await createParty(db, tScope(tenantAId), {
     type: 'contractor',
-    name: `${TAG}-施工甲（测试）`,
+    name: `${TAG}-施工甲`,
   });
   const contractorB = await createParty(db, tScope(tenantBId), {
     type: 'contractor',
-    name: `${TAG}-施工乙（测试）`,
+    name: `${TAG}-施工乙`,
+  });
+  const contractorWithoutWorkers = await createParty(db, tScope(tenantAId), {
+    type: 'contractor',
+    name: `${TAG}-施工单位零工人`,
   });
 
   const deletedA = await createParty(db, tScope(tenantAId), {
     type: 'owner',
-    name: `${TAG}-已删建设甲（测试）`,
+    name: `${TAG}-已删建设甲`,
   });
   const deletedB = await createParty(db, tScope(tenantBId), {
     type: 'contractor',
-    name: `${TAG}-已删施工乙（测试）`,
+    name: `${TAG}-已删施工乙`,
   });
 
   await linkPartyToProject(db, pScope(tenantAId, fixture.tenantA.projectAId), ownerA.id);
   await linkPartyToProject(db, pScope(tenantAId, fixture.tenantA.projectAId), contractorA.id);
   await linkPartyToProject(db, pScope(tenantAId, fixture.tenantA.projectBId), contractorA.id);
+  await linkPartyToProject(
+    db, pScope(tenantAId, fixture.tenantA.projectAId), contractorWithoutWorkers.id,
+  );
   await linkPartyToProject(db, pScope(tenantBId, fixture.tenantB.projectId), ownerB.id);
   await linkPartyToProject(db, pScope(tenantBId, fixture.tenantB.projectId), contractorB.id);
 
   await addWorker(db, tenantAId, contractorA.id, fixture.tenantA.projectAId, '甲一');
   await addWorker(db, tenantAId, contractorA.id, fixture.tenantA.projectBId, '甲二');
+  await addWorker(db, tenantAId, contractorA.id, fixture.tenantA.projectBId, '甲三');
   await addWorker(db, tenantBId, contractorB.id, fixture.tenantB.projectId, '乙一');
+  await addWorker(db, tenantBId, contractorB.id, fixture.tenantB.projectId, '乙二');
 
   await addTenantMember(db, tScope(tenantAId), {
     userId: extOwnerUserA.id,
@@ -264,6 +290,15 @@ async function seedParties(db: Db, fixture: AccessFixture): Promise<SeedResult> 
     kind: 'external',
     partyId: contractorB.id,
   });
+  const deletedContact = await addTenantMember(db, tScope(tenantAId), {
+    userId: deletedContactUser.id,
+    kind: 'external',
+    partyId: ownerWithDeletedContact.id,
+  });
+  await db.query(
+    `UPDATE tenant_members SET is_active = FALSE, deleted_at = NOW() WHERE id = $1`,
+    [deletedContact.id],
+  );
 
   await db.query(
     `UPDATE parties SET deleted_at = NOW(), is_active = FALSE WHERE id = ANY($1::uuid[])`,
@@ -317,16 +352,26 @@ async function seedParties(db: Db, fixture: AccessFixture): Promise<SeedResult> 
     ['authorityB', toSeeded(authorityB, actualTenantBName, null, null, 0, 0, 'unopened')],
     ['ownerA', toSeeded(ownerA, tenantAName, null, null, 0, 1, 'opened')],
     ['percentOwnerA', toSeeded(percentOwnerA, tenantAName, null, null, 0, 0, 'unopened')],
+    ['percentDistractorA', toSeeded(percentDistractorA, tenantAName, null, null, 0, 0, 'unopened')],
     ['underscoreOwnerA', toSeeded(underscoreOwnerA, tenantAName, null, null, 0, 0, 'unopened')],
+    ['underscoreDistractorA', toSeeded(underscoreDistractorA, tenantAName, null, null, 0, 0, 'unopened')],
     ['ownerB', toSeeded(ownerB, actualTenantBName, null, null, 0, 1, 'unopened')],
-    ['contractorA', toSeeded(contractorA, tenantAName, null, null, 2, 2, 'unopened')],
-    ['contractorB', toSeeded(contractorB, actualTenantBName, null, null, 1, 1, 'opened')],
+    [
+      'ownerWithDeletedContact',
+      toSeeded(ownerWithDeletedContact, tenantAName, null, null, 0, 0, 'unopened'),
+    ],
+    ['contractorA', toSeeded(contractorA, tenantAName, null, null, 3, 2, 'unopened')],
+    ['contractorB', toSeeded(contractorB, actualTenantBName, null, null, 2, 1, 'opened')],
+    [
+      'contractorWithoutWorkers',
+      toSeeded(contractorWithoutWorkers, tenantAName, null, null, 0, 1, 'unopened'),
+    ],
   ];
 
   return {
     byId: Object.fromEntries(entries),
     deletedIds: [deletedA.id, deletedB.id],
-    externalPhones: [extOwnerUserA.phone, extContractorUserB.phone],
+    externalPhones: [extOwnerUserA.phone, extContractorUserB.phone, deletedContactUser.phone],
   };
 }
 
@@ -341,26 +386,27 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
       const schema = `${config.schema}_${tag}`;
       const url = withSchema(config.migrationUrl, schema);
       await createSchema(config.migrationUrl, schema);
-      expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
-      const db = createDb(url);
-      const logs: string[] = [];
-      const handle = buildApp({
-        env: BASE_ENV,
-        db,
-        sink: {
-          write: (chunk) => {
-            logs.push(chunk);
-          },
-        },
-      });
-      await handle.app.ready();
       try {
-        const fixture = await seedAccessFixture(db);
-        await run({ app: handle.app, appDb: db, fixture, logs });
+        expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
+        const db = createDb(url);
+        try {
+          const logs: string[] = [];
+          const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
+          try {
+            await handle.app.ready();
+            const fixture = await seedAccessFixture(db);
+            await run({ app: handle.app, appDb: db, fixture, logs });
+          } finally {
+            try {
+              await handle.app.close();
+            } finally {
+              await handle.database.close();
+            }
+          }
+        } finally {
+          await db.close();
+        }
       } finally {
-        await handle.app.close();
-        await handle.database.close();
-        await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     }
@@ -425,6 +471,9 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
           for (const id of seed.deletedIds) {
             expect(responseIds.has(id), `${type} 不返回软删单位 ${id}`).toBe(false);
           }
+          expect(body.items.map((item) => item.id).sort(), type).toStrictEqual(
+            expected.map((party) => party.id).sort(),
+          );
 
           for (const item of body.items) {
             const expectedItem = expected.find((candidate) => candidate.id === item.id);
@@ -435,9 +484,10 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
             expect(item.type).toBe(type);
             expect(item.name).toBe(expectedItem.name);
             expect(item.isActive).toBe(true);
-            expect(item.accountStatus).toBe(expectedItem.accountStatus);
-            expect(item.workerCount).toBe(expectedItem.workerCount);
-            expect(item.projectCount).toBe(expectedItem.projectCount);
+            const partyLabel = `${expectedItem.name} (${item.id})`;
+            expect(item.accountStatus, partyLabel).toBe(expectedItem.accountStatus);
+            expect(item.workerCount, partyLabel).toBe(expectedItem.workerCount);
+            expect(item.projectCount, partyLabel).toBe(expectedItem.projectCount);
             expect(item.level).toBe(expectedItem.level);
             expect(item.regionCodes).toStrictEqual(
               expectedItem.regionCodes === null ? null : [...expectedItem.regionCodes],
@@ -451,7 +501,7 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
           }
         }
 
-        // 翻页不重不漏：乙公司两条施工单位也在平台范围内，按 1 条/页全部取回。
+        // 翻页不重不漏：跨两家公司按 1 条/页取回全部施工单位。
         const expectedContractorIds = expectedOfType(seed, 'contractor').map((party) => party.id);
         const seen: string[] = [];
         let page = 1;
@@ -550,8 +600,16 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
         expect(fuzzy.json<ListBody>().items[0]?.id).toBe(seed.byId.authorityACity?.id);
 
         for (const literal of [
-          { suffix: '百分号%', id: seed.byId.percentOwnerA?.id },
-          { suffix: '下划线_', id: seed.byId.underscoreOwnerA?.id },
+          {
+            suffix: '百分号%',
+            id: seed.byId.percentOwnerA?.id,
+            distractorId: seed.byId.percentDistractorA?.id,
+          },
+          {
+            suffix: '下划线_',
+            id: seed.byId.underscoreOwnerA?.id,
+            distractorId: seed.byId.underscoreDistractorA?.id,
+          },
         ]) {
           const response = await listPage(h, token, {
             type: 'owner',
@@ -560,6 +618,7 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
           });
           expect(response.statusCode, literal.suffix).toBe(200);
           const body = response.json<ListBody>();
+          expect(body.items.map((item) => item.id), literal.suffix).not.toContain(literal.distractorId);
           expect(body.total, literal.suffix).toBe(1);
           expect(body.items[0]?.id, literal.suffix).toBe(literal.id);
         }
@@ -639,17 +698,20 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
         );
         expect(platformMembership.rows[0]?.total).toBe(0);
 
-        const deniedPhones = {
-          companyAdminA: h.fixture.tenantA.ownerPhone,
-          companyAdminB: h.fixture.users.otherTenantAdmin.phone,
-          externalContractor: h.fixture.users.extContractor.phone,
-        } as const;
-        for (const [label, phone] of Object.entries(deniedPhones)) {
+        const { tenantA, tenantB, users } = h.fixture;
+        const deniedCases = [
+          ['甲公司管理员带本公司头', tenantA.ownerPhone, tenantA.tenantId],
+          ['乙公司管理员带甲公司头', users.otherTenantAdmin.phone, tenantA.tenantId],
+          ['乙公司管理员带本公司头', users.otherTenantAdmin.phone, tenantB.tenantId],
+          ['施工外部联系人', users.extContractor.phone, tenantA.tenantId],
+          ['普通成员', users.plainUser.phone, tenantA.tenantId],
+          ['特殊角色成员', users.specialUser.phone, tenantA.tenantId],
+          ['只读成员', users.readonlyInspector.phone, tenantA.tenantId],
+        ] as const;
+        for (const [label, phone, tenantId] of deniedCases) {
           const deniedToken = await loginToken(h.app, phone);
-          const denied = await h.app.inject({
-            method: 'GET',
-            url: `/platform/party-accounts?type=contractor&name=${encodeURIComponent(TAG)}`,
-            headers: { authorization: `Bearer ${deniedToken}`, ...tenantHeaders },
+          const denied = await listPage(h, deniedToken, { type: 'contractor', name: TAG }, {
+            'x-tenant-id': tenantId,
           });
           expect(denied.statusCode, label).toBe(403);
           expect(denied.json<ErrorBody>().code, label).toBe('FORBIDDEN');
@@ -664,13 +726,47 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
         );
         expect(withTenantHeader.statusCode).toBe(200);
         const body = withTenantHeader.json<ListBody>();
-        expect(body.total).toBe(2);
+        expect(body.total).toBe(3);
         expect(new Set(body.items.map((item) => item.tenantId))).toStrictEqual(
           new Set([h.fixture.tenantA.tenantId, h.fixture.tenantB.tenantId]),
         );
         expect(new Set(body.items.map((item) => item.id))).toStrictEqual(
-          new Set([seed.byId.contractorA?.id, seed.byId.contractorB?.id]),
+          new Set([
+            seed.byId.contractorA?.id,
+            seed.byId.contractorB?.id,
+            seed.byId.contractorWithoutWorkers?.id,
+          ]),
         );
+      });
+    });
+
+    it('同一会话撤销平台标记后名册返回 403', async () => {
+      await withHarness('roster_revoke_admin', async (h) => {
+        const admin = h.fixture.users.platformAdmin;
+        const token = await loginToken(h.app, admin.phone);
+        const query = { type: 'contractor' };
+        expect((await listPage(h, token, query)).statusCode).toBe(200);
+
+        await h.appDb.query(`UPDATE users SET is_platform_admin = FALSE WHERE id = $1`, [admin.id]);
+
+        const denied = await listPage(h, token, query);
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json<ErrorBody>().code).toBe('FORBIDDEN');
+      });
+    });
+
+    it('同一会话停用平台管理员后名册返回 401', async () => {
+      await withHarness('roster_disable_admin', async (h) => {
+        const admin = h.fixture.users.platformAdmin;
+        const token = await loginToken(h.app, admin.phone);
+        const query = { type: 'contractor' };
+        expect((await listPage(h, token, query)).statusCode).toBe(200);
+
+        await setUserActive(h.appDb, admin.id, false);
+
+        const denied = await listPage(h, token, query);
+        expect(denied.statusCode).toBe(401);
+        expect(denied.json<ErrorBody>().code).toBe('UNAUTHENTICATED');
       });
     });
 
