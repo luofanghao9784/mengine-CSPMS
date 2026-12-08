@@ -64,23 +64,41 @@ function decodeUrlComponent(value: string, formEncoded = false): string {
   }
 }
 
-function sanitizePathSegment(segment: string): string {
-  const decoded = decodeUrlComponent(segment);
-  if (redactPhoneNumbers(decoded) === decoded) {
-    return segment;
-  }
-  if (decoded === segment) {
-    return redactPhoneNumbers(segment);
+/** 只回填号码命中范围，保留路径段其他部分的原始编码。 */
+function redactEncodedPathSegment(segment: string, decoded: string): string {
+  let decodedOffset = 0;
+  let rawOffset = 0;
+
+  // 正则命中位置按 UTF-16 代码单元计数。按码点推进，每个编码的 UTF-8 字节在原段占三个字符（%XX）。
+  function advanceTo(offset: number): number {
+    for (const character of decoded.slice(decodedOffset, offset)) {
+      rawOffset +=
+        segment[rawOffset] === '%' ? Buffer.byteLength(character, 'utf8') * 3 : character.length;
+    }
+    decodedOffset = offset;
+    return rawOffset;
   }
 
-  // 按连续数字判断边界，跳过其他百分号编码，保留号码以外的原始字节。
-  return segment.replace(/((?:%3\d|\d)+)|%[\da-f]{2}/gi, (part, digits: string | undefined) => {
-    if (digits === undefined) {
-      return part;
+  let sanitized = '';
+  let previousEnd = 0;
+  for (const match of decoded.matchAll(PHONE_OR_UUID)) {
+    const token = match[0];
+    if (token.includes('-')) {
+      continue;
     }
-    const decodedDigits = decodeURIComponent(digits);
-    return redactPhoneNumbers(decodedDigits) === decodedDigits ? part : '***';
-  });
+    const start = advanceTo(match.index);
+    const end = advanceTo(match.index + token.length);
+    sanitized += `${segment.slice(previousEnd, start)}***`;
+    previousEnd = end;
+  }
+  return sanitized + segment.slice(previousEnd);
+}
+
+function sanitizePathSegment(segment: string): string {
+  const decoded = decodeUrlComponent(segment);
+  return decoded === segment
+    ? redactPhoneNumbers(segment)
+    : redactEncodedPathSegment(segment, decoded);
 }
 
 export function createLogger(level: LogLevel, sink: LogSink): AppLogger {
@@ -195,7 +213,7 @@ export function buildErrorLog(error: unknown, requestId: string): Record<string,
   return redactForLog({
     requestId,
     errorName: error.name,
-    message: redactPhoneNumbers(error.message),
-    stack: redactPhoneNumbers(error.stack ?? ''),
+    message: redactPhoneNumbers(String(error.message)),
+    stack: redactPhoneNumbers(String(error.stack ?? '')),
   }) as Record<string, unknown>;
 }
