@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -188,6 +188,76 @@ describe("FormDialog 保存与暂存", () => {
     await user.type(screen.getByLabelText(/标题（演示）/), "测试标题（演示）")
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(screen.queryByRole("dialog", { name: "测试表单（演示）" })).not.toBeInTheDocument()
+  })
+
+  it("保存期间关闭并重开后，旧保存完成不触发关闭", async () => {
+    const user = userEvent.setup()
+    let resolveSave!: () => void
+    const pending = new Promise<void>((resolve) => { resolveSave = resolve })
+    const onSave = vi.fn(() => pending)
+    const onOpenChange = vi.fn()
+    const props = {
+      title: "测试表单（演示）",
+      groups,
+      fields,
+      values: { title: "测试标题（演示）" },
+      dirty: false,
+      onOpenChange,
+      onFieldChange: vi.fn(),
+      onCancel: vi.fn(),
+      onDraft: vi.fn(),
+      onSave,
+    }
+    const { rerender } = render(<FormDialog {...props} open />)
+    expect(screen.getByRole("dialog", { name: props.title })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(onSave).toHaveBeenCalledExactlyOnceWith(props.values)
+
+    rerender(<FormDialog {...props} open={false} />)
+    expect(screen.queryByRole("dialog", { name: props.title })).not.toBeInTheDocument()
+    rerender(<FormDialog {...props} open />)
+    expect(screen.getByRole("dialog", { name: props.title })).toBeInTheDocument()
+    await act(async () => resolveSave())
+
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    expect(screen.getByRole("dialog", { name: props.title })).toBeInTheDocument()
+  })
+
+  it("必填字段变为有效后立即清除该字段的错误，保留其他错误", async () => {
+    const user = userEvent.setup()
+    const props = {
+      open: true,
+      title: "测试表单（演示）",
+      groups,
+      fields: [
+        { ...fields[0]!, requiredMessage: "请输入测试标题" },
+        { ...fields[1]!, required: true, requiredMessage: "请输入测试编码" },
+      ],
+      dirty: false,
+      onOpenChange: vi.fn(),
+      onFieldChange: vi.fn(),
+      onCancel: vi.fn(),
+      onDraft: vi.fn(),
+      onSave: vi.fn(),
+    }
+    const { rerender } = render(<FormDialog {...props} values={{}} />)
+    const title = screen.getByRole("textbox", { name: "标题（演示）" })
+    const code = screen.getByRole("textbox", { name: "编码（演示）" })
+    expect(title).toHaveValue("")
+    expect(code).toHaveValue("")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(title).toHaveAccessibleDescription("请输入测试标题")
+    expect(code).toHaveAccessibleDescription("请输入测试编码")
+    expect(props.onSave).not.toHaveBeenCalled()
+
+    rerender(<FormDialog {...props} values={{ title: "测试标题（演示）" }} />)
+    expect(title).toHaveValue("测试标题（演示）")
+    expect(title).toHaveAttribute("aria-invalid", "false")
+    expect(title).not.toHaveAttribute("aria-describedby")
+    expect(code).toHaveAttribute("aria-invalid", "true")
+    expect(code).toHaveAccessibleDescription("请输入测试编码")
+    expect(screen.getByRole("alert")).toHaveTextContent("请输入测试编码")
   })
 })
 

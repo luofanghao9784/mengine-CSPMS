@@ -215,6 +215,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   const [actionError, setActionError] = useState<string | undefined>()
 
   const [formOpen, setFormOpen] = useState(false)
+  // 表单重开或切换目标公司时，作废在途保存对表单的后续更新。
+  const formSessionRef = useRef(0)
   const [editing, setEditing] = useState<(PartyListItem & { readonly listLevel: PartyListItem["level"] }) | null>(null)
   const [values, setValues] = useState<FormDialogValues>(() => emptyValues())
   const formTenantId = values.tenant ?? ""
@@ -373,6 +375,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const openCreate = () => {
+    formSessionRef.current += 1
     invalidateDetailRequest()
     collapseExpanded()
     setEditing(null)
@@ -412,6 +415,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       return
     }
     const party = result.data.party
+    formSessionRef.current += 1
     // 保留打开时的名册级别，表单资料仍以详情为准。
     setEditing({
       ...party,
@@ -435,6 +439,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const closeForm = () => {
+    formSessionRef.current += 1
     invalidateDetailRequest()
     resetFormProjects()
     setDirty(false)
@@ -443,6 +448,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const handleFormOpenChange = (open: boolean) => {
+    formSessionRef.current += 1
     if (!open) {
       invalidateDetailRequest()
       resetFormProjects()
@@ -470,6 +476,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   /** 平台新建单位：显式选择目标公司；换公司清空已选项目并按新公司重新加载候选。 */
   const handleFormTenantChange = (tenantId: string) => {
     if (tenantId === formTenantId) return
+    formSessionRef.current += 1
     handleFieldChange("tenant", tenantId)
     setFirstContactError(undefined)
     setSelectedProjectIds([])
@@ -538,6 +545,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const handleSave = async (formValues: FormDialogValues): Promise<boolean | undefined> => {
+    const session = formSessionRef.current
     const formType = editing?.type ?? tab
     const targetTenantId = platformMode
       ? (editing === null ? formValues.tenant : editing.tenantId)
@@ -582,6 +590,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       )
       return false
     }
+    let result: Awaited<ReturnType<PartiesPageApi["create"]>>
     if (editing === null) {
       const firstContact = buildFirstContact(formType)
       if (typeof firstContact === "string") {
@@ -589,7 +598,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         return false
       }
       setFirstContactError(undefined)
-      const result = await api.create(
+      result = await api.create(
         {
           type: formType,
           ...buildWritePayload(formType, formValues, selectedProjectIds, formActive, authorityRegionCodes),
@@ -597,35 +606,32 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         },
         targetTenantId,
       )
-      if (!result.ok) {
-        setFormError(errorMessage(result.error))
-        return false
-      }
-      if (result.data.temporaryPassword !== undefined && result.data.account !== undefined) {
-        setCredential({
-          name: result.data.account.name,
-          password: result.data.temporaryPassword,
-        })
-      }
     } else {
       if (api.update === undefined) {
         setFormError("当前页面暂不支持编辑单位资料")
         return false
       }
-      const result = await api.update(
+      result = await api.update(
         editing.id,
         editing.type,
         editPayload,
         targetTenantId,
       )
-      if (!result.ok) {
-        setFormError(errorMessage(result.error))
-        return false
-      }
+    }
+    if (result.ok) refresh()
+    if (formSessionRef.current !== session) return false
+    if (!result.ok) {
+      setFormError(errorMessage(result.error))
+      return false
+    }
+    if (editing === null && result.data.temporaryPassword !== undefined && result.data.account !== undefined) {
+      setCredential({
+        name: result.data.account.name,
+        password: result.data.temporaryPassword,
+      })
     }
     setFormError(undefined)
     setFirstContactError(undefined)
-    refresh()
     return undefined
   }
 
@@ -1005,6 +1011,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         onCancel={closeForm}
         onDraft={() => undefined}
         onSave={handleSave}
+        hideDraftAction={platformMode}
         disableSubmit={formRequiresProjects && formProjectsState !== "ready"}
         renderField={(field, context) => {
           if (field.id === "tenant" && platformMode) {

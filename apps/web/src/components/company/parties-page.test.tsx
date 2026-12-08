@@ -1680,3 +1680,166 @@ describe("#393 列表上下文与详情一致性", () => {
     expect(listCompanyParties).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("#394 参建单位表单提交生命周期", () => {
+  const firstTenant = { id: "test-tenant-a", name: "测试-甲公司（演示）" }
+  const secondTenant = { id: "test-tenant-b", name: "测试-乙公司（演示）" }
+  const createTitle = "新增施工单位"
+  const editTitle = "编辑参建单位"
+
+  async function openPlatformCreate(api?: PartiesPageApi) {
+    const user = userEvent.setup()
+    render(
+      <PartiesPage
+        permissions={MANAGE_PERMISSIONS}
+        projects={PROJECTS}
+        platform={{ fixedType: "contractor", tenants: [firstTenant, secondTenant] }}
+        api={api}
+      />,
+    )
+    await user.click(await screen.findByRole("button", { name: createTitle }))
+    const dialog = await screen.findByRole("dialog", { name: createTitle })
+    return { user, dialog }
+  }
+
+  it.each([
+    ["成功", { ok: true, data: ROWS.authority }],
+    ["失败", { ok: false, error: new ApiError("测试-甲单位保存失败", {
+      code: "TEST_UNAVAILABLE", status: 503, requestId: "test-update-a",
+    }) }],
+  ] satisfies Array<[string, Awaited<ReturnType<typeof updateCompanyParty>>]>)(
+    "甲单位保存%s返回时，乙单位编辑仍打开且保留输入",
+    async (_outcome, result) => {
+      const user = userEvent.setup()
+      const firstParty = ROWS.authority
+      const secondParty = { ...firstParty, id: "test-party-b", name: "测试-乙单位（演示）" }
+      const pending = deferred<Awaited<ReturnType<typeof updateCompanyParty>>>()
+      vi.mocked(listCompanyParties).mockResolvedValue({
+        ok: true, data: { items: [firstParty, secondParty], total: 2, page: 1, pageSize: 10 },
+      })
+      vi.mocked(getCompanyPartyDetail).mockResolvedValueOnce({
+        ok: true, data: { party: firstParty, legacyContact: null, accounts: [], projects: [] },
+      }).mockResolvedValueOnce({
+        ok: true, data: { party: secondParty, legacyContact: null, accounts: [], projects: [] },
+      })
+      vi.mocked(updateCompanyParty).mockReturnValueOnce(pending.promise)
+      render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
+
+      const firstCell = await screen.findByRole("cell", { name: firstParty.name })
+      await user.click(within(firstCell.closest("tr")!).getByRole("button", { name: "编辑" }))
+      const firstForm = within(await screen.findByRole("dialog", { name: editTitle }))
+      const firstName = firstForm.getByRole("textbox", { name: "单位名称" })
+      expect(firstName).toHaveValue(firstParty.name)
+      fireEvent.change(firstName, { target: { value: "测试-甲改名" } })
+      await user.click(firstForm.getByRole("button", { name: "保存" }))
+      expect(updateCompanyParty).toHaveBeenCalledExactlyOnceWith(firstParty.id, "authority", { name: "测试-甲改名" })
+
+      await user.click(firstForm.getByRole("button", { name: "取消" }))
+      const confirm = await screen.findByRole("dialog", { name: "放弃未保存的修改？" })
+      await user.click(within(confirm).getByRole("button", { name: "放弃修改" }))
+      expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
+      const secondCell = screen.getByRole("cell", { name: secondParty.name })
+      await user.click(within(secondCell.closest("tr")!).getByRole("button", { name: "编辑" }))
+      const secondForm = within(await screen.findByRole("dialog", { name: editTitle }))
+      const secondName = secondForm.getByRole("textbox", { name: "单位名称" })
+      expect(secondName).toHaveValue(secondParty.name)
+      fireEvent.change(secondName, { target: { value: "测试-乙未保存输入" } })
+
+      await act(async () => pending.resolve(result))
+
+      const currentForm = within(screen.getByRole("dialog", { name: editTitle }))
+      expect(currentForm.getByRole("textbox", { name: "单位名称" })).toHaveValue("测试-乙未保存输入")
+      expect(currentForm.queryByRole("alert")).not.toBeInTheDocument()
+    },
+  )
+
+  it("平台创建在途切换公司，旧成功响应只刷新名册，写入仍提交给原公司", async () => {
+    const pending = deferred<Awaited<ReturnType<PartiesPageApi["create"]>>>()
+    const api = { ...createCompanyPartiesPageApi(), create: vi.fn<PartiesPageApi["create"]>(() => pending.promise) }
+    const { user, dialog } = await openPlatformCreate(api)
+    const form = within(dialog)
+    const company = form.getByRole("combobox", { name: "所属公司" })
+    const name = form.getByRole("textbox", { name: "单位名称" })
+    const save = form.getByRole("button", { name: "保存" })
+    expect(company).toHaveTextContent("请选择所属公司")
+    expect(name).toHaveValue("")
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: firstTenant.name }))
+    expect(company).toHaveTextContent(firstTenant.name)
+    const partyName = "测试-新建施工单位"
+    const contactName = "测试-首联系人"
+    const phone = "00000"
+    fireEvent.change(name, { target: { value: partyName } })
+    fireEvent.change(form.getByRole("textbox", { name: "首联系人姓名" }), { target: { value: contactName } })
+    fireEvent.change(form.getByRole("textbox", { name: "首联系人联系电话" }), { target: { value: phone } })
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.click(save)
+    const expectedPayload = {
+      type: "contractor", name: partyName, remark: null, region: null, projectIds: [], isActive: true,
+      firstContact: { name: contactName, phone, projectIds: [] },
+    }
+    expect(api.create).toHaveBeenCalledExactlyOnceWith(expectedPayload, firstTenant.id)
+    expect(listCompanyParties).toHaveBeenCalledTimes(1)
+
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: secondTenant.name }))
+    expect(company).toHaveTextContent(secondTenant.name)
+    await act(async () => pending.resolve({
+      ok: true,
+      data: {
+        ...ROWS.contractor, name: partyName, tenantId: firstTenant.id,
+        account: {
+          memberId: "test-member-contact", name: contactName, phoneMasked: null,
+          isActive: true, partyAccess: null, projectIds: [], accountStatus: "opened",
+        },
+        temporaryPassword: "测试-旧临时口令",
+      },
+    }))
+
+    expect(listCompanyParties).toHaveBeenCalledTimes(2)
+    expect(api.create).toHaveBeenCalledExactlyOnceWith(expectedPayload, firstTenant.id)
+    expect(screen.queryByRole("dialog", { name: "临时口令（仅显示一次）" })).not.toBeInTheDocument()
+    const currentForm = within(screen.getByRole("dialog", { name: createTitle }))
+    expect(currentForm.getByRole("combobox", { name: "所属公司" })).toHaveTextContent(secondTenant.name)
+    expect(currentForm.getByRole("textbox", { name: "单位名称" })).toHaveValue(partyName)
+  })
+
+  it("平台新建选定所属公司后立即清除公司必填错误与描述", async () => {
+    const { user, dialog } = await openPlatformCreate()
+    const form = within(dialog)
+    const company = form.getByRole("combobox", { name: "所属公司" })
+    expect(company).toHaveTextContent("请选择所属公司")
+    expect(company).toHaveAttribute("aria-invalid", "false")
+    fireEvent.change(form.getByRole("textbox", { name: "单位名称" }), { target: { value: "测试-施工单位待提交" } })
+    await user.click(form.getByRole("button", { name: "保存" }))
+    expect(company).toHaveAttribute("aria-invalid", "true")
+    expect(company).toHaveAccessibleDescription("请选择所属公司")
+    expect(form.getByRole("alert")).toHaveTextContent("请选择所属公司")
+    expect(createCompanyParty).not.toHaveBeenCalled()
+
+    await user.click(company)
+    await user.click(await screen.findByRole("option", { name: firstTenant.name }))
+    expect(company).toHaveTextContent(firstTenant.name)
+    expect(company).toHaveAttribute("aria-invalid", "false")
+    expect(company).not.toHaveAttribute("aria-describedby")
+    expect(form.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("平台新建表单只提供取消与保存，不显示暂存", async () => {
+    const { dialog } = await openPlatformCreate()
+    const form = within(dialog)
+    expect(form.getByRole("button", { name: "取消" })).toBeEnabled()
+    expect(form.getByRole("button", { name: "保存" })).toBeEnabled()
+    expect(form.queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
+  })
+
+  it("公司侧新建表单保留可用的暂存按钮", async () => {
+    const { dialog, user } = await openOwnerCreateDialog()
+    const form = within(dialog)
+    const draft = form.getByRole("button", { name: "暂存" })
+    await waitFor(() => expect(draft).toBeEnabled())
+    await user.click(draft)
+    expect(screen.getByRole("dialog", { name: "新增建设单位" })).toBe(dialog)
+    expect(createCompanyParty).not.toHaveBeenCalled()
+  })
+})

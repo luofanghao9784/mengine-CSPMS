@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -122,6 +122,14 @@ function FormDialog({
   const formId = useId()
   const [errors, setErrors] = useState<FormDialogFieldErrors>({})
   const [discardOpen, setDiscardOpen] = useState(false)
+  const sessionRef = useRef(0)
+
+  useLayoutEffect(() => {
+    // 开关状态切换或组件卸载时，作废上一次会话的保存结果。
+    return () => {
+      sessionRef.current += 1
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) {
@@ -129,6 +137,20 @@ function FormDialog({
       setDiscardOpen(false)
     }
   }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    setErrors((previous) => {
+      const errorIds = Object.keys(previous)
+      if (errorIds.length === 0) return previous
+      const currentErrors = validateFormDialogFields(fields, values)
+      const resolvedIds = errorIds.filter((id) => currentErrors[id] === undefined)
+      if (resolvedIds.length === 0) return previous
+      const nextErrors = { ...previous }
+      for (const id of resolvedIds) delete nextErrors[id]
+      return nextErrors
+    })
+  }, [fields, open, values])
 
   // 进入提交中状态时，若放弃确认还开着，直接收起，避免在请求完成前误确认放弃。
   useEffect(() => {
@@ -161,11 +183,12 @@ function FormDialog({
 
   const handleSave = () => {
     void (async () => {
+      const session = sessionRef.current
       const nextErrors = validateFormDialogFields(fields, values)
       setErrors(nextErrors)
       if (formDialogHasErrors(nextErrors)) return
       const keepOpen = await onSave(values)
-      if (keepOpen === false) return
+      if (sessionRef.current !== session || keepOpen === false) return
       onOpenChange(false)
     })()
   }
