@@ -86,8 +86,8 @@ export interface AuthorityRegionFieldProps {
   /** 旧 `region` 自由文本：只读展示，不参与编辑。 */
   readonly legacyText?: string | null
   readonly onChange: (codes: string[]) => void
-  /** 只展示的级联层数（平台主管部门按路由固定 1/2/3 级）；默认 3。 */
-  readonly levels?: 1 | 2 | 3
+  /** 平台页要求选到的固定层级；省略时可选择到任一级。 */
+  readonly fixedLevel?: 1 | 2 | 3
   /** 地区选项加载函数；默认公司侧 `listCompanyPartyRegions`。 */
   readonly loadRegions?: LoadPartyRegions
 }
@@ -104,15 +104,18 @@ export function AuthorityRegionField({
   value,
   legacyText,
   onChange,
-  levels = 3,
+  fixedLevel,
   loadRegions = listCompanyPartyRegions,
 }: AuthorityRegionFieldProps) {
+  const levels = fixedLevel ?? 3
+  const levelName = levels === 1 ? "省级" : levels === 2 ? "市级" : "区级"
   const province = useRegionOptions(undefined, true, loadRegions)
-  const city = useRegionOptions(value[0], value[0] !== undefined, loadRegions)
-  const district = useRegionOptions(value[1], value[1] !== undefined, loadRegions)
+  const city = useRegionOptions(value[0], levels >= 2 && value[0] !== undefined, loadRegions)
+  const district = useRegionOptions(value[1], levels >= 3 && value[1] !== undefined, loadRegions)
 
   const levelOptions = [province, city, district] as const
   const selectedNames = value.map((code, index) => {
+    if (index >= levels) return code
     const options = levelOptions[index]?.items ?? []
     return selectedName(options, code) ?? code
   })
@@ -254,9 +257,9 @@ export function AuthorityRegionField({
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">
-          {levels === 3
+          {fixedLevel === undefined
             ? "选择到省、市、区任一级即可保存；换上级会清空下级。"
-            : `须选择到${levels === 1 ? "省级" : "市级"}；换上级会清空下级。`}
+            : `须选择到${levelName}；换上级会清空下级。`}
         </p>
         <Button
           type="button"

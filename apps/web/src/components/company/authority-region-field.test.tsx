@@ -202,4 +202,31 @@ describe("F-97-10 主管部门地区级联", () => {
     ).toBeInTheDocument()
     expect(screen.queryByDisplayValue("演示省/演示市/演示区")).not.toBeInTheDocument()
   })
+
+  it("省级已有省值时只请求省份列表", async () => {
+    const loadRegions = vi.fn(listCompanyPartyRegions)
+    render(<AuthorityRegionField fixedLevel={1} value={["11"]} loadRegions={loadRegions} onChange={vi.fn()} />)
+
+    expect(await screen.findByText("已选地区：北京市")).toBeInTheDocument()
+    expect(screen.getByText("须选择到省级；换上级会清空下级。")).toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "地区 市级" })).not.toBeInTheDocument()
+    expect(loadRegions).toHaveBeenCalledExactlyOnceWith(undefined, expect.any(AbortSignal))
+  })
+
+  it("市级已有省市值时只请求省市列表，旧区级值显示代码", async () => {
+    const loadRegions = vi.fn(listCompanyPartyRegions)
+    render(
+      <AuthorityRegionField
+        fixedLevel={2}
+        value={["11", "1101", "110101"]}
+        loadRegions={loadRegions}
+        onChange={vi.fn()}
+      />,
+    )
+
+    expect(await screen.findByText("已选地区：北京市 / 市辖区 / 110101")).toBeInTheDocument()
+    expect(screen.getByText("须选择到市级；换上级会清空下级。")).toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "地区 区级" })).not.toBeInTheDocument()
+    expect(loadRegions.mock.calls.map(([parent]) => parent)).toEqual([undefined, "11"])
+  })
 })

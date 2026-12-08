@@ -7,7 +7,7 @@ import { PartyAccountList } from "@/components/company/party-account-list"
 import { OneTimePasswordDialog } from "@/components/platform/platform-user-action-dialogs"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
-import { ListPage } from "@/components/list"
+import { clampListPage, ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -327,9 +327,16 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
           setLoadState("error")
           return
         }
-        const nextItems = [...result.data.items]
-        setItems(nextItems)
-        setTotal(result.data.total)
+        const { items: nextItems, total: nextTotal } = result.data
+        if (nextItems.length === 0 && nextTotal > 0) {
+          const lastPage = clampListPage(page, nextTotal, PAGE_SIZE)
+          if (lastPage < page) {
+            setPage(lastPage)
+            return
+          }
+        }
+        setItems([...nextItems])
+        setTotal(nextTotal)
         setLoadState(nextItems.length === 0 ? "empty" : "ready")
       })
     return () => {
@@ -1072,7 +1079,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               id={context.fieldId}
               value={regionCodes}
               legacyText={editing?.region ?? null}
-              levels={fixedLevel ?? 3}
+              fixedLevel={fixedLevel}
               loadRegions={api.listRegions}
               onChange={handleRegionChange}
             />

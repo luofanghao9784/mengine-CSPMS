@@ -223,6 +223,68 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
   })
 
+  it.each([
+    { action: "新增主管部门", title: "新增区级主管部门" },
+    { action: "编辑", title: "编辑参建单位" },
+  ])("区级页 $action 表单提示须选择到区级", async ({ action, title }) => {
+    const user = userEvent.setup()
+    const districtParty = {
+      ...ROWS[0]!,
+      name: "测试-区级主管部门",
+      level: 3,
+      regionCodes: ["11", "1101", "110101"],
+      regionPath: [
+        { code: "11", name: "北京市" },
+        { code: "1101", name: "市辖区" },
+        { code: "110101", name: "东城区" },
+      ],
+    } satisfies PartyListItem
+    const fake = createFakeApi()
+    fake.list.mockResolvedValueOnce({
+      ok: true, data: { items: [districtParty], total: 1, page: 1, pageSize: 10 },
+    })
+    fake.detail.mockResolvedValueOnce({ ok: true, data: { ...DETAIL, party: districtParty } })
+    renderPage(3, fake)
+    expect(await screen.findByRole("cell", { name: districtParty.name })).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: action }))
+    const dialog = await screen.findByRole("dialog", { name: title })
+    expect(within(dialog).getByRole("combobox", { name: "地区 区级" })).toBeInTheDocument()
+    expect(within(dialog).getByText("须选择到区级；换上级会清空下级。")).toBeInTheDocument()
+    expect(within(dialog).queryByText(/任一级即可保存/u)).not.toBeInTheDocument()
+  })
+
+  it("平台名册删除末页唯一一行后按原层级重新请求上一页", async () => {
+    const user = userEvent.setup()
+    const firstPage = Array.from({ length: 10 }, (_, index) => ({
+      ...ROWS[0]!,
+      id: `test-platform-first-page-${index}`,
+      name: `测试-平台第一页主管部门 ${index + 1}`,
+    }))
+    const deletedParty = ROWS[0]!
+    const fake = createFakeApi()
+    fake.list
+      .mockResolvedValueOnce({ ok: true, data: { items: firstPage, total: 11, page: 1, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [deletedParty], total: 11, page: 2, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: [], total: 10, page: 2, pageSize: 10 } })
+      .mockResolvedValueOnce({ ok: true, data: { items: firstPage, total: 10, page: 1, pageSize: 10 } })
+    renderPage(1, fake)
+    expect(await screen.findByRole("cell", { name: firstPage[0]!.name })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "下一页" }))
+    expect(await screen.findByRole("cell", { name: deletedParty.name })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
+    expect(fake.list.mock.lastCall?.[0].page).toBe(2)
+
+    await user.click(screen.getByRole("button", { name: "删除" }))
+    const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
+    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+
+    expect(await screen.findByRole("cell", { name: firstPage[0]!.name })).toBeInTheDocument()
+    expect(fake.remove).toHaveBeenCalledExactlyOnceWith(deletedParty.id, "authority", TENANT_A.id)
+    expect(screen.getByRole("button", { name: "第 1 页", current: "page" })).toBeInTheDocument()
+    expect(fake.list.mock.lastCall?.[0]).toMatchObject({ type: "authority", level: 1, page: 1 })
+  })
+
   it("按所属公司筛选传 tenantId，且行内写操作取该行 tenantId", async () => {
     const user = userEvent.setup()
     const fake = renderPage(1)
