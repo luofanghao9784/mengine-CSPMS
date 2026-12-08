@@ -860,6 +860,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     formOpen &&
     (!platformMode || Boolean(projectTenantId)) &&
     (projectSelectable || (!isEditing && (!platformMode || hasFirstContactInput)))
+  const projectOptionsMessage = {
+    idle: "请先选择所属公司。",
+    loading: "正在加载项目…",
+    error: "项目加载失败，请点击重试。",
+    ready: undefined,
+  }[formProjectsState]
   const typeLabel = TABS.find((item) => item.value === tab)?.label ?? ""
   const platformHeading = fixedType === "authority" ? `${levelText(fixedLevel ?? null)}${typeLabel}` : typeLabel
   const pageHeading = platformMode ? platformHeading : "参建单位"
@@ -1012,7 +1018,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         onDraft={() => undefined}
         onSave={handleSave}
         hideDraftAction={platformMode}
-        disableSubmit={formRequiresProjects && formProjectsState !== "ready"}
+        disableSubmit={!isEditing && formRequiresProjects && formProjectsState !== "ready"}
         renderField={(field, context) => {
           if (field.id === "tenant" && platformMode) {
             if (editing !== null) {
@@ -1074,10 +1080,10 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         }}
       >
         <div className="space-y-3">
-          {formRequiresProjects && formProjectsState === "loading" ? (
+          {formProjectsState === "loading" ? (
             <p className="text-xs text-muted-foreground">正在加载当前公司项目…</p>
           ) : null}
-          {formRequiresProjects && formProjectsState === "error" ? (
+          {formProjectsState === "error" ? (
             <div
               role="alert"
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input p-3 text-xs text-destructive"
@@ -1164,11 +1170,11 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               <fieldset className="space-y-2">
                 <legend className="text-sm font-medium text-foreground">首联系人项目</legend>
                 <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                  {formRequiresProjects && formProjectsState !== "ready" ? (
-                    <p className="text-xs text-muted-foreground">项目列表尚未加载完成。</p>
+                  {projectOptionsMessage !== undefined ? (
+                    <p className="text-xs text-muted-foreground">{projectOptionsMessage}</p>
                   ) : firstContactProjects.length === 0 ? (
                     <p className="text-xs text-muted-foreground">
-                      {formType === "authority" ? "当前公司暂无可选项目。" : "请先在上方选择关联项目。"}
+                      {formProjects.length === 0 ? "当前公司暂无可选项目。" : "请先在上方选择关联项目。"}
                     </p>
                   ) : (
                     firstContactProjects.map((project) => (
@@ -1189,11 +1195,11 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             </fieldset>
           ) : null}
           {projectSelectable ? (
-            <div className="space-y-2">
-              <Label>关联项目</Label>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium text-foreground">关联项目</legend>
               <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                {formProjectsState !== "ready" ? (
-                  <p className="text-xs text-muted-foreground">项目列表尚未加载完成。</p>
+                {projectOptionsMessage !== undefined ? (
+                  <p className="text-xs text-muted-foreground">{projectOptionsMessage}</p>
                 ) : formProjects.length === 0 ? (
                   <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
                 ) : (
@@ -1209,7 +1215,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                   ))
                 )}
               </div>
-            </div>
+            </fieldset>
           ) : null}
           {!platformMode || !isEditing ? (
             <>
