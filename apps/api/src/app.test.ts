@@ -394,7 +394,7 @@ describe('访问日志', () => {
 
     await handle.app.inject({
       method: 'GET',
-      url: `/platform/parties?type=owner&name=${FAKE_PHONE}`,
+      url: `/platform/party-accounts?type=owner&name=${FAKE_PHONE}`,
     });
     expect(logText()).not.toContain(FAKE_PHONE);
     expect(logText()).toContain('***');
@@ -407,7 +407,7 @@ describe('访问日志', () => {
     const urls = logEntries()
       .filter((entry) => entry['msg'] === 'request completed')
       .map((entry) => entry['url']);
-    expect(urls).toEqual(['/platform/parties?type=owner&name=***', '/no-such/***']);
+    expect(urls).toEqual(['/platform/party-accounts?type=owner&name=***', '/no-such/***']);
   });
 
   it('requestId 出现在访问日志里，和响应头一致', async () => {

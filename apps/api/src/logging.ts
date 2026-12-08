@@ -45,9 +45,12 @@ const LOGGABLE_REQUEST_HEADERS = [
 /** 查询参数名命中这些词的，值替换成 `***`。 */
 const SENSITIVE_QUERY_KEY = /password|token|secret|authorization/i;
 
-/** UUID 原样放行：其十六进制片段偶尔会出现「11 位数字后接字母」，不能误当手机号遮掉。 */
+/**
+ * 完整的 UUID 记号原样放行：其十六进制片段偶尔会出现「11 位数字后接字母」，不能误当手机号遮掉。
+ * 前后必须不是字母、数字、连字符，所以夹在自由文本里的 UUID 形态片段不享受放行。
+ */
 const PHONE_OR_UUID =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<!\d)1[3-9]\d{9}(?!\d)/gi;
+  /(?<![0-9a-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-z-])|(?<!\d)1[3-9]\d{9}(?!\d)/gi;
 
 function redactPhoneNumbers(text: string): string {
   return text.replace(PHONE_OR_UUID, (match) => (match.includes('-') ? match : '***'));
@@ -63,6 +66,9 @@ function decodeUrlComponent(value: string, formEncoded = false): string {
 
 function sanitizePathSegment(segment: string): string {
   const decoded = decodeUrlComponent(segment);
+  if (redactPhoneNumbers(decoded) === decoded) {
+    return segment;
+  }
   if (decoded === segment) {
     return redactPhoneNumbers(segment);
   }

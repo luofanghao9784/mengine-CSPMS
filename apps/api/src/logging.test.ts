@@ -132,6 +132,16 @@ describe('sanitizeUrl', () => {
     );
   });
 
+  it('UUID 的百分号编码路径段不误遮，夹在文字里的 UUID 形态片段仍按手机号遮', () => {
+    const uuid = '8c006693-c1f5-4a21-a116-19900001111a';
+    const encodedPath = `/company/parties/${uuid.replace('-c1f5', '%2Dc1f5')}`;
+    expect(sanitizeUrl(encodedPath)).toBe(encodedPath);
+    expect(sanitizeUrl(`/items?name=x${uuid}`)).toBe('/items?name=***');
+    expect(buildErrorLog(new Error(`x${uuid}`), 'req-uuid2')['message']).toBe(
+      'x8c006693-c1f5-4a21-a116-***a',
+    );
+  });
+
   it('遮住 URL 编码的查询值里的手机号', () => {
     expect(sanitizeUrl(`/items?keyword=测试-假手机号%3D${ENCODED_FAKE_PHONE}`)).toBe(
       '/items?keyword=***',
