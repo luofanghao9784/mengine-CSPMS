@@ -8,6 +8,7 @@ import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STOR
 const FAKE_AUTH_HEADER = 'Bearer 测试-假令牌-不得出现在日志里';
 const FAKE_PASSWORD = '测试-假口令-不得出现在日志里';
 const FAKE_TOKEN_QUERY = '测试-假令牌-查询参数';
+const FAKE_PHONE = '19900001111';
 // 假连接串：主机、端口、库名、口令全是编造的，只用于断言「不会被回显」。
 const FAKE_DB_PASSWORD = '测试-假数据库口令';
 const FAKE_DATABASE_URL = `postgresql://测试_app:${FAKE_DB_PASSWORD}@127.0.0.1:55432/mengine_test`;
@@ -386,6 +387,27 @@ describe('访问日志', () => {
     expect(text).not.toContain(FAKE_AUTH_HEADER);
     expect(text).not.toContain('测试-假口令');
     expect(text).not.toContain(FAKE_TOKEN_QUERY);
+  });
+
+  it('遮住访问日志和 404 提示 URL 里的手机号', async () => {
+    const { handle, logText, logEntries } = makeApp();
+
+    await handle.app.inject({
+      method: 'GET',
+      url: `/platform/parties?type=owner&name=${FAKE_PHONE}`,
+    });
+    expect(logText()).not.toContain(FAKE_PHONE);
+    expect(logText()).toContain('***');
+
+    const response = await handle.app.inject({ method: 'GET', url: `/no-such/${FAKE_PHONE}` });
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json<{ message: string }>().message).toBe('未找到路由：GET /no-such/***');
+    expect(logText()).not.toContain(FAKE_PHONE);
+    const urls = logEntries()
+      .filter((entry) => entry['msg'] === 'request completed')
+      .map((entry) => entry['url']);
+    expect(urls).toEqual(['/platform/parties?type=owner&name=***', '/no-such/***']);
   });
 
   it('requestId 出现在访问日志里，和响应头一致', async () => {
