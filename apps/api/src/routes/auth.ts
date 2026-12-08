@@ -251,6 +251,23 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    let credentialBeforeRehash;
+    try {
+      credentialBeforeRehash = verification.needsRehash ? await findCredentialById(db, credential.id) : null;
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (credentialBeforeRehash !== null && !credentialBeforeRehash.isActive) {
+      reply
+        .code(403)
+        .type('application/json; charset=utf-8')
+        .send(buildErrorBody(ERROR_CODES.accountDisabled, '账号已停用，请联系公司管理员', request.id));
+      return;
+    }
+
     let expectedPasswordHash = credential.passwordHash;
     if (verification.needsRehash) {
       try {
