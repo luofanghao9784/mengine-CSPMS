@@ -10,6 +10,7 @@ import { createParty } from '../data/parties.ts';
 import { tScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
+  connectPg,
   type DatabaseSuite,
   registerDatabaseSuite,
   runCli,
@@ -492,6 +493,17 @@ describe('F-51 施工人员花名册接口', () => {
         expect(crossParty.statusCode).toBe(400);
         expect(crossParty.json<{ code: string }>().code).toBe('WORKER_PARTY_INVALID');
 
+        const missingParty = await handle.app.inject({
+          method: 'POST',
+          url: '/company/workers',
+          headers: adminHeaders,
+          payload: defaultPayload('00000000-0000-4000-8000-000000000001', null),
+        });
+        expect(missingParty.statusCode).toBe(400);
+        const missingPartyError = missingParty.json<{ code: string; message: string }>();
+        expect(missingPartyError.code).toBe('WORKER_PARTY_INVALID');
+        expect(missingPartyError.message).toBe('所属单位不存在或不是施工单位');
+
         const crossProject = await handle.app.inject({
           method: 'POST',
           url: '/company/workers',
@@ -504,6 +516,106 @@ describe('F-51 施工人员花名册接口', () => {
         expect((await listViaApi(handle, tokens.admin, tenantA.tenantId)).total).toBe(0);
       });
     });
+
+    it.each([
+      { method: 'POST', outcome: '提交软删', softDelete: true, status: 400, suffix: 'post_party_deleted' },
+      { method: 'POST', outcome: '回滚', softDelete: false, status: 201, suffix: 'post_party_rollback' },
+      { method: 'PATCH', outcome: '提交软删', softDelete: true, status: 400, suffix: 'patch_party_deleted' },
+      { method: 'PATCH', outcome: '回滚', softDelete: false, status: 200, suffix: 'patch_party_rollback' },
+    ] as const)(
+      'CSP-376（测试）：$method 等待所属单位行锁，$outcome 后返回 $status',
+      async ({ method, softDelete, status, suffix }) => {
+        await withWorkersApp(database, suffix, async ({ db, handle, fixture, tokens, contractors }) => {
+          const { tenantId } = fixture.tenantA;
+          const target = await createParty(db, tScope(tenantId), {
+            type: 'contractor',
+            name: '目标施工单位（测试）',
+          });
+          const name = '锁等待施工人员（测试）';
+          const worker = method === 'PATCH'
+            ? await createViaApi(handle, tokens.admin, tenantId, {
+                name,
+                partyId: contractors.tenantAId,
+              })
+            : null;
+
+          const locker = await connectPg(
+            withSchema(database.config.migrationUrl, `${database.schema}_${suffix}`),
+          );
+          try {
+            await locker.query('BEGIN');
+            const locked = await locker.query<{ id: string; pid: number }>(
+              `SELECT id, pg_backend_pid() AS pid FROM parties
+               WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+              [tenantId, target.id],
+            );
+            expect(locked.rows.map((row) => row.id)).toEqual([target.id]);
+
+            const request = handle.app.inject({
+              method,
+              url: worker === null ? '/company/workers' : `/company/workers/${worker.id}`,
+              headers: headers(tokens.admin, tenantId),
+              payload: worker === null ? { name, partyId: target.id } : { partyId: target.id },
+            });
+            const pending = Promise.allSettled([request]);
+            let released = false;
+            try {
+              let waitingQuery: string | undefined;
+              await expect.poll(async () => {
+                const activity = await db.query<{ query: string }>(
+                  `SELECT query FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock'
+                     AND $1::int = ANY(pg_blocking_pids(pid))`,
+                  [locked.rows[0]?.pid],
+                );
+                waitingQuery = activity.rows[0]?.query;
+                return waitingQuery;
+              }, { timeout: 5_000, message: '未观察到请求等待所属单位行锁' }).toBeDefined();
+              // FOR UPDATE 也会阻塞工人写入时的外键检查，必须确认等待发生在复核语句中。
+              expect(waitingQuery).toMatch(/SELECT id, type FROM parties/u);
+
+              if (softDelete) {
+                const deleted = await locker.query<{ id: string }>(
+                  `UPDATE parties SET deleted_at = NOW(), is_active = FALSE
+                   WHERE tenant_id = $1 AND id = $2 RETURNING id`,
+                  [tenantId, target.id],
+                );
+                expect(deleted.rows).toEqual([{ id: target.id }]);
+              }
+              await locker.query(softDelete ? 'COMMIT' : 'ROLLBACK');
+              released = true;
+            } finally {
+              try {
+                if (!released) await locker.query('ROLLBACK');
+              } finally {
+                await pending;
+              }
+            }
+
+            const response = await request;
+            expect(response.statusCode).toBe(status);
+            const stored = await db.query<{ id: string; party_id: string }>(
+              'SELECT id, party_id FROM construction_workers WHERE tenant_id = $1',
+              [tenantId],
+            );
+            if (softDelete) {
+              const error = response.json<{ code: string; message: string }>();
+              expect(error.code).toBe('WORKER_PARTY_INVALID');
+              expect(error.message).toBe('所属单位不存在或不是施工单位');
+              expect(stored.rows).toEqual(
+                worker === null ? [] : [{ id: worker.id, party_id: contractors.tenantAId }],
+              );
+            } else {
+              const saved = response.json<WorkerBody>();
+              expect(saved.partyId).toBe(target.id);
+              expect(stored.rows).toEqual([{ id: worker?.id ?? saved.id, party_id: target.id }]);
+            }
+          } finally {
+            await locker.end();
+          }
+        });
+      },
+    );
 
     it('验收 6：编辑保留未传手机号、可清空字段；跨公司编辑 404 且乙数据未变', async () => {
       await withWorkersApp(database, 'cross_tenant', async ({ handle, fixture, tokens, contractors }) => {

@@ -15,11 +15,11 @@ import {
 } from '../data/construction-workers.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
-import { findPartyById } from '../data/parties.ts';
+import { lockContractorPartyForWorker } from '../data/parties.ts';
 import { findProjectById } from '../data/projects.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
-import { scopeFromAccess } from '../permissions/scope.ts';
+import { scopeFromAccess, type TenantScope } from '../permissions/scope.ts';
 
 const DATE_TEXT_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
 
@@ -251,6 +251,23 @@ function bodyToInput(body: WorkerBody): ConstructionWorkerInput {
   };
 }
 
+async function writeWithWorkerParty<T>(
+  db: Db,
+  scope: TenantScope,
+  partyId: string | null | undefined,
+  write: (db: Db) => Promise<T>,
+): Promise<T | 'party-invalid'> {
+  if (partyId === null || partyId === undefined) {
+    return write(db);
+  }
+  return db.transaction(async (tx) => {
+    if (!(await lockContractorPartyForWorker(tx, scope, partyId))) {
+      return 'party-invalid';
+    }
+    return write(tx);
+  });
+}
+
 export function registerConstructionWorkerRoutes(
   app: FastifyInstance,
   deps: ConstructionWorkerRoutesDeps,
@@ -369,30 +386,31 @@ export function registerConstructionWorkerRoutes(
         if (scope === null) {
           return null;
         }
-        if (input.partyId !== null) {
-          const party = await findPartyById(db, scope, input.partyId);
-          // 立达选项来源未获取，我方口径只允许本单位施工单位（见任务说明）。
-          if (party === null || party.type !== 'contractor') {
-            sendError(reply, request.id, 400, ERROR_CODES.workerPartyInvalid, '所属单位不存在或不是施工单位');
-            return null;
+        return writeWithWorkerParty(db, scope, input.partyId, async (writeDb) => {
+          if (input.projectId !== null) {
+            const project = await findProjectById(writeDb, scope, input.projectId);
+            if (project === null) {
+              return 'project-invalid' as const;
+            }
           }
-        }
-        if (input.projectId !== null) {
-          const project = await findProjectById(db, scope, input.projectId);
-          if (project === null) {
-            sendError(
-              reply,
-              request.id,
-              404,
-              ERROR_CODES.workerProjectInvalid,
-              '工作项目不存在或不属于当前公司',
-            );
-            return null;
-          }
-        }
-        return createConstructionWorker(db, scope, input);
+          return createConstructionWorker(writeDb, scope, input);
+        });
       });
       if (created === undefined || created === null) {
+        return;
+      }
+      if (created === 'party-invalid') {
+        sendError(reply, request.id, 400, ERROR_CODES.workerPartyInvalid, '所属单位不存在或不是施工单位');
+        return;
+      }
+      if (created === 'project-invalid') {
+        sendError(
+          reply,
+          request.id,
+          404,
+          ERROR_CODES.workerProjectInvalid,
+          '工作项目不存在或不属于当前公司',
+        );
         return;
       }
       reply.code(201).type('application/json; charset=utf-8').send(presentWorker(created));
@@ -429,19 +447,6 @@ export function registerConstructionWorkerRoutes(
           return { error: '出场时间不得早于进场时间' } as const;
         }
 
-        if (body.partyId !== undefined && body.partyId !== null) {
-          const party = await findPartyById(db, scope, body.partyId);
-          if (party === null || party.type !== 'contractor') {
-            return { partyInvalid: true } as const;
-          }
-        }
-        if (body.projectId !== undefined && body.projectId !== null) {
-          const project = await findProjectById(db, scope, body.projectId);
-          if (project === null) {
-            return { projectInvalid: true } as const;
-          }
-        }
-
         const patch: {
           name?: ConstructionWorkerInput['name'];
           gender?: ConstructionWorkerInput['gender'];
@@ -470,11 +475,16 @@ export function registerConstructionWorkerRoutes(
         if (body.isMigrantWorker !== undefined) patch.isMigrantWorker = body.isMigrantWorker;
         if (body.isUnpaidWages !== undefined) patch.isUnpaidWages = body.isUnpaidWages;
         if (body.isSignAContract !== undefined) patch.isSignAContract = body.isSignAContract;
-        const record = await updateConstructionWorker(db, scope, params.workerId, patch);
-        if (record === null) {
-          return 'not-found' as const;
-        }
-        return record;
+        return writeWithWorkerParty(db, scope, body.partyId, async (writeDb) => {
+          if (body.projectId !== undefined && body.projectId !== null) {
+            const project = await findProjectById(writeDb, scope, body.projectId);
+            if (project === null) {
+              return 'project-invalid' as const;
+            }
+          }
+          const record = await updateConstructionWorker(writeDb, scope, params.workerId, patch);
+          return record ?? ('not-found' as const);
+        });
       });
       if (updated === undefined) {
         return;
@@ -486,15 +496,11 @@ export function registerConstructionWorkerRoutes(
         workerNotFound(reply, request.id);
         return;
       }
-      if ('error' in updated) {
-        invalidRequest(reply, request.id, updated.error);
-        return;
-      }
-      if ('partyInvalid' in updated) {
+      if (updated === 'party-invalid') {
         sendError(reply, request.id, 400, ERROR_CODES.workerPartyInvalid, '所属单位不存在或不是施工单位');
         return;
       }
-      if ('projectInvalid' in updated) {
+      if (updated === 'project-invalid') {
         sendError(
           reply,
           request.id,
@@ -502,6 +508,10 @@ export function registerConstructionWorkerRoutes(
           ERROR_CODES.workerProjectInvalid,
           '工作项目不存在或不属于当前公司',
         );
+        return;
+      }
+      if ('error' in updated) {
+        invalidRequest(reply, request.id, updated.error);
         return;
       }
       reply.type('application/json; charset=utf-8').send(presentWorker(updated));
