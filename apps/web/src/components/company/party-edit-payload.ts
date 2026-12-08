@@ -6,22 +6,18 @@ export function textOrNull(value: string | null | undefined): string | null {
   return trimmed.length === 0 ? null : trimmed
 }
 
-/** 公司和平台编辑都只提交相对打开时详情的变更；平台省略公司侧启用开关值。 */
+/** 公司和平台编辑都只提交相对打开时详情的资料变更，启用状态由行内开关处理。 */
 export function buildPartyEditPayload(
   snapshot: PartyListItem,
   values: FormDialogValues,
   projectIds: readonly string[],
   authorityRegionCodes: readonly string[] | null | undefined,
-  companyIsActive?: boolean,
 ): Partial<PartyWritePayload> {
   const name = values.name?.trim() ?? ""
   const remark = textOrNull(values.remark)
   const payload = {
     ...(name !== snapshot.name.trim() ? { name } : {}),
     ...(remark !== textOrNull(snapshot.remark) ? { remark } : {}),
-    ...(companyIsActive !== undefined && companyIsActive !== snapshot.isActive
-      ? { isActive: companyIsActive }
-      : {}),
   }
   if (snapshot.type === "authority") {
     if (authorityRegionCodes === undefined) return payload

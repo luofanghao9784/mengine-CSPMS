@@ -746,6 +746,8 @@ describe("F-36 参建单位页面", () => {
 
     await user.click(screen.getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
+    expect(within(dialog).queryByRole("switch", { name: "启用该单位" })).toBeNull()
+    expect(within(dialog).queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
     const nameInput = within(dialog).getByLabelText(/单位名称/)
     await user.clear(nameInput)
     await user.type(nameInput, "测试-主管部门改名（演示）")
@@ -779,7 +781,7 @@ describe("F-36 参建单位页面", () => {
     })
   })
 
-  it("编辑施工单位弹窗含项目多选与启用开关，载荷带所选项目与启用状态且不含 type", async () => {
+  it("编辑施工单位弹窗有项目多选、无启用开关，载荷只含所选项目", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
@@ -788,9 +790,8 @@ describe("F-36 参建单位页面", () => {
 
     await user.click(screen.getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
-    const activeSwitch = within(dialog).getByRole("switch", { name: "启用该单位" })
-    expect(activeSwitch).not.toBeChecked()
-    await user.click(activeSwitch)
+    expect(within(dialog).queryByRole("switch", { name: "启用该单位" })).toBeNull()
+    expect(within(dialog).queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
     // 该单位原本关联两个项目，取消乙项目，只保留甲项目。
     await user.click(
       await within(dialog).findByRole("checkbox", {
@@ -807,8 +808,8 @@ describe("F-36 参建单位页面", () => {
     expect(call?.[1]).toBe("contractor")
     const payload = call?.[2]
     expect(payload).not.toHaveProperty("type")
+    expect(payload).not.toHaveProperty("isActive")
     expect(payload).toStrictEqual({
-      isActive: true,
       projectIds: [PROJECTS[0]!.id],
     })
   })
@@ -830,6 +831,9 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("button", { name: "编辑" }))
 
     const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
+    expect(dialog.queryByRole("switch", { name: "启用该单位" })).toBeNull()
+    expect(dialog.queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
+    expect(dialog.queryByLabelText(/地区/)).toBeNull()
     const projectB = await dialog.findByRole("checkbox", { name: /关联项目.*演示项目-乙/ })
     party = { ...party, projectIds: [PROJECTS[0]!.id, PROJECTS[1]!.id] }
     expect(projectB).not.toBeChecked()
@@ -839,6 +843,7 @@ describe("F-36 参建单位页面", () => {
     await user.click(dialog.getByRole("button", { name: "保存" }))
 
     expect(updateCompanyParty).toHaveBeenCalledExactlyOnceWith(ROWS.owner.id, "owner", { name })
+    expect(vi.mocked(updateCompanyParty).mock.calls[0]?.[2]).not.toHaveProperty("isActive")
     expect(party.projectIds).toStrictEqual([PROJECTS[0]!.id, PROJECTS[1]!.id])
   })
 
@@ -950,7 +955,7 @@ describe("F-36 参建单位页面", () => {
     expect(deleteCompanyParty).toHaveBeenCalledWith("party-authority", "authority")
   })
 
-  it("编辑从详情回填真实资料、项目与启用状态，脱敏电话不回填", async () => {
+  it("编辑从详情回填真实资料与项目，弹窗无启用开关和脱敏电话输入", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
@@ -984,8 +989,9 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByLabelText(/备注/)).toHaveValue("测试-详情备注（测试）")
     // 编辑表单不再回填旧文字联系人，也没有联系电话输入。
     expect(within(dialog).queryByLabelText(/联系电话/)).not.toBeInTheDocument()
-    // 启用状态与项目关联来自详情，而不是列表行（列表行停用且关联两个项目）。
-    expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeChecked()
+    expect(within(dialog).queryByRole("switch", { name: "启用该单位" })).toBeNull()
+    expect(within(dialog).queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
+    // 详情仅关联乙项目，列表行关联两个项目。
     expect(
       await within(dialog).findByRole("checkbox", {
         name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
@@ -1475,7 +1481,7 @@ describe("F-36 参建单位页面", () => {
   })
 })
 
-describe("#395 项目候选未就绪时编辑保存", () => {
+describe("#395 / #428 建设与施工单位编辑保存", () => {
   const dialogName = "编辑参建单位"
   const unitTypes = [
     { type: "owner", label: "建设单位" },
@@ -1490,12 +1496,11 @@ describe("#395 项目候选未就绪时编辑保存", () => {
     }),
   } as const
 
-  async function openEditForm(type: "owner" | "contractor") {
+  async function openEditForm(type: "owner" | "contractor", party = ROWS[type]) {
     const user = userEvent.setup()
-    const party = ROWS[type]
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await user.click(screen.getByRole("tab", { name: type === "owner" ? "建设单位" : "施工单位" }))
-    const row = within(await screen.findByRole("row", { name: new RegExp(party.name, "u") }))
+    const row = within(await screen.findByRole("row", { name: new RegExp(ROWS[type].name, "u") }))
     await user.click(row.getByRole("button", { name: "编辑" }))
     const form = within(await screen.findByRole("dialog", { name: dialogName }))
     expect(getCompanyPartyDetail).toHaveBeenCalledWith(party.id, type)
@@ -1562,6 +1567,46 @@ describe("#395 项目候选未就绪时编辑保存", () => {
     expect(creditCode).toHaveAccessibleDescription("请填写此项")
     expect(screen.getByRole("dialog", { name: dialogName })).toBeInTheDocument()
     expect(updateCompanyParty).not.toHaveBeenCalled()
+  })
+
+  it.each(unitTypes)("编辑$label清空备注后只提交 remark: null 并关闭弹窗", async ({ type, label }) => {
+    const party = { ...ROWS[type], name: `（测试）清空备注${label}`, remark: "（测试）原备注" }
+    vi.mocked(getCompanyPartyDetail).mockResolvedValueOnce({
+      ok: true,
+      data: { party, legacyContact: null, accounts: [], projects: [] },
+    })
+    vi.mocked(updateCompanyParty).mockResolvedValueOnce({ ok: true, data: { ...party, remark: null } })
+
+    const { user, form } = await openEditForm(type, party)
+    expect(await form.findByRole("checkbox", { name: /关联项目.*演示项目-甲/ })).toBeChecked()
+    const remark = form.getByRole("textbox", { name: "备注" })
+    expect(remark).toHaveValue(party.remark)
+    await user.clear(remark)
+    await user.click(form.getByRole("button", { name: "保存" }))
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: dialogName })).not.toBeInTheDocument())
+    expect(updateCompanyParty).toHaveBeenCalledExactlyOnceWith(party.id, type, { remark: null })
+    expect(vi.mocked(updateCompanyParty).mock.calls[0]?.[2]).toStrictEqual({ remark: null })
+  })
+
+  it("编辑建设单位候选加载就绪，清空信用代码触发必填校验并保留弹窗", async () => {
+    const { user, form } = await openEditForm("owner")
+    expect(await form.findByRole("checkbox", { name: /关联项目.*演示项目-甲/ })).toBeChecked()
+    const creditCode = form.getByRole("textbox", { name: "统一社会信用代码" })
+    expect(creditCode).toHaveValue(ROWS.owner.creditCode)
+    await user.clear(creditCode)
+    await user.click(form.getByRole("button", { name: "保存" }))
+
+    expect(updateCompanyParty).not.toHaveBeenCalled()
+    expect(creditCode).toHaveAttribute("aria-invalid", "true")
+    expect(creditCode).toHaveAccessibleDescription("请填写此项")
+    expect(screen.getByRole("dialog", { name: dialogName })).toBeInTheDocument()
+  })
+
+  it("施工单位编辑弹窗没有地区和信用代码输入框", async () => {
+    const { form } = await openEditForm("contractor")
+    expect(form.queryByLabelText(/地区/)).toBeNull()
+    expect(form.queryByLabelText(/统一社会信用代码/)).toBeNull()
   })
 })
 

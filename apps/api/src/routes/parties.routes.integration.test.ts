@@ -808,6 +808,104 @@ describe('F-36 参建单位接口', () => {
       });
     });
 
+    it('CSP-375：PATCH 建设单位 remark: null 清空备注并保留其他资料与项目关联', async () => {
+      await withPartiesApp(database, 'owner_remark_null', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const originalFields = {
+          name: '（测试）备注清空建设单位',
+          creditCode: VALID_CREDIT_CODE,
+          isActive: false,
+        };
+        const remark = '（测试）待清空备注';
+        const projectIds = [tenantA.projectAId];
+        const created = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'owner', ...originalFields, remark, projectIds,
+        });
+        expect(created).toMatchObject({ ...originalFields, remark, projectIds });
+
+        const response = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${created.id}?type=owner`,
+          headers: headers(tokens.admin, tenantA.tenantId),
+          payload: { remark: null },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json<PartyBody>()).toMatchObject({ ...originalFields, remark: null, projectIds });
+
+        const party = await db.query<Pick<PartyBody, 'name' | 'creditCode' | 'isActive' | 'remark'>>(
+          `SELECT name, credit_code AS "creditCode", is_active AS "isActive", remark
+           FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, created.id],
+        );
+        expect(party.rows).toStrictEqual([{ ...originalFields, remark: null }]);
+        expect(await listPartyProjectIds(db, tScope(tenantA.tenantId), created.id)).toEqual(new Set(projectIds));
+      });
+    });
+
+    it('CSP-375：PATCH 建设单位 creditCode: null 返回 400 并保留原资料', async () => {
+      await withPartiesApp(database, 'owner_credit_null', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const originalFields = {
+          name: '（测试）信用代码必填建设单位',
+          creditCode: VALID_CREDIT_CODE,
+          remark: '（测试）保留的备注',
+          isActive: true,
+        };
+        const created = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'owner', ...originalFields,
+        });
+        expect(created).toMatchObject(originalFields);
+
+        const response = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${created.id}?type=owner`,
+          headers: headers(tokens.admin, tenantA.tenantId),
+          payload: { creditCode: null },
+        });
+        expect(response.statusCode).toBe(400);
+        const body = response.json<{ code: string; message: string }>();
+        expect(body.code).toBe('INVALID_REQUEST');
+        expect(body.message).toBe('建设单位必须填写统一社会信用代码');
+
+        const party = await db.query<Pick<PartyBody, 'name' | 'creditCode' | 'remark' | 'isActive'>>(
+          `SELECT name, credit_code AS "creditCode", remark, is_active AS "isActive"
+           FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, created.id],
+        );
+        expect(party.rows).toStrictEqual([originalFields]);
+      });
+    });
+
+    it('CSP-375：PATCH 施工单位 creditCode: null 清空已有信用代码', async () => {
+      await withPartiesApp(database, 'contractor_credit_null', async ({ db, handle, fixture, tokens }) => {
+        const { tenantA } = fixture;
+        const originalFields = {
+          name: '（测试）信用代码可空施工单位',
+          remark: '（测试）施工单位原备注',
+        };
+        const created = await createViaApi(handle, tokens.admin, tenantA.tenantId, {
+          type: 'contractor', ...originalFields, creditCode: VALID_CREDIT_CODE,
+        });
+        expect(created.creditCode).toBe(VALID_CREDIT_CODE);
+
+        const response = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${created.id}?type=contractor`,
+          headers: headers(tokens.admin, tenantA.tenantId),
+          payload: { creditCode: null },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json<PartyBody>()).toMatchObject({ ...originalFields, creditCode: null });
+
+        const party = await db.query<Pick<PartyBody, 'name' | 'remark' | 'creditCode'>>(
+          `SELECT name, remark, credit_code AS "creditCode"
+           FROM parties WHERE tenant_id = $1 AND id = $2`,
+          [tenantA.tenantId, created.id],
+        );
+        expect(party.rows).toStrictEqual([{ ...originalFields, creditCode: null }]);
+      });
+    });
+
     it('CSP-344：公司管理员只改名称时保留他处新增的关联与原资料', async () => {
       await withPartiesApp(database, 'patch_changed_fields', async ({ db, handle, fixture, tokens }) => {
         const { tenantA } = fixture;

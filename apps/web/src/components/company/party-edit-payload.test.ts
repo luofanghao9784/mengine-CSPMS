@@ -35,7 +35,7 @@ const AUTHORITY: PartyListItem = { ...OWNER, type: "authority", regionCodes: ["1
 describe("参建单位编辑载荷", () => {
   it("只改名称时提交修剪后的名称并省略项目", () => {
     const values = { ...OWNER_VALUES, name: "  （测试）改名  " }
-    expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined, true)).toStrictEqual({
+    expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined)).toStrictEqual({
       name: "（测试）改名",
     })
   })
@@ -54,7 +54,7 @@ describe("参建单位编辑载荷", () => {
     expect(buildPartyEditPayload(OWNER, OWNER_VALUES, [], undefined)).toStrictEqual({ projectIds: [] })
   })
 
-  it("清空备注、地区和信用代码时提交 null", () => {
+  it("载荷构造将空白备注、地区和信用代码值转换为 null", () => {
     const values = { ...OWNER_VALUES, remark: " ", region: "", creditCode: " " }
     expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined)).toStrictEqual({
       remark: null,
@@ -78,13 +78,16 @@ describe("参建单位编辑载荷", () => {
 
   it("名称仅两端空白变化且其余值未改时返回空对象", () => {
     const values = { ...OWNER_VALUES, name: ` ${OWNER.name} ` }
-    expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined, true)).toStrictEqual({})
+    expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined)).toStrictEqual({})
   })
 
-  it("公司侧启用开关变化时提交启用状态", () => {
-    expect(buildPartyEditPayload(OWNER, OWNER_VALUES, OWNER.projectIds, undefined, false)).toStrictEqual({
-      isActive: false,
-    })
+  it("启用或停用的详情快照生成的编辑载荷均省略 isActive", () => {
+    const inactiveOwner = { ...OWNER, isActive: false }
+    const values = { ...OWNER_VALUES, remark: "（测试）新备注" }
+    expect(buildPartyEditPayload(OWNER, OWNER_VALUES, OWNER.projectIds, undefined)).not.toHaveProperty("isActive")
+    expect(buildPartyEditPayload(OWNER, values, OWNER.projectIds, undefined)).not.toHaveProperty("isActive")
+    expect(buildPartyEditPayload(inactiveOwner, OWNER_VALUES, OWNER.projectIds, undefined)).not.toHaveProperty("isActive")
+    expect(buildPartyEditPayload(inactiveOwner, values, OWNER.projectIds, undefined)).not.toHaveProperty("isActive")
   })
 
   it("平台侧编辑停用单位时只提交改过的备注", () => {
