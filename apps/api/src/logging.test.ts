@@ -13,6 +13,8 @@ import {
 const FAKE_AUTH_HEADER = 'Bearer 测试-假令牌-不应出现在日志里';
 const FAKE_PASSWORD = '测试-假口令-不应出现在日志里';
 const FAKE_TOKEN_QUERY = '测试-假令牌-查询参数';
+const FAKE_PHONE = '19900001111';
+const ENCODED_FAKE_PHONE = '%31%39%39%30%30%30%30%31%31%31%31';
 
 interface Captured {
   readonly entries: Record<string, unknown>[];
@@ -112,6 +114,66 @@ describe('sanitizeUrl', () => {
   it('不带等号的参数原样保留', () => {
     expect(sanitizeUrl('/items?flag&token=abc')).toBe('/items?flag&token=***');
   });
+
+  it('整体遮住任意查询键下含手机号的值', () => {
+    expect(
+      sanitizeUrl(
+        `/items?type=owner&name=${FAKE_PHONE}&keyword=测试-假手机号+${FAKE_PHONE}&token=${FAKE_TOKEN_QUERY}&page=2`,
+      ),
+    ).toBe('/items?type=owner&name=***&keyword=***&token=***&page=2');
+  });
+
+  it('UUID 里恰好出现 11 位数字后接字母时不误遮', () => {
+    const uuid = '8c006693-c1f5-4a21-a116-19900001111a';
+    const url = `/company/parties/${uuid}?partyId=${uuid}&name=${FAKE_PHONE}`;
+    expect(sanitizeUrl(url)).toBe(`/company/parties/${uuid}?partyId=${uuid}&name=***`);
+    expect(buildErrorLog(new Error(`单位 ${uuid} 手机号 ${FAKE_PHONE}`), 'req-uuid')['message']).toBe(
+      `单位 ${uuid} 手机号 ***`,
+    );
+  });
+
+  it('UUID 的百分号编码路径段不误遮，夹在文字里的 UUID 形态片段仍按手机号遮', () => {
+    const uuid = '8c006693-c1f5-4a21-a116-19900001111a';
+    const encodedPath = `/company/parties/${uuid.replace('-c1f5', '%2Dc1f5')}`;
+    expect(sanitizeUrl(encodedPath)).toBe(encodedPath);
+    expect(sanitizeUrl(`/items?name=x${uuid}`)).toBe('/items?name=***');
+    expect(buildErrorLog(new Error(`x${uuid}`), 'req-uuid2')['message']).toBe(
+      'x8c006693-c1f5-4a21-a116-***a',
+    );
+  });
+
+  it('遮住 URL 编码的查询值里的手机号', () => {
+    expect(sanitizeUrl(`/items?keyword=测试-假手机号%3D${ENCODED_FAKE_PHONE}`)).toBe(
+      '/items?keyword=***',
+    );
+  });
+
+  it('保留前后紧邻数字或不足 11 位的数字串', () => {
+    const url = `/items?before=0${FAKE_PHONE}&after=${FAKE_PHONE}0&short=${FAKE_PHONE.slice(0, -1)}`;
+    expect(sanitizeUrl(url)).toBe(url);
+  });
+
+  it('只遮住路径段里的手机号', () => {
+    expect(sanitizeUrl(`/no-such/测试-假手机号-${FAKE_PHONE}-末尾`)).toBe(
+      '/no-such/测试-假手机号-***-末尾',
+    );
+  });
+
+  it('遮住编码路径段里的手机号并保留周围编码', () => {
+    const url = `/items/%e6%b5%8b%e8%af%95%2f${ENCODED_FAKE_PHONE}+%2B/${FAKE_PHONE}%30?type=owner`;
+    expect(sanitizeUrl(url)).toBe(`/items/%e6%b5%8b%e8%af%95%2f***+%2B/${FAKE_PHONE}%30?type=owner`);
+  });
+
+  it('不含手机号或敏感键的 URL 逐字保留', () => {
+    const url = '/items/%e6%b5%8b%e8%af%95%2F+//?keyword=%2b+%20&&flag&keyword=a=b&empty=&';
+    expect(sanitizeUrl(url)).toBe(url);
+  });
+
+  it('查询值解码失败时按原文识别手机号', () => {
+    expect(sanitizeUrl(`/items?bad=%E0%A4%A&keyword=%E0%A4%A+测试-假手机号-${FAKE_PHONE}`)).toBe(
+      '/items?bad=%E0%A4%A&keyword=***',
+    );
+  });
 });
 
 describe('buildAccessLog', () => {
@@ -202,6 +264,37 @@ describe('buildErrorLog', () => {
     expect(entry['requestId']).toBe('req-10');
     expect(entry['errorName']).toBe('string');
     expect(entry['message']).toBe('测试-字符串抛出值');
+    expect(entry['stack']).toBe('');
+  });
+
+  it('只替换错误消息和堆栈里的手机号', () => {
+    const error = new Error(`测试-假手机号 ${FAKE_PHONE} 格式非法`);
+    error.stack = `Error: ${error.message}\n    at 测试-查找假手机号-${FAKE_PHONE} (fake.ts:1:1)`;
+
+    const entry = buildErrorLog(error, 'req-11');
+
+    expect(entry['message']).toBe('测试-假手机号 *** 格式非法');
+    expect(entry['stack']).toBe(
+      'Error: 测试-假手机号 *** 格式非法\n    at 测试-查找假手机号-*** (fake.ts:1:1)',
+    );
+  });
+
+  it('原样保留无手机号的错误消息与堆栈', () => {
+    const error = new Error('测试-内部错误');
+    error.stack = 'Error: 测试-内部错误\n    at 测试 (fake.ts:12:30)';
+
+    const entry = buildErrorLog(error, 'req-12');
+
+    expect(entry['message']).toBe(error.message);
+    expect(entry['stack']).toBe(error.stack);
+  });
+
+  it('遮住非 Error 抛出值转成字符串后的手机号', () => {
+    const error = { toString: () => `测试-假手机号 ${FAKE_PHONE} 的错误` };
+    const entry = buildErrorLog(error, 'req-13');
+
+    expect(entry['errorName']).toBe('object');
+    expect(entry['message']).toBe('测试-假手机号 *** 的错误');
     expect(entry['stack']).toBe('');
   });
 });

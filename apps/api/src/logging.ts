@@ -45,6 +45,44 @@ const LOGGABLE_REQUEST_HEADERS = [
 /** 查询参数名命中这些词的，值替换成 `***`。 */
 const SENSITIVE_QUERY_KEY = /password|token|secret|authorization/i;
 
+/**
+ * 完整的 UUID 记号原样放行：其十六进制片段偶尔会出现「11 位数字后接字母」，不能误当手机号遮掉。
+ * 前后必须不是字母、数字、连字符，所以夹在自由文本里的 UUID 形态片段不享受放行。
+ */
+const PHONE_OR_UUID =
+  /(?<![0-9a-z-])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-z-])|(?<!\d)1[3-9]\d{9}(?!\d)/gi;
+
+function redactPhoneNumbers(text: string): string {
+  return text.replace(PHONE_OR_UUID, (match) => (match.includes('-') ? match : '***'));
+}
+
+function decodeUrlComponent(value: string, formEncoded = false): string {
+  try {
+    return decodeURIComponent(formEncoded ? value.replaceAll('+', ' ') : value);
+  } catch {
+    return value;
+  }
+}
+
+function sanitizePathSegment(segment: string): string {
+  const decoded = decodeUrlComponent(segment);
+  if (redactPhoneNumbers(decoded) === decoded) {
+    return segment;
+  }
+  if (decoded === segment) {
+    return redactPhoneNumbers(segment);
+  }
+
+  // 按连续数字判断边界，跳过其他百分号编码，保留号码以外的原始字节。
+  return segment.replace(/((?:%3\d|\d)+)|%[\da-f]{2}/gi, (part, digits: string | undefined) => {
+    if (digits === undefined) {
+      return part;
+    }
+    const decodedDigits = decodeURIComponent(digits);
+    return redactPhoneNumbers(decodedDigits) === decodedDigits ? part : '***';
+  });
+}
+
 export function createLogger(level: LogLevel, sink: LogSink): AppLogger {
   const threshold = LEVEL_ORDER[level];
   const write = (entryLevel: LogLevel, fields: Record<string, unknown>, message: string): void => {
@@ -73,23 +111,30 @@ export function createLogger(level: LogLevel, sink: LogSink): AppLogger {
   };
 }
 
-/** 把 URL 里的敏感查询参数遮掉，避免 `?token=…` 原样进日志或回显给客户端。 */
+/** 遮住 URL 里的敏感查询参数和手机号，供日志及 404 提示使用。 */
 export function sanitizeUrl(url: string): string {
   const queryStart = url.indexOf('?');
+  const path = (queryStart === -1 ? url : url.slice(0, queryStart))
+    .split('/')
+    .map(sanitizePathSegment)
+    .join('/');
   if (queryStart === -1) {
-    return url;
+    return path;
   }
-  const path = url.slice(0, queryStart);
   const params = url
     .slice(queryStart + 1)
     .split('&')
     .map((pair) => {
       const separator = pair.indexOf('=');
       const name = separator === -1 ? pair : pair.slice(0, separator);
-      if (name.length === 0 || !SENSITIVE_QUERY_KEY.test(name)) {
+      if (SENSITIVE_QUERY_KEY.test(name)) {
+        return `${name}=***`;
+      }
+      if (separator === -1) {
         return pair;
       }
-      return `${name}=***`;
+      const value = decodeUrlComponent(pair.slice(separator + 1), true);
+      return redactPhoneNumbers(value) === value ? pair : `${name}=***`;
     });
   return `${path}?${params.join('&')}`;
 }
@@ -119,7 +164,7 @@ export interface AccessLogFields {
 }
 
 /**
- * 组装访问日志对象：请求头先按白名单裁剪、URL 先遮住敏感查询参数，
+ * 组装访问日志对象：请求头先按白名单裁剪、URL 先遮住敏感查询参数和手机号，
  * 最后整体再过一遍 `redactForLog`，多一层兜底。
  */
 export function buildAccessLog(fields: AccessLogFields): Record<string, unknown> {
@@ -143,14 +188,14 @@ export function buildErrorLog(error: unknown, requestId: string): Record<string,
     return redactForLog({
       requestId,
       errorName: typeof error,
-      message: String(error),
+      message: redactPhoneNumbers(String(error)),
       stack: '',
     }) as Record<string, unknown>;
   }
   return redactForLog({
     requestId,
     errorName: error.name,
-    message: error.message,
-    stack: error.stack ?? '',
+    message: redactPhoneNumbers(error.message),
+    stack: redactPhoneNumbers(error.stack ?? ''),
   }) as Record<string, unknown>;
 }
