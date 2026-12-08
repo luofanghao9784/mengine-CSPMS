@@ -276,6 +276,27 @@ async function passwordHashLeak(text: string): Promise<boolean> {
 
 describe('F-90-2 平台越租户开户与编辑参建单位联系人', () => {
   registerDatabaseSuite('平台越租户参建单位写接口', (database: DatabaseSuite) => {
+    it('建单位拒绝地区派生字段，错误码与文案和公司侧一致', async () => {
+      await withHarness(database, 'derived_create', async (h) => {
+        const { tenantA, users } = h.fixture;
+        const token = await loginToken(h.app, users.platformAdmin.phone);
+        const companyToken = await loginToken(h.app, tenantA.ownerPhone);
+        const payload = { type: 'authority', name: `${TAG}-派生字段`, level: 1 };
+        const company = await inject(h, 'POST', '/company/parties', {
+          token: companyToken, tenantHeader: tenantA.tenantId, payload,
+        });
+        const platform = await inject(h, 'POST', createPartyUrl(tenantA.tenantId), { token, payload });
+        const companyError = company.json<ErrorBody>();
+        const platformError = platform.json<ErrorBody>();
+        expect(company.statusCode).toBe(400);
+        expect(companyError.code).toBe('INVALID_REQUEST');
+        expect(companyError.message).toBe('不接受地区派生字段');
+        expect(platform.statusCode).toBe(company.statusCode);
+        expect(platformError.code).toBe(companyError.code);
+        expect(platformError.message).toBe(companyError.message);
+      });
+    });
+
     it('平台管理员建单位带首联系人：口令一次、no-store、挂目标公司、项目授权正确；租户头不生效', async () => {
       await withHarness(database, 'create_ok', async (h) => {
         const { tenantA, tenantB } = h.fixture;

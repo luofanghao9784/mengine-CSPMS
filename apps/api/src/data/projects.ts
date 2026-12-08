@@ -1087,7 +1087,9 @@ export async function getCompanyOverview(
      LEFT JOIN LATERAL (
        SELECT COUNT(*)::int AS party_count
        FROM project_parties pp
+       INNER JOIN parties pa ON pp.tenant_id = pa.tenant_id AND pp.party_id = pa.id
        WHERE pp.tenant_id = p.tenant_id AND pp.project_id = p.id
+         AND pa.deleted_at IS NULL
      ) parties ON TRUE
      LEFT JOIN LATERAL (
        SELECT json_agg(

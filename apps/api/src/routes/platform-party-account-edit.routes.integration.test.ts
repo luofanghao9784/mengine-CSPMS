@@ -4,8 +4,11 @@ import { redactPhone } from '@mengine/shared';
 import { expect, it } from 'vitest';
 
 import type { Db } from '../data/db.ts';
+import { DATA_ERROR_CODES } from '../data/errors.ts';
+import { updatePartyAccount } from '../data/party-accounts.ts';
 import { createParty } from '../data/parties.ts';
 import { createProject } from '../data/projects.ts';
+import { addTenantMember } from '../data/tenant-members.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
 import type { PartyType } from '../data/types.ts';
@@ -20,6 +23,10 @@ import {
 
 function patchUrl(partyId: string, type: PartyType, tenantId?: string): string {
   return `/platform/parties/${partyId}?type=${type}${tenantId === undefined ? '' : `&tenantId=${tenantId}`}`;
+}
+
+function contactPath(partyId: string, memberId: string): string {
+  return `/parties/${partyId}/contacts/${memberId}?type=owner`;
 }
 
 function partyRow(db: Db, id: string) {
@@ -175,6 +182,149 @@ registerDatabaseSuite('平台参建单位资料编辑', (database) => {
         expectRouteError(company, status, code, message);
         expect(await readState()).toEqual(before);
       }
+    });
+  });
+
+  it('编辑单位的地区派生字段与公司侧同文案，修改类型优先拒绝', async () => {
+    await withPartyEditHarness(database, 'derived_edit', async ({ app, fixture }) => {
+      const { a, platformToken, companyToken } = fixture;
+      for (const { payload, message } of [
+        { payload: { level: 1 }, message: '不接受地区派生字段' },
+        { payload: { level: 1, type: 'contractor' }, message: '参建单位类型不可修改' },
+      ]) {
+        const company = await app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${a.party.id}?type=owner`,
+          headers: headers(companyToken, a.tenantId),
+          payload,
+        });
+        const platform = await app.inject({
+          method: 'PATCH',
+          url: patchUrl(a.party.id, 'owner', a.tenantId),
+          headers: headers(platformToken),
+          payload,
+        });
+        expectRouteError(company, 400, ERROR_CODES.invalidRequest, message);
+        const error = company.json<{ code: string; message: string }>();
+        expectRouteError(platform, company.statusCode, error.code, error.message);
+      }
+    });
+  });
+
+  it('多归属联系人不能跨公司改名，两侧读到的姓名不变', async () => {
+    await withPartyEditHarness(database, 'shared_name', async ({ app, db, fixture }) => {
+      const { a, b, companyToken, platformToken } = fixture;
+      const secondMember = await addTenantMember(db, tScope(b.tenantId), {
+        userId: a.contact.id,
+        kind: 'external',
+        partyId: b.party.id,
+      });
+      const url = `/company${contactPath(a.party.id, a.member.id)}`;
+      const auth = headers(companyToken, a.tenantId);
+      const phoneEdit = await app.inject({
+        method: 'PATCH', url, headers: auth, payload: { phone: nextUniqueTestPhone() },
+      });
+      expectRouteError(
+        phoneEdit, 409, ERROR_CODES.partyAccountProtected, '该账号不能修改联系电话，请联系平台管理员',
+      );
+
+      const name = '（测试）共享联系人新姓名';
+      const nameEdit = await app.inject({ method: 'PATCH', url, headers: auth, payload: { name } });
+      expectRouteError(
+        nameEdit, phoneEdit.statusCode, ERROR_CODES.partyAccountProtected,
+        '该账号不能修改姓名，请联系平台管理员',
+      );
+      const bothEdit = await app.inject({
+        method: 'PATCH', url, headers: auth, payload: { name, phone: nextUniqueTestPhone() },
+      });
+      expectRouteError(
+        bothEdit, phoneEdit.statusCode, ERROR_CODES.partyAccountProtected,
+        '该账号不能修改姓名或联系电话，请联系平台管理员',
+      );
+      const otherNameEdit = await app.inject({
+        method: 'PATCH',
+        url: `/platform${contactPath(b.party.id, secondMember.id)}&tenantId=${b.tenantId}`,
+        headers: headers(platformToken),
+        payload: { name },
+      });
+      expectRouteError(
+        otherNameEdit, phoneEdit.statusCode, ERROR_CODES.partyAccountProtected,
+        '该账号不能修改姓名，请联系平台管理员',
+      );
+
+      await expect(db.transaction((tx) => updatePartyAccount(tx, tScope(a.tenantId), {
+        partyId: a.party.id, type: 'owner', memberId: a.member.id, name,
+      }))).rejects.toMatchObject({
+        code: DATA_ERROR_CODES.permissionDenied,
+        message: '该账号存在其他有效归属，本公司不能修改全局资料',
+      });
+      for (const memberId of [a.member.id, secondMember.id]) {
+        const row = await onlyRow<{ display_name: string }>(db,
+          `SELECT u.display_name FROM tenant_members m JOIN users u ON u.id = m.user_id WHERE m.id = $1`,
+          memberId,
+        );
+        expect(row.display_name).toBe(a.contact.displayName);
+      }
+    });
+  });
+
+  it('独占归属联系人改名成功，令牌版本和有效会话不变', async () => {
+    await withPartyEditHarness(database, 'exclusive_name', async ({ app, db, fixture }) => {
+      const { a, platformToken, contactToken } = fixture;
+      const readUser = () => onlyRow<{ display_name: string; token_version: number }>(db,
+        'SELECT display_name, token_version FROM users WHERE id = $1', a.contact.id,
+      );
+      const readSessions = () => db.query<{ id: string; expires_at: Date }>(
+        `SELECT id, expires_at FROM auth_sessions
+         WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW() ORDER BY id`,
+        [a.contact.id],
+      );
+      const userBefore = await readUser();
+      const { rows: sessionsBefore } = await readSessions();
+      expect(sessionsBefore).toHaveLength(1);
+      const name = '（测试）独占联系人新姓名';
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/platform${contactPath(a.party.id, a.member.id)}&tenantId=${a.tenantId}`,
+        headers: headers(platformToken),
+        payload: { name },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json<{ account: { name: string } }>().account.name).toBe(name);
+      expect(await readUser()).toEqual({ display_name: name, token_version: userBefore.token_version });
+      expect((await readSessions()).rows).toEqual(sessionsBefore);
+      const me = await app.inject({ method: 'GET', url: '/auth/me', headers: headers(contactToken) });
+      expect(me.statusCode).toBe(200);
+    });
+  });
+
+  it('平台管理员联系人不能改名，原姓名不变', async () => {
+    await withPartyEditHarness(database, 'platform_name', async ({ app, db, fixture }) => {
+      const { a, platform, companyToken } = fixture;
+      const scope = tScope(a.tenantId);
+      const member = await addTenantMember(db, scope, {
+        userId: platform.id, kind: 'external', partyId: a.party.id,
+      });
+      const name = '（测试）平台管理员新姓名';
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/company${contactPath(a.party.id, member.id)}`,
+        headers: headers(companyToken, a.tenantId),
+        payload: { name },
+      });
+      expectRouteError(
+        response, 409, ERROR_CODES.partyAccountProtected, '该账号不能修改姓名，请联系平台管理员',
+      );
+      await expect(db.transaction((tx) => updatePartyAccount(tx, scope, {
+        partyId: a.party.id, type: 'owner', memberId: member.id, name,
+      }))).rejects.toMatchObject({
+        code: DATA_ERROR_CODES.permissionDenied,
+        message: '该账号受保护，本公司不能修改全局资料',
+      });
+      const row = await onlyRow<{ display_name: string }>(db,
+        'SELECT display_name FROM users WHERE id = $1', platform.id,
+      );
+      expect(row.display_name).toBe(platform.displayName);
     });
   });
 

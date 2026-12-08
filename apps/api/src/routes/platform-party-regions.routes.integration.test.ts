@@ -296,6 +296,33 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
       });
     });
 
+    it('重复 parent 的错误码和通用文案与公司侧一致', async () => {
+      await withHarness('platform_party_regions_repeated', async (h) => {
+        const { tenantA, users } = h.fixture;
+        const token = await loginToken(h.app, users.platformAdmin.phone);
+        const companyToken = await loginToken(h.app, tenantA.ownerPhone);
+        const query = '?parent=11&parent=12';
+        const company = await h.app.inject({
+          method: 'GET',
+          url: `/company/party-regions${query}`,
+          headers: { authorization: `Bearer ${companyToken}`, 'x-tenant-id': tenantA.tenantId },
+        });
+        const platform = await h.app.inject({
+          method: 'GET',
+          url: `/platform/party-regions${query}`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const companyError = company.json<ErrorBody>();
+        const platformError = platform.json<ErrorBody>();
+        expect(company.statusCode).toBe(400);
+        expect(companyError.code).toBe('INVALID_REQUEST');
+        expect(companyError.message).toBe('有字段未填写或格式错误！');
+        expect(platform.statusCode).toBe(company.statusCode);
+        expect(platformError.code).toBe(companyError.code);
+        expect(platformError.message).toBe(companyError.message);
+      });
+    });
+
     it('与列表联动：用选项接口返回的代码建 1/2/3 级主管单位，level 各只命中对应层级', async () => {
       await withHarness('platform_party_regions_level', async (h) => {
         const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);

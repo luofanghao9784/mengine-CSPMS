@@ -17,6 +17,7 @@ import { ERROR_CODES } from '../errors.ts';
 import type { ApiEnv } from '../env.ts';
 import type { AppLogger } from '../logging.ts';
 import {
+  editErrorContextOf,
   handleKnownAccountError,
   memberIdParamSchema,
   openAccountBodySchema,
@@ -167,6 +168,10 @@ export function registerPlatformPartyAccountWriteRoutes(
       if (query === undefined) {
         return;
       }
+      if (hasDerivedRegionField(request.body)) {
+        invalidRequest(reply, request.id, '不接受地区派生字段');
+        return;
+      }
       const body = parseOrReply(
         platformCreatePartyBodySchema,
         request.body,
@@ -182,10 +187,6 @@ export function registerPlatformPartyAccountWriteRoutes(
       const contactPhone = normalized(body.contactPhone);
       const projectIds = body.projectIds ?? [];
 
-      if (hasDerivedRegionField(request.body)) {
-        invalidRequest(reply, request.id, '不接受地区派生字段');
-        return;
-      }
       const regionCodesProvided = rawBodyHasKey(request.body, 'regionCodes');
       if (regionCodesProvided && body.type !== 'authority') {
         invalidRequest(reply, request.id, '仅主管部门可设置地区路径');
@@ -362,7 +363,7 @@ export function registerPlatformPartyAccountWriteRoutes(
         reply,
         deps,
         (error, currentReply, requestId) =>
-          handleKnownAccountError(error, currentReply, requestId, 'edit'),
+          handleKnownAccountError(error, currentReply, requestId, editErrorContextOf(body)),
         async (db) =>
           updatePlatformPartyContact(db, scope, {
             tenantId: query.tenantId,

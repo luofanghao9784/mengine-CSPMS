@@ -9,6 +9,7 @@ import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { createParty, linkPartyToProject } from '../data/parties.ts';
+import { deletePartyContact, softDeleteParty } from '../data/party-state.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
 import {
@@ -135,6 +136,7 @@ interface Fixture {
   readonly chiefMemberId: string;
   readonly chiefDisplayName: string;
   readonly inactiveDisplayName: string;
+  readonly ownerPartyId: string;
   readonly projectNegotiatingId: string;
   readonly projectInProgressAId: string;
   readonly projectInProgressBId: string;
@@ -513,6 +515,7 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<T
       chiefMemberId: chiefMember.id,
       chiefDisplayName: '测试-总览总监（演示）',
       inactiveDisplayName: '测试-总览停用成员（演示）',
+      ownerPartyId: partyOne.id,
       projectNegotiatingId: projectNegotiating.id,
       projectInProgressAId: projectInProgressA.id,
       projectInProgressBId: projectInProgressB.id,
@@ -730,6 +733,43 @@ describe('F-34 公司首页项目总览接口', () => {
         await ctx.close();
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('项目卡参建单位数排除仍有关联的软删单位', async () => {
+      const ctx = await setup(config, 'deleted_party');
+      try {
+        const { app, db, fixture } = ctx;
+        const { adminAToken, tenantAId, projectInProgressAId, ownerPartyId } = fixture;
+        const scope = tScope(tenantAId);
+        const readCount = async () => {
+          const body = await overviewBody(app, adminAToken, tenantAId);
+          return body.projects.find((project) => project.id === projectInProgressAId)?.partyCount;
+        };
+        expect(await readCount()).toBe(2);
+
+        const contact = await createUser(db, {
+          displayName: '（测试）软删单位历史联系人',
+          phone: nextUniqueTestPhone(),
+          passwordHash: await hashPassword(ACCESS_TEST_PASSWORD),
+        });
+        const member = await addTenantMember(db, scope, {
+          userId: contact.id, kind: 'external', partyId: ownerPartyId,
+        });
+        await addProjectMember(db, pScope(tenantAId, projectInProgressAId), {
+          tenantMemberId: member.id, position: 'external',
+        });
+        await db.transaction((tx) => deletePartyContact(tx, scope, member.id));
+        const deletion = await db.transaction((tx) => softDeleteParty(tx, scope, ownerPartyId, 'owner'));
+        expect(deletion.outcome).toBe('deleted');
+        const link = await db.query<{ party_id: string }>(
+          `SELECT party_id FROM project_parties WHERE tenant_id = $1 AND project_id = $2 AND party_id = $3`,
+          [tenantAId, projectInProgressAId, ownerPartyId],
+        );
+        expect(link.rows).toEqual([{ party_id: ownerPartyId }]);
+        expect(await readCount()).toBe(1);
+      } finally {
+        await ctx.close();
+      }
+    });
 
     it('验收6：名称筛选转义 %/_、正常关键词命中、状态筛选与分页正确', async () => {
       const ctx = await setup(config, 'filter');
