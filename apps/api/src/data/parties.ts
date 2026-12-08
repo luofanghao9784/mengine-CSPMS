@@ -319,6 +319,22 @@ export async function findPartyWithProjects(
   return row === undefined ? null : toPartyListItem(row);
 }
 
+/** 项目关联单独变更时也锁单位，与并发编辑及软删串行。 */
+export async function lockPartyForEdit(
+  tx: Db,
+  scope: TenantScope,
+  partyId: string,
+  type: PartyType,
+): Promise<boolean> {
+  const result = await tx.query<{ id: string }>(
+    `SELECT id FROM parties
+     WHERE tenant_id = $1 AND id = $2 AND type = $3 AND deleted_at IS NULL
+     FOR UPDATE`,
+    [scope.tenantId, partyId, type],
+  );
+  return result.rows.length === 1;
+}
+
 export interface UpdatePartyInput {
   readonly name?: string;
   readonly creditCode?: string | null;
