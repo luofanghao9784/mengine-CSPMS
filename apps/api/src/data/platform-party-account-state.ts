@@ -34,8 +34,9 @@ import type { PartyListItem, PartyType } from './types.ts';
  *      重复操作/已是目标状态不吊销、不递增 `token_version`（PC-57 ⑪、PC-62 ③④⑤）。
  *
  * 目标公司只来自请求显式 `tenantId`，不读取 `X-Tenant-Id`，也不使用平台管理员自己的
- * 租户。单位不属于目标公司、类型不符、已软删，联系人不属于该单位或已软删，一律
- * `not-found`（路由按 404），不泄露跨公司存在性。
+ * 租户。单位级入口在单位不属于目标公司、类型不符或已软删时返回 `not-found`（路由按 404）。
+ * 联系人入口锁父单位时不筛 `deleted_at`，仍核对公司、单位类型和未软删联系人的归属。
+ * 与公司侧一致，历史上已软删的单位若仍挂有未软删联系人，启用返回 409，停用和软删仍可执行。
  *
  * 本文件不自己开事务以外的写入口：每个导出函数都开一个事务，任一步失败整体回滚，
  * 不留半更新的单位状态、成员状态或会话记录。
@@ -164,8 +165,8 @@ export interface UpdatePlatformPartyContactStateInput {
 /**
  * 启停显式目标公司下某单位的联系人。
  *
- * 先按 `partyId + type + memberId` 核对归属（单位不存在/类型不符/联系人挂错单位/已软删
- * 一律 `not-found`），再调用 F-97-7 状态服务；单位已停用时启用联系人由服务给出
+ * 先按 `partyId + type + memberId` 核对归属（单位不存在/类型不符/联系人挂错单位或已软删
+ * 一律 `not-found`），再调用 F-97-7 状态服务；单位已停用或软删时启用联系人由服务给出
  * `memberInactive`（路由按公司侧同一 409 文案「该联系人当前不可用」）。
  */
 export async function updatePlatformPartyContactState(

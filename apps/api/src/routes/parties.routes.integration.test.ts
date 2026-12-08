@@ -8,7 +8,9 @@ import { redactPhone } from '@mengine/shared';
 import { buildApp, type AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from '../data/db.ts';
-import { createParty, linkPartyToProject } from '../data/parties.ts';
+import { DATA_ERROR_CODES } from '../data/errors.ts';
+import { createParty, linkPartyToProject, listPartyProjectIds, syncPartyProjects } from '../data/parties.ts';
+import { transitionProjectStatusAsPlatform } from '../data/project-status.ts';
 import { createProject } from '../data/projects.ts';
 import { findRoleIdByCode } from '../data/tenant-members.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
@@ -738,6 +740,17 @@ describe('F-36 参建单位接口', () => {
         );
         expect(links.rows.map((row) => row.project_id)).toEqual([tenantA.projectBId]);
 
+        const cleared = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${created.id}?type=contractor`,
+          headers: adminHeaders,
+          payload: { projectIds: [] },
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json<PartyBody>().projectIds).toEqual([]);
+        expect(cleared.json<PartyBody>().projectCount).toBe(0);
+        expect(await listPartyProjectIds(db, tScope(tenantA.tenantId), created.id)).toEqual(new Set());
+
         const enabled = await handle.app.inject({
           method: 'PATCH',
           url: `/company/parties/${created.id}?type=contractor`,
@@ -912,6 +925,92 @@ describe('F-36 参建单位接口', () => {
           expect(links.rows).toEqual([{ project_id: projectBId }]);
         } finally {
           await locker.end();
+        }
+      });
+    });
+
+    it('并发硬删待同步项目时返回项目不存在并保留原关联', async () => {
+      const suffix = 'sync_project_delete';
+      await withPartiesApp(database, suffix, async ({ db, fixture }) => {
+        const { tenantId, projectAId } = fixture.tenantA;
+        const scope = tScope(tenantId);
+        const party = await createParty(db, scope, { type: 'contractor', name: '测试-并发同步单位' });
+        await linkPartyToProject(db, pScope(tenantId, projectAId), party.id);
+        const readLinks = async () => (await db.query<{ project_id: string; created_at: Date }>(
+          `SELECT project_id, created_at FROM project_parties
+           WHERE tenant_id = $1 AND party_id = $2 ORDER BY project_id`,
+          [tenantId, party.id],
+        )).rows;
+        const before = await readLinks();
+        expect(before.map((row) => row.project_id)).toEqual([projectAId]);
+
+        const project = await createProject(db, scope, {
+          code: '测试-同步期间硬删', name: '测试-同步期间硬删项目', startDate: '2026-01-01',
+        });
+        const transitions = [
+          ['pending_approval', 'negotiating'],
+          ['negotiating', 'in_progress'],
+          ['in_progress', 'closing'],
+          ['closing', 'closed'],
+        ] as const;
+        const platformScope = { kind: 'platform-admin', userId: fixture.users.platformAdmin.id } as const;
+        for (const [expectedFromStatus, toStatus] of transitions) {
+          await transitionProjectStatusAsPlatform(db, platformScope, {
+            projectId: project.id, expectedFromStatus, toStatus,
+          });
+        }
+
+        const locker = await connectPg(
+          withSchema(database.config.migrationUrl, `${database.schema}_${suffix}`),
+        );
+        let committed = false;
+        let pending: Promise<PromiseSettledResult<void>[]> | undefined;
+        try {
+          await locker.query('BEGIN');
+          const deleted = await locker.query<{ id: string; pid: number }>(
+            `DELETE FROM projects WHERE tenant_id = $1 AND id = $2 AND status = 'closed'
+             RETURNING id, pg_backend_pid() AS pid`,
+            [tenantId, project.id],
+          );
+          expect(deleted.rows.map((row) => row.id)).toEqual([project.id]);
+
+          let finished = false;
+          pending = Promise.allSettled([
+            db.transaction((tx) => syncPartyProjects(tx, scope, party.id, [project.id])),
+          ]).finally(() => { finished = true; });
+          const deadline = performance.now() + 2_000;
+          let waitingQuery: string | undefined;
+          while (!finished && waitingQuery === undefined && performance.now() < deadline) {
+            const activity = await db.query<{ query: string }>(
+              `SELECT query FROM pg_stat_activity
+               WHERE datname = current_database() AND wait_event_type = 'Lock'
+                 AND $1::int = ANY(pg_blocking_pids(pid))`,
+              [deleted.rows[0]?.pid],
+            );
+            waitingQuery = activity.rows[0]?.query;
+          }
+          expect(waitingQuery, '未观察到同步事务等待硬删事务').toBeDefined();
+          await locker.query('COMMIT');
+          committed = true;
+
+          const [result] = await pending;
+          expect(await readLinks()).toEqual(before);
+          expect(result).toMatchObject({
+            status: 'rejected',
+            reason: {
+              name: 'DataError',
+              code: DATA_ERROR_CODES.projectNotFound,
+              message: '关联项目不存在或不属于当前公司',
+            },
+          });
+          expect(waitingQuery).toContain('FOR KEY SHARE');
+        } finally {
+          try {
+            if (!committed) await locker.query('ROLLBACK');
+          } finally {
+            await locker.end();
+            await pending;
+          }
         }
       });
     });
