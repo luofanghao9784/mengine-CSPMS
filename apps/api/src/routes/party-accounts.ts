@@ -197,12 +197,36 @@ function isUsersPhoneError(error: unknown): boolean {
   );
 }
 
-export type AccountErrorContext = 'open' | 'edit' | 'reset';
+export type AccountErrorContext = 'open' | 'edit' | 'edit-name' | 'edit-name-phone' | 'reset';
+
+/** 编辑联系人的错误上下文：区分仅改姓名、姓名与电话同改，使 409 文案与实际被拒的修改一致。 */
+export function editErrorContextOf(body: {
+  readonly name?: string | undefined;
+  readonly phone?: string | undefined;
+}): AccountErrorContext {
+  if (body.name === undefined) {
+    return 'edit';
+  }
+  return body.phone === undefined ? 'edit-name' : 'edit-name-phone';
+}
 
 /**
  * 账号接口的已知错误映射。受保护/多归属身份在编辑手机号与重置口令时都是 409；
  * 不区分具体原因，也不回传占用者、归属公司或内部标识。
  */
+function permissionDeniedMessage(context: AccountErrorContext): string {
+  switch (context) {
+    case 'edit':
+      return '该账号不能修改联系电话，请联系平台管理员';
+    case 'edit-name':
+      return '该账号不能修改姓名，请联系平台管理员';
+    case 'edit-name-phone':
+      return '该账号不能修改姓名或联系电话，请联系平台管理员';
+    default:
+      return '该账号不能由公司管理员重置，请联系平台管理员';
+  }
+}
+
 export function handleKnownAccountError(
   error: unknown,
   reply: FastifyReply,
@@ -238,9 +262,7 @@ export function handleKnownAccountError(
           requestId,
           409,
           ERROR_CODES.partyAccountProtected,
-          context === 'edit'
-            ? '该账号不能修改联系电话，请联系平台管理员'
-            : '该账号不能由公司管理员重置，请联系平台管理员',
+          permissionDeniedMessage(context),
         );
         return true;
       case DATA_ERROR_CODES.projectNotFound:
@@ -360,7 +382,7 @@ export function registerPartyAccountRoutes(
         return;
       }
 
-      const account = await runWithDb(request, reply, 'edit', async (db) => {
+      const account = await runWithDb(request, reply, editErrorContextOf(body), async (db) => {
         const scope = tenantScopeOf(request);
         return db.transaction(async (tx) =>
           updatePartyAccount(tx, scope, {

@@ -148,13 +148,14 @@ async function lockAccountContact(
 }
 
 /**
- * 修改登录手机号或重置口令前复核：用户只有这一个有效归属，且不是平台管理员。
+ * 修改全局资料、登录手机号或重置口令前复核：用户只有这一个有效归属，账号启用且不是平台管理员。
  * 归属数含员工/外部、本/他公司；任一多归属都按受保护身份拒绝（不泄露归属信息）。
  */
 async function assertExclusiveActiveMembership(
   db: Db,
   userId: string,
   memberId: string,
+  subject: 'credential' | 'profile' = 'credential',
 ): Promise<void> {
   const user = await db.query<{ is_platform_admin: boolean; is_active: boolean }>(
     `SELECT is_platform_admin, is_active FROM users WHERE id = $1 FOR UPDATE`,
@@ -164,8 +165,12 @@ async function assertExclusiveActiveMembership(
   if (userRow === undefined) {
     throw new DataError(DATA_ERROR_CODES.memberNotFound, '联系人不存在');
   }
+  const globalSubject = subject === 'profile' ? '全局资料' : '全局凭据';
   if (userRow.is_platform_admin) {
-    throw new DataError(DATA_ERROR_CODES.permissionDenied, '该账号受保护，本公司不能修改全局凭据');
+    throw new DataError(
+      DATA_ERROR_CODES.permissionDenied,
+      `该账号受保护，本公司不能修改${globalSubject}`,
+    );
   }
   if (!userRow.is_active) {
     throw new DataError(DATA_ERROR_CODES.memberInactive, '联系人账号已停用');
@@ -176,7 +181,10 @@ async function assertExclusiveActiveMembership(
     [userId],
   );
   if (memberships.rows.length !== 1 || memberships.rows[0]?.id !== memberId) {
-    throw new DataError(DATA_ERROR_CODES.permissionDenied, '该账号存在其他有效归属，本公司不能修改全局凭据');
+    throw new DataError(
+      DATA_ERROR_CODES.permissionDenied,
+      `该账号存在其他有效归属，本公司不能修改${globalSubject}`,
+    );
   }
 }
 
@@ -310,8 +318,8 @@ export async function openPartyAccount(
  * 编辑白名单资料：姓名、联系电话、个人项目集合、访问位。
  *
  * - `projectIds`/`partyAccess` 都缺省时不调用 F-97-8，个人项目与访问位原样保留；
- * - 改联系电话只在用户只有这一个有效归属且非平台管理员时允许，成功同事务吊销会话
- *   并递增 `token_version`；多归属/受保护身份 409。
+ * - 改姓名或联系电话须复核独占归属、账号启用和非平台管理员；多归属/受保护身份 409。
+ * - 改联系电话成功时同事务吊销会话并递增 `token_version`。
  */
 export async function updatePartyAccount(
   db: Db,
@@ -325,15 +333,25 @@ export async function updatePartyAccount(
     throw new DataError(DATA_ERROR_CODES.memberInactive, '联系人已停用');
   }
 
-  if (input.name !== undefined && input.name !== contact.display_name) {
+  const nameChanged = input.name !== undefined && input.name !== contact.display_name;
+  const phoneChanged = input.phone !== undefined && input.phone !== contact.phone;
+  if (nameChanged || phoneChanged) {
+    await assertExclusiveActiveMembership(
+      db,
+      contact.user_id,
+      contact.member_id,
+      nameChanged ? 'profile' : 'credential',
+    );
+  }
+
+  if (nameChanged) {
     await db.query(`UPDATE users SET display_name = $2 WHERE id = $1`, [
       contact.user_id,
       input.name,
     ]);
   }
 
-  if (input.phone !== undefined && input.phone !== contact.phone) {
-    await assertExclusiveActiveMembership(db, contact.user_id, contact.member_id);
+  if (phoneChanged) {
     await updatePartyContactPhone(db, contact.user_id, input.phone);
     // 手机号即登录号：改号后旧令牌与旧会话立即失效，必须递增版本并吊销会话。
     await revokePartyContactCredential(db, contact.user_id);

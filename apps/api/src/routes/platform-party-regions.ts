@@ -41,15 +41,17 @@ export function registerPlatformPartyRegionRoutes(
         return;
       }
 
-      // parent 只接受单个字符串；重复参数会成数组，按格式非法处理。
-      const rawParent = (request.query as { readonly parent?: unknown } | undefined)?.parent;
-      let parent: string | undefined;
-      if (rawParent !== undefined) {
-        if (typeof rawParent !== 'string' || !REGION_PARENT_PATTERN.test(rawParent)) {
+      // 重复的 parent 参数会成数组，与公司侧的查询解析失败口径一致。
+      const parent = (request.query as { readonly parent?: unknown } | undefined)?.parent;
+      if (parent !== undefined) {
+        if (typeof parent !== 'string') {
+          sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '有字段未填写或格式错误！');
+          return;
+        }
+        if (!REGION_PARENT_PATTERN.test(parent)) {
           sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '地区代码格式不正确');
           return;
         }
-        parent = rawParent;
       }
 
       const items = listRegionChildren(parent);
