@@ -10,7 +10,7 @@
  * 本机没有测试库时由 `registerDatabaseSuite` 明确跳过，不在用例里写 skip。
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
@@ -483,6 +483,27 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
         expect(seen).toHaveLength(total);
         expect(new Set(seen).size).toBe(total);
         expect([...seen].sort()).toStrictEqual([...expectedContractorIds].sort());
+      });
+    });
+
+    it('越界页通过同一条名册 SQL 返回空列表和真实总数', async () => {
+      await withHarness('roster_overflow', async (h) => {
+        const seed = await seedParties(h.appDb, h.fixture);
+        const total = expectedOfType(seed, 'contractor').length;
+        expect(total).toBeGreaterThan(0);
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const page = total + 2;
+        const query = vi.spyOn(h.appDb, 'query');
+        try {
+          const response = await listPage(h, token, {
+            type: 'contractor', name: TAG, page, pageSize: 1,
+          });
+          expect(response.statusCode).toBe(200);
+          expect(response.json<ListBody>()).toEqual({ items: [], total, page, pageSize: 1 });
+          expect(query.mock.calls.filter(([sql]) => sql.includes('FROM parties p'))).toHaveLength(1);
+        } finally {
+          query.mockRestore();
+        }
       });
     });
 

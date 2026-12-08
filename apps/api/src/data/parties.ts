@@ -454,6 +454,7 @@ export async function ensurePartyProjectLinks(
 /**
  * 用给定项目列表替换参建单位的项目关联。
  * 项目必须全部属于当前租户；移除仍有项目成员挂靠的关联时外键会拒绝。
+ * 写入方应传入事务内的 Db，确保项目行锁覆盖后续关联写入。
  */
 export async function syncPartyProjects(
   db: Db,
@@ -479,7 +480,14 @@ export async function syncPartyProjects(
   }
 
   if (uniqueIds.length > 0) {
-    await assertProjectsInTenant(db, scope, uniqueIds);
+    const verified = await db.query<{ id: string }>(
+      `SELECT id FROM projects WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+       ORDER BY id FOR KEY SHARE`,
+      [scope.tenantId, uniqueIds],
+    );
+    if (verified.rows.length !== uniqueIds.length) {
+      throw new DataError(DATA_ERROR_CODES.projectNotFound, '关联项目不存在或不属于当前公司');
+    }
   }
 
   await db.query(

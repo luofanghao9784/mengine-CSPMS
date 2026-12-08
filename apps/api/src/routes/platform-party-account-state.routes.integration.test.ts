@@ -722,6 +722,61 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
       });
     });
 
+    it('历史软删单位下的未软删联系人：启用冲突，仍可软删', async () => {
+      await withHarness(database, 'historical_deleted_party', async (h) => {
+        const { tenantId, projectAId } = h.fixture.tenantA;
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const party = await createPartyRecord(h.appDb, tenantId, 'contractor', `${TAG}-历史软删单位`);
+        const contact = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-历史联系人`);
+        const projectScope = pScope(tenantId, projectAId);
+        await linkPartyToProject(h.appDb, projectScope, party.id);
+        const projectMember = await addProjectMember(h.appDb, projectScope, {
+          tenantMemberId: contact.memberId, position: 'external',
+        });
+        await loginToken(h.app, contact.phone);
+        // 直接造历史数据，现行单位软删入口会拒绝仍有未软删联系人的单位。
+        await h.appDb.query(
+          'UPDATE parties SET is_active = FALSE, deleted_at = NOW() WHERE tenant_id = $1 AND id = $2',
+          [tenantId, party.id],
+        );
+
+        const before = await partyStateSnapshot(h.appDb, tenantId, party.id);
+        const sessionBefore = await sessionState(h.appDb, contact.userId);
+        expect(before.party).toEqual({ is_active: false, deleted_at: expect.any(Date) });
+        expect(before.members).toEqual([{
+          id: contact.memberId, user_id: contact.userId, is_active: true, deleted_at: null,
+        }]);
+        expect(before.projectMembers).toEqual([{ id: projectMember.id, is_active: true }]);
+        expect(sessionBefore.revoked).toEqual([false]);
+
+        const target = { type: 'contractor', tenantId };
+        const enabled = await inject(h, 'PATCH', contactStatusUrl(party.id, contact.memberId, target), {
+          token, payload: { isActive: true },
+        });
+        expect(enabled.statusCode).toBe(409);
+        expect(enabled.json<ErrorBody>()).toMatchObject({
+          code: 'ACCOUNT_DISABLED', message: '该联系人当前不可用',
+        });
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(before);
+
+        const deleted = await inject(h, 'DELETE', contactUrl(party.id, contact.memberId, target), { token });
+        expect(deleted.statusCode).toBe(204);
+        expect(deleted.body).toBe('');
+        const afterDelete = await partyStateSnapshot(h.appDb, tenantId, party.id);
+        expect(afterDelete).toEqual({
+          ...before,
+          members: [{
+            id: contact.memberId, user_id: contact.userId, is_active: false, deleted_at: expect.any(Date),
+          }],
+          projectMembers: [{ id: projectMember.id, is_active: false }],
+          sessions: [{
+            userId: contact.userId,
+            state: { tokenVersion: sessionBefore.tokenVersion + 1, revoked: [true] },
+          }],
+        });
+      });
+    });
+
     it('单位停用/启用/软删：级联与吊销、启用只恢复单位、三类 409、成功 204、名册不再返回', async () => {
       await withHarness(database, 'party_state', async (h) => {
         const { tenantId, projectAId } = h.fixture.tenantA;

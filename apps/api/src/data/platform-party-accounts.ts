@@ -48,7 +48,13 @@ function partyColumnsPresent(db: Db): Promise<PartyColumnsPresent> {
     .then((result) => ({
       deletedAt: result.rows[0]?.deleted_at === true,
       regionCodes: result.rows[0]?.region_codes === true,
-    }));
+    }))
+    .catch((error: unknown) => {
+      if (partyColumnsCache.get(db) === probe) {
+        partyColumnsCache.delete(db);
+      }
+      throw error;
+    });
   partyColumnsCache.set(db, probe);
   return probe;
 }
@@ -101,6 +107,8 @@ interface PlatformPartyAccountRow {
   account_status: 'opened' | 'unopened';
   created_at: Date;
 }
+
+type PlatformPartyAccountPageRow = { total: number } & (PlatformPartyAccountRow | { id: null });
 
 /** 名称筛选按字面匹配：转义 LIKE 通配符，避免用户输入 `%`/`_` 扩大结果集。 */
 function toLikePattern(name: string | undefined): string | null {
@@ -196,25 +204,27 @@ export async function listPlatformPartyAccounts(
   const where = whereClause(columns);
   const filters = [query.type, tenantId, name, level];
 
-  const rows = await db.query<PlatformPartyAccountRow>(
-    `SELECT ${listColumns(columns)}
-     FROM parties p
-     INNER JOIN tenants t ON t.id = p.tenant_id
-     ${where}
-     ORDER BY p.created_at DESC, p.id DESC
-     LIMIT $5 OFFSET $6`,
+  const result = await db.query<PlatformPartyAccountPageRow>(
+    `WITH counted AS (
+       SELECT count(*)::int AS total FROM parties p
+       ${where}
+     )
+     SELECT counted.total, page.*
+     FROM counted
+     LEFT JOIN LATERAL (
+       SELECT ${listColumns(columns)}
+       FROM parties p
+       INNER JOIN tenants t ON t.id = p.tenant_id
+       ${where}
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $5 OFFSET $6
+     ) page ON TRUE
+     ORDER BY page.created_at DESC, page.id DESC`,
     [...filters, query.pageSize, offset],
   );
 
-  const counted = await db.query<{ total: number }>(
-    `SELECT count(*)::int AS total
-     FROM parties p
-     ${where}`,
-    filters,
-  );
-
   return {
-    items: rows.rows.map(toListItem),
-    total: counted.rows[0]?.total ?? 0,
+    items: result.rows.filter((row) => row.id !== null).map(toListItem),
+    total: result.rows[0]?.total ?? 0,
   };
 }
