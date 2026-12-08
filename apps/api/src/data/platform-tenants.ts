@@ -327,6 +327,11 @@ export async function deletePlatformTenant(
   // 平台删除动作跨越所有公司；范围参数用于声明调用来源，只能由路由复核平台标记后构造。
   void scope;
   return db.transaction(async (tx) => {
+    // 两家公司可能有同一个成员。吊销改到更新用户之后，会话行不再顺带串行两个删除事务；
+    // 这里先串行删除公司，避免两个事务都误判还有剩余归属（加固-6b R1）。
+    await tx.query(
+      `SELECT pg_advisory_xact_lock(hashtext(current_schema()::text), hashtext('platform-tenants.delete'))`,
+    );
     const current = await lockPlatformTenant(tx, tenantId);
     if (current === null) {
       return { kind: 'notFound' } as const;

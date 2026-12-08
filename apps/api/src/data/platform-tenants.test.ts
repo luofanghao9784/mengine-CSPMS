@@ -55,7 +55,8 @@ describe('平台公司成员会话吊销锁序', () => {
 
   it('删除公司只更新失去全部归属的非平台账号，随后按用户 ID 顺序吊销会话', async () => {
     const { db, query } = mockTransaction();
-    query.mockResolvedValueOnce({ rows: [tenant], rowCount: 1 })
+    query.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [tenant], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [{ exists: false }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [
         { user_id: firstUserId, is_platform_admin: false },
@@ -70,7 +71,13 @@ describe('平台公司成员会话吊销锁序', () => {
       .mockResolvedValueOnce({ rows: [{ exists: true }], rowCount: 1 });
 
     expect(await deletePlatformTenant(db, scope, tenant.id)).toEqual({ kind: 'deleted' });
-    expect(query).toHaveBeenNthCalledWith(3, expect.stringMatching(/ ORDER BY tm\.user_id$/u), [tenant.id]);
+    const sqls = query.mock.calls.map(([sql]) => String(sql));
+    const deleteAt = sqls.findIndex((sql) => sql.startsWith('DELETE FROM tenants WHERE id = $1'));
+    const remainingAt = sqls.findIndex((sql) => sql.startsWith('SELECT EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1)'));
+    expect(deleteAt).toBeGreaterThan(-1);
+    expect(remainingAt).toBeGreaterThan(deleteAt);
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringMatching(/^SELECT pg_advisory_xact_lock/u), undefined);
+    expect(query).toHaveBeenNthCalledWith(4, expect.stringMatching(/ ORDER BY tm\.user_id$/u), [tenant.id]);
     const revokeSession = 'UPDATE auth_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL';
     expect(query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE '))).toEqual([
       ['UPDATE users SET is_active = FALSE, token_version = token_version + 1 WHERE id = $1', [firstUserId]],

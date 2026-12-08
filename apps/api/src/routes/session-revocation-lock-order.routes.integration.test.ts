@@ -4,6 +4,7 @@ import type { AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
+import { createTenant } from '../data/tenants.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
 import { createUser } from '../data/users.ts';
@@ -165,6 +166,49 @@ registerDatabaseSuite('CSP-381 会话吊销锁序', (database) => {
       expect(deleted.json()).toEqual({ id: member!.id, ok: true });
       expectRouteError(await authMe(app, token), 401, 'UNAUTHENTICATED');
       expect(await readAccount(db, user.id)).toEqual({ ...before, token_version: before.token_version + 1 });
+      expect(await readSession(db, user.id)).toEqual({ id: session.id, revoked_at: expect.any(Date) });
+    });
+  });
+  it('平台并发删除同一用户的两家公司时，最后一个删除事务停用账号且只递增一次版本', async () => {
+    const suffix = 'tenant_delete_shared_user';
+    await withPartyEditHarness(database, suffix, async ({ app, db, fixture }) => {
+      const first = await createTenant(db, '锁序回归甲公司（测试）');
+      const second = await createTenant(db, '锁序回归乙公司（测试）');
+      const { user } = await createTestStaff(db, [first.id, second.id]);
+      const token = await loginToken(app, user.phone);
+      expect((await authMe(app, token)).statusCode).toBe(200);
+      const before = await readAccount(db, user.id);
+      const session = await readSession(db, user.id);
+      expect(session.revoked_at).toBeNull();
+      const remove = (tenantId: string) => app.inject({
+        method: 'DELETE', url: `/platform/tenants/${tenantId}`, headers: headers(fixture.platformToken),
+      });
+
+      const requests: Promise<Response>[] = [];
+      const settled: Promise<unknown>[] = [];
+      await runWithTestCleanup(async (defer) => {
+        defer(async () => { await Promise.all(settled); });
+        const sessionLocker = await connectPg(databaseUrl(suffix));
+        defer(() => sessionLocker.end());
+        await sessionLocker.query('BEGIN');
+        defer(async () => { await sessionLocker.query('ROLLBACK'); });
+        const sessionLock = await sessionLocker.query<{ id: string; pid: number }>(
+          'SELECT id, pg_backend_pid() AS pid FROM auth_sessions WHERE id = $1 FOR UPDATE', [session.id]);
+        expect(sessionLock.rows.map((row) => row.id)).toEqual([session.id]);
+
+        const firstDelete = remove(first.id);
+        requests.push(firstDelete);
+        settled.push(Promise.allSettled([firstDelete]));
+        const firstPid = await waitForBlockedStatement(db, sessionLock.rows[0]!.pid, /^UPDATE auth_sessions/u);
+        const secondDelete = remove(second.id);
+        requests.push(secondDelete);
+        settled.push(Promise.allSettled([secondDelete]));
+        await waitForBlockedStatement(db, firstPid, /^SELECT pg_advisory_xact_lock/u);
+      });
+
+      expect((await Promise.all(requests)).map((response) => response.statusCode)).toEqual([204, 204]);
+      expectRouteError(await authMe(app, token), 401, 'UNAUTHENTICATED');
+      expect(await readAccount(db, user.id)).toEqual({ is_active: false, token_version: before.token_version + 1 });
       expect(await readSession(db, user.id)).toEqual({ id: session.id, revoked_at: expect.any(Date) });
     });
   });
