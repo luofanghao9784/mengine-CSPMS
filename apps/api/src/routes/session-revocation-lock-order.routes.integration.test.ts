@@ -4,7 +4,6 @@ import type { AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
 import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
-import { createTenant } from '../data/tenants.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
 import { createUser } from '../data/users.ts';
