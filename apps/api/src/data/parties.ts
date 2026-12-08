@@ -239,6 +239,25 @@ export async function findPartyById(
   return row === undefined ? null : toPartyRecord(row);
 }
 
+/**
+ * 工人写入事务先锁单位行，再写工人行。单位软删先以 FOR UPDATE 锁单位行，
+ * 再处理联系人检查和项目关联，对工人行只读。工人外键的 KEY SHARE 与此处的 FOR SHARE 兼容。
+ */
+export async function lockContractorPartyForWorker(
+  tx: Db,
+  scope: TenantScope,
+  partyId: string,
+): Promise<boolean> {
+  const deletedClause = (await partiesHasDeletedAt(tx)) ? ' AND deleted_at IS NULL' : '';
+  const result = await tx.query<{ id: string; type: PartyType }>(
+    `SELECT id, type FROM parties
+     WHERE tenant_id = $1 AND id = $2${deletedClause}
+     FOR SHARE`,
+    [scope.tenantId, partyId],
+  );
+  return result.rows[0]?.type === 'contractor';
+}
+
 export interface ListPartiesFilter {
   readonly type: PartyType;
   readonly search: string;
@@ -480,14 +499,22 @@ export async function syncPartyProjects(
   }
 
   if (uniqueIds.length > 0) {
-    const verified = await db.query<{ id: string }>(
-      `SELECT id FROM projects WHERE tenant_id = $1 AND id = ANY($2::uuid[])
-       ORDER BY id FOR KEY SHARE`,
-      [scope.tenantId, uniqueIds],
-    );
-    if (verified.rows.length !== uniqueIds.length) {
-      throw new DataError(DATA_ERROR_CODES.projectNotFound, '关联项目不存在或不属于当前公司');
+    const existingIds = await listPartyProjectIds(db, scope, partyId);
+    const addedIds = uniqueIds.filter((id) => !existingIds.has(id));
+    const retainedIds = uniqueIds.filter((id) => existingIds.has(id));
+
+    if (addedIds.length > 0) {
+      const verified = await db.query<{ id: string }>(
+        `SELECT id FROM projects WHERE tenant_id = $1 AND id = ANY($2::uuid[])
+         ORDER BY id FOR KEY SHARE`,
+        [scope.tenantId, addedIds],
+      );
+      if (verified.rows.length !== addedIds.length) {
+        throw new DataError(DATA_ERROR_CODES.projectNotFound, '关联项目不存在或不属于当前公司');
+      }
     }
+    // 保留项目只复核存在性，避免单位停用已锁项目成员时再等待硬删持有的项目锁。
+    await assertProjectsInTenant(db, scope, retainedIds);
   }
 
   await db.query(

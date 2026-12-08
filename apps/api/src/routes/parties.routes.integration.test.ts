@@ -1027,6 +1027,25 @@ describe('F-36 参建单位接口', () => {
       });
     });
 
+    it('CSP-376（测试）：同步新增项目后，另一事务仍可立即锁定保留项目行', async () => {
+      await withPartiesApp(database, 'sync_retained_project', async ({ db, fixture }) => {
+        const { tenantId, projectAId, projectBId } = fixture.tenantA;
+        const scope = tScope(tenantId);
+        const party = await createParty(db, scope, { type: 'contractor', name: '保留项目关联单位（测试）' });
+        await linkPartyToProject(db, pScope(tenantId, projectAId), party.id);
+
+        await db.transaction(async (tx) => {
+          await syncPartyProjects(tx, scope, party.id, [projectAId, projectBId]);
+          const retained = await db.query<{ id: string }>(
+            'SELECT id FROM projects WHERE tenant_id = $1 AND id = $2 FOR UPDATE NOWAIT',
+            [tenantId, projectAId],
+          );
+          expect(retained.rows).toEqual([{ id: projectAId }]);
+        });
+        expect(await listPartyProjectIds(db, scope, party.id)).toEqual(new Set([projectAId, projectBId]));
+      });
+    });
+
     it('并发硬删待同步项目时返回项目不存在并保留原关联', async () => {
       const suffix = 'sync_project_delete';
       await withPartiesApp(database, suffix, async ({ db, fixture }) => {
@@ -1073,17 +1092,22 @@ describe('F-36 参建单位接口', () => {
           expect(deleted.rows.map((row) => row.id)).toEqual([project.id]);
 
           let finished = false;
+          let waitingPid: number | undefined;
           pending = Promise.allSettled([
-            db.transaction((tx) => syncPartyProjects(tx, scope, party.id, [project.id])),
+            db.transaction(async (tx) => {
+              const backend = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+              waitingPid = backend.rows[0]?.pid;
+              await syncPartyProjects(tx, scope, party.id, [project.id]);
+            }),
           ]).finally(() => { finished = true; });
-          const deadline = performance.now() + 2_000;
+          const deadline = performance.now() + 10_000;
           let waitingQuery: string | undefined;
           while (!finished && waitingQuery === undefined && performance.now() < deadline) {
             const activity = await db.query<{ query: string }>(
               `SELECT query FROM pg_stat_activity
                WHERE datname = current_database() AND wait_event_type = 'Lock'
-                 AND $1::int = ANY(pg_blocking_pids(pid))`,
-              [deleted.rows[0]?.pid],
+                 AND pid = $1::int AND $2::int = ANY(pg_blocking_pids(pid))`,
+              [waitingPid, deleted.rows[0]?.pid],
             );
             waitingQuery = activity.rows[0]?.query;
           }
