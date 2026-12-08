@@ -25,7 +25,6 @@ import {
   changeUserPassword,
   findCredentialById,
   findCredentialByPhone,
-  findUserById,
   recordAuthEvent,
   updatePasswordHash,
 } from '../data/users.ts';
@@ -103,6 +102,25 @@ function assertNewPasswordPolicy(password: string): string | null {
 interface IssuedAuthSession {
   readonly token: string;
   readonly expiresAt: string;
+}
+
+class LoginCredentialChanged extends Error {}
+class LoginAccountDisabled extends Error {}
+
+async function findLoginBlock(db: Db, userId: string) {
+  // F-88：公司停用时吊销已有会话，登录时再检查是否还有可用公司。
+  if (await isLoginBlockedByDisabledTenants(db, userId)) {
+    return { code: ERROR_CODES.tenantDisabled, message: '所属公司已停用，请联系平台管理员' };
+  }
+  // PC-3：拒绝从未关联公司或项目的账号登录。
+  if (await isLoginBlockedByNoWorkspace(db, userId)) {
+    return { code: ERROR_CODES.noWorkspace, message: '当前账号未关联公司或项目，无法登录，请联系管理员' };
+  }
+  // F-97-7 / PC-57 ⑪：拒绝已失去最后一个可用归属的外部联系人登录。
+  if (await isLoginBlockedByNoEffectiveAffiliation(db, userId)) {
+    return { code: ERROR_CODES.noWorkspace, message: '当前账号暂无可用的参建单位归属，无法登录，请联系管理员' };
+  }
+  return null;
 }
 
 /** 签发令牌并写入服务端会话；登录与强制改密后重新签发共用同一套写法。 */
@@ -240,8 +258,16 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
-    const credentialBeforeSign = await findCredentialByPhone(db, phone);
-    if (credentialBeforeSign === null || !credentialBeforeSign.isActive) {
+    let credentialBeforeRehash;
+    try {
+      credentialBeforeRehash = verification.needsRehash ? await findCredentialById(db, credential.id) : null;
+    } catch (error) {
+      if (handleDbError(request, reply, error)) {
+        return;
+      }
+      throw error;
+    }
+    if (credentialBeforeRehash !== null && !credentialBeforeRehash.isActive) {
       reply
         .code(403)
         .type('application/json; charset=utf-8')
@@ -249,18 +275,16 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       return;
     }
 
+    let expectedPasswordHash = credential.passwordHash;
     if (verification.needsRehash) {
       try {
         const upgraded = await hashPassword(password, passwordPolicy);
-        const updated = await updatePasswordHash(
-          db,
-          credentialBeforeSign.id,
-          credentialBeforeSign.passwordHash,
-          upgraded,
-        );
-        if (!updated) {
+        const updated = await updatePasswordHash(db, credential.id, credential.passwordHash, upgraded);
+        if (updated) {
+          expectedPasswordHash = upgraded;
+        } else {
           deps.logger.warn(
-            { requestId: request.id, userId: credentialBeforeSign.id },
+            { requestId: request.id, userId: credential.id },
             'login password rehash skipped',
           );
         }
@@ -268,7 +292,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         deps.logger.error(
           {
             requestId: request.id,
-            userId: credentialBeforeSign.id,
+            userId: credential.id,
             errorName: error instanceof Error ? error.name : 'unknown',
           },
           'login password rehash failed',
@@ -276,107 +300,87 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       }
     }
 
-    const user = await findUserById(db, credentialBeforeSign.id);
-    if (user === null) {
-      reply
-        .code(401)
-        .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
-      return;
-    }
-
-    // F-88：公司停用后，其成员既有的服务端会话已在停用接口里吊销，这里再挡住重新登录。
-    // 立达停用公司后成员仍可登录（有意不同：安全加固）。
-    let loginBlocked;
+    let login;
     try {
-      loginBlocked = await isLoginBlockedByDisabledTenants(db, user.id);
-    } catch (error) {
-      if (handleDbError(request, reply, error)) {
-        return;
-      }
-      throw error;
-    }
-    if (loginBlocked) {
-      reply
-        .code(403)
-        .type('application/json; charset=utf-8')
-        .send(buildErrorBody(ERROR_CODES.tenantDisabled, '所属公司已停用，请联系平台管理员', request.id));
-      return;
-    }
-
-    // PC-3：口令已通过，但账号从未关联任何公司或项目，不签发令牌、不落空工作区。
-    // 与 F-88 门闸同位置：在 clearLoginFailuresForPhone 之前，失败计数既不清除也不增加。
-    let noWorkspaceBlocked;
-    try {
-      noWorkspaceBlocked = await isLoginBlockedByNoWorkspace(db, user.id);
-    } catch (error) {
-      if (handleDbError(request, reply, error)) {
-        return;
-      }
-      throw error;
-    }
-    if (noWorkspaceBlocked) {
-      reply
-        .code(403)
-        .type('application/json; charset=utf-8')
-        .send(
-          buildErrorBody(
-            ERROR_CODES.noWorkspace,
-            '当前账号未关联公司或项目，无法登录，请联系管理员',
-            request.id,
-          ),
+      const block = await findLoginBlock(db, credential.id);
+      login = await db.transaction(async (tx) => {
+        // 按验密时的用户 ID 加锁，直到会话写入完成；凭据变动优先于门闸结果。
+        const { rows: [current] } = await tx.query<{
+          id: string;
+          phone: string;
+          password_hash: string;
+          token_version: number;
+          is_active: boolean;
+          display_name: string;
+          must_change_password: boolean;
+        }>(
+          `SELECT id, phone, password_hash, token_version, is_active, display_name, must_change_password
+           FROM users WHERE id = $1 FOR SHARE`,
+          [credential.id],
         );
-      return;
-    }
+        if (current !== undefined && !current.is_active) {
+          // 与改动前口径一致：验密后被停用仍回 403 ACCOUNT_DISABLED。
+          throw new LoginAccountDisabled();
+        }
+        if (
+          current === undefined ||
+          current.phone !== credential.phone ||
+          current.password_hash !== expectedPasswordHash ||
+          current.token_version !== credential.tokenVersion
+        ) {
+          throw new LoginCredentialChanged();
+        }
+        if (block !== null) {
+          return { block };
+        }
 
-    // F-97-7 / PC-57 ⑪：外部联系人最后一个可用归属（单位停用/软删、联系人停用/软删）
-    // 消失后不能再登录。与上一道门闸同位置：失败计数既不清除也不增加，不签令牌、不建会话。
-    let affiliationBlocked;
-    try {
-      affiliationBlocked = await isLoginBlockedByNoEffectiveAffiliation(db, user.id);
+        const issued = await issueAuthSession(
+          tx,
+          deps,
+          credential.id,
+          credential.tokenVersion,
+          remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
+        );
+        await clearLoginFailuresForPhone(tx, phone);
+        return {
+          issued,
+          mustChangePassword: current.must_change_password,
+          user: { id: current.id, displayName: current.display_name },
+        };
+      });
     } catch (error) {
+      if (error instanceof LoginAccountDisabled) {
+        reply
+          .code(403)
+          .type('application/json; charset=utf-8')
+          .send(buildErrorBody(ERROR_CODES.accountDisabled, '账号已停用，请联系公司管理员', request.id));
+        return;
+      }
+      if (error instanceof LoginCredentialChanged) {
+        reply
+          .code(401)
+          .type('application/json; charset=utf-8')
+          .send(buildErrorBody(ERROR_CODES.invalidCredentials, INVALID_CREDENTIALS_MESSAGE, request.id));
+        return;
+      }
       if (handleDbError(request, reply, error)) {
         return;
       }
       throw error;
     }
-    if (affiliationBlocked) {
+    if (login.block !== undefined) {
       reply
         .code(403)
         .type('application/json; charset=utf-8')
-        .send(
-          buildErrorBody(
-            ERROR_CODES.noWorkspace,
-            '当前账号暂无可用的参建单位归属，无法登录，请联系管理员',
-            request.id,
-          ),
-        );
+        .send(buildErrorBody(login.block.code, login.block.message, request.id));
       return;
-    }
-
-    await clearLoginFailuresForPhone(db, phone);
-
-    let issued: IssuedAuthSession;
-    try {
-      issued = await issueAuthSession(
-        db,
-        deps,
-        user.id,
-        user.tokenVersion,
-        remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
-      );
-    } catch (error) {
-      if (handleDbError(request, reply, error)) {
-        return;
-      }
-      throw error;
     }
 
     reply.type('application/json; charset=utf-8').send({
-      token: issued.token,
-      expiresAt: issued.expiresAt,
-      mustChangePassword: user.mustChangePassword,
-      user: { id: user.id, displayName: user.displayName },
+      token: login.issued.token,
+      expiresAt: login.issued.expiresAt,
+      mustChangePassword: login.mustChangePassword,
+      user: login.user,
     });
   });
 

@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../app.ts';
+import * as passwords from '../auth/password.ts';
 import { hashPassword } from '../auth/password.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
@@ -15,7 +16,6 @@ import {
 } from '../db/test-support.ts';
 import { createDb } from '../data/db.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
-import * as usersData from '../data/users.ts';
 import { createUser } from '../data/users.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
 import {
@@ -25,6 +25,12 @@ import {
 
 const TEST_PASSWORD = '测试-口令-仅用例';
 const TEST_PASSWORD_NEW = '测试-新口令-仅用例';
+const LOW_COST_POLICY = {
+  memoryCost: 8_192,
+  timeCost: 1,
+  parallelism: 1,
+  outputLen: 32,
+} as const;
 
 const STRICT_RATE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -148,6 +154,7 @@ describe('F-19 登录限流', () => {
       run: (ctx: {
         app: ReturnType<typeof buildApp>['app'];
         db: ReturnType<typeof createDb>;
+        dbUrl: string;
         phone: string;
         phone2: string;
       }) => Promise<void>,
@@ -164,7 +171,7 @@ describe('F-19 登录限流', () => {
       try {
         await setup(url, phone, phone2);
         await grantDefaultCompanyMemberships(url);
-        await run({ app: handle.app, db, phone, phone2 });
+        await run({ app: handle.app, db, dbUrl: url, phone, phone2 });
       } finally {
         await handle.app.close();
         await handle.database.close();
@@ -483,41 +490,118 @@ describe('F-19 登录限流', () => {
     );
 
     it(
-      '登录中途被停用：403 ACCOUNT_DISABLED，不签发令牌',
+      '登录中途被停用：403 ACCOUNT_DISABLED，不签发令牌或创建会话',
       async () => {
-        const realFind = usersData.findCredentialByPhone;
-        let callIndex = 0;
-
-        vi.spyOn(usersData, 'findCredentialByPhone').mockImplementation(async (db, p) => {
-          callIndex += 1;
-          const row = await realFind(db, p);
-          if (callIndex === 2 && row !== null) {
-            return { ...row, isActive: false };
-          }
-          return row;
-        });
-
+        const phone = '19900000383';
         await withHarness(
           'mid_disable',
           STRICT_RATE_ENV,
-          async (dbUrl, phone) => {
+          async (dbUrl) => {
             const db = createDb(dbUrl);
             try {
               const hash = await hashPassword(TEST_PASSWORD);
-              await createUser(db, { phone, displayName: '测试-竞态（演示）', passwordHash: hash });
+              await createUser(db, { phone, displayName: '登录途中停用用户（测试）', passwordHash: hash });
             } finally {
               await db.close();
             }
           },
-          async ({ app, phone }) => {
-            const res = await app.inject({
+          async ({ app, db, dbUrl }) => {
+            const writer = createDb(dbUrl);
+            const verifyPassword = passwords.verifyPassword;
+            try {
+              vi.spyOn(passwords, 'verifyPassword').mockImplementationOnce(async (...args) => {
+                const verified = await verifyPassword(...args);
+                const disabled = await writer.query('UPDATE users SET is_active = FALSE WHERE phone = $1', [phone]);
+                expect(disabled.rowCount).toBe(1);
+                return verified;
+              });
+              const res = await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                payload: { phone, password: TEST_PASSWORD },
+              });
+              expect(res.statusCode).toBe(403);
+              expect(res.json<{ code: string }>().code).toBe('ACCOUNT_DISABLED');
+              expect(res.body).not.toMatch(/"token"\s*:/u);
+              const sessions = await db.query('SELECT user_id FROM auth_sessions');
+              expect(sessions.rows).toEqual([]);
+            } finally {
+              await writer.close();
+            }
+          },
+        );
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
+      '登录中途被停用且需要重哈希：403 ACCOUNT_DISABLED，凭据和失败计数保持原值',
+      async () => {
+        const phone = '19900000384';
+        await withHarness(
+          'mid_disable_rehash',
+          STRICT_RATE_ENV,
+          async (dbUrl) => {
+            const db = createDb(dbUrl);
+            try {
+              const hash = await hashPassword(TEST_PASSWORD, LOW_COST_POLICY);
+              await createUser(db, { phone, displayName: '登录途中停用低参数用户（测试）', passwordHash: hash });
+            } finally {
+              await db.close();
+            }
+          },
+          async ({ app, db, dbUrl }) => {
+            const failed = await app.inject({
               method: 'POST',
               url: '/auth/login',
-              payload: { phone, password: TEST_PASSWORD },
+              payload: { phone, password: '测试-错' },
             });
-            expect(res.statusCode).toBe(403);
-            expect(res.json<{ code: string }>().code).toBe('ACCOUNT_DISABLED');
-            expect(res.body).not.toMatch(/"token"\s*:/u);
+            expect(failed.statusCode).toBe(401);
+
+            const attemptsSql = 'SELECT key_type, fail_count FROM login_attempts ORDER BY key_type';
+            const attemptsBefore = await db.query(attemptsSql);
+            expect(attemptsBefore.rows).toEqual([
+              { key_type: 'ip', fail_count: 1 },
+              { key_type: 'phone', fail_count: 1 },
+            ]);
+            const credentialSql = 'SELECT password_hash, updated_at::text FROM users WHERE phone = $1';
+            const before = await db.query(credentialSql, [phone]);
+            expect(before.rows).toHaveLength(1);
+
+            const writer = createDb(dbUrl);
+            const verifyPassword = passwords.verifyPassword;
+            try {
+              vi.spyOn(passwords, 'verifyPassword').mockImplementationOnce(async (...args) => {
+                const verified = await verifyPassword(...args);
+                expect(verified).toEqual({ ok: true, needsRehash: true });
+                await writer.transaction(async (tx) => {
+                  // 隔离停用操作自身的时间戳更新，提交前恢复触发器以捕获登录写入。
+                  await tx.query('ALTER TABLE users DISABLE TRIGGER users_set_updated_at');
+                  const disabled = await tx.query('UPDATE users SET is_active = FALSE WHERE phone = $1', [phone]);
+                  expect(disabled.rowCount).toBe(1);
+                  await tx.query('ALTER TABLE users ENABLE TRIGGER users_set_updated_at');
+                });
+                return verified;
+              });
+              const res = await app.inject({
+                method: 'POST',
+                url: '/auth/login',
+                payload: { phone, password: TEST_PASSWORD },
+              });
+              expect(res.statusCode).toBe(403);
+              const body = res.json<{ code: string; message: string }>();
+              expect(body.code).toBe('ACCOUNT_DISABLED');
+              expect(body.message).toBe('账号已停用，请联系公司管理员');
+              expect(body).not.toHaveProperty('token');
+              const sessions = await db.query('SELECT user_id FROM auth_sessions');
+              expect(sessions.rows).toEqual([]);
+              const after = await db.query(credentialSql, [phone]);
+              expect(after.rows).toEqual(before.rows);
+              const attemptsAfter = await db.query(attemptsSql);
+              expect(attemptsAfter.rows).toEqual(attemptsBefore.rows);
+            } finally {
+              await writer.close();
+            }
           },
         );
       },
