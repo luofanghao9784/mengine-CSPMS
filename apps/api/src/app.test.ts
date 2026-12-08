@@ -392,10 +392,12 @@ describe('访问日志', () => {
   it('遮住访问日志和 404 提示 URL 里的手机号', async () => {
     const { handle, logText, logEntries } = makeApp();
 
-    await handle.app.inject({
+    const rosterResponse = await handle.app.inject({
       method: 'GET',
       url: `/platform/party-accounts?type=owner&name=${FAKE_PHONE}`,
     });
+    expect(rosterResponse.statusCode).toBe(503);
+    expect(rosterResponse.json<{ code: string }>().code).toBe('DATABASE_UNAVAILABLE');
     expect(logText()).not.toContain(FAKE_PHONE);
     expect(logText()).toContain('***');
 

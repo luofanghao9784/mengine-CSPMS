@@ -40,6 +40,7 @@ import {
   seedAccessFixture,
   type AccessFixture,
 } from './access-test-seed.ts';
+import { runWithTestCleanup } from './test-cleanup.test-support.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -385,30 +386,20 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
     ): Promise<void> {
       const schema = `${config.schema}_${tag}`;
       const url = withSchema(config.migrationUrl, schema);
-      await createSchema(config.migrationUrl, schema);
-      try {
+      await runWithTestCleanup(async (deferCleanup) => {
+        deferCleanup(() => dropSchema(config.migrationUrl, schema));
+        await createSchema(config.migrationUrl, schema);
         expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
         const db = createDb(url);
-        try {
-          const logs: string[] = [];
-          const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
-          try {
-            await handle.app.ready();
-            const fixture = await seedAccessFixture(db);
-            await run({ app: handle.app, appDb: db, fixture, logs });
-          } finally {
-            try {
-              await handle.app.close();
-            } finally {
-              await handle.database.close();
-            }
-          }
-        } finally {
-          await db.close();
-        }
-      } finally {
-        await dropSchema(config.migrationUrl, schema);
-      }
+        deferCleanup(() => db.close());
+        const logs: string[] = [];
+        const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
+        deferCleanup(() => handle.database.close());
+        deferCleanup(() => handle.app.close());
+        await handle.app.ready();
+        const fixture = await seedAccessFixture(db);
+        await run({ app: handle.app, appDb: db, fixture, logs });
+      });
     }
 
     async function listPage(
@@ -533,6 +524,40 @@ describe('F-90-1 平台跨租户参建单位只读名册', () => {
         expect(seen).toHaveLength(total);
         expect(new Set(seen).size).toBe(total);
         expect([...seen].sort()).toStrictEqual([...expectedContractorIds].sort());
+      });
+    });
+
+    it('名册开户状态：唯一联系人停用仍为 opened，软删则为 unopened', async () => {
+      await withHarness('roster_inactive_contact', async (h) => {
+        const seed = await seedParties(h.appDb, h.fixture);
+        const { tenantId } = h.fixture.tenantA;
+        const scope = tScope(tenantId);
+        const party = await createParty(h.appDb, scope, {
+          type: 'owner',
+          name: `${TAG}-建设单位唯一联系人已停用`,
+        });
+        const user = await createUser(h.appDb, {
+          phone: nextUniqueTestPhone(),
+          displayName: `${TAG}-已停用未软删联系人`,
+          passwordHash: await hashPassword(ACCESS_TEST_PASSWORD),
+        });
+        await addTenantMember(h.appDb, scope, {
+          userId: user.id,
+          kind: 'external',
+          partyId: party.id,
+          isActive: false,
+        });
+
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const response = await listPage(h, token, {
+          type: 'owner', tenantId, name: `${TAG}-建设单位唯一联系人`,
+        });
+        expect(response.statusCode).toBe(200);
+        const { items, total } = response.json<ListBody>();
+        expect(total).toBe(2);
+        expect(items.find((item) => item.id === party.id)?.accountStatus).toBe('opened');
+        const ownerWithDeletedContact = items.find((item) => item.id === seed.byId.ownerWithDeletedContact?.id);
+        expect(ownerWithDeletedContact?.accountStatus).toBe('unopened');
       });
     });
 
