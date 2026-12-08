@@ -215,7 +215,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   const [actionError, setActionError] = useState<string | undefined>()
 
   const [formOpen, setFormOpen] = useState(false)
-  const [editing, setEditing] = useState<PartyListItem | null>(null)
+  const [editing, setEditing] = useState<(PartyListItem & { readonly listLevel: PartyListItem["level"] }) | null>(null)
   const [values, setValues] = useState<FormDialogValues>(() => emptyValues())
   const formTenantId = values.tenant ?? ""
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([])
@@ -249,9 +249,14 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     readonly loading: boolean
     readonly error?: string
   } | null>(null)
-  const expandRequestRef = useRef(0)
+  const expandRequestRef = useRef<{ readonly party: PartyListItem } | null>(null)
+  const collapseExpanded = (party?: PartyListItem) => {
+    if (party !== undefined && expandRequestRef.current?.party.id !== party.id) return
+    expandRequestRef.current = null
+    setExpanded(null)
+  }
 
-  // 详情请求序号；新增、改点另一行、切 tab、关闭表单都会推进序号，使在途详情响应失效。
+  // 编辑详情请求序号只用于作废在途响应，不改动已打开的表单。
   const detailRequestRef = useRef(0)
   const invalidateDetailRequest = () => {
     detailRequestRef.current += 1
@@ -338,16 +343,15 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     if (fixedType !== undefined) return
     if (!isPartyType(value)) return
     invalidateDetailRequest()
-    expandRequestRef.current += 1
-    setExpanded(null)
+    collapseExpanded()
     setTab(value)
     setPage(1)
     setActionError(undefined)
   }
 
   const handleTenantFilterChange = (value: string) => {
-    expandRequestRef.current += 1
-    setExpanded(null)
+    invalidateDetailRequest()
+    collapseExpanded()
     setTenantFilter(value)
     setPage(1)
     setActionError(undefined)
@@ -357,22 +361,20 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    expandRequestRef.current += 1
-    setExpanded(null)
+    collapseExpanded()
     setSearch(searchInput.trim())
     setPage(1)
   }
 
   const handlePageChange = (nextPage: number) => {
-    expandRequestRef.current += 1
-    setExpanded(null)
+    invalidateDetailRequest()
+    collapseExpanded()
     setPage(nextPage)
   }
 
   const openCreate = () => {
     invalidateDetailRequest()
-    expandRequestRef.current += 1
-    setExpanded(null)
+    collapseExpanded()
     setEditing(null)
     setValues(emptyValues())
     setSelectedProjectIds([])
@@ -396,8 +398,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   const openEdit = async (row: PartyListItem) => {
     const requestId = detailRequestRef.current + 1
     detailRequestRef.current = requestId
-    expandRequestRef.current += 1
-    setExpanded(null)
+    collapseExpanded()
     setActionError(undefined)
     if (platformMode && !row.tenantId) {
       setActionError("缺少目标公司")
@@ -405,15 +406,18 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     }
     // 编辑必须用详情回填真实资料；详情失败（含 404）不开空表单。
     const result = await api.detail(row.id, row.type, row.tenantId)
-    // 等待期间用户已新增、改点另一行、切 tab 或关闭表单时，过期响应一律丢弃。
     if (detailRequestRef.current !== requestId) return
     if (!result.ok) {
       setActionError(errorMessage(result.error))
       return
     }
     const party = result.data.party
-    // 名册提供单位归属，详情提供可编辑资料。
-    setEditing(platformMode ? { ...party, tenantId: row.tenantId, tenantName: row.tenantName } : party)
+    // 保留打开时的名册级别，表单资料仍以详情为准。
+    setEditing({
+      ...party,
+      ...(platformMode ? { tenantId: row.tenantId, tenantName: row.tenantName } : {}),
+      listLevel: row.level,
+    })
     setValues(valuesFromRow(party))
     setSelectedProjectIds([...party.projectIds])
     setFormActive(party.isActive)
@@ -554,6 +558,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
           editing, formValues, selectedProjectIds, authorityRegionCodes, platformMode ? undefined : formActive,
         )
     if (editing !== null && Object.keys(editPayload).length === 0) {
+      if (editing.type === "authority" && editing.level !== editing.listLevel) {
+        setFormError(
+          `主管部门级别与名册不一致（名册：${levelText(editing.listLevel)}，详情：${levelText(editing.level)}），请刷新名册后重新编辑。`,
+        )
+        return false
+      }
       return undefined
     }
     if (platformMode && formType === "authority") {
@@ -629,6 +639,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       setActionError(errorMessage(result.error))
       return
     }
+    collapseExpanded(row)
     setActionError(undefined)
     refresh()
   }
@@ -660,6 +671,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       setDeactivateError(errorMessage(result.error))
       return
     }
+    collapseExpanded(deactivateTarget)
     setDeactivateTarget(null)
     setDeactivateError(undefined)
     setActionError(undefined)
@@ -677,17 +689,17 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     }
     setDeleteTarget(null)
     setDeleteError(undefined)
-    if (expanded?.party.id === deleteTarget.id) setExpanded(null)
+    collapseExpanded(deleteTarget)
     refresh()
   }
 
   /** 展开某一行的联系人账号面板；再次点击同一行收起。 */
   const loadExpanded = async (row: PartyListItem) => {
-    const requestId = expandRequestRef.current + 1
-    expandRequestRef.current = requestId
+    const request = { party: row }
+    expandRequestRef.current = request
     setExpanded({ party: row, detail: null, loading: true })
     const result = await api.detail(row.id, row.type, row.tenantId)
-    if (expandRequestRef.current !== requestId) return
+    if (expandRequestRef.current !== request) return
     if (!result.ok) {
       setExpanded({
         party: row,
@@ -702,8 +714,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
 
   const toggleExpanded = (row: PartyListItem) => {
     if (expanded?.party.id === row.id) {
-      expandRequestRef.current += 1
-      setExpanded(null)
+      collapseExpanded()
       return
     }
     void loadExpanded(row)
@@ -714,22 +725,18 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
    * 一次性口令弹窗、批量删除逐行结果与勾选状态。
    */
   const reloadExpanded = async () => {
-    if (expanded === null) return
-    const current = expanded
-    const requestId = expandRequestRef.current + 1
-    expandRequestRef.current = requestId
-    const result = await api.detail(current.party.id, current.party.type, current.party.tenantId)
-    if (expandRequestRef.current !== requestId) return
+    if (expanded === null || expandRequestRef.current?.party !== expanded.party) return
+    const { party } = expanded
+    const request = { party }
+    expandRequestRef.current = request
+    const result = await api.detail(party.id, party.type, party.tenantId)
+    if (expandRequestRef.current !== request) return
     if (!result.ok) {
-      setExpanded({
-        party: current.party,
-        detail: current.detail,
-        loading: false,
-        error: errorMessage(result.error),
-      })
+      const error = errorMessage(result.error)
+      setExpanded((current) => current === null ? current : { ...current, loading: false, error })
       return
     }
-    setExpanded({ party: current.party, detail: result.data, loading: false })
+    setExpanded({ party, detail: result.data, loading: false })
   }
 
   const columns = useMemo<ListColumn<PartyListItem>[]>(() => {
@@ -964,6 +971,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                   accounts={expanded.detail.accounts}
                   legacyContact={expanded.detail.legacyContact}
                   partyProjects={expanded.detail.projects}
+                  reloadError={expanded.error}
                   canManage={canManage}
                   canResetPassword={canResetContactPassword}
                   api={api}

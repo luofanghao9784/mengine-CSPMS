@@ -51,6 +51,7 @@ export interface PartyAccountListProps {
   readonly legacyContact: PartyDetailLegacyContact | null
   /** 本单位已关联项目（建设/施工候选上限）。 */
   readonly partyProjects: readonly PartyAccountListProject[]
+  readonly reloadError?: string
   readonly canManage: boolean
   /** 联系人重置口令能力。 */
   readonly canResetPassword?: boolean
@@ -101,6 +102,7 @@ export function PartyAccountList({
   accounts,
   legacyContact,
   partyProjects,
+  reloadError,
   canManage,
   canResetPassword = true,
   api,
@@ -292,6 +294,12 @@ export function PartyAccountList({
           </Button>
         ) : null}
       </div>
+
+      {reloadError !== undefined ? (
+        <p role="alert" className="text-xs text-destructive">
+          联系人账号刷新失败：{reloadError}
+        </p>
+      ) : null}
 
       {accounts.length === 0 ? (
         <p className="text-sm text-muted-foreground">未开户</p>
