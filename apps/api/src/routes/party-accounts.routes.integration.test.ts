@@ -1089,6 +1089,45 @@ describe('需要真实数据库：F-97-9 联系人开户与资料编辑', () => 
       },
       DATABASE_INTEGRATION_TIMEOUT_MS,
     );
+
+    it('全局账号停用但联系人关系启用时，改名返回 ACCOUNT_DISABLED', async () => {
+      await withAccountsApp(database, 'global_account_disabled', async ({ db, handle, fixture }) => {
+        const { tenantId, ownerPhone } = fixture.tenantA;
+        const token = await loginToken(handle.app, ownerPhone);
+        const party = await createParty(db, tScope(tenantId), {
+          type: 'owner',
+          name: '（测试）全局账号停用单位',
+        });
+        const name = '（测试）全局账号停用联系人';
+        const phone = nextUniqueTestPhone();
+        const { account } = await openContact(handle, token, tenantId, party.id, 'owner', { name, phone });
+        await db.query('UPDATE users SET is_active = FALSE WHERE phone = $1', [phone]);
+
+        const response = await handle.app.inject({
+          method: 'PATCH',
+          url: `/company/parties/${party.id}/contacts/${account.memberId}?type=owner`,
+          headers: headers(token, tenantId),
+          payload: { name: '（测试）全局账号停用后改名' },
+        });
+        expect(response.statusCode).toBe(409);
+        const body = response.json<{ code: string; message: string }>();
+        expect(body.code).toBe('ACCOUNT_DISABLED');
+        expect(body.message).toBe('该联系人当前不可用');
+
+        const { rows } = await db.query<{
+          display_name: string;
+          user_active: boolean;
+          member_active: boolean;
+        }>(
+          `SELECT u.display_name, u.is_active AS user_active, m.is_active AS member_active
+           FROM tenant_members m JOIN users u ON u.id = m.user_id
+           WHERE m.tenant_id = $1 AND m.id = $2`,
+          [tenantId, account.memberId],
+        );
+        expect(rows).toEqual([{ display_name: name, user_active: false, member_active: true }]);
+      });
+    });
+
   it(
       '联系电话 5–20 位且至少含 1 位数字：开户/改号/首联系人三处边界一致（#339）',
       async () => {

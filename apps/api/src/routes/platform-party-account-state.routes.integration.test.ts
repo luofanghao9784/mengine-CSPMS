@@ -11,7 +11,7 @@
  * 停用目标公司 404；body 多余字段 400；权限矩阵（未登录 401、公司管理员/外部联系人/
  * 普通员工 403、纯平台管理员成功）；响应与日志不含明文手机号、口令或口令摘要。
  *
- * 初始化（建 schema、迁移、`app.ready()`）一律在 `try/finally` 内，失败也清理 schema
+ * 初始化（建 schema、迁移、`app.ready()`）由测试清理助手包裹，失败也清理 schema
  * （issue#371 第 7 条）；失败路径比较失败前后完整快照（issue#371 第 6 条）。
  * 本机没有测试库时由 `registerDatabaseSuite` 明确跳过，不在用例里写 skip。
  */
@@ -251,6 +251,24 @@ async function createPartyRecord(
     contactPhone,
   });
   return { id: party.id };
+}
+
+async function seedHistoricalDeletedParty(h: Harness) {
+  const { tenantId, projectAId } = h.fixture.tenantA;
+  const party = await createPartyRecord(h.appDb, tenantId, 'contractor', `${TAG}-历史软删单位`);
+  const contact = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-历史联系人`);
+  const projectScope = pScope(tenantId, projectAId);
+  await linkPartyToProject(h.appDb, projectScope, party.id);
+  const projectMember = await addProjectMember(h.appDb, projectScope, {
+    tenantMemberId: contact.memberId, position: 'external',
+  });
+  const contactToken = await loginToken(h.app, contact.phone);
+  // 直接造历史数据，现行单位软删入口会拒绝仍有未软删联系人的单位。
+  await h.appDb.query(
+    'UPDATE parties SET is_active = FALSE, deleted_at = NOW() WHERE tenant_id = $1 AND id = $2',
+    [tenantId, party.id],
+  );
+  return { party, contact, projectMember, contactToken };
 }
 
 async function count(
@@ -750,19 +768,7 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
       await withHarness(database, 'historical_deleted_party', async (h) => {
         const { tenantId, projectAId } = h.fixture.tenantA;
         const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
-        const party = await createPartyRecord(h.appDb, tenantId, 'contractor', `${TAG}-历史软删单位`);
-        const contact = await createExternalContact(h.appDb, tenantId, party.id, `${TAG}-历史联系人`);
-        const projectScope = pScope(tenantId, projectAId);
-        await linkPartyToProject(h.appDb, projectScope, party.id);
-        const projectMember = await addProjectMember(h.appDb, projectScope, {
-          tenantMemberId: contact.memberId, position: 'external',
-        });
-        await loginToken(h.app, contact.phone);
-        // 直接造历史数据，现行单位软删入口会拒绝仍有未软删联系人的单位。
-        await h.appDb.query(
-          'UPDATE parties SET is_active = FALSE, deleted_at = NOW() WHERE tenant_id = $1 AND id = $2',
-          [tenantId, party.id],
-        );
+        const { party, contact, projectMember } = await seedHistoricalDeletedParty(h);
 
         const before = await partyStateSnapshot(h.appDb, tenantId, party.id);
         const sessionBefore = await sessionState(h.appDb, contact.userId);
@@ -802,6 +808,40 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
             state: { tokenVersion: sessionBefore.tokenVersion + 1, revoked: [true] },
           }],
         });
+      });
+    });
+
+    it('历史软删单位下的联系人可停用，停用项目岗位并吊销会话', async () => {
+      await withHarness(database, 'historical_deleted_contact_off', async (h) => {
+        const { tenantId } = h.fixture.tenantA;
+        const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
+        const { party, contact, projectMember, contactToken } = await seedHistoricalDeletedParty(h);
+        const before = await partyStateSnapshot(h.appDb, tenantId, party.id);
+        const sessionBefore = await sessionState(h.appDb, contact.userId);
+        expect(before.party).toEqual({ is_active: false, deleted_at: expect.any(Date) });
+        expect(before.members).toEqual([{
+          id: contact.memberId, user_id: contact.userId, is_active: true, deleted_at: null,
+        }]);
+        expect(before.projectMembers).toMatchObject([{ id: projectMember.id, is_active: true }]);
+        expect(sessionBefore.revoked).toEqual([false]);
+
+        const response = await inject(h, 'PATCH', contactStatusUrl(party.id, contact.memberId, {
+          type: 'contractor', tenantId,
+        }), { token, payload: { isActive: false } });
+        expect(response.statusCode).toBe(200);
+        expect(response.json<{ account: AccountBody }>().account).toMatchObject({
+          memberId: contact.memberId, isActive: false,
+        });
+        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual({
+          ...before,
+          members: [{ id: contact.memberId, user_id: contact.userId, is_active: false, deleted_at: null }],
+          projectMembers: before.projectMembers.map((position) => ({ ...position, is_active: false })),
+          sessions: [{
+            userId: contact.userId,
+            state: { tokenVersion: sessionBefore.tokenVersion + 1, revoked: [true] },
+          }],
+        });
+        await expectUnauthenticated(h, contactToken);
       });
     });
 
@@ -1188,7 +1228,8 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
         const { tenantId: tenantA } = h.fixture.tenantA;
         const { tenantId: tenantB } = h.fixture.tenantB;
         const token = await loginToken(h.app, h.fixture.users.platformAdmin.phone);
-        const partyA = await createPartyRecord(h.appDb, tenantA, 'owner', `${TAG}-矩阵甲单位`);
+        const partyAName = `${TAG}-矩阵甲单位`;
+        const partyA = await createPartyRecord(h.appDb, tenantA, 'owner', partyAName);
         const contactA = await createExternalContact(h.appDb, tenantA, partyA.id, `${TAG}-矩阵甲联系人`);
         const projectA = pScope(tenantA, h.fixture.tenantA.projectAId);
         await linkPartyToProject(h.appDb, projectA, partyA.id);
@@ -1467,6 +1508,13 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
           expect(response.json<ErrorBody>().code).toBe('INVALID_REQUEST');
           expect(await partyStateSnapshot(h.appDb, tenantA, partyA.id)).toEqual(partyASnapshot);
           expect(await partyStateSnapshot(h.appDb, tenantB, partyB.id)).toEqual(partyBSnapshot);
+          if ('name' in entry.payload) {
+            const { rows } = await h.appDb.query<{ name: string }>(
+              'SELECT name FROM parties WHERE tenant_id = $1 AND id = $2',
+              [tenantA, partyA.id],
+            );
+            expect(rows).toEqual([{ name: partyAName }]);
+          }
         }
         const partyStillOk = await inject(h, 'PATCH', partyStatusUrl(partyA.id, {
           type: 'owner',
@@ -1569,6 +1617,10 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
             payload: entry.payload,
           });
           expect(anonymous.statusCode).toBe(401);
+          expect(
+            await partyStateSnapshot(h.appDb, tenantId, party.id),
+            `${entry.method} ${entry.url}`,
+          ).toEqual(snapshotBeforeDenials);
         }
         const denials: ReadonlyArray<{ readonly label: string; readonly token: string }> = [
           { label: '公司管理员', token: companyAdminToken },
@@ -1583,10 +1635,12 @@ describe('F-90-3 平台越租户启停、软删参建单位与联系人', () => 
               payload: entry.payload,
             });
             expect(response.statusCode).toBe(403);
+            expect(
+              await partyStateSnapshot(h.appDb, tenantId, party.id),
+              `${denial.label} ${entry.method} ${entry.url}`,
+            ).toEqual(snapshotBeforeDenials);
           }
         }
-        // 被拒的请求一个字段都没写：快照（含会话）完全一致。
-        expect(await partyStateSnapshot(h.appDb, tenantId, party.id)).toEqual(snapshotBeforeDenials);
 
         // 纯平台管理员（无任何公司成员关系）四个入口全部成功。
         const off = await inject(h, 'PATCH', partyStatusUrl(party.id, {

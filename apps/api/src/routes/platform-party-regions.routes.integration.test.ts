@@ -34,6 +34,7 @@ import {
   seedAccessFixture,
   type AccessFixture,
 } from './access-test-seed.ts';
+import { runWithTestCleanup } from './test-cleanup.test-support.ts';
 
 const BASE_ENV: ApiEnv = {
   APP_ENV: 'test',
@@ -109,30 +110,20 @@ describe('F-90-4 平台侧主管部门地区级联选项', () => {
     ): Promise<void> {
       const schema = `${config.schema}_${tag}`;
       const url = withSchema(config.migrationUrl, schema);
-      await createSchema(config.migrationUrl, schema);
-      try {
+      await runWithTestCleanup(async (deferCleanup) => {
+        deferCleanup(() => dropSchema(config.migrationUrl, schema));
+        await createSchema(config.migrationUrl, schema);
         expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
         const db = createDb(url);
-        try {
-          const logs: string[] = [];
-          const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
-          try {
-            await handle.app.ready();
-            const fixture = await seedAccessFixture(db);
-            await run({ app: handle.app, appDb: db, fixture, logs });
-          } finally {
-            try {
-              await handle.app.close();
-            } finally {
-              await handle.database.close();
-            }
-          }
-        } finally {
-          await db.close();
-        }
-      } finally {
-        await dropSchema(config.migrationUrl, schema);
-      }
+        deferCleanup(() => db.close());
+        const logs: string[] = [];
+        const handle = buildApp({ env: BASE_ENV, db, sink: { write: (chunk) => logs.push(chunk) } });
+        deferCleanup(() => handle.database.close());
+        deferCleanup(() => handle.app.close());
+        await handle.app.ready();
+        const fixture = await seedAccessFixture(db);
+        await run({ app: handle.app, appDb: db, fixture, logs });
+      });
     }
 
     async function getRegions(

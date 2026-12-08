@@ -1882,7 +1882,9 @@ describe('F-36 参建单位接口', () => {
             headers: adminHeaders,
           });
           expect(invalid.statusCode).toBe(400);
-          expect(invalid.json<{ code: string }>().code).toBe('INVALID_REQUEST');
+          const body = invalid.json<{ code: string; message: string }>();
+          expect(body.code).toBe('INVALID_REQUEST');
+          expect(body.message, `parent=${parent}`).toBe('地区代码格式不正确');
         }
 
         const missing = await handle.app.inject({

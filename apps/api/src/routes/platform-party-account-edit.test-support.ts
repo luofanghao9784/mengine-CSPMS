@@ -19,6 +19,7 @@ import {
 } from '../env.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
 import { ACCESS_TEST_PASSWORD, loginToken } from './access-test-seed.ts';
+import { runWithTestCleanup } from './test-cleanup.test-support.ts';
 
 const env: ApiEnv = {
   APP_ENV: 'test',
@@ -116,29 +117,19 @@ export async function withPartyAccountApp(
 ): Promise<void> {
   const schema = `${database.schema}_${suffix}`;
   const url = withSchema(database.config.migrationUrl, schema);
-  try {
+  await runWithTestCleanup(async (deferCleanup) => {
+    deferCleanup(() => dropSchema(database.config.migrationUrl, schema));
     await createSchema(database.config.migrationUrl, schema);
     expect((await runCli(['migrate'], { DATABASE_URL: url })).code).toBe(0);
     const db = createDb(url);
+    deferCleanup(() => db.close());
     const logs: string[] = [];
-    try {
-      const handle = buildApp({ env: appEnv, db, sink: { write: (chunk) => logs.push(chunk) } });
-      try {
-        await handle.app.ready();
-        await run({ app: handle.app, db, logs });
-      } finally {
-        try {
-          await handle.app.close();
-        } finally {
-          await handle.database.close();
-        }
-      }
-    } finally {
-      await db.close();
-    }
-  } finally {
-    await dropSchema(database.config.migrationUrl, schema);
-  }
+    const handle = buildApp({ env: appEnv, db, sink: { write: (chunk) => logs.push(chunk) } });
+    deferCleanup(() => handle.database.close());
+    deferCleanup(() => handle.app.close());
+    await handle.app.ready();
+    await run({ app: handle.app, db, logs });
+  });
 }
 
 export async function withPartyEditHarness(
