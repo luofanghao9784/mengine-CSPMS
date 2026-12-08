@@ -20,6 +20,7 @@ import {
   findPartyById,
   findPartyWithProjects,
   listParties,
+  lockPartyForEdit,
   syncPartyProjects,
   updateParty,
 } from '../data/parties.ts';
@@ -652,6 +653,10 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
         }
 
         return db.transaction(async (tx) => {
+          if (!(await lockPartyForEdit(tx, scope, params.partyId, query.type))) {
+            return null;
+          }
+
           // 资料字段与状态位分开写：isActive 只走事务内状态服务，不直接 UPDATE parties。
           const saved = await updateParty(tx, scope, params.partyId, query.type, {
             name: body.name,

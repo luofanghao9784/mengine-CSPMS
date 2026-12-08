@@ -16,6 +16,7 @@ import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { createUser } from '../data/users.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
+  connectPg,
   type DatabaseSuite,
   registerDatabaseSuite,
   runCli,
@@ -840,6 +841,78 @@ describe('F-36 参建单位接口', () => {
           [tenantA.tenantId, created.id],
         );
         expect(links.rows.map((row) => row.project_id)).toEqual(projectIds);
+      });
+    });
+
+    it('公司侧仅改 projectIds 时先锁单位行', async () => {
+      const suffix = 'patch_project_lock';
+      await withPartiesApp(database, suffix, async ({ db, handle, fixture, tokens }) => {
+        const { tenantId, projectAId, projectBId } = fixture.tenantA;
+        const created = await createViaApi(handle, tokens.admin, tenantId, {
+          type: 'contractor',
+          name: '测试-项目关联加锁单位（演示）',
+          projectIds: [projectAId],
+        });
+        expect(created.projectIds).toEqual([projectAId]);
+
+        const locker = await connectPg(
+          withSchema(database.config.migrationUrl, `${database.schema}_${suffix}`),
+        );
+        try {
+          await locker.query('BEGIN');
+          // 让外键检查的 FOR KEY SHARE 通过，只拦住编辑显式获取的 FOR UPDATE。
+          const locked = await locker.query<{ id: string; pid: number }>(
+            `SELECT id, pg_backend_pid() AS pid FROM parties
+             WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE`,
+            [tenantId, created.id],
+          );
+          expect(locked.rows.map((row) => row.id)).toEqual([created.id]);
+
+          let patchCompleted = false;
+          const patch = handle.app.inject({
+            method: 'PATCH',
+            url: `/company/parties/${created.id}?type=contractor`,
+            headers: headers(tokens.admin, tenantId),
+            payload: { projectIds: [projectBId] },
+          }).finally(() => { patchCompleted = true; });
+
+          let response;
+          try {
+            let waiting = false;
+            const completed = patch.then(() => false);
+            while (!patchCompleted && !waiting) {
+              const observation = db.query<{ waiting: boolean }>(
+                `SELECT EXISTS (
+                   SELECT 1 FROM pg_stat_activity AS activity
+                   WHERE activity.datname = current_database()
+                     AND activity.wait_event_type = 'Lock'
+                     AND activity.query LIKE '%FROM parties%FOR UPDATE%'
+                     AND $1::int = ANY(pg_blocking_pids(activity.pid))
+                 ) AS waiting`,
+                [locked.rows[0]?.pid],
+              );
+              waiting = await Promise.race([
+                completed,
+                observation.then(({ rows }) => rows[0]?.waiting === true),
+              ]);
+            }
+            expect(patchCompleted, 'PATCH 在单位行锁释放前已完成').toBe(false);
+            expect(waiting, '未观察到 PATCH 等待单位行锁').toBe(true);
+          } finally {
+            await locker.query('COMMIT');
+            response = await patch;
+          }
+
+          expect(response.statusCode).toBe(200);
+          expect(response.json<PartyBody>().projectIds).toEqual([projectBId]);
+          const links = await db.query<{ project_id: string }>(
+            'SELECT project_id FROM project_parties WHERE tenant_id = $1 AND party_id = $2',
+            [tenantId, created.id],
+          );
+          expect(links.rows).toEqual([{ project_id: projectBId }]);
+        } finally {
+          await locker.end();
+        }
       });
     });
 
