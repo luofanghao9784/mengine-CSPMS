@@ -1173,6 +1173,7 @@ describe('F-34 公司首页项目总览接口', () => {
 
         const home = await getProjectHomeData(ctx.db, pScope(ctx.fixture.tenantAId, projectAId), {
           now: fixedNow,
+          reader: { userId: ctx.fixture.plainUserId, permissions: ['project.approval.view'] },
           canSeeInternal: false,
         });
         expect(projectA?.siteLocation).toBe(home.profile.constructionSite);

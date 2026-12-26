@@ -526,9 +526,9 @@ describe('F-68 记录尾部附件归档', () => {
 
     it('验收8/10：编辑移除的副本删除、新增的归档；手工删副本后再次保存不补回', async () => {
       await withApp(database, 'edit', async (ctx) => {
-        const keep = await upload(ctx, ctx.token.chief, 'record_file', '演示保留（测试）.pdf', PDF);
-        const drop = await upload(ctx, ctx.token.chief, 'record_file', '演示移除（测试）.pdf', PDF);
-        const record = await createRecord(ctx, ctx.token.chief, {
+        const keep = await upload(ctx, ctx.token.inspector, 'record_file', '演示保留（测试）.pdf', PDF);
+        const drop = await upload(ctx, ctx.token.inspector, 'record_file', '演示移除（测试）.pdf', PDF);
+        const record = await createRecord(ctx, ctx.token.inspector, {
           groupCode: 'sampling',
           subType: 'witness',
           recordDate: '2026-04-06',
@@ -556,7 +556,7 @@ describe('F-68 记录尾部附件归档', () => {
         const deleted = await ctx.app.inject({
           method: 'DELETE',
           url: `/projects/${ctx.fixture.tenantA.projectAId}/archive/files/${keptRow?.id}`,
-          headers: auth(ctx.token.chief),
+          headers: auth(ctx.token.inspector),
         });
         expect(deleted.statusCode).toBe(204);
         const remainingAttachments = await ctx.db.query<{ total: number }>(
@@ -641,6 +641,16 @@ describe('F-68 记录尾部附件归档', () => {
         });
         expect(internalDownload.statusCode).toBe(200);
         expect(internalDownload.body).toBe(PDF.toString('utf8'));
+
+        const peer = await loginToken(ctx.app, ctx.fixture.users.plainUser.phone);
+        const peerList = await ctx.app.inject({
+          method: 'GET', url: `${archivePath}?folder=f92`, headers: auth(peer),
+        });
+        expect(peerList.statusCode).toBe(200);
+        expect(peerList.json().total).toBe(0);
+        for (const url of [`${archivePath}/${archiveId}/download`, `${attachmentPath}/${file.id}/download`]) {
+          expect((await ctx.app.inject({ method: 'GET', url, headers: auth(peer) })).statusCode).toBe(404);
+        }
 
         const externalList = await ctx.app.inject({
           method: 'GET',

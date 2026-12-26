@@ -42,6 +42,7 @@
   border-radius: 16px;
 }
 .ly-toast__text {
+  text-align: center;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -101,6 +102,8 @@
   position: relative;
   width: 272px;
   max-width: 100%;
+  min-width: 0;
+  text-align: center;
   padding: 20px 16px 16px;
   border-radius: var(--ly-radius-alert);
   background: var(--ly-glass-sheen), var(--ly-glass);
@@ -114,7 +117,7 @@
   place-items: center;
   width: 44px;
   height: 44px;
-  margin-bottom: var(--ly-space-3);
+  margin: 0 auto var(--ly-space-3);
   border-radius: 12px;
   background: var(--ly-amber-soft);
   color: var(--ly-amber-text);
@@ -122,11 +125,13 @@
   font-weight: 700;
 }
 .ly-alert__title {
+  overflow-wrap: anywhere;
   font-size: 13px;
   line-height: 18px;
   font-weight: 700;
 }
 .ly-alert__body {
+  text-align: center;
   max-height: max(44px, calc(100vh - 302px));
   margin-top: var(--ly-space-1);
   font-size: 12px;
@@ -140,8 +145,28 @@
   gap: var(--ly-space-2);
   margin-top: var(--ly-space-4);
 }
+.ly-alert__actions .ly-btn {
+  width: 100%;
+}
+.ly-backdrop.leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes ly-rise {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+@keyframes ly-alert-out {
+  to { opacity: 0; transform: translateY(8px) scale(0.985); }
+}
+@keyframes ly-scrim-out {
+  to { opacity: 0; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .ly-backdrop { animation: ly-fade-in 200ms var(--ly-ease); }
+  .scrim { animation: ly-fade-in 200ms var(--ly-ease); }
+  .ly-alert { animation: ly-rise 200ms var(--ly-ease); }
+  .ly-backdrop.leaving { opacity: 1; pointer-events: auto; }
+  .leaving .scrim { animation: ly-scrim-out 150ms var(--ly-ease) forwards; }
+  .leaving .ly-alert { animation: ly-alert-out 150ms var(--ly-ease) forwards; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .ly-alert, .ly-toast { background: var(--ly-glass-solid); }

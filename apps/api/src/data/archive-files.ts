@@ -1,8 +1,19 @@
 /** 项目资料的读写、单位授权和目录计数。 */
 import { PARTY_ACCESS_ARCHIVE, PARTY_ACCESS_HOME } from '@mengine/shared';
 import type { RequestAccess } from '../permissions/request-access.ts';
-import type { ProjectScope } from '../permissions/scope.ts';
+import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import { dailyRecordVisibility } from './daily-record-visibility.ts';
+
+const PARTY_MEMBERS = `FROM project_members pm
+  JOIN project_parties pp ON pp.tenant_id=pm.tenant_id AND pp.project_id=pm.project_id AND pp.party_id=pm.party_id
+  JOIN parties p ON p.tenant_id=pm.tenant_id AND p.id=pm.party_id
+  JOIN tenant_members tm ON tm.tenant_id=pm.tenant_id AND tm.id=pm.tenant_member_id AND tm.party_id=p.id
+  JOIN users recipient ON recipient.id=tm.user_id
+  WHERE pm.is_active AND pm.position='external' AND tm.kind='external' AND tm.is_active AND tm.deleted_at IS NULL
+    AND p.is_active AND p.deleted_at IS NULL AND recipient.is_active
+    AND ((p.type IN ('authority','owner') AND (tm.party_access IS NULL OR (tm.party_access & ${PARTY_ACCESS_ARCHIVE})<>0))
+      OR (p.type='contractor' AND (tm.party_access IS NULL OR (tm.party_access & ${PARTY_ACCESS_HOME})<>0)))`;
 
 export const ARCHIVE_PUBLICATIONS = ['public', 'internal', 'specific'] as const;
 export type ArchivePublication = (typeof ARCHIVE_PUBLICATIONS)[number];
@@ -17,25 +28,17 @@ export const ARCHIVE_VISIBILITY = {
 } as const;
 
 /** true 是可见内部资料的项目人员。外部账号按实际成员关系校验，施工单位只收指定文件。 */
-export type ArchiveViewer = boolean | { memberId: string; inbox?: boolean };
+export type ArchiveViewer = boolean | { userId: string } | { memberId: string; inbox?: boolean };
 
 export function archiveViewer(access: RequestAccess | undefined): ArchiveViewer {
-  if (access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission)) return true;
+  if (access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission)) {
+    return access.permissions.includes('project.approval.view') ? true : { userId: access.userId };
+  }
   if (access?.memberId && access.permissions.includes(ARCHIVE_VISIBILITY.viewPermission)) {
     return { memberId: access.memberId };
   }
   return false;
 }
-
-const PARTY_MEMBERS = `FROM project_members pm
-  JOIN project_parties pp ON pp.tenant_id=pm.tenant_id AND pp.project_id=pm.project_id AND pp.party_id=pm.party_id
-  JOIN parties p ON p.tenant_id=pm.tenant_id AND p.id=pm.party_id
-  JOIN tenant_members tm ON tm.tenant_id=pm.tenant_id AND tm.id=pm.tenant_member_id AND tm.party_id=p.id
-  JOIN users recipient ON recipient.id=tm.user_id
-  WHERE pm.is_active AND pm.position='external' AND tm.kind='external' AND tm.is_active AND tm.deleted_at IS NULL
-    AND p.is_active AND p.deleted_at IS NULL AND recipient.is_active
-    AND ((p.type IN ('authority','owner') AND (tm.party_access IS NULL OR (tm.party_access & ${PARTY_ACCESS_ARCHIVE})<>0))
-      OR (p.type='contractor' AND (tm.party_access IS NULL OR (tm.party_access & ${PARTY_ACCESS_HOME})<>0)))`;
 
 export async function archiveParties(db: Db, scope: ProjectScope) {
   const result = await db.query<{ id: string; name: string; type: string }>(
@@ -48,13 +51,29 @@ export async function archiveParties(db: Db, scope: ProjectScope) {
 /** 所有资料读路径统一使用此条件，收件箱不授予资料库浏览权限。 */
 export function archiveVisibilitySql(
   alias: string,
+  scope: ProjectScope | TenantScope,
   placeholder: string,
   viewer: ArchiveViewer,
 ): { sql: string; value: boolean | string } {
+  if (!scope.tenantId || (scope.kind === 'project' && !scope.projectId)) {
+    throw new Error('资料可见性校验缺少公司或项目范围');
+  }
   if (typeof viewer === 'boolean') {
     return {
       sql: `(${alias}.publication = 'public' OR (${placeholder}::boolean AND ${alias}.publication IN ('internal','specific')))`,
       value: viewer,
+    };
+  }
+  if ('userId' in viewer) {
+    // 自动归档的记录附件也必须核对来源，不能从资料检索或下载入口绕过记录权限。
+    return {
+      sql: `(${alias}.publication IN ('public','internal','specific') AND NOT EXISTS (
+        SELECT 1 FROM record_attachments a
+        JOIN daily_records d ON d.tenant_id=a.tenant_id AND d.project_id=a.project_id AND d.id=a.daily_record_id
+        WHERE a.id=${alias}.source_record_attachment_id AND a.tenant_id=${alias}.tenant_id
+          AND a.project_id=${alias}.project_id AND NOT ${dailyRecordVisibility(placeholder, false)}
+      ))`,
+      value: viewer.userId,
     };
   }
   const specific = `(${alias}.publication='specific' AND EXISTS (
@@ -66,7 +85,7 @@ export function archiveVisibilitySql(
 }
 
 export async function receivedArchiveFiles(db: Db, scope: ProjectScope, memberId: string) {
-  const visible = archiveVisibilitySql('df', '$3', { memberId, inbox: true });
+  const visible = archiveVisibilitySql('df', scope, '$3', { memberId, inbox: true });
   const result = await db.query(
     `SELECT df.id,df.file_name AS "fileName",df.extension,df.created_at AS "uploadedAt"
      FROM document_files df WHERE df.tenant_id=$1 AND df.project_id=$2 AND ${visible.sql}
@@ -380,7 +399,7 @@ export async function listArchiveFiles(
   filter: ListArchiveFilesFilter,
   canSeeInternal: ArchiveViewer,
 ): Promise<ListArchiveFilesResult> {
-  const visibility = archiveVisibilitySql('df', '$6', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$6', canSeeInternal);
   const offset = (filter.page - 1) * filter.pageSize;
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
@@ -438,7 +457,7 @@ export async function listArchiveFolderCounts(
   scope: ProjectScope,
   canSeeInternal: ArchiveViewer,
 ): Promise<readonly ArchiveFolderCount[]> {
-  const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$3', canSeeInternal);
   const result = await db.query<{ folder_code: string; count: number }>(
     `SELECT df.folder_code, count(*)::int AS count
      FROM document_files df
@@ -466,7 +485,7 @@ export async function listArchiveImageFiles(
   input: ListArchiveImageFilesInput,
   canSeeInternal: ArchiveViewer,
 ): Promise<readonly ArchiveFileRecord[]> {
-  const visibility = archiveVisibilitySql('df', '$5', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$5', canSeeInternal);
   const result = await db.query<ArchiveFileRow>(
     `${FILE_SELECT}
      WHERE df.tenant_id = $1 AND df.project_id = $2
@@ -494,7 +513,7 @@ export async function findArchiveFileById(
   id: string,
   canSeeInternal: ArchiveViewer,
 ): Promise<ArchiveFileRecord | null> {
-  const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$4', canSeeInternal);
   const result = await db.query<ArchiveFileRow>(
     `${FILE_SELECT}
      WHERE df.tenant_id = $1 AND df.project_id = $2 AND df.id = $3
@@ -507,7 +526,7 @@ export async function findArchiveFileById(
 
 /** 预览管理只加载当前项目、当前成员可见的原件版本。 */
 export async function listArchivePreviewFiles(db: Db, scope: ProjectScope, viewer: ArchiveViewer) {
-  const visibility = archiveVisibilitySql('df', '$3', viewer);
+  const visibility = archiveVisibilitySql('df', scope, '$3', viewer);
   const result = await db.query<Pick<ArchiveFileRecord, 'id' | 'originalName' | 'extension' | 'storageKey' | 'sha256'>>(
     `SELECT df.id, df.original_name AS "originalName", df.extension,
             df.storage_key AS "storageKey", df.sha256
@@ -540,7 +559,7 @@ export async function findArchiveFilesByIds(
   ids: readonly string[],
   canSeeInternal: ArchiveViewer,
 ): Promise<readonly ArchiveFileRecord[]> {
-  const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$4', canSeeInternal);
   const result = await db.query<ArchiveFileRow>(
     `${FILE_SELECT}
      WHERE df.tenant_id = $1 AND df.project_id = $2 AND df.id = ANY($3::uuid[])
@@ -606,7 +625,7 @@ export async function deleteArchiveFileWithPolicy(
 ): Promise<{ readonly storageKey: string }> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
-    const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+    const visibility = archiveVisibilitySql('df', scope, '$4', canSeeInternal);
     const result = await tx.query<{ uploaded_by_user_id: string; storage_key: string; generated_key: string | null }>(
       `SELECT df.uploaded_by_user_id, df.storage_key, df.generated_key
        FROM document_files df

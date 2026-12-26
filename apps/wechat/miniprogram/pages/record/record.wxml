@@ -11,13 +11,13 @@
       hover-class="pressed" hover-stay-time="80" bindtap="previewPhoto" data-id="{{item.id}}"
       aria-label="{{previews[item.id] === 'failed' ? '重新加载' : '预览'}}第 {{index + 1}} 张{{label}}">
       <image wx:if="{{previews[item.id] && previews[item.id] !== 'failed'}}" class="ly-fade"
-        src="{{previews[item.id]}}" mode="aspectFill" lazy-load binderror="photoFailed" data-id="{{item.id}}"/>
+        src="{{previews[item.id]}}" data-src="{{previews[item.id]}}" mode="aspectFill" lazy-load binderror="photoFailed" data-id="{{item.id}}"/>
       <text wx:elif="{{previews[item.id] === 'failed'}}">重试</text>
       <template wx:else is="loading" data="{{compact:true,label:'正在读取照片'}}"/>
     </view>
   </view>
 </template>
-<view class="ly-page {{editable || reviewable ? 'has-foot' : ''}}">
+<view class="ly-page {{editable || reviewable || voidApplication ? 'has-foot' : ''}}">
   <template is="siteBackdrop"/>
   <template is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
@@ -34,6 +34,13 @@
         <text class="red">退回意见</text><text user-select="{{true}}">{{reason}}</text>
       </view>
       <view class="ly-kv detail-text" wx:if="{{summary}}"><text>摘要</text><text user-select="{{true}}">{{summary}}</text></view>
+    </view>
+    <view wx:if="{{voidPending}}" class="ly-cells ly-pad">
+      <view class="ly-heading">作废待审批</view>
+      <block wx:if="{{voidApplication}}">
+        <view class="ly-kv"><text>申请人</text><text>{{voidApplication.applicant}}</text></view>
+        <view class="ly-kv detail-text"><text>作废原因</text><text user-select="{{true}}">{{voidApplication.reason}}</text></view>
+      </block>
     </view>
     <view wx:for="{{blocks}}" wx:key="id" wx:for-item="part" class="ly-cells ly-pad">
       <view class="ly-heading">{{part.label}}</view>
@@ -78,6 +85,15 @@
     </view>
     <view class="ly-group" wx:if="{{canReview}}">
       <view class="ly-row" hover-class="pressed" hover-stay-time="80" bindtap="logs" role="button">审批记录<view class="ly-chev"/></view>
+    </view>
+    <view wx:if="{{protectedForm}}" class="ly-sub">关联单据已审批通过，不能连同记录删除。</view>
+    <view wx:if="{{(deletable || voidable) && !stale}}" class="ly-group">
+      <view wx:if="{{deletable}}" class="ly-row red" role="button" bindtap="confirmDelete" hover-class="pressed" hover-stay-time="80">{{deleting ? '删除中' : '删除记录'}}</view>
+      <view wx:else class="ly-row red" role="button" data-action="void" bindtap="handle" hover-class="pressed" hover-stay-time="80">申请作废<view class="ly-chev"/></view>
+    </view>
+    <view class="ly-foot" wx:if="{{voidApplication && !stale}}">
+      <button class="ly-btn danger-text" data-action="rejectVoid" bindtap="handle">驳回作废</button>
+      <button class="ly-btn" data-action="approveVoid" bindtap="handle">通过作废</button>
     </view>
     <view class="ly-foot" wx:if="{{reviewable && !loading && !stale}}">
       <button class="ly-btn danger-text" data-action="return" bindtap="handle">退回记录</button>

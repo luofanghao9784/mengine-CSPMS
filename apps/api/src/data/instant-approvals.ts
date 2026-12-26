@@ -67,6 +67,21 @@ interface InstantApprovalRow {
   created_by_name: string | null;
 }
 
+/** 小程序审批队列只取待作废记录摘要，不加载更正历史和原始附件。 */
+export async function listPendingRecordVoids(db: Db, scope: ProjectScope) {
+  const result = await db.query(
+    `SELECT c.id, c.record_id AS "recordId", c.previous->>'title' AS title,
+            c.previous->>'recordDate' AS "recordDate", c.reason, u.display_name AS applicant
+     FROM payment_changes c
+     JOIN users u ON u.id = c.requested_by
+     WHERE c.tenant_id = $1 AND c.project_id = $2 AND c.record_id IS NOT NULL
+       AND c.kind = 'void' AND c.status = 'pending'
+     ORDER BY c.requested_at, c.id`,
+    [scope.tenantId, scope.projectId],
+  );
+  return result.rows;
+}
+
 /** 待即时审批单据：按单据创建时间正序，暂存记录上的单据不出现。 */
 export async function listInstantApprovals(
   db: Db,

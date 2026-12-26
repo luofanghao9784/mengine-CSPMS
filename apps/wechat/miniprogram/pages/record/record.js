@@ -1,7 +1,7 @@
-const { detailError, restore, display, trackScroll, pullDown } = require('../../lib/page-cache')
+const { recordChanged, detailError, restore, display, trackScroll, pullDown } = require('../../lib/page-cache')
 const { documents } = require('../../lib/documents')
 const { canContinue, downloadAttachment, previewAttachment } = require('../../lib/record-editor')
-const { context, guard, home, open, projectRequest, state, toast } = require('../../lib/session')
+const { backWithMessage, context, guard, home, open, projectRequest, state, toast } = require('../../lib/session')
 const { labels } = require('../../lib/records')
 const { recordGroupLabel, findRecordSubType, recordUploadFields } = require('../../lib/catalog')
 const { sections, valuesFromRecord } = require('../../lib/fields')
@@ -96,13 +96,43 @@ Page({
   logs() {
     if (context().canReview) open('log', { id: this.id })
   },
+  canAct() {
+    return this.project === state.project && this.session === state.session &&
+      !this.fetching && !this.data.deleting && !this.data.stale && !this.data.error && !this.data.loading
+  },
+  confirmDelete() {
+    if (!this.canAct() || !this.data.deletable) return
+    this.selectComponent('#feedback').confirm({
+      title: '删除这条记录？',
+      content: this.data.recordDate + ' 的「' + this.data.title + '」及其附件将一并删除，无法恢复。',
+      danger: true, confirmText: '确认删除',
+      success: ({ confirm }) => {
+        if (confirm) this.deleteRecord()
+      },
+    })
+  },
+  async deleteRecord() {
+    if (!this.canAct() || !this.data.deletable || !context().canUpdate) return
+    this.setData({ deleting: true })
+    try {
+      await projectRequest('/records/batch-delete', 'POST', { ids: [this.id] })
+      recordChanged(this.id)
+      backWithMessage(this, '已删除每日记录')
+    } catch (error) {
+      if (this.project !== state.project || this.session !== state.session) return
+      this.setData({ deleting: false })
+      toast.error(error.message, { source: this })
+      await this.retry()
+    }
+  },
   handle(e) {
-    if (!context().canDecide || this.fetching || this.data.stale || this.data.error) return
+    if (!this.canAct()) return
     const { action, form } = e.currentTarget.dataset
+    if (action === 'void' ? !this.data.voidable : !context().canDecide) return
     open('handle', { action, formId: form || undefined })
   },
   edit() {
-    if (this.data.editable && !this.fetching && !this.data.stale && !this.data.error) open('edit', { id: this.id })
+    if (this.data.editable && this.canAct()) open('edit', { id: this.id })
   },
   preview(e) {
     const { id, name } = e.currentTarget.dataset
@@ -116,6 +146,9 @@ Page({
       path = await downloadAttachment(id)
     } catch (error) {
       if (error.status === 401) return
+      if (this.project === state.project && this.session === state.session && this.data.previews[id] === 'failed') {
+        toast.error(error.message, { source: this })
+      }
       path = 'failed'
     } finally {
       this.previewing.delete(id)
@@ -126,8 +159,12 @@ Page({
     }
   },
   photoFailed(e) {
-    const { id } = e.currentTarget.dataset
+    const { id, src } = e.currentTarget.dataset
+    this.invalidatePhoto(id, src)
+  },
+  invalidatePhoto(id, src) {
     if (this.project !== state.project || this.session !== state.session) return
+    if (this.data.previews[id] !== src) return
     if (this.view) delete this.view.data.previews[id]
     this.setData({ [`previews.${id}`]: 'failed' })
   },
@@ -140,10 +177,13 @@ Page({
     const current = previews[id]
     if (!current || current === 'failed') return this.loadPhoto(id)
     const urls = images.map(file => previews[file.id]).filter(path => path && path !== 'failed')
-    wx.previewImage({ current, urls, fail: () => toast.error('图片预览失败，请重试', { source: this }) })
+    wx.previewImage({ current, urls, fail: () => {
+      this.invalidatePhoto(id, current)
+      toast.error('图片预览失败，请重试', { source: this })
+    } })
   },
   async retry() {
-    if (this.fetching || this.project !== state.project || this.session !== state.session || !guard()) return
+    if (this.fetching || this.data.deleting || this.project !== state.project || this.session !== state.session || !guard()) return
     this.fetching = true
     // 从照片、审批记录等页面返回时保留详情及滚动位置，核对新版本前不允许写入。
     if (!this.data.title || this.data.error) this.setData({ loading: true, error: '' })
@@ -172,9 +212,18 @@ Page({
           if (path && path !== 'failed') previews[id] = path
         }
       }
-      this.setData(context())
+      const ctx = context()
+      this.setData(ctx)
+      const canRemove = ctx.canUpdate && (row.createdByMe || state.access.permissions.includes('project.record.update_any'))
+      const unapproved = ['draft', 'submitted', 'returned'].includes(row.status)
+      const protectedForm = row.hasApprovedForm || docs.some(doc => doc.status === '已通过')
       display(this, this.viewKey, {
-        previews, stale: '', documents: docs, reviewable: context().canDecide && row.status === 'submitted',
+        previews, stale: '', documents: docs, reviewable: ctx.canDecide && row.status === 'submitted',
+        deletable: canRemove && unapproved && !protectedForm,
+        protectedForm: canRemove && unapproved && protectedForm,
+        voidable: row.status === 'approved' && !row.pendingChange && ctx.canUpdate && (row.createdByMe || ctx.canDecide),
+        voidPending: row.pendingChange === 'void',
+        voidApplication: ctx.canDecide && row.status === 'approved' ? row.voidApplication || null : null,
         editable: canContinue(row), returned: row.status === 'returned',
         recordDate: row.recordDate, author: row.createdByName, title,
         status: labels[row.status] || '已作废', group: recordGroupLabel(row.groupCode),

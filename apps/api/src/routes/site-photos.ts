@@ -1,3 +1,4 @@
+import { dailyRecordVisibility } from '../data/daily-record-visibility.ts';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
@@ -246,7 +247,7 @@ export function registerSitePhotoRoutes(app: FastifyInstance, deps: RecordAttach
     }),
   );
 
-  // 相机表单预览仅返回水印图。本人可预览自己的照片，项目成员只能查看已提交记录的有效附件。
+  // 未绑定的照片仅本人可见，已绑定照片跟随记录权限。
   app.get(
     path + '/:id',
     { config: view },
@@ -259,7 +260,8 @@ export function registerSitePhotoRoutes(app: FastifyInstance, deps: RecordAttach
            LEFT JOIN record_attachments a ON a.id=p.attachment_id AND a.tenant_id=p.tenant_id AND a.project_id=p.project_id
            LEFT JOIN daily_records d ON d.id=a.daily_record_id AND d.tenant_id=p.tenant_id AND d.project_id=p.project_id
            WHERE p.tenant_id=$1 AND p.project_id=$2 AND p.id=$4
-             AND (p.actor_id=$3 OR (d.status IN ('submitted','approved') AND a.payment_inactive IS NULL))`,
+             AND ((a.daily_record_id IS NULL AND p.actor_id=$3)
+               OR (a.payment_inactive IS NULL AND ${dailyRecordVisibility('$3', request.access!.permissions.includes('project.approval.view'))}))`,
           [scope.tenantId, scope.projectId, user, id],
         )
       ).rows[0];

@@ -1319,7 +1319,7 @@ export async function getCompanyOverview(
   );
 
   // 汇总先限定当前账号和筛选范围，跨页统计。历史概况可能含自由文本，不能强转或当作零。
-  const logVisibility = archiveVisibilitySql('df', '$7', visibility.kind === 'staff');
+  const logVisibility = archiveVisibilitySql('df', scope, '$7', visibility.kind === 'staff');
   const summaryResult = await db.query<CompanyOverviewSummary & { total: number }>(
     `WITH visible AS (
        SELECT p.id, p.supervision_fee_progress,

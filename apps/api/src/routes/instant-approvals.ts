@@ -17,6 +17,7 @@ import {
   InstantApprovalError,
   decideInstantApproval,
   listInstantApprovals,
+  listPendingRecordVoids,
 } from '../data/instant-approvals.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -169,14 +170,17 @@ export function registerInstantApprovalRoutes(
       const context = requestContextOf(request, reply);
       if (context === null) return;
 
-      const items = await runWithDb(request, reply, async (db) =>
-        listInstantApprovals(db, context.scope));
-      if (items === undefined) return;
-
-      reply.type('application/json; charset=utf-8').send({
-        items,
-        total: items.length,
+      const permissions = request.access!.permissions;
+      const includeVoids = z.object({ includeVoids: z.literal('1') }).safeParse(request.query).success
+        && permissions.includes('project.record.view') && permissions.includes('project.approval.decide');
+      const result = await runWithDb(request, reply, async (db) => {
+        const items = await listInstantApprovals(db, context.scope);
+        const voids = includeVoids ? await listPendingRecordVoids(db, context.scope) : undefined;
+        return { items, total: items.length, voids };
       });
+      if (result === undefined) return;
+
+      reply.type('application/json; charset=utf-8').send(result);
     },
   );
 

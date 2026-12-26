@@ -361,6 +361,7 @@ describe('F-56 工作联系单 / 通知单', () => {
             action: 'submit',
             notice: NOTICE_FORM,
           });
+          expect(created.status).toBe('approved');
           expect(created.notice).not.toBeNull();
           expect(created.notice).toMatchObject({
             ...NOTICE_FORM,

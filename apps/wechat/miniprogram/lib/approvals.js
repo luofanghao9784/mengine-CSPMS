@@ -23,7 +23,7 @@ function approvalOverview() {
   if (!state.approvals) state.approvals = {}
   const cache = state.approvals
   if (cache.request) return cache.request
-  cache.request = Promise.all([pendingRecords(1), projectRequest('/approvals/instant')])
+  cache.request = Promise.all([pendingRecords(1), projectRequest('/approvals/instant', 'GET', { includeVoids: '1' })])
     .then(([records, instant]) => {
       const forms = instant.items.map(item => {
         const type = item.kind === 'notice' ? '监理通知单' : '工作联系单'
@@ -37,7 +37,15 @@ function approvalOverview() {
           ].filter(field => field.value),
         }
       })
-      cache.first = { ...records, forms, pending: records.total + instant.total }
+      const voids = (instant.voids || []).map(item => ({
+        id: item.recordId, key: item.id, title: item.title || '每日记录',
+        fields: [
+          { label: '申请人', value: item.applicant },
+          { label: '记录日期', value: item.recordDate },
+          { label: '作废原因', value: item.reason },
+        ],
+      }))
+      cache.first = { ...records, forms, voids, pending: records.total + instant.total + voids.length }
       return cache.first
     })
     .catch(error => {

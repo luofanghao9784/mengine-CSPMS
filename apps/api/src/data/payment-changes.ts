@@ -80,8 +80,7 @@ async function original(tx: Db, scope: ProjectScope, id: string) {
         AND status='approved'
        FOR UPDATE`, [scope.tenantId, scope.projectId, id]);
   const row = result.rows[0];
-  if (!row) throw new DataError(DATA_ERROR_CODES.recordNotFound, '未找到可更正的已审批记录');
-  if (!targets(row.group,row.subtype).length) conflict('该记录没有对应台账');
+  if (!row) throw new DataError(DATA_ERROR_CODES.recordNotFound, '未找到可操作的已审批记录');
   row.title = dailyRecordSubTypeLabel(row.group,row.subtype) ?? row.subtype;
   const files = await tx.query<Attachment>(
     `SELECT id, file_name AS name, slot, field_code AS field FROM record_attachments
@@ -117,6 +116,8 @@ export async function requestPaymentChange(db: Db, scope: ProjectScope, actor: s
     let proposed: Payment | null = null;
     if (draft) {
       const { group, subtype } = previous;
+      // 所有已通过的记录都可以申请作废，只有台账来源允许申请更正。
+      if (!targets(group, subtype).length) conflict('该记录没有对应台账');
       const parsed = parseDailyRecordContent(group, subtype, draft.content);
       if (!parsed.ok) conflict('更正字段不合法，请检查必填项、金额和日期');
       await validatePaymentContract(tx, scope, parsed.content);

@@ -1,6 +1,6 @@
 const { noticeValues } = require('./documents')
 const { apiBase } = require('./config')
-const { context, state, projectRequest, loginPage, toast } = require('./session')
+const { context, state, projectRequest, downloadProjectFile, toast } = require('./session')
 const {
   findRecordSubType, createEmptyValues, createEmptyTableRows, collectRecordContent,
   recordTailCapability, recordUploadFields,
@@ -236,30 +236,21 @@ async function confirmPending(row) {
 
 function downloadAttachment(id, source = 'record') {
   const directory = source === 'archive' ? '/archive/files/' : '/record-attachments/'
-  const session = state.session
-  const project = state.project
-  return new Promise((resolve, reject) => wx.downloadFile({
-    url: apiBase + '/projects/' + project.projectId + directory + id + '/preview',
-    header: { Authorization: 'Bearer ' + session.token },
-    success(res) {
-      if (session !== state.session || project !== state.project) return reject(new Error('账号或项目已变更'))
-      if (res.statusCode === 401) loginPage('登录已失效，请重新登录')
-      if (res.statusCode !== 200) return reject(new Error('附件不可用或没有查看权限'))
-      resolve(res.tempFilePath)
-    },
-    fail: () => reject(new Error('附件加载失败，请检查网络')),
-  }))
+  return downloadProjectFile(directory + id + '/preview')
 }
 
-async function previewAttachment(id, name) {
-  const session = state.session
-  const project = state.project
+async function previewAttachment(id, name, localPath) {
+  const { session, project } = state
   try {
-    const filePath = await downloadAttachment(id)
-    if (/\.(pdf|docx?)$/i.test(name)) {
-      wx.openDocument({ filePath, fileType: 'pdf', fail: () => toast.error('无法预览此文件') })
+    const filePath = localPath || await downloadAttachment(id)
+    if (session !== state.session || project !== state.project) return
+    const document = /\.(pdf|docx?)$/i.exec(name)
+    const fail = () => toast.error('无法预览此文件，请重试')
+    if (document) {
+      // 已上传的 Word 由服务端转成 PDF，待上传的文件按本机真实格式打开。
+      wx.openDocument({ filePath, fileType: localPath ? document[1].toLowerCase() : 'pdf', fail })
     } else {
-      wx.previewImage({ urls: [filePath] })
+      wx.previewImage({ urls: [filePath], fail })
     }
   } catch (error) {
     if (session === state.session && project === state.project) toast.error(error.message)

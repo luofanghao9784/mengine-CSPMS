@@ -294,7 +294,7 @@ describe('F-40 每日记录新分组', () => {
         expect(row.rows[0]?.accepted_at).toBe('2026-11-30T10:30');
         expect(row.rows[0]?.status).toBe('draft');
 
-        const submitted = await createViaApi(handle, fixture.tokens.prof, projectId, 'material_inspection', 'entry', MATERIAL_CONTENT, 'submit');
+        const submitted = await createViaApi(handle, fixture.tokens.inspector, projectId, 'material_inspection', 'entry', MATERIAL_CONTENT, 'submit');
         expect(submitted.status).toBe('submitted');
         expect(submitted.submittedAt).not.toBeNull();
 

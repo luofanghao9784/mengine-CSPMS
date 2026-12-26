@@ -503,10 +503,19 @@ describe('F-37 每日记录接口', () => {
           ...proposal, updatedAt: (await current()).updated_at.toISOString(), proposed: null,
         });
         expect(cancel.statusCode).toBe(201);
+        const ledgerIds = async () => {
+          const response = await handle.app.inject({
+            method: 'GET', url: `/projects/${pid}/ledgers/progress_payment/records`, headers: auth(tokens.chief),
+          });
+          expect(response.statusCode).toBe(200);
+          return response.json<{ items: { id: string }[] }>().items.map(item => item.id);
+        };
         expect(await ledgerTasks(tokens.chief)).toEqual(pendingLedger);
         expect((await current()).status).toBe('approved');
+        expect(await ledgerIds()).toEqual([record.id]);
         expect((await post(tokens.chief, path, { ...decision, id: cancel.json().id })).json().generated).toBe(1);
         expect((await current()).status).toBe('voided');
+        expect(await ledgerIds()).toEqual([]);
         expect(await ledgerTasks(tokens.chief)).toEqual([]);
         const versions = await db.query<{ historical: boolean }>(
           `SELECT starts_with(file_name,'【历史失效】') AS historical FROM document_files
@@ -745,7 +754,7 @@ describe('F-37 每日记录接口', () => {
           headers: auth(ctx.tokens.prof),
           payload: { recordDate: '2026-03-05', content: SAFETY_CONTENT, action: 'draft' },
         });
-        expect(otherByProf.statusCode).toBe(403);
+        expect(otherByProf.statusCode).toBe(404);
 
         const otherSubmittedByChief = await createViaApi(ctx.handle, ctx.tokens.prof, projectId, {
           groupCode: 'construction',
@@ -828,7 +837,7 @@ describe('F-37 每日记录接口', () => {
       await withRecordsApp(database, 'status_conflict', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
 
-        const ownSubmitted = await createViaApi(ctx.handle, ctx.tokens.chief, projectId, {
+        const ownSubmitted = await createViaApi(ctx.handle, ctx.tokens.inspector, projectId, {
           groupCode: 'construction',
           subType: 'environment',
           recordDate: '2026-06-01',
@@ -841,7 +850,7 @@ describe('F-37 每日记录接口', () => {
         const ownDraftAttempt = await ctx.handle.app.inject({
           method: 'PATCH',
           url: recordPath(projectId, ownSubmitted.id),
-          headers: auth(ctx.tokens.chief),
+          headers: auth(ctx.tokens.inspector),
           payload: {
             recordDate: '2026-06-02',
             content: { ...ENVIRONMENT_CONTENT, weatherOk: false, impactReason: '降雨停工（测试）' },
@@ -885,6 +894,8 @@ describe('F-37 每日记录接口', () => {
         expect(otherRow.submitted_at?.toISOString()).toBe(new Date(otherSubmittedAt).toISOString());
         expect(otherRow.updated_at.toISOString()).toBe(new Date(otherUpdatedAt).toISOString());
 
+        // 确认删除前另一端已审批，整批记录应保留。
+        await markRecordStatus(ctx.db, projectId, ownSubmitted.id, 'approved', null, ctx.fixture.users.chief.id);
         const deleteAttempt = await ctx.handle.app.inject({
           method: 'POST',
           url: `${recordsPath(projectId)}/batch-delete`,
@@ -979,7 +990,7 @@ describe('F-37 每日记录接口', () => {
       });
     });
 
-    it('验收5：draft 可删；submitted 409；批量含不允许的整批回滚；删除中途失败也回滚', async () => {
+    it('验收5：暂存可删，审批通过后单条及混合批量删除均拒绝', async () => {
       await withRecordsApp(database, 'delete', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
 
@@ -1006,6 +1017,7 @@ describe('F-37 每日记录接口', () => {
           content: ENVIRONMENT_CONTENT,
           action: 'submit',
         });
+        await markRecordStatus(ctx.db, projectId, submitted.id, 'approved', null, ctx.fixture.users.chief.id);
         const locked = await ctx.handle.app.inject({
           method: 'POST',
           url: `${recordsPath(projectId)}/batch-delete`,
@@ -1074,6 +1086,92 @@ describe('F-37 每日记录接口', () => {
         });
         expect(tooMany.statusCode).toBe(400);
         expect(tooMany.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+      });
+    });
+
+    it('本人可删待审批和退回记录，其他填报人无权删除，总监也不能级联删除已通过单据', async () => {
+      await withRecordsApp(database, 'delete_unapproved', async ({ fixture, handle, tokens, db }) => {
+        const pid = fixture.tenantA.projectAId;
+        const input = {
+          groupCode: 'inspection', subType: 'quality', recordDate: '2026-04-01',
+          content: INSPECTION_CONTENT, action: 'submit',
+        };
+        const create = () => createViaApi(handle, tokens.inspector, pid, input);
+        const remove = (token: string, ...ids: string[]) => handle.app.inject({
+          method: 'POST', url: `${recordsPath(pid)}/batch-delete`, headers: auth(token), payload: { ids },
+        });
+        const pending = await create();
+        const returned = await create();
+        await markRecordStatus(db, pid, returned.id, 'returned', '测试-需补充', fixture.users.chief.id);
+        expect((await remove(tokens.prof, pending.id, returned.id)).statusCode).toBe(403);
+        expect(await countRecords(db, pid)).toBe(2);
+        expect((await remove(tokens.inspector, pending.id, returned.id)).statusCode).toBe(204);
+        expect(await countRecords(db, pid)).toBe(0);
+
+        const protectedRow = await createViaApi(handle, tokens.inspector, pid, {
+          ...input, notice: {
+            processingTime: input.recordDate, reason: '测试-通知单', archive: false, isQuality: true, isSafety: false,
+          },
+        });
+        const detail = () => handle.app.inject({
+          method: 'GET', url: recordPath(pid, protectedRow.id), headers: auth(tokens.chief),
+        });
+        const noticeId = (await detail()).json().notice.id;
+        const decision = await handle.app.inject({
+          method: 'POST', url: `/projects/${pid}/approvals/instant/${noticeId}/decision`,
+          headers: auth(tokens.chief), payload: { decision: 'approved' },
+        });
+        expect(decision.statusCode).toBe(200);
+        const other = await create();
+        expect((await remove(tokens.chief, other.id, protectedRow.id)).statusCode).toBe(409);
+        expect((await detail()).json()).toMatchObject({
+          hasApprovedForm: true, status: 'submitted', notice: { id: noticeId, approvalStatus: 'approved' },
+        });
+        expect(await countRecords(db, pid)).toBe(2);
+        expect((await remove(tokens.chief, other.id)).statusCode).toBe(204);
+      });
+    });
+
+    it('无台账的已通过记录也能申请作废，待审批不失效，作废后不可删除且可查历史', async () => {
+      await withRecordsApp(database, 'void_daily', async ({ fixture, handle, tokens, db }) => {
+        const pid = fixture.tenantA.projectAId;
+        const row = await createViaApi(handle, tokens.inspector, pid, {
+          groupCode: 'construction', subType: 'environment', recordDate: '2026-04-02',
+          content: ENVIRONMENT_CONTENT, action: 'submit',
+        });
+        const post = (token: string, path: string, payload: Record<string, unknown>) => handle.app.inject({
+          method: 'POST', url: `/projects/${pid}/${path}`, headers: auth(token), payload,
+        });
+        const get = (token: string, path: string) => handle.app.inject({
+          method: 'GET', url: `/projects/${pid}/${path}`, headers: auth(token),
+        });
+        const approved = await post(tokens.chief, 'approvals/approve', {
+          targetType: 'daily_record', ids: [row.id], expectedStatus: 'submitted',
+        });
+        expect(approved.statusCode).toBe(200);
+        const version = (await readRecordRow(db, pid, row.id)).updated_at.toISOString();
+        const request = { recordId: row.id, updatedAt: version, reason: '测试-重复填报', proposed: null };
+        expect((await post(tokens.prof, 'payment-changes', request)).statusCode).toBe(403);
+        const application = await post(tokens.inspector, 'payment-changes', request);
+        expect(application.statusCode).toBe(201);
+        expect((await post(tokens.inspector, 'payment-changes', request)).statusCode).toBe(409);
+        const id = application.json().id;
+        const queue = 'approvals/instant?includeVoids=1';
+        expect((await get(tokens.chief, queue)).json().voids).toMatchObject([{ id, recordId: row.id }]);
+        const detail = 'records/' + row.id;
+        expect((await get(tokens.chief, detail)).json()).toMatchObject({
+          status: 'approved', pendingChange: 'void', voidApplication: { id, reason: request.reason },
+        });
+        expect((await get(tokens.prof, detail)).json().voidApplication).toBeUndefined();
+        const decision = { id, approve: true, note: '' };
+        expect((await post(tokens.inspector, 'payment-changes/decision', decision)).statusCode).toBe(403);
+        expect((await post(tokens.chief, 'payment-changes/decision', decision)).json().generated).toBe(0);
+        expect((await get(tokens.chief, queue)).json().voids).toEqual([]);
+        expect((await post(tokens.chief, 'records/batch-delete', { ids: [row.id] })).statusCode).toBe(409);
+        expect((await get(tokens.inspector, detail)).json()).toMatchObject({ status: 'voided', pendingChange: null });
+        const overview = 'records/overview?groupCode=construction';
+        expect((await get(tokens.inspector, overview)).json()).toMatchObject({ total: 0, byStatus: { voided: 1 } });
+        expect((await get(tokens.inspector, overview + '&status=voided')).json().items).toMatchObject([{ id: row.id }]);
       });
     });
 
@@ -1388,17 +1486,27 @@ describe('F-37 每日记录接口', () => {
         const first = await overview(tokens.inspector);
         expect(first.statusCode).toBe(200);
         expect(first.json()).toMatchObject({
-          total: 2, groupCount: 2, typeCount: 2, byDate: { [day]: 2 },
-          byStatus: { draft: 1, submitted: 1 }, items: [{ id: submitted.id, createdByMe: false }],
+          total: 1, groupCount: 1, typeCount: 1, byDate: { [day]: 1 },
+          byStatus: { draft: 1 }, items: [{ id: draft.id, createdByMe: true }],
         });
-        const second = await overview(tokens.inspector, '&page=2');
-        expect(second.json()).toMatchObject({ total: 2, items: [{ id: draft.id, createdByMe: true }] });
+        expect((await overview(tokens.inspector, '&page=2')).json()).toMatchObject({ total: 1, items: [] });
         const filtered = await overview(tokens.inspector, '&status=submitted');
-        expect(filtered.json()).toMatchObject({
-          total: 1, byDate: { [day]: 1 }, byStatus: { draft: 1, submitted: 1 },
+        expect(filtered.json()).toMatchObject({ total: 0, byDate: {}, items: [] });
+        expect(filtered.json().byStatus).toEqual({ draft: 1 });
+        const keyword = `&q=${encodeURIComponent('巡查部位')}`;
+        expect((await overview(tokens.inspector, keyword)).json()).toMatchObject({ total: 0, items: [] });
+        expect((await overview(tokens.chief, keyword)).json()).toMatchObject({ total: 1, items: [{ id: submitted.id }] });
+        const read = (token: string, id: string) => handle.app.inject({
+          method: 'GET', url: `${base}/${id}`, headers: auth(token),
         });
-        const keyword = await overview(tokens.inspector, `&q=${encodeURIComponent('巡查部位')}`);
-        expect(keyword.json()).toMatchObject({ total: 1, items: [{ id: submitted.id }] });
+        expect((await read(tokens.chief, draft.id)).statusCode).toBe(404);
+        expect((await read(tokens.inspector, submitted.id)).statusCode).toBe(404);
+        expect((await read(tokens.chief, submitted.id)).statusCode).toBe(200);
+        const pcList = (token: string) => handle.app.inject({
+          method: 'GET', url: `${base}?groupCode=inspection&status=submitted`, headers: auth(token),
+        });
+        expect((await pcList(tokens.inspector)).json()).toMatchObject({ total: 0, items: [] });
+        expect((await pcList(tokens.chief)).json()).toMatchObject({ total: 1, items: [{ id: submitted.id }] });
         const other = await overview(tokens.prof);
         expect(other.json().byStatus).toEqual({ submitted: 1 });
         expect(other.json().byDate).toEqual({ [day]: 1 });
@@ -1412,11 +1520,31 @@ describe('F-37 每日记录接口', () => {
           method: 'POST', url: `${base}/${draft.id}/update`, headers: auth(token),
           payload: { content: ENVIRONMENT_CONTENT, recordDate: day, action: 'submit', expectedUpdatedAt: draft.updatedAt },
         });
-        expect((await update(tokens.prof)).statusCode).toBe(403);
+        expect((await update(tokens.prof)).statusCode).toBe(404);
         expect((await update(tokens.extContractor)).statusCode).toBe(403);
         const saved = await update(tokens.inspector);
         expect(saved.statusCode).toBe(200);
         expect(saved.json()).toMatchObject({ id: draft.id, status: 'submitted' });
+
+        const chiefDraft = await createViaApi(handle, tokens.chief, project, {
+          groupCode: 'inspection', subType: 'quality', recordDate: day,
+          content: INSPECTION_CONTENT, action: 'draft',
+        });
+        expect((await read(tokens.inspector, chiefDraft.id)).statusCode).toBe(404);
+        const direct = await handle.app.inject({
+          method: 'POST', url: `${base}/${chiefDraft.id}/update`, headers: auth(tokens.chief),
+          payload: { content: INSPECTION_CONTENT, recordDate: day, action: 'submit', expectedUpdatedAt: chiefDraft.updatedAt },
+        });
+        expect(direct.statusCode).toBe(200);
+        expect(direct.json()).toMatchObject({ id: chiefDraft.id, status: 'approved' });
+        expect((await read(tokens.inspector, chiefDraft.id)).statusCode).toBe(200);
+        expect((await overview(tokens.inspector)).json()).toMatchObject({
+          total: 2, groupCount: 2, typeCount: 2, byDate: { [day]: 2 },
+          byStatus: { submitted: 1, approved: 1 }, items: [{ id: chiefDraft.id, createdByMe: false }],
+        });
+        expect((await overview(tokens.inspector, '&page=2')).json()).toMatchObject({
+          total: 2, items: [{ id: draft.id, createdByMe: true }],
+        });
       });
     });
 

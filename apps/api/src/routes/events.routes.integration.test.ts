@@ -1053,7 +1053,7 @@ describe('F-59 通知单即时审批与事件提醒', () => {
     it('验收7：已通过单据直接改 409；记录保存不带 notice 时成功且单据保持 approved', async () => {
       await withEventApp(database, 'decided_record', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
-        const created = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const created = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           action: 'submit',
           recordDate: '2026-06-01',
           notice: NOTICE_FORM,
@@ -1087,6 +1087,7 @@ describe('F-59 通知单即时审批与事件提醒', () => {
         });
         expect(withoutNotice.statusCode).toBe(200);
         const body = withoutNotice.json<RecordBody>();
+        expect(body.status).toBe('submitted');
         expect(body.notice?.approvalStatus).toBe('approved');
         expect(body.notice?.reason).toBe(NOTICE_FORM.reason);
 

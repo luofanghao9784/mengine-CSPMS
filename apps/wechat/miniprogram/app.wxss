@@ -25,7 +25,9 @@ page,
   font-variant-numeric: tabular-nums;
 }
 page {
-  background: var(--ly-ios-wash), var(--ly-ios-paper);
+  /* 在底部安全区淡入与微信回弹区域相同的底色。 */
+  background: linear-gradient(to top, var(--ly-ios-paper), transparent calc(var(--ly-dock) + env(safe-area-inset-bottom, 0px))),
+    var(--ly-ios-wash), var(--ly-ios-paper);
   background-attachment: fixed;
   min-height: 100%;
 }

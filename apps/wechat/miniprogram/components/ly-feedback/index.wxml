@@ -13,9 +13,9 @@
     </view>
   </view>
 </root-portal>
-<root-portal wx:if="{{open}}">
+<root-portal wx:if="{{open || leaving}}">
   <view class="ly-portal">
-    <view class="ly-backdrop">
+    <view class="ly-backdrop {{leaving ? 'leaving' : ''}}">
       <view class="scrim" catchtap="cancel" catchtouchmove="preventScroll"/>
       <view class="ly-alert" role="alertdialog" aria-modal="true" aria-label="{{title}}">
         <view wx:if="{{danger}}" class="ly-alert__icon" aria-hidden="true">!</view>
@@ -23,7 +23,7 @@
         <scroll-view wx:if="{{content}}" class="ly-alert__body" scroll-y>{{content}}</scroll-view>
         <view class="ly-alert__actions">
           <button class="ly-btn {{danger ? 'danger-text' : ''}}" bindtap="accept">{{confirmText}}</button>
-          <button class="ly-btn secondary" bindtap="cancel">{{cancelText}}</button>
+          <button class="ly-btn {{danger ? '' : 'secondary'}}" bindtap="cancel">{{cancelText}}</button>
         </view>
       </view>
     </view>

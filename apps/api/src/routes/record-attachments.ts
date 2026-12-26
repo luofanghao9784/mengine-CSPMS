@@ -277,7 +277,7 @@ export function registerRecordAttachmentRoutes(
     // 已转正且没有每日记录的文件，数据库限定只可挂在同项目周报或月报上。
     // 下载和预览已通过 project.record.view 校验，与周月报详情权限一致。
     if (file.dailyRecordId === null) return file.slot === 'record_file' ? file : null;
-    const record = await findDailyRecordById(db, scope, file.dailyRecordId, viewerUserId);
+    const record = await findDailyRecordById(db, scope, file.dailyRecordId, viewerUserId, canViewHistory);
     return record === null ? null : file;
   }
 

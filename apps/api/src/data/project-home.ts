@@ -1,3 +1,4 @@
+import { dailyRecordVisibility, type RecordReader } from './daily-record-visibility.ts';
 /**
  * F-54 项目首页（工程管理-数据看板）仓储。
  *
@@ -643,20 +644,21 @@ export async function getProjectApprovedValues(
 export async function getProjectPaymentTotals(
   db: Db,
   scope: ProjectScope,
+  reader: RecordReader,
 ): Promise<{ approvedValue: string; payableAmount: string; actualPaidAmount: string; paymentGap: string }> {
   const result = await db.query<PaymentTotalsRow>(
     `WITH totals AS (
        SELECT COALESCE(SUM(NULLIF(content->>'supervisorApprovedValue', '')::numeric), 0)::numeric(20, 2) AS approved,
               COALESCE(SUM(NULLIF(content->>'payableAmount', '')::numeric), 0)::numeric(20, 2) AS payable,
               COALESCE(SUM(NULLIF(content->>'actualPaidAmount', '')::numeric), 0)::numeric(20, 2) AS paid
-       FROM daily_records
+       FROM daily_records d
        WHERE tenant_id = $1 AND project_id = $2
          AND group_code = 'payment_claim' AND sub_type = 'construction_payment'
-         AND status NOT IN ('draft','voided')
+         AND status NOT IN ('draft','voided') AND ${dailyRecordVisibility('$3', reader.permissions.includes('project.approval.view'))}
      )
      SELECT approved::text AS approved_value, payable::text AS payable_amount, paid::text AS actual_paid_amount,
             (payable - paid)::text AS payment_gap FROM totals`,
-    [scope.tenantId, scope.projectId],
+    [scope.tenantId, scope.projectId, reader.userId],
   );
   const row = result.rows[0];
   return {
@@ -774,7 +776,7 @@ export async function getSupervisionLogCounts(
   canSeeInternal: ArchiveViewer,
 ): Promise<Map<string, SupervisionLogCounts>> {
   if (projectIds.length === 0) return new Map();
-  const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$3', canSeeInternal);
   const result = await db.query<{ project_id: string; quality: number; safety: number }>(
     `SELECT project_id,
             COUNT(*) FILTER (WHERE folder_code = 'f88')::int AS quality,
@@ -871,6 +873,7 @@ export interface DailyWorkCounts extends SupervisionLogCounts {
 export async function getDailyWorkCounts(
   db: Db,
   scope: ProjectScope,
+  reader: RecordReader,
   canSeeInternal: ArchiveViewer,
 ): Promise<DailyWorkCounts> {
   const [logs, weekly, monthly, checks, notices] = await Promise.all([
@@ -888,12 +891,12 @@ export async function getDailyWorkCounts(
       [scope.tenantId, scope.projectId],
     ),
     db.query<{ sub_type: string; total: number }>(
-      `SELECT sub_type, count(*)::int AS total FROM daily_records
+      `SELECT sub_type, count(*)::int AS total FROM daily_records d
        WHERE tenant_id = $1 AND project_id = $2
          AND group_code = 'check' AND sub_type IN ('special', 'external')
-         AND status NOT IN ('draft','voided')
+         AND status NOT IN ('draft','voided') AND ${dailyRecordVisibility('$3', reader.permissions.includes('project.approval.view'))}
        GROUP BY sub_type`,
-      [scope.tenantId, scope.projectId],
+      [scope.tenantId, scope.projectId, reader.userId],
     ),
     db.query<{
       quality_total: number;
@@ -921,8 +924,8 @@ export async function getDailyWorkCounts(
        WHERE NOT f.ledger_void AND f.tenant_id = $1 AND f.project_id = $2
          AND f.kind = 'notice'
          AND f.approval_status <> 'rejected'
-         AND d.status NOT IN ('draft','voided')`,
-      [scope.tenantId, scope.projectId],
+         AND d.status NOT IN ('draft','voided') AND ${dailyRecordVisibility('$3', reader.permissions.includes('project.approval.view'))}`,
+      [scope.tenantId, scope.projectId, reader.userId],
     ),
   ]);
   const counts = new Map(checks.rows.map((row) => [row.sub_type, row.total] as const));
@@ -1040,6 +1043,7 @@ export interface ProjectHomeData {
 }
 
 export interface ProjectHomeOptions {
+  readonly reader: RecordReader;
   readonly now?: Date;
   /** 当前用户是否能看 internal 资料；与资料域统一判断一致。 */
   readonly canSeeInternal: ArchiveViewer;
@@ -1072,8 +1076,8 @@ export async function getProjectHomeData(
       ),
       findLatestWeather(db, scope),
       findWeatherByDate(db, scope, today),
-      getProjectPaymentTotals(db, scope),
-      getDailyWorkCounts(db, scope, options.canSeeInternal),
+      getProjectPaymentTotals(db, scope, options.reader),
+      getDailyWorkCounts(db, scope, options.reader, options.canSeeInternal),
       listArchiveImageFiles(
         db,
         scope,

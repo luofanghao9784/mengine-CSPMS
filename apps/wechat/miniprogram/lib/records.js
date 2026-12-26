@@ -1,10 +1,10 @@
 const { display, remember, restore, trackScroll, pullDown } = require('./page-cache')
 const { state, context, projectRequest, icons, guard, open, home } = require('./session')
 const { findRecordSubType, recordGroupLabel } = require('./catalog')
-const labels = { draft: '草稿', returned: '已退回', submitted: '待审批', approved: '已通过' }
+const labels = { draft: '草稿', returned: '已退回', submitted: '待审批', approved: '已通过', voided: '已作废' }
 const tones = { returned: 'red', submitted: 'amber', approved: 'green' }
 
-// 查询条件变化时保留四个筛选位，避免手指下方的控件跳动。
+// 查询条件变化时保留状态筛选位，避免手指下方的控件跳动。
 const loadingCounts = Object.values(labels).map(label => ({ label, n: '—' }))
 
 function recordCell(row) {
@@ -171,7 +171,7 @@ const listActions = {
         label: labels[key], n: result.byStatus[key] || 0, red: key === 'returned',
       }))
       display(this, this.listKey, {
-        ...this.filters(), counts,
+        ...this.filters(), counts, hasVoided: result.byStatus.voided > 0,
         sections: this.buildSections(this.rows),
         more: result.more, shown: this.rows.length, failed: false,
         total: result.total,

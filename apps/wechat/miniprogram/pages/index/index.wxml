@@ -28,11 +28,11 @@
     </view>
     <view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" data-page="calendar" bindtap="go">记录日历</view>
   </view>
-  <template wx:if="{{daily && canCreate && !drafts.length && total === 0 && !filter && !group && !query && !loading && !error}}"
+  <template wx:if="{{daily && canCreate && !drafts.length && total === 0 && !hasVoided && !filter && !group && !query && !loading && !error}}"
     is="groupRows" data="{{title:'选择分组新增记录',meta:'今日暂无记录',groups:createGroups,theme}}"/>
   <block wx:else>
     <include src="../records/filters.wxml"/>
-    <view wx:if="{{counts.length && (total !== 0 || filter)}}" class="status-filter">
+    <view wx:if="{{counts.length && (total !== 0 || filter || hasVoided)}}" class="status-filter">
       <template is="counts" data="{{counts,filter}}"/>
     </view>
     <view wx:if="{{drafts.length && !query && !group && (!filter || filter === '草稿')}}" class="ly-cells">
