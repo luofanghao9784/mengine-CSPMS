@@ -800,3 +800,29 @@ describe('自身作为改动文件', () => {
     expect(result.report.violations).toEqual([]);
   });
 });
+
+describe('业务改动的测试提示', () => {
+  it('小程序页面改动不能用其他端测试代替，无专项用例时明确提示', () => {
+    const result = check({ baseFiles: { 'README.md': '测试-基准' }, changes: {
+      'apps/wechat/miniprogram/pages/demo/demo.wxml': '<view>测试-示例</view>',
+      'e2e/tests/demo.spec.ts': 'export const demo = true;',
+    } });
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('::warning::apps/wechat 有业务改动');
+  });
+
+  it('同端专项测试消除提示，文档不触发提示，删除测试不能当作补充', () => {
+    const result = check({
+      baseFiles: { 'apps/api/src/demo.test.ts': 'export const sample = true;' },
+      changes: {
+        'apps/api/src/demo.test.ts': null,
+        'apps/api/src/demo.ts': MODULE_BASE,
+        'apps/wechat/miniprogram/lib/demo.js': MODULE_BASE,
+        'apps/wechat/test/demo.test.mjs': 'export const demo = true;',
+        'apps/web/src/demo.md': '测试说明',
+      },
+    });
+    expect(result.report.reminders).toHaveLength(1);
+    expect(result.report.reminders[0]).toContain('apps/api 有业务改动');
+  });
+});

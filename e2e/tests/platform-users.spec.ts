@@ -424,97 +424,99 @@ test.describe("F-91-7 全系统用户管理", () => {
   })
 })
 
-test("E2E_SCREENSHOT_DIR 非空时输出 F-91-7 页面截图", async ({ page, request }) => {
-  const screenshotDir = process.env.E2E_SCREENSHOT_DIR
-  if (screenshotDir === undefined || screenshotDir.length === 0) return
-  mkdirSync(screenshotDir, { recursive: true })
+// 截图只在显式要求生成时注册，普通 CI 不计入通过数。
+const screenshotDir = process.env.E2E_SCREENSHOT_DIR
+if (screenshotDir) {
+  test("输出 F-91-7 页面截图", async ({ page, request }) => {
+    mkdirSync(screenshotDir, { recursive: true })
 
-  const suffix = uniqueSuffix()
-  await loginAsPlatformAdmin(page)
-  const tenantId = await firstActiveTenantId(page, request)
-  await hideTemporaryPasswordInPageResponses(page)
+    const suffix = uniqueSuffix()
+    await loginAsPlatformAdmin(page)
+    const tenantId = await firstActiveTenantId(page, request)
+    await hideTemporaryPasswordInPageResponses(page)
 
-  const prefix = `（测试）平台截图用户${suffix}`
-  const editUser = await createUserByApi(page, request, {
-    name: `${prefix}甲`,
-    phone: `1997${suffix.slice(-7)}1`,
-    tenantId,
-  })
-  const first = await createUserByApi(page, request, {
-    name: `${prefix}乙`,
-    phone: `1997${suffix.slice(-7)}2`,
-    tenantId,
-  })
-  const second = await createUserByApi(page, request, {
-    name: `${prefix}丙`,
-    phone: `1997${suffix.slice(-7)}3`,
-    tenantId,
-  })
+    const prefix = `（测试）平台截图用户${suffix}`
+    const editUser = await createUserByApi(page, request, {
+      name: `${prefix}甲`,
+      phone: `1997${suffix.slice(-7)}1`,
+      tenantId,
+    })
+    const first = await createUserByApi(page, request, {
+      name: `${prefix}乙`,
+      phone: `1997${suffix.slice(-7)}2`,
+      tenantId,
+    })
+    const second = await createUserByApi(page, request, {
+      name: `${prefix}丙`,
+      phone: `1997${suffix.slice(-7)}3`,
+      tenantId,
+    })
 
-  try {
-    await page.reload()
-    await expect(page.getByRole("columnheader", { name: "所属公司" })).toBeVisible()
+    try {
+      await page.reload()
+      await expect(page.getByRole("columnheader", { name: "所属公司" })).toBeVisible()
+      await page.screenshot({
+        path: path.join(screenshotDir, "platform-users-list-light.png"),
+        fullPage: true,
+      })
+
+      await page.getByRole("button", { name: "切换为深色模式" }).click()
+      await page.screenshot({
+        path: path.join(screenshotDir, "platform-users-list-dark.png"),
+        fullPage: true,
+      })
+      await page.getByRole("button", { name: "切换为浅色模式" }).click()
+
+      await page.getByRole("button", { name: "添加用户", exact: true }).click()
+      const createDialog = page.getByRole("dialog", { name: "添加用户" })
+      await expect(createDialog).toBeVisible()
+      await createDialog.screenshot({
+        path: path.join(screenshotDir, "platform-users-add-dialog.png"),
+      })
+      await createDialog.getByRole("button", { name: "取消", exact: true }).click()
+
+      await applyNameFilter(page, prefix)
+      await openEdit(page, rowByName(page, editUser.name))
+      const editDialog = page.getByRole("dialog", { name: "编辑用户" })
+      await expect(editDialog.getByText(/影响该账号全部公司/u)).toBeVisible()
+      await editDialog.screenshot({
+        path: path.join(screenshotDir, "platform-users-edit-dialog.png"),
+      })
+      await editDialog.getByRole("button", { name: "取消", exact: true }).click()
+
+      // 页面已显示三行；页面外删除第三行后再批量提交第二、三行，得到真实的部分失败结果。
+      const deleted = await apiRequest(
+        page,
+        request,
+        `/api/platform/users/${second.memberId}`,
+        { method: "DELETE" },
+      )
+      expect(deleted.status).toBe(204)
+      await rowByName(page, first.name).getByRole("checkbox").click()
+      await rowByName(page, second.name).getByRole("checkbox").click()
+      await page.getByRole("button", { name: "删除选中", exact: true }).click()
+      const batchDialog = page.getByRole("dialog", { name: "删除选中用户" })
+      await batchDialog.getByRole("button", { name: "删除 2 项", exact: true }).click()
+      await expect(batchDialog.getByText("批量删除结果：成功 1 项，失败 1 项。")).toBeVisible()
+      await batchDialog.screenshot({
+        path: path.join(screenshotDir, "platform-users-batch-delete-partial.png"),
+      })
+      await batchDialog.getByRole("button", { name: "关闭", exact: true }).click()
+    } finally {
+      await deleteUserQuietly(page, request, editUser.memberId)
+      await deleteUserQuietly(page, request, first.memberId)
+      await deleteUserQuietly(page, request, second.memberId)
+    }
+
+    await openUserMenuAndLogout(page)
+    const owner = accountByKey("a_owner", credentials)
+    await submitLogin(page, owner.phone, owner.password, { remember: true })
+    await expect(page).toHaveURL(/\/company\/overview$/)
+    await page.goto("/platform/users")
+    await expect(page.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeVisible()
     await page.screenshot({
-      path: path.join(screenshotDir, "platform-users-list-light.png"),
+      path: path.join(screenshotDir, "platform-users-forbidden-403.png"),
       fullPage: true,
     })
-
-    await page.getByRole("button", { name: "切换为深色模式" }).click()
-    await page.screenshot({
-      path: path.join(screenshotDir, "platform-users-list-dark.png"),
-      fullPage: true,
-    })
-    await page.getByRole("button", { name: "切换为浅色模式" }).click()
-
-    await page.getByRole("button", { name: "添加用户", exact: true }).click()
-    const createDialog = page.getByRole("dialog", { name: "添加用户" })
-    await expect(createDialog).toBeVisible()
-    await createDialog.screenshot({
-      path: path.join(screenshotDir, "platform-users-add-dialog.png"),
-    })
-    await createDialog.getByRole("button", { name: "取消", exact: true }).click()
-
-    await applyNameFilter(page, prefix)
-    await openEdit(page, rowByName(page, editUser.name))
-    const editDialog = page.getByRole("dialog", { name: "编辑用户" })
-    await expect(editDialog.getByText(/影响该账号全部公司/u)).toBeVisible()
-    await editDialog.screenshot({
-      path: path.join(screenshotDir, "platform-users-edit-dialog.png"),
-    })
-    await editDialog.getByRole("button", { name: "取消", exact: true }).click()
-
-    // 页面已显示三行；页面外删除第三行后再批量提交第二、三行，得到真实的部分失败结果。
-    const deleted = await apiRequest(
-      page,
-      request,
-      `/api/platform/users/${second.memberId}`,
-      { method: "DELETE" },
-    )
-    expect(deleted.status).toBe(204)
-    await rowByName(page, first.name).getByRole("checkbox").click()
-    await rowByName(page, second.name).getByRole("checkbox").click()
-    await page.getByRole("button", { name: "删除选中", exact: true }).click()
-    const batchDialog = page.getByRole("dialog", { name: "删除选中用户" })
-    await batchDialog.getByRole("button", { name: "删除 2 项", exact: true }).click()
-    await expect(batchDialog.getByText("批量删除结果：成功 1 项，失败 1 项。")).toBeVisible()
-    await batchDialog.screenshot({
-      path: path.join(screenshotDir, "platform-users-batch-delete-partial.png"),
-    })
-    await batchDialog.getByRole("button", { name: "关闭", exact: true }).click()
-  } finally {
-    await deleteUserQuietly(page, request, editUser.memberId)
-    await deleteUserQuietly(page, request, first.memberId)
-    await deleteUserQuietly(page, request, second.memberId)
-  }
-
-  await openUserMenuAndLogout(page)
-  const owner = accountByKey("a_owner", credentials)
-  await submitLogin(page, owner.phone, owner.password, { remember: true })
-  await expect(page).toHaveURL(/\/company\/overview$/)
-  await page.goto("/platform/users")
-  await expect(page.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeVisible()
-  await page.screenshot({
-    path: path.join(screenshotDir, "platform-users-forbidden-403.png"),
-    fullPage: true,
   })
-})
+}

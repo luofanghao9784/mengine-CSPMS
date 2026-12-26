@@ -5,6 +5,7 @@
  * - E2E_SKIP_STACK：设为 1 时假定 API 与前端已在运行，只跑 Playwright。
  * - E2E_SKIP_DB：设为 1 时跳过起库（本地已 db:up）。
  */
+import { prepareShard, verifyShard } from "./shards.mjs";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -116,13 +117,15 @@ async function main() {
   const startedAt = Date.now();
   const skipStack = process.env.E2E_SKIP_STACK === "1";
   const skipDb = process.env.E2E_SKIP_DB === "1";
+  const providedCredentials = process.env.SEED_CREDENTIALS_FILE;
   const credentialsPath =
-    process.env.SEED_CREDENTIALS_FILE ??
+    providedCredentials ??
     path.join(
       await mkdtemp(path.join(os.tmpdir(), "mengine-e2e-creds-")),
       "seed-credentials.json",
     );
 
+  const reportDir = await mkdtemp(path.join(os.tmpdir(), "e2e-shard-"));
   let apiChild;
   let webChild;
   const apiPort = Number(process.env.PORT ?? (await pickFreePort(DEFAULT_API_PORT)));
@@ -234,12 +237,13 @@ async function main() {
       E2E_BASE_URL: process.env.E2E_BASE_URL ?? baseURL,
     };
 
-    // 第16批 CI 加速：设置 E2E_SHARD=<i>/2 时按 Playwright 分片运行。
-    // 分片可能为空（例如当前 main 只有 1 个 spec 文件），用 --pass-with-no-tests 放行空分片；
-    // 未设置 E2E_SHARD 时保持原行为。
     const playwrightArgs = ["exec", "playwright", "test", "-c", "e2e/playwright.config.ts"];
+    let shard;
     if (process.env.E2E_SHARD) {
-      playwrightArgs.push(`--shard=${process.env.E2E_SHARD}`, "--pass-with-no-tests");
+      process.env.SEED_CREDENTIALS_FILE = credentialsPath;
+      shard = prepareShard(process.env.E2E_SHARD, reportDir);
+      playwrightEnv.PLAYWRIGHT_JSON_OUTPUT_FILE = shard.report;
+      playwrightArgs.push("--test-list", shard.list, "--reporter=github,list,json");
     }
 
     const testCode = await run("pnpm", playwrightArgs, playwrightEnv);
@@ -256,13 +260,16 @@ async function main() {
       process.exitCode = sanitizeCode;
     } else if (redact !== 0) {
       process.exitCode = redact;
+    } else if (shard) {
+      verifyShard(shard);
     }
 
     const elapsedMs = Date.now() - startedAt;
     process.stdout.write(`e2e 编排总耗时：${elapsedMs} ms\n`);
   } finally {
     await shutdown();
-    if (!process.env.SEED_CREDENTIALS_FILE && credentialsPath.includes("mengine-e2e-creds-")) {
+    await rm(reportDir, { recursive: true, force: true });
+    if (!providedCredentials && credentialsPath.includes("mengine-e2e-creds-")) {
       await rm(path.dirname(credentialsPath), { recursive: true, force: true });
     }
   }
