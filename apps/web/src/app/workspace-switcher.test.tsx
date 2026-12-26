@@ -92,6 +92,13 @@ describe("验收 2：切换器只列可进入项目", () => {
     expect(await screen.findByRole("option", { name: /测试-监理项目乙/u })).toBeInTheDocument()
     expect(screen.getByRole("option", { name: /测试-监理项目乙/u })).toHaveTextContent("只读进入")
     expect(screen.getByRole("button", { name: "新建项目" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "全部项目" })).not.toBeInTheDocument()
+    const search = screen.getByRole("textbox", { name: "搜索项目" })
+    await user.type(search, "项目乙")
+    expect(screen.getAllByRole("option")).toHaveLength(1)
+    expect(screen.getByRole("option", { name: /测试-监理项目乙/u })).toBeInTheDocument()
+    await user.clear(search)
+    expect(screen.getAllByRole("option")).toHaveLength(2)
   })
 
   it("反向：普通用户切换器不出现未授权项目", async () => {
@@ -102,6 +109,9 @@ describe("验收 2：切换器只列可进入项目", () => {
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
     expect(screen.queryByRole("button", { name: "新建项目" })).not.toBeInTheDocument()
     expect(screen.queryByRole("option", { name: /测试-监理项目乙/u })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "全部项目" })).not.toBeInTheDocument()
+    await user.type(screen.getByRole("textbox", { name: "搜索项目" }), "项目乙")
+    expect(screen.queryByRole("option")).not.toBeInTheDocument()
   })
 })
 

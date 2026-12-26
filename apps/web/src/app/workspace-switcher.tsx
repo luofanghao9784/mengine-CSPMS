@@ -186,10 +186,10 @@ export function WorkspaceSwitcher({
   const selected = projects.find((item) => item.id === currentProjectId)
   const currentReadOnly = data.projects.some((project) => project.projectId === currentProjectId && project.via === "company_admin")
 
-  function openProjects(create: boolean) {
+  function openCreateProject() {
     beforeLeave(() => {
       setOpen(false)
-      navigateTo(create ? "/company/projects?create=1" : "/projects")
+      navigateTo("/company/projects?create=1")
     })
   }
   const companyPanel = (
@@ -223,7 +223,8 @@ export function WorkspaceSwitcher({
     <Button variant="outline" size="sm" onKeyDown={isolateProjectSelection}
       onClick={() => { setLayer("company"); setSearch("") }}>切换公司…</Button>
   )
-  const projectActions = (
+  const canCreateHere = canCreate && pathTenantId === data.currentTenantId
+  const projectActions = closedCount > 0 || canCreateHere || navigationNotice ? (
     <div className="grid w-full gap-2" onKeyDown={isolateProjectSelection}>
       {closedCount > 0 && (
         <label className="flex items-center justify-between gap-3 ly-footnote">
@@ -231,21 +232,17 @@ export function WorkspaceSwitcher({
           <Switch checked={showClosed} onCheckedChange={setShowClosed} />
         </label>
       )}
-      <div className="grid auto-cols-fr grid-flow-col gap-2">
-        <Button size="sm" variant="outline" onClick={() => openProjects(false)}>全部项目</Button>
-        {canCreate && pathTenantId === data.currentTenantId && (
-          <Button size="sm" onClick={() => openProjects(true)}>新建项目</Button>
-        )}
-      </div>
+      {canCreateHere && <Button size="sm" onClick={openCreateProject}>新建项目</Button>}
       {navigationNotice && <p role="status" className="mt-2 ly-footnote">{navigationNotice}</p>}
     </div>
-  )
+  ) : null
   const projectPanel = projects.length ? (
     <ProjectSwitcher
       className="ly-glass"
       org={org}
       orgAction={orgAction}
       projects={projects}
+      searchable
       currentId={currentProjectId ?? undefined}
       recentIds={recentIds.filter((id) => projects.some((item) => item.id === id))}
       onSelect={(id) => beforeLeave(() => void handleSelectProject(id))}
@@ -259,7 +256,7 @@ export function WorkspaceSwitcher({
         {orgAction}
       </header>
       <p className="ly-switcher__empty">{closedCount ? "项目均已结束" : "暂无可进入的项目"}</p>
-      <footer className="ly-switcher__foot">{projectActions}</footer>
+      {projectActions && <footer className="ly-switcher__foot">{projectActions}</footer>}
     </div>
   )
   const switcher = (
