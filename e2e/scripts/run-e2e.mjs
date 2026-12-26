@@ -7,6 +7,7 @@
  */
 import { prepareShard, verifyShard } from "./shards.mjs";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -133,8 +134,12 @@ async function main() {
   const baseURL = `http://127.0.0.1:${webPort}`;
 
   const shutdown = async () => {
-    if (apiChild && !apiChild.killed) apiChild.kill("SIGTERM");
-    if (webChild && !webChild.killed) webChild.kill("SIGTERM");
+    await Promise.all([apiChild, webChild].map(async child => {
+      if (!child || child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, "exit");
+      if (!child.killed) child.kill("SIGTERM");
+      await exited;
+    }));
   };
   process.on("SIGINT", () => {
     void shutdown();
@@ -201,8 +206,9 @@ async function main() {
         return;
       }
 
-      apiChild = spawn("pnpm", ["--filter", "@mengine/api", "start"], {
-        cwd: REPO_ROOT,
+      // 直接管理监听端口的进程，避免只结束 pnpm 后留下孤立的 API 和预览服务。
+      apiChild = spawn(process.execPath, ["dist/index.js"], {
+        cwd: path.join(REPO_ROOT, "apps/api"),
         env: {
           ...process.env,
           APP_ENV: "test",
@@ -215,10 +221,10 @@ async function main() {
       });
 
       webChild = spawn(
-        "pnpm",
-        ["--filter", "@mengine/web", "exec", "vite", "preview", "--host", "127.0.0.1", "--port", String(webPort)],
+        process.execPath,
+        ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(webPort)],
         {
-          cwd: REPO_ROOT,
+          cwd: path.join(REPO_ROOT, "apps/web"),
           env: {
             ...process.env,
             API_PORT: String(apiPort),
@@ -271,6 +277,13 @@ async function main() {
     await rm(reportDir, { recursive: true, force: true });
     if (!providedCredentials && credentialsPath.includes("mengine-e2e-creds-")) {
       await rm(path.dirname(credentialsPath), { recursive: true, force: true });
+    }
+  }
+
+  // 每次编排都验证端口能立即复用，不碰调用方提供的常驻服务。
+  if (!skipStack) {
+    for (const port of [apiPort, webPort]) {
+      if (await pickFreePort(port) !== port) throw new Error(`测试结束后端口 ${port} 仍被占用`);
     }
   }
 }
