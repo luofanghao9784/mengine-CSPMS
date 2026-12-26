@@ -24,7 +24,7 @@
       </swiper-item>
       <swiper-item wx:for="{{photos}}" wx:key="id">
         <view class="ly-hero__card site-photo" role="button" data-index="{{index}}" bindtap="previewPhoto" aria-label="查看现场进度照片大图">
-          <image class="cover" src="{{item.src}}" mode="aspectFill" aria-hidden="true"/>
+          <image class="cover" src="{{item.src}}" data-src="{{item.src}}" binderror="photoFailed" mode="aspectFill" aria-hidden="true"/>
           <view class="ly-hero__text">
             <view class="headline">现场进度照片</view>
             <view class="headline-meta">查看大图</view>

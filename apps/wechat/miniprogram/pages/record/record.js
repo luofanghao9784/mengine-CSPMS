@@ -116,6 +116,9 @@ Page({
       path = await downloadAttachment(id)
     } catch (error) {
       if (error.status === 401) return
+      if (this.project === state.project && this.session === state.session && this.data.previews[id] === 'failed') {
+        toast.error(error.message, { source: this })
+      }
       path = 'failed'
     } finally {
       this.previewing.delete(id)
@@ -126,8 +129,12 @@ Page({
     }
   },
   photoFailed(e) {
-    const { id } = e.currentTarget.dataset
+    const { id, src } = e.currentTarget.dataset
+    this.invalidatePhoto(id, src)
+  },
+  invalidatePhoto(id, src) {
     if (this.project !== state.project || this.session !== state.session) return
+    if (this.data.previews[id] !== src) return
     if (this.view) delete this.view.data.previews[id]
     this.setData({ [`previews.${id}`]: 'failed' })
   },
@@ -140,7 +147,10 @@ Page({
     const current = previews[id]
     if (!current || current === 'failed') return this.loadPhoto(id)
     const urls = images.map(file => previews[file.id]).filter(path => path && path !== 'failed')
-    wx.previewImage({ current, urls, fail: () => toast.error('图片预览失败，请重试', { source: this }) })
+    wx.previewImage({ current, urls, fail: () => {
+      this.invalidatePhoto(id, current)
+      toast.error('图片预览失败，请重试', { source: this })
+    } })
   },
   async retry() {
     if (this.fetching || this.project !== state.project || this.session !== state.session || !guard()) return

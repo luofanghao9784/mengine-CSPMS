@@ -4,7 +4,7 @@
     <view class="ly-photo__img" role="button" data-code="{{group.code}}" data-id="{{item.id}}" hover-class="pressed" hover-stay-time="80" bindtap="preview"
       aria-label="{{previews[item.id] === 'failed' ? '重新加载' : '预览'}}第 {{index + 1}} 张{{group.label}}">
       <image class="ly-fade" wx:if="{{previews[item.id] !== 'failed' && (item.local || previews[item.id])}}"
-        src="{{item.local || previews[item.id]}}" mode="aspectFill" lazy-load data-id="{{item.id}}" binderror="photoFailed"/>
+        src="{{item.local || previews[item.id]}}" data-src="{{item.local || previews[item.id]}}" mode="aspectFill" lazy-load data-id="{{item.id}}" binderror="photoFailed"/>
       <text wx:elif="{{previews[item.id] === 'failed'}}">重试</text>
       <template wx:else is="loading" data="{{compact:true,label:'正在读取照片'}}"/>
     </view>
@@ -46,7 +46,7 @@
     </view>
     <view wx:for="{{group.documents}}" wx:key="id" class="ly-row">
       <text class="grow">{{item.fileName}}</text>
-      <view wx:if="{{item.previewable}}" class="ly-link" role="button" data-id="{{item.id}}" data-name="{{item.fileName}}" hover-class="pressed" hover-stay-time="80" bindtap="preview">预览</view>
+      <view wx:if="{{item.previewable}}" class="ly-link" role="button" data-id="{{item.id}}" data-name="{{item.fileName}}" data-path="{{item.path || ''}}" hover-class="pressed" hover-stay-time="80" bindtap="preview">预览</view>
       <view wx:if="{{item.path && !locked}}" class="ly-link red" role="button" data-path="{{item.path}}" hover-class="pressed" hover-stay-time="80" bindtap="removeUpload">移除</view>
     </view>
   </view>

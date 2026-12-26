@@ -209,20 +209,32 @@ Page({
     // 首页只保留当前项目最近三张实拍。优先展示已下载的图片，不阻塞首屏。
     const photos = files.map(file => this.data.photos.find(photo => photo.id === file.id)).filter(Boolean)
     if (this.data.photoError) this.setData({ photoError: '' })
-    if (photos.length !== this.data.photos.length) this.setData({ photos, slide: 0 })
-    for (const [index, file] of files.entries()) {
+    if (photos.some((photo, i) => photo !== this.data.photos[i]) || photos.length !== this.data.photos.length) {
+      this.setData({ photos, slide: 0 })
+    }
+    for (const file of files) {
       if (!current()) return
       if (photos.some(photo => photo.id === file.id)) continue
       try {
         const src = await downloadAttachment(file.id, 'archive')
         if (!current()) return
-        photos.splice(index, 0, { id: file.id, src })
-        this.setData({ photos: photos.slice() })
+        // 图片解码失败时可能已经被移除，后续下载完成不能把坏路径重新放回去。
+        const available = [...this.data.photos, { id: file.id, src }]
+        const loaded = files.map(item => available.find(photo => photo.id === item.id)).filter(Boolean)
+        this.setData({ photos: loaded })
       } catch (error) {
         if (!current() || error.status === 401) return
         this.setData({ photoError: error.message })
       }
     }
+  },
+  photoFailed(e) {
+    this.removeFailedPhoto(e.currentTarget.dataset.src)
+  },
+  removeFailedPhoto(src) {
+    const photos = this.data.photos.filter(photo => photo.src !== src)
+    if (photos.length === this.data.photos.length) return
+    this.setData({ photos, slide: 0, photoError: '照片已失效，请重新加载' })
   },
   hold() {
     if (!this.data.held) this.setData({ held: true })
@@ -245,7 +257,10 @@ Page({
     if (!this.project || this.project !== state.project || !guard() || !context().canViewHome) return
     const urls = this.data.photos.map(photo => photo.src)
     const current = urls[e.currentTarget.dataset.index]
-    if (current) wx.previewImage({ current, urls })
+    if (current) wx.previewImage({
+      current, urls,
+      fail: () => this.removeFailedPhoto(current),
+    })
   },
   go(e) {
     if (!this.project || this.project !== state.project || !guard()) return

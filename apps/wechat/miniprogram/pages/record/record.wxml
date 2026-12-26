@@ -11,7 +11,7 @@
       hover-class="pressed" hover-stay-time="80" bindtap="previewPhoto" data-id="{{item.id}}"
       aria-label="{{previews[item.id] === 'failed' ? '重新加载' : '预览'}}第 {{index + 1}} 张{{label}}">
       <image wx:if="{{previews[item.id] && previews[item.id] !== 'failed'}}" class="ly-fade"
-        src="{{previews[item.id]}}" mode="aspectFill" lazy-load binderror="photoFailed" data-id="{{item.id}}"/>
+        src="{{previews[item.id]}}" data-src="{{previews[item.id]}}" mode="aspectFill" lazy-load binderror="photoFailed" data-id="{{item.id}}"/>
       <text wx:elif="{{previews[item.id] === 'failed'}}">重试</text>
       <template wx:else is="loading" data="{{compact:true,label:'正在读取照片'}}"/>
     </view>

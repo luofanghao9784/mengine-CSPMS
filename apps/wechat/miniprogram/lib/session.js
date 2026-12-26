@@ -108,10 +108,15 @@ function request(path, method = 'GET', data, options = {}) {
           try {
             body = JSON.parse(body)
           } catch {
-            return reject(new Error('未能确认上传结果，请核对附件'))
+            // 网关可能返回 HTML 错误页，保留 HTTP 状态交给下方统一处理。
+            if (res.statusCode >= 400) body = null
+            else return reject(new Error('未能确认上传结果，请核对附件'))
           }
         }
         if (res.statusCode >= 200 && res.statusCode < 300) {
+          if (filePath && (!body || typeof body.id !== 'string' || !body.id)) {
+            return reject(new Error('未收到上传结果，请重试'))
+          }
           if (res.statusCode !== 204 && (!body || typeof body !== 'object')) {
             return reject(new Error('服务返回异常，请稍后重试'))
           }
@@ -121,6 +126,7 @@ function request(path, method = 'GET', data, options = {}) {
         let hint = '请求未完成，请稍后重试'
         if (res.statusCode >= 500) hint = '服务暂时不可用，请稍后重试'
         else if (message && /[\u4e00-\u9fff]/.test(message) && !/https?:|\b(?:GET|POST|PUT|PATCH|DELETE) \//i.test(message)) hint = message
+        else if (filePath && res.statusCode === 413) hint = '文件过大，请缩小后再上传'
         else if (res.statusCode === 403) hint = '当前账号没有操作权限'
         else if (res.statusCode === 401 && !session) hint = '请检查账号和密码'
         const error = new Error(hint)
@@ -290,6 +296,56 @@ function projectRequest(path, method, data, options) {
   if (!state.project || !context().canView) return Promise.reject(new Error('没有每日记录查看权限'))
   return request('/projects/' + state.project.projectId + path, method, data, options)
 }
+
+// 连拍和多栏表单可能同时加载十几张图片，给其他请求留出空间。
+const waitingDownloads = []
+let activeDownloads = 0
+async function downloadProjectFile(path) {
+  const { session, project } = state
+  const current = () => session === state.session && project === state.project
+  if (!session || !project) throw new Error('请先登录并选择项目')
+  if (activeDownloads >= 4) await new Promise(resolve => waitingDownloads.push(resolve))
+  else activeDownloads++
+  try {
+    if (!current()) throw new Error('账号或项目已变更')
+    const res = await new Promise((resolve, reject) => wx.downloadFile({
+      url: apiBase + '/projects/' + project.projectId + path,
+      header: { Authorization: 'Bearer ' + session.token },
+      success: resolve,
+      fail({ errMsg }) {
+        if (/domain|合法域名/i.test(errMsg)) return reject(new Error('微信未允许从当前服务下载附件，请联系管理员'))
+        reject(new Error(/timeout/i.test(errMsg) ? '下载超时，请重试' : '附件加载失败，请检查网络后重试'))
+      },
+    }))
+    if (!current()) throw new Error('账号或项目已变更')
+    if (res.statusCode !== 200) {
+      const hints = { 401: '登录已失效，请重新登录', 403: '当前账号没有查看权限', 404: '附件不存在或不可访问' }
+      const error = new Error(hints[res.statusCode] || '预览服务暂时不可用，请稍后重试')
+      error.status = res.statusCode
+      if (error.status === 401) loginPage(error.message)
+      throw error
+    }
+    const headers = res.header || {}
+    const type = headers['Content-Type'] || headers['content-type'] || ''
+    if (!res.tempFilePath || /text\/html|application\/json/i.test(type)) {
+      throw new Error('未收到有效附件，请重试')
+    }
+    // 网关可能在发出 200 后中断传输，不能把残缺的临时文件存入页面缓存。
+    const length = Number(headers['Content-Length'] || headers['content-length'])
+    if (length > 0 && !headers['Content-Encoding'] && !headers['content-encoding']) {
+      const { stats } = await new Promise((resolve, reject) => wx.getFileSystemManager().stat({
+        path: res.tempFilePath, success: resolve, fail: () => reject(new Error('附件已失效，请重新加载')),
+      }))
+      if (stats.size !== length) throw new Error('附件下载不完整，请重试')
+    }
+    if (!current()) throw new Error('账号或项目已变更')
+    return res.tempFilePath
+  } finally {
+    const next = waitingDownloads.shift()
+    if (next) next()
+    else activeDownloads--
+  }
+}
 function guard(write = false) {
   const ctx = context()
   if (!state.me || !ctx.canView || (write && !ctx.canCreate)) {
@@ -317,6 +373,6 @@ async function resume(page) {
   }
 }
 module.exports = {
-  url, state, icons, context, request, projectRequest, identify, selectProject, bootstrap,
+  url, state, icons, context, request, projectRequest, downloadProjectFile, identify, selectProject, bootstrap,
   checkSession, saveSession, loginPage, guard, home, open, toast, backWithMessage, resume,
 }

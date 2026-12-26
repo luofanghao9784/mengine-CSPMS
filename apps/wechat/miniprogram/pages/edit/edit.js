@@ -182,7 +182,7 @@ Page({
           const result = await projectRequest('/archive/files', 'GET', { folder: 'f17', page, pageSize: 50 })
           for (const file of result.items) {
             if (file.publication === 'internal' || file.publication === 'public') {
-              const image = file.extension ? file.extension === 'jpg' : photoName.test(file.fileName)
+              const image = file.extension ? /^(jpe?g|png)$/i.test(file.extension) : photoName.test(file.fileName)
               const label = [image ? '合同图片' : file.fileName, timeText(file.uploadedAt)].join(' · ')
               options.push({ value: file.id, label, image })
             }
@@ -228,7 +228,9 @@ Page({
             id: file.siteId || file.path, path: file.path, local: file.siteId ? '' : file.path,
           })
         } else {
-          group.documents.push({ id: file.path, path: file.path, fileName: file.name })
+          group.documents.push({
+            id: file.path, path: file.path, fileName: file.name, previewable: /\.(pdf|docx?)$/i.test(file.name),
+          })
         }
       }
       return group
@@ -255,6 +257,9 @@ Page({
       path = source ? await downloadAttachment(id, source) : await downloadPhoto(id)
     } catch (error) {
       if (error.status === 401) return
+      if (this.project === state.project && this.session === state.session && this.data.previews[id] === 'failed') {
+        toast.error(error.message, { source: this })
+      }
       path = 'failed'
     } finally {
       this.previewing.delete(id)
@@ -265,7 +270,8 @@ Page({
   },
   photoFailed(e) {
     if (this.project !== state.project || this.session !== state.session) return
-    const { id } = e.currentTarget.dataset
+    const { id, src } = e.currentTarget.dataset
+    if (src !== (this.data.previews[id] || id)) return
     this.setData({ previews: { ...this.data.previews, [id]: 'failed' } })
   },
   updateMissing() {
@@ -434,8 +440,8 @@ Page({
   },
   preview(e) {
     if (this.project !== state.project || this.session !== state.session) return
-    const { id, name, code } = e.currentTarget.dataset
-    if (!code) return previewAttachment(id, name)
+    const { id, name, code, path } = e.currentTarget.dataset
+    if (!code) return previewAttachment(id, name, path)
     const group = code === 'contractFileId'
       ? this.data.contractPhoto
       : this.data.groups.find(item => item.code === code)
@@ -448,7 +454,13 @@ Page({
       this.setData({ previews: { ...previews, [id]: '' } })
     }
     const urls = group.photos.map(item => item.local || previews[item.id]).filter(src => src && src !== 'failed')
-    wx.previewImage({ current, urls, fail: () => toast.error('图片预览失败，请重试', { source: this }) })
+    wx.previewImage({ current, urls, fail: () => {
+      if (this.project !== state.project || this.session !== state.session) return
+      if (current === (photo.local || this.data.previews[id])) {
+        this.setData({ previews: { ...this.data.previews, [id]: 'failed' } })
+      }
+      toast.error('图片预览失败，请重试', { source: this })
+    } })
   },
   removeUpload(e) {
     if (this.data.busy || this.row.pending || this.data.comparing) return
@@ -460,8 +472,16 @@ Page({
     this.render()
   },
   async snapshot() {
-    for (const file of this.row.uploads) {
-      if (!file.saved) await saveFile(file)
+    let pathsChanged = false
+    try {
+      for (const file of this.row.uploads) {
+        if (file.saved) continue
+        await saveFile(file)
+        pathsChanged = true
+      }
+    } finally {
+      // 即使后续文件保存失败，前面已复制的附件也要能预览和移除。
+      if (pathsChanged && this.project === state.project && this.session === state.session) this.render()
     }
     if (this.project !== state.project || this.session !== state.session) return
     keepLocal(this.row)
