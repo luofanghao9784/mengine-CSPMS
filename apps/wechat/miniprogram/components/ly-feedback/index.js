@@ -1,11 +1,12 @@
 // 岚云 UI 2.1.0 Feedback。弹层属于当前页面，切换页面时不带走旧提示。
 const duration = 2400
 const leaveTime = 200
+const alertLeaveTime = 150
 const limit = 3
 
 Component({
   properties: { raised: Boolean },
-  data: { open: false, toasts: [], typing: false },
+  data: { open: false, leaving: false, toasts: [], typing: false },
   lifetimes: {
     attached() {
       this.trackKeyboard = ({ height }) => {
@@ -15,6 +16,7 @@ Component({
     },
     detached() {
       wx.offKeyboardHeightChange(this.trackKeyboard)
+      clearTimeout(this.closeTimer)
       this.resetTimers()
       if (this.respond) this.respond({ confirm: false })
       this.respond = null
@@ -23,7 +25,7 @@ Component({
   pageLifetimes: {
     hide() {
       this.clearToasts()
-      this.cancel()
+      this.finish(false, true)
     },
   },
   methods: {
@@ -66,8 +68,9 @@ Component({
     confirm({ title, content = '', confirmText, cancelText = '取消', danger = false, success }) {
       if (this.data.open) return success({ confirm: false })
       this.clearToasts()
+      clearTimeout(this.closeTimer)
       this.respond = success
-      this.setData({ open: true, title, content, confirmText, cancelText, danger })
+      this.setData({ open: true, leaving: false, title, content, confirmText, cancelText, danger })
     },
     accept() {
       this.finish(true)
@@ -75,12 +78,20 @@ Component({
     cancel() {
       this.finish(false)
     },
-    finish(confirm) {
-      if (!this.respond) return
+    finish(confirm, immediate = false) {
+      if (!this.respond && !(immediate && this.data.leaving)) return
       const respond = this.respond
       this.respond = null
-      this.setData({ open: false, title: '', content: '' })
-      return respond({ confirm })
+      clearTimeout(this.closeTimer)
+      const clear = () => this.setData({ open: false, leaving: false, title: '', content: '' })
+      if (immediate) {
+        clear()
+      } else {
+        // 立即交回业务操作，只保留退场中的画面。重复点击不会再次提交。
+        this.setData({ open: false, leaving: true })
+        this.closeTimer = setTimeout(clear, alertLeaveTime)
+      }
+      if (respond) return respond({ confirm })
     },
     preventScroll() {},
   },

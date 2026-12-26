@@ -39,10 +39,11 @@
   "window": {
     "navigationStyle": "default",
     "navigationBarTitleText": "岚云监理",
-    "navigationBarBackgroundColor": "@paper",
+    "navigationBarBackgroundColor": "@washTop",
     "navigationBarTextStyle": "@title",
-    "backgroundColor": "@surface",
-    "backgroundColorTop": "@surface",
+    "backgroundColor": "@paper",
+    "backgroundColorTop": "@washTop",
+    "backgroundColorBottom": "@paper",
     "backgroundTextStyle": "@refreshText"
   },
   "resizable": true,
