@@ -384,7 +384,7 @@ export function ProjectStaffDialog({
                             >
                               <SelectValue />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent alignItemWithTrigger={false}>
                               {positionItems.map((option) => (
                                 <SelectItem key={option.value} value={option.value}>
                                   {option.label}
@@ -436,7 +436,7 @@ export function ProjectStaffDialog({
                       >
                         <SelectValue placeholder="请选择人员" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         {candidateItems.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
                             {option.label}
@@ -456,7 +456,7 @@ export function ProjectStaffDialog({
                       <SelectTrigger id="staff-position" className="w-full" aria-label="岗位">
                         <SelectValue placeholder="请选择岗位" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent alignItemWithTrigger={false}>
                         {positionItems.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
                             {option.label}
