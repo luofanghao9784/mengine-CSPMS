@@ -8,12 +8,6 @@ const { listCell } = require('../records/list')
 const { approvalOverview } = require('../../lib/approvals')
 const { downloadAttachment } = require('../../lib/record-editor')
 
-const progressCovers = [
-  '/assets/architecture-dark.jpg',
-  '/assets/dashboard/progress-glass.jpg',
-  '/assets/dashboard/progress-bridge.jpg',
-  '/assets/dashboard/progress-roof.jpg',
-]
 const recordCovers = [
   '/assets/site-cover.jpg',
   '/assets/dashboard/records-crane.jpg',
@@ -34,7 +28,7 @@ Page({
     tasks: [], recent: [], motion: false, held: false,
   },
   onLoad() {
-    this.setData({ progressCover: pickCover(progressCovers), recordCover: pickCover(recordCovers) })
+    this.setData({ recordCover: pickCover(recordCovers) })
     this.updateInset()
   },
   onReady() {
@@ -90,7 +84,7 @@ Page({
   onHide() {
     this.hidden = true
     this.project = null
-    this.weatherProject = null
+    this.weatherRequest = null
     clearTimeout(this.weatherTimer)
     clearTimeout(this.refreshTimer)
     this.setData({ visible: false })
@@ -98,7 +92,7 @@ Page({
   onUnload() {
     this.hidden = true
     this.project = null
-    this.weatherProject = null
+    this.weatherRequest = null
     clearTimeout(this.weatherTimer)
     clearTimeout(this.refreshTimer)
   },
@@ -234,10 +228,8 @@ Page({
   prepareNextCover(e) {
     const { current, source } = e.detail
     if (source !== 'autoplay' || !this.data.visible || this.data.held || !this.data.motion) return
-    // 等滑动结束再换另一张卡的背景，当前画面和现场照片都保持不变。
-    if (current === 1) {
-      this.setData({ progressCover: pickCover(progressCovers, this.data.progressCover) })
-    } else if (current === 0) {
+    // 只有本周填报页随机换图，天气页始终与当前项目的天气一致。
+    if (current === 0) {
       this.setData({ recordCover: pickCover(recordCovers, this.data.recordCover) })
     }
   },

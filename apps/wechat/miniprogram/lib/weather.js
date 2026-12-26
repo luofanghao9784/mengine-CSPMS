@@ -1,12 +1,28 @@
 const { state, context, projectRequest, toast } = require('./session')
 
-// 首页和记录页沿用同一项目当天的位置及自动更新时机。
+// 和首页天气文字共用同一条记录。复合天气优先匹配雷暴、冰雪，再匹配普通降雨。
+function weatherScene(condition, windPower) {
+  if (!condition) return ''
+  if (/雷|冰雹/.test(condition)) return 'thunder'
+  if (/雪|冻/.test(condition)) return 'snow'
+  if (/雨/.test(condition)) return 'rain'
+  if (/沙|尘/.test(condition)) return 'dust'
+  if (/雾|霾/.test(condition)) return 'fog'
+  if (/大风|强风|台风/.test(condition) || Number(windPower) >= 6) return 'wind'
+  if (/云/.test(condition)) return 'cloudy'
+  if (/阴|冷/.test(condition)) return 'overcast'
+  if (/晴|热/.test(condition)) return 'clear'
+  return ''
+}
+
 module.exports = {
   async refreshWeather(manual = false) {
     const project = state.project
-    if (!project || !context().canCreate || this.weatherProject === project) return
-    this.weatherProject = project
-    const current = () => project === state.project && this.weatherProject === project
+    if (!project || !context().canCreate || (this.weatherRequest && this.weatherRequest.project === project)) return
+    // 隐藏后快速回到同一项目时，旧请求也不能覆盖新的图文。
+    const request = { project }
+    this.weatherRequest = request
+    const current = () => project === state.project && this.weatherRequest === request
     this.setData({ weatherBusy: true, weatherManual: manual })
     try {
       const today = await projectRequest('/weather/today')
@@ -48,14 +64,16 @@ module.exports = {
       }
     } finally {
       if (current()) {
-        this.weatherProject = null
+        this.weatherRequest = null
         this.setData({ weatherBusy: false })
       }
     }
   },
   showWeather(record) {
+    const scene = record && weatherScene(record.weather, record.windPower)
     const weather = record ? {
       condition: record.weather,
+      cover: scene ? '/assets/dashboard/weather/' + scene + '.jpg' : '',
       detail: `${Number(record.minimumTemperature)}～${Number(record.maximumTemperature)}℃ · 风力 ${record.windPower} 级`,
     } : null
     this.setData({ weather })
