@@ -238,7 +238,7 @@ export function WorkspaceSwitcher({
   ) : null
   const projectPanel = projects.length ? (
     <ProjectSwitcher
-      className="ly-glass"
+      className="ly-glass [&>label]:shrink-0"
       org={org}
       orgAction={orgAction}
       projects={projects}
