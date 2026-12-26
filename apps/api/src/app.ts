@@ -327,6 +327,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPartyAccountRoutes(app, { db: appDb, logger, env: options.env });
   registerConstructionWorkerRoutes(app, { db: appDb, logger });
   registerDailyRecordRoutes(app, {
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,

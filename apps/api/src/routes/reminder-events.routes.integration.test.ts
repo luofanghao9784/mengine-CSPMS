@@ -404,7 +404,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const record = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const record = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'quality',
           content: QUALITY_INSPECTION,
@@ -451,17 +451,17 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const safety = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const safety = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'safety',
           content: SAFETY_INSPECTION,
         });
-        const lot = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const lot = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'acceptance',
           subType: 'inspection_lot',
           content: INSPECTION_LOT,
         });
-        const acceptance = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const acceptance = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'acceptance',
           subType: 'safety',
           content: SAFETY_ACCEPTANCE,
@@ -504,12 +504,12 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const safety = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const safety = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'check',
           subType: 'external',
           content: EXTERNAL_SAFETY,
         });
-        const quality = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const quality = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'check',
           subType: 'external',
           content: EXTERNAL_QUALITY,
@@ -540,12 +540,12 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const inspection = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const inspection = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'quality',
           content: omitField(QUALITY_INSPECTION, 'reminderTime'),
         });
-        const external = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const external = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'check',
           subType: 'external',
           content: omitField(EXTERNAL_SAFETY, 'replyDate'),
@@ -555,7 +555,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         expect(await eventRowsOf(ctx, tenantId, projectId)).toHaveLength(0);
 
         // 老记录（content 里没有 reminderTime）读、改、审批都正常。
-        const old = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const old = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'safety',
           content: {
@@ -592,7 +592,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const record = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const record = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'acceptance',
           subType: 'division',
           content: SAFETY_ACCEPTANCE,
@@ -615,7 +615,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        await createRecord(ctx, ctx.tokens.chief, projectId, {
+        await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'quality',
           content: QUALITY_INSPECTION,
@@ -623,7 +623,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         });
         expect(await eventRowsOf(ctx, tenantId, projectId)).toHaveLength(0);
 
-        const record = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const record = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'quality',
           content: QUALITY_INSPECTION,
@@ -644,17 +644,17 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const tenantId = ctx.fixture.tenantA.tenantId;
 
-        const withReminder = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const withReminder = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'inspection',
           subType: 'quality',
           content: QUALITY_INSPECTION,
         });
-        const withoutReminder = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const withoutReminder = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'acceptance',
           subType: 'safety',
           content: omitField(SAFETY_ACCEPTANCE, 'reminderTime'),
         });
-        const second = await createRecord(ctx, ctx.tokens.chief, projectId, {
+        const second = await createRecord(ctx, ctx.tokens.inspector, projectId, {
           groupCode: 'acceptance',
           subType: 'inspection_lot',
           content: INSPECTION_LOT,
@@ -683,7 +683,7 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
         async (ctx) => {
           const projectId = ctx.fixture.tenantA.projectAId;
           const tenantId = ctx.fixture.tenantA.tenantId;
-          const record = await createRecord(ctx, ctx.tokens.chief, projectId, {
+          const record = await createRecord(ctx, ctx.tokens.inspector, projectId, {
             groupCode: 'inspection',
             subType: 'quality',
             content: QUALITY_INSPECTION,
@@ -742,9 +742,9 @@ describe('F-61 每日记录提醒时间与审批生成提醒事件', () => {
           subType: 'quality',
           content: { ...QUALITY_INSPECTION, rectification: '演示乙公司整改（测试）' },
         });
-        expect(await approve(ctx, ctx.tokens.chief, projectA, [recordA.id])).toBe(200);
-        expect(await approve(ctx, ctx.tokens.chief, projectB, [recordB.id])).toBe(200);
-        expect(await approve(ctx, ctx.tokens.adminB, projectTenantB, [recordTenantB.id])).toBe(200);
+        expect(recordA.status).toBe('approved');
+        expect(recordB.status).toBe('approved');
+        expect(recordTenantB.status).toBe('approved');
 
         // 有权限：监理员能看列表与详情，也能改类别。
         const listA = await listEvents(ctx, ctx.tokens.inspector, projectA);

@@ -645,9 +645,9 @@ describe('F-65 每日记录尾部附件', () => {
       await withApp(database, 'return_files', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
         const { chief, inspector } = ctx.token;
-        const first = await upload(ctx, chief, projectId, 'record_file', '测试-初稿.pdf', PDF);
+        const first = await upload(ctx, inspector, projectId, 'record_file', '测试-初稿.pdf', PDF);
         const payload = { ...RECORD_PAYLOAD, action: 'submit', fileIds: [first.id] };
-        const record = await createRecord(ctx, chief, projectId, payload);
+        const record = await createRecord(ctx, inspector, projectId, payload);
         const returned = await ctx.app.inject({
           method: 'POST',
           url: `/projects/${projectId}/approvals/return`,
@@ -656,11 +656,11 @@ describe('F-65 每日记录尾部附件', () => {
         });
         expect(returned.statusCode).toBe(200);
         const revised = Buffer.concat([PDF, Buffer.from('测试-修改')]);
-        const second = await upload(ctx, chief, projectId, 'record_file', '测试-修正.pdf', revised);
+        const second = await upload(ctx, inspector, projectId, 'record_file', '测试-修正.pdf', revised);
         const submitted = await ctx.app.inject({
           method: 'PATCH',
           url: `${recordsPath(projectId)}/${record.id}`,
-          headers: auth(chief),
+          headers: auth(inspector),
           payload: { ...payload, fileIds: [second.id] },
         });
         expect(submitted.statusCode).toBe(200);
@@ -829,14 +829,15 @@ describe('F-65 每日记录尾部附件', () => {
     it('验收5：无权修改他人已提交记录的人提交附件变化 403，附件不变', async () => {
       await withApp(database, 'permissions_edit', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
-        const kept = await upload(ctx, ctx.token.chief, projectId, 'record_file', '演示保留（测试）.pdf', PDF);
-        const created = await createRecord(ctx, ctx.token.chief, projectId, {
+        const kept = await upload(ctx, ctx.token.inspector, projectId, 'record_file', '演示保留（测试）.pdf', PDF);
+        const created = await createRecord(ctx, ctx.token.inspector, projectId, {
           ...RECORD_PAYLOAD,
           action: 'submit',
           fileIds: [kept.id],
         });
         const replacement = await upload(ctx, ctx.token.inspector, projectId, 'record_file', '演示替换（测试）.pdf', PDF);
         for (const [token, payload] of [
+          [ctx.token.adminA, { fileIds: [replacement.id] }],
           [ctx.token.inspector, { fileIds: [replacement.id] }],
           [ctx.token.extAuthority, { fileIds: [replacement.id] }],
         ] as const) {
@@ -903,7 +904,7 @@ describe('F-65 每日记录尾部附件', () => {
       await withApp(database, 'visibility', async (ctx) => {
         const projectA = ctx.fixture.tenantA.projectAId;
         const file = await upload(ctx, ctx.token.chief, projectA, 'record_file', '演示下载（测试）.pdf', PDF);
-        const created = await createRecord(ctx, ctx.token.chief, projectA, { ...RECORD_PAYLOAD, fileIds: [file.id] });
+        const created = await createRecord(ctx, ctx.token.chief, projectA, { ...RECORD_PAYLOAD, action: 'submit', fileIds: [file.id] });
         for (const token of [ctx.token.inspector, ctx.token.chief]) {
           expect((await getRecord(ctx, token, projectA, created.id)).files[0]?.fileName).toBe('演示下载（测试）.pdf');
           const download = await ctx.app.inject({

@@ -112,7 +112,7 @@ export function VoidPayment({ projectId, row, close }: {
           <p className="mb-1 ly-footnote text-muted-foreground">待作废记录</p>
           <p className="whitespace-pre-wrap">{row.summary || "—"}</p>
         </div>
-        <p className="ly-body">总监通过后，此记录将移出有效台账，相关台账将重新生成。</p>
+        <p className="ly-body">总监审批通过后，记录将标记为已作废，保留原件和审批历史。有关联台账时同步更新。</p>
         <ChangeReason label="作废原因（必填）" value={reason} onChange={setReason} disabled={busy} voiding />
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <DialogFooter>
@@ -215,7 +215,9 @@ export function PaymentChanges({ projectId, review = false, permissions }: {
     refreshTasks?.()
     setNotes(previous => ({ ...previous, [selected]: "" }))
     await load(selected)
-    setMessage(approve ? `已通过，生成 ${result.data.generated} 份新版台账。` : "已驳回，原记录保持不变。")
+    if (!approve) setMessage("已驳回，原记录保持不变。")
+    else if (result.data.generated) setMessage(`已通过，生成 ${result.data.generated} 份新版台账。`)
+    else setMessage(after ? "更正已生效。" : "记录已作废。")
   }
 
   async function download(id: string, fileName?: string) {
@@ -331,11 +333,11 @@ export function PaymentChanges({ projectId, review = false, permissions }: {
         <ListPage
           primaryColumn="name"
           loadState={busy && !items.length ? "loading" : error && !items.length ? "error" : "ready"}
-          errorTitle="台账申请加载失败"
+          errorTitle="更正与作废申请加载失败"
           errorDescription={error}
           onRetry={() => void load()}
-          emptyTitle="暂无台账更正或作废申请"
-          emptyDescription="提交台账更正或作废申请后，可在这里核对并审批。"
+          emptyTitle="暂无更正或作废申请"
+          emptyDescription="提交更正或作废申请后，可在这里核对并审批。"
           rows={items.slice((currentPage - 1) * CHANGE_PAGE_SIZE, currentPage * CHANGE_PAGE_SIZE)}
           pagination={{ page: currentPage, pageSize: CHANGE_PAGE_SIZE, total: items.length, onPageChange: setPage }}
           onRowOpen={openChange}
@@ -369,7 +371,7 @@ export function PaymentChanges({ projectId, review = false, permissions }: {
       <Dialog open={open} onOpenChange={next => { if (!next) requestClose() }}>
         <DialogContent kind="detail" className="ledger-review" showCloseButton={!busy}>
           <DialogHeader>
-            <DialogTitle>{review ? "台账更正与作废审批" : "更正与作废记录"}</DialogTitle>
+            <DialogTitle>{review ? "更正与作废审批" : "更正与作废记录"}</DialogTitle>
             <DialogDescription>待审批 {items.filter(entry => entry.status === "pending").length} 项 · 共 {items.length} 项</DialogDescription>
           </DialogHeader>
           {message && <p role="status" className="ly-body">{message}</p>}
@@ -378,7 +380,7 @@ export function PaymentChanges({ projectId, review = false, permissions }: {
             <FormSelect
               inline
               variant="field"
-              label="选择台账申请"
+              label="选择申请"
               value={selected}
               disabled={busy}
               onChange={(id) => {
@@ -446,7 +448,7 @@ export function PaymentChanges({ projectId, review = false, permissions }: {
                   <p className="mr-auto font-medium">确认作废 {before?.recordDate} 的「{before?.title ?? "施工款项支付情况"}」？</p>
                   <Button variant="outline" disabled={busy} onClick={() => setConfirmVoid(false)}>返回核对</Button>
                   <Button variant="destructive" disabled={busy} onClick={() => void decide(true)}>
-                    {busy ? "处理中…" : "确认作废并重算"}
+                    {busy ? "处理中…" : "确认作废"}
                   </Button>
                 </>
               ) : (

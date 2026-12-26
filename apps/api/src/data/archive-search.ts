@@ -104,7 +104,7 @@ export async function searchArchiveFiles(
   const columns = `id, folder_code, file_name, extension, publication, keywords,
                    uploaded_by_user_id, download_count, created_at`;
   if (selected === 'project' || selected === 'all') {
-    const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+    const visibility = archiveVisibilitySql('df', scope, '$3', canSeeInternal);
     params.push(scope.tenantId, scope.projectId, visibility.value);
     const body = filter.searchContent ? 'content_text' : 'NULL::text AS content_text';
     sources.push(`SELECT 'project' AS source, ${columns}, ${body}

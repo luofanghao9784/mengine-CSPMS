@@ -515,56 +515,62 @@ export async function approveApprovals(
 
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
-    await lockTargets(tx, scope, input.targetType, ids, input.expectedUpdatedAt);
-    const { items } = await listPendingApprovals(tx, scope, {
-      targetType: input.targetType, targetIds: ids, page: 1, pageSize: ids.length,
-    });
-    if (items.length !== ids.length) {
-      throw new ApprovalError(APPROVAL_ERROR_CODES.stateConflict, '待审批对象已变化，请刷新后重试');
-    }
-
-    const table = approvableTable(input.targetType);
-    const updated = await tx.query(
-      `UPDATE ${table}
-       SET status = 'approved', decided_at = NOW(), decided_by_user_id = $4,
-           return_reason = NULL
-       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
-         AND status = $5`,
-      [scope.tenantId, scope.projectId, ids, input.actorUserId, input.expectedStatus],
-    );
-    if (updated.rowCount !== ids.length) {
-      throw new ApprovalError(
-        APPROVAL_ERROR_CODES.stateConflict,
-        '对象状态已变化，请刷新后重试',
-      );
-    }
-
-    const batchId = randomUUID();
-    const documents = await archiveApprovedDocuments(tx, scope, items, {
-      actorUserId: input.actorUserId,
-      storageDir: input.fileStorageDir ?? DEFAULT_FILE_STORAGE_DIR,
-      maxBytes: input.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
-    });
-    const decisions = items.map((item) => ({ item, files: documents.get(item.id) ?? [] }));
-    await tx.query(
-      `INSERT INTO approval_logs
-         (tenant_id, project_id, target_type, target_id, decision, reason,
-          decided_by_user_id, batch_id, summary_snapshot, content_snapshot, archive_ids)
-       SELECT $1, $2, $3, (entry->'item'->>'id')::uuid, 'approved', NULL, $4, $5,
-              entry->'item'->>'summary', entry->'item',
-              ARRAY(SELECT jsonb_array_elements_text(entry->'files')::uuid)
-       FROM jsonb_array_elements($6::jsonb) AS entry`,
-      [scope.tenantId, scope.projectId, input.targetType, input.actorUserId, batchId, JSON.stringify(decisions)],
-    );
-
-    // F-61：每日记录通过时生成提醒事件，与状态变更、审批日志同一事务。
-    if (input.targetType === 'daily_record') {
-      await insertRecordReminderEvents(tx, scope, ids);
-    }
-
-    const archiveCount = new Set(decisions.flatMap((entry) => entry.files)).size;
-    return { approvedCount: ids.length, batchId, archiveCount };
+    return approveInTransaction(tx, scope, { ...input, ids });
   });
+}
+
+/** 调用方已锁定可写项目。总监本人提交与审批队列共用归档、日志和提醒，全程同一事务。 */
+export async function approveInTransaction(tx: Db, scope: ProjectScope, input: ApproveApprovalsInput) {
+  const { ids } = input;
+  await lockTargets(tx, scope, input.targetType, ids, input.expectedUpdatedAt);
+  const { items } = await listPendingApprovals(tx, scope, {
+    targetType: input.targetType, targetIds: ids, page: 1, pageSize: ids.length,
+  });
+  if (items.length !== ids.length) {
+    throw new ApprovalError(APPROVAL_ERROR_CODES.stateConflict, '待审批对象已变化，请刷新后重试');
+  }
+
+  const table = approvableTable(input.targetType);
+  const updated = await tx.query(
+    `UPDATE ${table}
+     SET status = 'approved', decided_at = NOW(), decided_by_user_id = $4,
+         return_reason = NULL
+     WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+       AND status = $5`,
+    [scope.tenantId, scope.projectId, ids, input.actorUserId, input.expectedStatus],
+  );
+  if (updated.rowCount !== ids.length) {
+    throw new ApprovalError(
+      APPROVAL_ERROR_CODES.stateConflict,
+      '对象状态已变化，请刷新后重试',
+    );
+  }
+
+  const batchId = randomUUID();
+  const documents = await archiveApprovedDocuments(tx, scope, items, {
+    actorUserId: input.actorUserId,
+    storageDir: input.fileStorageDir ?? DEFAULT_FILE_STORAGE_DIR,
+    maxBytes: input.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
+  });
+  const decisions = items.map((item) => ({ item, files: documents.get(item.id) ?? [] }));
+  await tx.query(
+    `INSERT INTO approval_logs
+       (tenant_id, project_id, target_type, target_id, decision, reason,
+        decided_by_user_id, batch_id, summary_snapshot, content_snapshot, archive_ids)
+     SELECT $1, $2, $3, (entry->'item'->>'id')::uuid, 'approved', NULL, $4, $5,
+            entry->'item'->>'summary', entry->'item',
+            ARRAY(SELECT jsonb_array_elements_text(entry->'files')::uuid)
+     FROM jsonb_array_elements($6::jsonb) AS entry`,
+    [scope.tenantId, scope.projectId, input.targetType, input.actorUserId, batchId, JSON.stringify(decisions)],
+  );
+
+  // F-61：每日记录通过时生成提醒事件，与状态变更、审批日志同一事务。
+  if (input.targetType === 'daily_record') {
+    await insertRecordReminderEvents(tx, scope, ids);
+  }
+
+  const archiveCount = new Set(decisions.flatMap((entry) => entry.files)).size;
+  return { approvedCount: ids.length, batchId, archiveCount };
 }
 
 export interface ReturnApprovalInput {

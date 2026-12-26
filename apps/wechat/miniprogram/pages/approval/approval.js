@@ -5,7 +5,7 @@ const { approvalOverview, pendingRecords } = require('../../lib/approvals')
 const { loadPages } = require('../../lib/records')
 
 Page({
-  data: { queue: 'records', records: [], forms: [], loading: true },
+  data: { queue: 'records', records: [], forms: [], voids: [], loading: true },
   onShow() {
     if (!guard()) return
     if (!context().canReview) return home()
@@ -20,7 +20,7 @@ Page({
     if (first && !this.page) {
       this.page = 1
       Object.assign(data, {
-        records: first.items, forms: first.forms, total: first.total, more: first.total > first.pageSize,
+        records: first.items, forms: first.forms, voids: first.voids, total: first.total, more: first.total > first.pageSize,
       })
     }
     this.setData({ ...data, loading: !this.page, error: '' })
@@ -57,6 +57,7 @@ Page({
         queue: this.data.queue,
         records: records.concat(result.items.filter(item => !seen.has(item.id))),
         forms: first ? first.forms : this.data.forms,
+        voids: first ? first.voids : this.data.voids,
         total: result.total, more: result.more,
       })
     } catch (error) {

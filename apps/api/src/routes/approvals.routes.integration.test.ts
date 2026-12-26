@@ -258,6 +258,16 @@ async function setupApprovalFixture(db: Db): Promise<ApprovalFixture> {
     position: 'chief_supervisor',
   });
 
+  // 跨项目和跨公司待审批样本由普通成员填报，避免总监提交直接生效。
+  const reporter = await findActiveTenantMemberForUser(db, seeded.users.inspectorStaff.id, tenantAId);
+  if (!reporter) throw new Error('测试夹具缺少填报人');
+  await addProjectMember(db, pScope(tenantAId, seeded.tenantA.projectBId), {
+    tenantMemberId: reporter.id, position: 'inspector',
+  });
+  await addProjectMember(db, pScope(tenantBId, seeded.tenantB.projectId), {
+    tenantMemberId: adminBMember.id, position: 'inspector',
+  });
+
   // 乙公司总监：用于跨公司双向隔离与审批拒绝。
   const passwordHash = await hashPassword(ACCESS_TEST_PASSWORD);
   const bChiefUser = await createUser(db, {
@@ -725,7 +735,7 @@ describe('F-39 总监审批', () => {
         expect(await logsOf(ctx.db, tenantAId, projectA)).toEqual([]);
 
         const projectB = ctx.fixture.tenantA.projectBId;
-        const otherProject = await createDaily(ctx.handle, ctx.tokens.prof, projectB, {
+        const otherProject = await createDaily(ctx.handle, ctx.tokens.inspector, projectB, {
           action: 'submit',
           subType: 'environment',
         });
@@ -1177,11 +1187,11 @@ describe('F-39 总监审批', () => {
         const recordA = await createDaily(ctx.handle, ctx.tokens.inspector, projectA, {
           action: 'submit',
         });
-        const recordB = await createDaily(ctx.handle, ctx.tokens.prof, projectB, {
+        const recordB = await createDaily(ctx.handle, ctx.tokens.inspector, projectB, {
           action: 'submit',
           subType: 'environment',
         });
-        const recordTenantB = await createDaily(ctx.handle, ctx.tokens.bChief, projectTenantB, {
+        const recordTenantB = await createDaily(ctx.handle, ctx.tokens.adminB, projectTenantB, {
           action: 'submit',
           subType: 'environment',
         });
@@ -1433,7 +1443,7 @@ describe('F-39 总监审批', () => {
       });
     });
 
-    it('验收8：审批通过后填写人与总监都不能改/删；总监可审批自己提交的记录', async () => {
+    it('验收8：审批通过后填写人与总监都不能改/删；总监本人提交直接生效，不能重复审批', async () => {
       await withApprovalApp(database, 'locked', async (ctx) => {
         const projectA = ctx.fixture.tenantA.projectAId;
         const tenantAId = ctx.fixture.tenantA.tenantId;
@@ -1494,6 +1504,9 @@ describe('F-39 总监审批', () => {
           action: 'submit',
           subType: 'environment',
         });
+        expect(own.status).toBe('approved');
+        const pending = await pendingViaApi(ctx.handle, ctx.tokens.chief, projectA, 'targetType=daily_record&page=1&pageSize=20');
+        expect(pending.items.map(row => row.id)).not.toContain(own.id);
         const ownApproved = await approveViaApi(
           ctx.handle,
           ctx.tokens.chief,
@@ -1501,7 +1514,7 @@ describe('F-39 总监审批', () => {
           'daily_record',
           [own.id],
         );
-        expect(ownApproved.statusCode).toBe(200);
+        expect(ownApproved.statusCode).toBe(409);
         const ownRow = await readDailyRow(ctx.db, tenantAId, projectA, own.id);
         expect(ownRow.status).toBe('approved');
         expect(ownRow.decided_by_user_id).toBe(ctx.fixture.users.chief.id);

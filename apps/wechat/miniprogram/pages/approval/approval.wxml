@@ -7,8 +7,10 @@
       data-queue="records" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">每日记录<text class="ly-count-badge">{{total || 0}}</text></view>
     <view class="ly-option {{queue === 'forms' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'forms'}}"
       data-queue="forms" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">单据<text class="ly-count-badge">{{forms.length}}</text></view>
+    <view wx:if="{{canDecide}}" class="ly-option {{queue === 'voids' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'voids'}}"
+      data-queue="voids" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">作废<text class="ly-count-badge">{{voids.length}}</text></view>
   </view>
-  <view class="ly-cells ly-pad approval-card" wx:for="{{queue === 'records' ? records : forms}}" wx:key="key" wx:for-item="entry"
+  <view class="ly-cells ly-pad approval-card" wx:for="{{queue === 'records' ? records : queue === 'forms' ? forms : voids}}" wx:key="key" wx:for-item="entry"
     role="button" data-id="{{entry.id}}" data-notice="{{entry.notice}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
     <view class="ly-heading">
       <text class="grow approval-title">{{entry.title}}</text>
@@ -23,6 +25,6 @@
     <template is="loadMore" data="{{shown:records.length,total,loading,failed}}"/>
   </view>
   <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
-  <template wx:if="{{!loading && !error && !(queue === 'records' ? records.length : forms.length)}}" is="empty" data="{{title:'暂无待审批事项'}}"/>
+  <template wx:if="{{!loading && !error && !(queue === 'records' ? records.length : queue === 'forms' ? forms.length : voids.length)}}" is="empty" data="{{title:'暂无待审批事项'}}"/>
 </view>
 <ly-feedback id="feedback"/>

@@ -399,16 +399,16 @@ export function registerProjectHomeRoutes(
       }
       const today = localDateInUtc8();
       const result = await runWithDb(request, reply, async (db) => {
-        if (query.group === 'records') return homeRecordAnalysis(db, scope, today);
-        if (query.group === 'expiry') return homeExpiry(db, scope, today);
+        if (query.group === 'records') return homeRecordAnalysis(db, scope, today, context);
+        if (query.group === 'expiry') return homeExpiry(db, scope, today, context);
         if (query.group === 'staff') {
           return query.member
-            ? homeStaffRecords(db, scope, today, query.period, query.member, query.page)
-            : homeStaff(db, scope, today, query.period);
+            ? homeStaffRecords(db, scope, today, query.period, query.member, query.page, context)
+            : homeStaff(db, scope, today, query.period, context);
         }
         const [risks, projects] = await Promise.all([
           events ? homeRisks(db, scope, today) : undefined,
-          hazards ? homeHazards(db, scope) : undefined,
+          hazards ? homeHazards(db, scope, context) : undefined,
         ]);
         return { today, risks, hazards: projects };
       });
@@ -463,6 +463,7 @@ export function registerProjectHomeRoutes(
         const isExternal = member?.kind === 'external';
         const home = await getProjectHomeData(db, context.scope, {
           canSeeInternal: archiveViewer(request.access),
+          reader: context,
         });
         const chief = home.chief;
         return {

@@ -335,7 +335,7 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: LedgerRoutesDep
       if (params === undefined) return;
 
       const summaries = await runWithDb(request, reply, async (db) =>
-        listLedgerSummaries(db, projectScopeOf(request), archiveViewer(request.access)),
+        listLedgerSummaries(db, projectScopeOf(request), archiveViewer(request.access), request.access!),
       );
       if (summaries === undefined) return;
 
@@ -418,7 +418,7 @@ export function registerLedgerRoutes(app: FastifyInstance, deps: LedgerRoutesDep
             status: query.status,
             page: query.page,
             pageSize: query.pageSize,
-          });
+          }, access);
           const photos = await listLedgerPhotos(db, scope, records.items.map(item => item.id), access.permissions);
           return { ...records, photos };
         });

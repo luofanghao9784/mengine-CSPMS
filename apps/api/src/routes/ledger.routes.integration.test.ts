@@ -351,7 +351,11 @@ describe('F-45 台账查询接口', () => {
         await insertExport(db, tenantId, pid, 'contact_sheet', author.id);
         await insertExport(db, tenantId, pid, 'check', author.id);
 
-        const token = await loginToken(app, fixture.users.plainUser.phone);
+        const peer = await loginToken(app, fixture.users.plainUser.phone);
+        const peerCards = await fetchCards(app, peer, pid);
+        expect(cardOf(peerCards, 'contact_sheet').recordCount).toBe(1);
+        expect(cardOf(peerCards, 'side_station').recordCount).toBe(1);
+        const token = await loginToken(app, author.phone);
         const cards = await fetchCards(app, token, pid);
         expect(cards).toHaveLength(33);
 
@@ -792,7 +796,10 @@ describe('F-45 台账查询接口', () => {
         expect(wrongTenant.every((item) => item.recordCount === 0 && item.fileCount === 0)).toBe(
           true,
         );
-        const wrongProject = await listLedgerSummaries(db, pScope(tenantA, projectB), true);
+        const wrongProject = await listLedgerSummaries(db, pScope(tenantA, projectB), true, {
+          userId: userB.id,
+          permissions: [],
+        });
         expect(cardOfDefinition(wrongProject, 'contact_sheet').recordCount).toBe(1);
         const wrongTenantRecords = await listLedgerRecords(
           db,

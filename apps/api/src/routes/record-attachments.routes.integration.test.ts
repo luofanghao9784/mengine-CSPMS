@@ -715,6 +715,7 @@ describe('F-64 单据图片', () => {
         expect(image.statusCode).toBe(201);
         await createRecord(ctx, ctx.tokens.chief, projectId, {
           ...RECORD_PAYLOAD,
+          action: 'submit',
           notice: { ...NOTICE_FORM, imageIds: [image.body.id] },
         });
 
@@ -753,6 +754,7 @@ describe('F-64 单据图片', () => {
         const staged = await uploadJpg(ctx, ctx.tokens.inspector, projectA, 'contact_form_image', '演示联系图片（测试）.jpg');
         const createWith = await createRecord(ctx, ctx.tokens.inspector, projectA, {
           ...RECORD_PAYLOAD,
+          action: 'submit',
           contactForm: { ...CONTACT_FORM, imageIds: [staged.id] },
         });
 

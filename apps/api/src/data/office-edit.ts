@@ -65,6 +65,7 @@ async function recordSource(tx: Db, scope: ProjectScope, fileId: string, userId:
     [scope.tenantId, scope.projectId, parent],
   )).rows[0];
   if (!report || !['draft', 'returned', 'submitted'].includes(report.status)) return null;
+  if (row.daily && report.status === 'draft' && report.createdByUserId !== userId) return null;
   const own = report.createdByUserId === userId && report.status !== 'submitted';
   const canEdit = row.daily
     ? own || permissions.includes('project.record.update_any')
