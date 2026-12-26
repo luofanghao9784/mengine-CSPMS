@@ -131,10 +131,18 @@ async function advanceProjectToStatus(
   if (row === undefined) {
     throw new Error('项目不存在');
   }
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'in_progress', to: 'closing' },
-    { from: 'closing', to: 'closed' },
-  ];
+  // 演示数据也用于升级前的库。只选该库实际支持的正向流转，仍逐步校验权限并写状态事件。
+  const { rows: chain } = await db.query<{ from: ProjectStatus; to: ProjectStatus }>(
+    `SELECT t.from_status AS "from", t.to_status AS "to"
+     FROM project_status_transitions t
+     JOIN (VALUES
+       (1, 'pending_approval', 'negotiating'),
+       (2, 'negotiating', 'in_progress'),
+       (3, 'in_progress', 'closing'),
+       (4, 'closing', 'closed')
+     ) AS step(position, from_status, to_status) USING (from_status, to_status)
+     ORDER BY step.position`,
+  );
   let status = row.status;
   for (const step of chain) {
     if (status === target) {

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import type { Db } from '../data/db.ts';
-import { addTenantMember, findRoleIdByCode } from '../data/tenant-members.ts';
+import { addTenantMember, findRoleIdByCode, provisionTenantOwnerMember } from '../data/tenant-members.ts';
 import { createTenant } from '../data/tenants.ts';
 import { nextUniqueTestPhone } from '../data/test-phone.ts';
 import { tScope } from '../data/test-scope.ts';
@@ -174,7 +174,17 @@ registerDatabaseSuite('CSP-381 会话吊销锁序', (database) => {
     await withPartyEditHarness(database, suffix, async ({ app, db, fixture }) => {
       const first = await createTenant(db, '锁序回归甲公司（测试）');
       const second = await createTenant(db, '锁序回归乙公司（测试）');
-      const { user } = await createTestStaff(db, [first.id, second.id]);
+      // 只允许删除未激活且没有普通成员的公司。两家误开户共享一个仍须首次改密的主管理员。
+      const user = await createUser(db, {
+        phone: nextUniqueTestPhone(),
+        displayName: '锁序回归主管理员（测试）',
+        passwordHash: await hashPassword(ACCESS_TEST_PASSWORD),
+        mustChangePassword: true,
+      });
+      const adminRoleId = await findRoleIdByCode(db, 'company_admin');
+      for (const tenantId of [first.id, second.id]) {
+        await provisionTenantOwnerMember(db, { tenantId, userId: user.id, adminRoleId });
+      }
       const token = await loginToken(app, user.phone);
       expect((await authMe(app, token)).statusCode).toBe(200);
       const before = await readAccount(db, user.id);

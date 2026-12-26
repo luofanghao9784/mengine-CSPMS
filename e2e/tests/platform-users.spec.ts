@@ -310,7 +310,10 @@ test.describe("F-91-7 全系统用户管理", () => {
         rowByName(page, conflictName).getByText("停用", { exact: true }),
       ).toBeVisible()
 
-      await openEdit(page, rowByName(page, conflictName))
+      // 停用后只剩编辑操作，列表直接显示按钮。
+      const disabledRow = rowByName(page, conflictName)
+      await expect(disabledRow.getByRole("button", { name: "更多操作", exact: true })).toHaveCount(0)
+      await disabledRow.getByRole("button", { name: `编辑 ${conflictName}`, exact: true }).click()
       const enableDialog = page.getByRole("dialog", { name: "编辑用户" })
       const enableOption = enableDialog.getByRole("radio", { name: "启用", exact: true })
       await enableOption.click()
