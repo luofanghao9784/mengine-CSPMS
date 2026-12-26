@@ -28,6 +28,17 @@ describe("CI e2e artifact 上传守卫", () => {
     expect(steps.indexOf("id: redaction-verify")).toBeGreaterThan(steps.indexOf("id: redaction-sanitize"));
   });
 
+  it("两个浏览器分片共用无头浏览器缓存，避免每次执行都更新系统依赖", () => {
+    const content = readFileSync(CI_YML, "utf8");
+    const steps = content.slice(content.indexOf("steps: &browser-steps"), content.indexOf("  e2e-shard-2:"));
+    expect(steps).toContain("~/.cache/ms-playwright");
+    expect(steps).toContain("~/.local/share/fonts/cspms");
+    expect(steps).toContain("pnpm exec playwright install chromium --only-shell");
+    expect(steps).not.toMatch(/--with-deps|playwright install-deps|apt-get/u);
+    expect(steps.indexOf("chromium.launch()")).toBeGreaterThan(steps.indexOf("--only-shell"));
+    expect(steps.indexOf("pnpm e2e")).toBeGreaterThan(steps.indexOf("chromium.launch()"));
+  });
+
   it("上传步骤仅在脱敏与自检成功且 job 失败时执行", () => {
     const content = readFileSync(CI_YML, "utf8");
     expect(content).toContain("id: redaction-sanitize");

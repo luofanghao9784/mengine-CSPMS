@@ -14,13 +14,15 @@ export function verifySet(expected, actual, name) {
   }
 }
 
+export const DATABASE_SHARDS = 5;
+
 export function databaseSeconds(file, durations = seconds) {
   return durations[file] ?? 30;
 }
 
 // 使用独占测试库时的文件耗时，避免把等待其他文件释放迁移锁的时间算进去。
 export function splitDatabase(files, durations = seconds) {
-  const groups = Array.from({ length: 4 }, () => ({ seconds: 0, files: [] }));
+  const groups = Array.from({ length: DATABASE_SHARDS }, () => ({ seconds: 0, files: [] }));
   const cost = file => databaseSeconds(file, durations);
   for (const file of [...files].sort((a, b) => cost(b) - cost(a))) {
     const group = groups.reduce((best, next) => next.seconds < best.seconds ? next : best);

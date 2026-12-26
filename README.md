@@ -51,7 +51,7 @@ pnpm build
 
 以上检查在仓库根目录执行。`pnpm test` 运行共享包、Web、API 单元测试和微信小程序专项测试。单跑小程序用 `pnpm test:wechat`，测试使用模拟微信宿主加载真实页面，不读取本机服务地址。`design/` 不参与工作区检查。
 
-在暂存新文件后运行 `node scripts/ci/check-plan.mjs`，核对 Git 跟踪的测试文件是否都被收集。CI 对业务改动缺少同端测试给出提示，具体改动与用例是否对应仍需审查。`pnpm e2e` 默认跑全量浏览器测试，CI 用 `E2E_SHARD=1/2` 和 `E2E_SHARD=2/2` 分配到两个独立测试库，再校验实际通过的用例标识。页面截图任务仅在设置 `E2E_SCREENSHOT_DIR` 后注册。
+在暂存新文件后运行 `node scripts/ci/check-plan.mjs`，核对 Git 跟踪的测试文件是否都被收集。CI 对业务改动缺少同端测试给出提示，具体改动与用例是否对应仍需审查。`pnpm e2e` 默认跑全量浏览器测试，CI 用 `E2E_SHARD=1/2` 和 `E2E_SHARD=2/2` 分配到两个独立测试库，再校验实际通过的用例标识。CI 复用 Ubuntu 24.04 运行库，按架构和 Playwright 版本缓存无头 Chromium 及中文字体。每次运行都会验证浏览器能启动。页面截图任务仅在设置 `E2E_SCREENSHOT_DIR` 后注册。
 
 前端开发服务器：
 
@@ -161,9 +161,9 @@ pnpm db:down      # 停库（保留数据卷）
 
 每次测试运行使用**独立 schema**（`test_<随机十六进制>`），跑完即删。相比独立库，schema 方案不用为每次运行建库删库、也不会撞上 `pg_database` 的并发限制，两组测试并发跑时互不可见。实现见 `apps/api/src/db/test-database.ts`。
 
-CI 把 `*.integration.test.ts` 和使用 `registerDatabaseSuite` 的混合文件只放入数据库任务。四个分片按 `scripts/ci/db-seconds.json` 记录的独占测试库文件耗时（秒）分配，新增文件暂估 30 秒。更新耗时时应使用无库级锁竞争的样本。每个分片在迁移前复制一个已授权的空库，两个 Vitest 进程各用一个库，长文件优先执行。同一用例内的并发迁移仍使用同一库，保留真实的迁移锁检查。
+CI 把 `*.integration.test.ts` 和使用 `registerDatabaseSuite` 的混合文件只放入数据库任务。五个分片按 `scripts/ci/db-seconds.json` 记录的独占测试库文件耗时（秒）分配，新增文件暂估 30 秒。更新耗时时应使用无库级锁竞争的样本。每个分片在迁移前复制一个已授权的空库，两个 Vitest 进程各用一个库，长文件优先执行。同一用例内的并发迁移仍使用同一库，保留真实的迁移锁检查。
 
-本地复现时，在仓库根目录配置独立的 `TEST_DATABASE_URL`、`APP_DATABASE_URL` 后运行 `node scripts/ci/run-api.mjs 1`（编号 1 到 4）。设置 `CI_SECOND_DATABASE` 为同一 PostgreSQL 实例上另一个授权相同的空测试库名，即可启用双库并行。两个库名均须以 `_test` 结尾。未设置时仍可单库运行。缺少数据库、出现占位用例、跳过或漏跑均报错。单独在 `apps/api` 运行 `pnpm test` 仍按环境变量注册全部测试，未配置数据库时只检查跳过原因。
+本地复现时，在仓库根目录配置独立的 `TEST_DATABASE_URL`、`APP_DATABASE_URL` 后运行 `node scripts/ci/run-api.mjs 1`（编号 1 到 5）。设置 `CI_SECOND_DATABASE` 为同一 PostgreSQL 实例上另一个授权相同的空测试库名，即可启用双库并行。两个库名均须以 `_test` 结尾。未设置时仍可单库运行。缺少数据库、出现占位用例、跳过或漏跑均报错。单独在 `apps/api` 运行 `pnpm test` 仍按环境变量注册全部测试，未配置数据库时只检查跳过原因。
 
 需要在本地跑数据库用例时：
 

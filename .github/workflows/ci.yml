@@ -289,10 +289,20 @@ jobs:
     outputs: *db-outputs
     steps: *db-steps
 
+  test-db-shard-5:
+    name: test-db-shard-5
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: *strict
+    env: *database
+    services: *postgres
+    outputs: *db-outputs
+    steps: *db-steps
+
   test-db:
     name: test-db
     if: always()
-    needs: [shard-plan, test-db-shard-1, test-db-shard-2, test-db-shard-3, test-db-shard-4]
+    needs: [shard-plan, test-db-shard-1, test-db-shard-2, test-db-shard-3, test-db-shard-4, test-db-shard-5]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -322,16 +332,41 @@ jobs:
       - *pnpm
       - *node
       - *install
-      - name: 缓存 Playwright 浏览器
+      - name: 读取已安装的 Playwright 版本
+        id: playwright
+        run: |
+          version=$(node -p "require('@playwright/test/package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: 缓存无头 Chromium 和中文字体
         uses: actions/cache@v6.1.0
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            playwright-${{ runner.os }}-
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/cspms
+          key: chromium-shell-noble-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-wqy-0.9.45-8
 
-      - name: 安装 Playwright Chromium
-        run: pnpm exec playwright install chromium --with-deps
+      # 复用 Ubuntu 24.04 运行器的动态库。仅冷缓存时补齐中文字体，避免全量更新系统包。
+      - name: 准备中文字体
+        run: |
+          font_dir="$HOME/.local/share/fonts/cspms"
+          if [[ ! -s "$font_dir/wqy-zenhei.ttc" ]]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL https://archive.ubuntu.com/ubuntu/pool/universe/f/fonts-wqy-zenhei/fonts-wqy-zenhei_0.9.45-8_all.deb -o wqy.deb
+            echo "496969d65dc5664a3291e678d5cbef6815dc308ee5bf37b656c00af2cb490410  wqy.deb" | sha256sum -c -
+            dpkg-deb -x wqy.deb wqy
+            install -Dm644 wqy/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc "$font_dir/wqy-zenhei.ttc"
+          fi
+
+      - name: 安装并验证无头 Chromium
+        run: |
+          pnpm exec playwright install chromium --only-shell
+          node --input-type=module <<'JS'
+          import { chromium } from '@playwright/test';
+          const browser = await chromium.launch();
+          console.log('Chromium', browser.version());
+          await browser.close();
+          JS
 
       - *init-db
       # 编排进程退出后，独立的脱敏和自检步骤仍需读取同一份凭据。

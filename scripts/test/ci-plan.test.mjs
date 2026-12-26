@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFiles, splitDatabase, verifySet } from '../ci/plan.mjs';
 
@@ -17,10 +19,38 @@ describe('CI 覆盖检查', () => {
     expect(apiFiles([mixed, integration, unit])).toEqual({ unit: [unit], database: [mixed, integration] });
   });
 
-  it('四分片按耗时分配，新增文件也不能漏跑', () => {
-    const groups = splitDatabase(['a', 'b', 'c', 'd', 'new'], { a: 60, b: 60, c: 60, d: 30 });
-    expect(groups.map(group => group.seconds)).toEqual([60, 60, 60, 60]);
-    expect(groups.flatMap(group => group.files).sort()).toEqual(['a', 'b', 'c', 'd', 'new']);
+  it('五分片按耗时分配，新增文件也不能漏跑', () => {
+    const groups = splitDatabase(['a', 'b', 'c', 'd', 'e', 'new'], { a: 60, b: 60, c: 60, d: 60, e: 30 });
+    expect(groups.map(group => group.seconds)).toEqual([60, 60, 60, 60, 60]);
+    expect(groups.flatMap(group => group.files).sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'new']);
+  });
+
+  it('工作流声明全部数据库分片，汇总必须等待每一组', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const jobs = [...workflow.matchAll(/^  (test-db-shard-\d+):$/gmu)].map(match => match[1]);
+    const groups = splitDatabase(['a', 'b', 'c', 'd', 'e']);
+    expect(jobs).toEqual(groups.map((_, index) => 'test-db-shard-' + (index + 1)));
+    expect(workflow).toContain('needs: [shard-plan, ' + jobs.join(', ') + ']');
+  });
+
+  it('第五组成功才允许汇总，失败、缺失或重复文件都拒绝', () => {
+    const files = ['a', 'b', 'c', 'd', 'e'];
+    const needs = { 'shard-plan': { result: 'success', outputs: { database: JSON.stringify(files) } } };
+    for (const [index, file] of files.entries()) {
+      needs['test-db-shard-' + (index + 1)] = { result: 'success', outputs: { files: JSON.stringify([file]) } };
+    }
+    const verify = () => spawnSync(process.execPath, ['scripts/ci/verify.mjs', 'database'], {
+      env: { ...process.env, CI_NEEDS: JSON.stringify(needs) },
+    }).status;
+    expect(verify()).toBe(0);
+    const fifth = needs['test-db-shard-5'];
+    fifth.result = 'failure';
+    expect(verify()).toBe(1);
+    fifth.result = 'success';
+    fifth.outputs.files = JSON.stringify(['a']);
+    expect(verify()).toBe(1);
+    delete needs['test-db-shard-5'];
+    expect(verify()).toBe(1);
   });
 });
 
