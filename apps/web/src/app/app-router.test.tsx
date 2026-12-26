@@ -1337,6 +1337,10 @@ describe("双向权限：project.approval.view", () => {
     )
     const link = within(rail()).getByRole("link", { name: "总监审批" })
     expect(link).toHaveAttribute("href", "/projects/demo-pid-001/approvals")
+    // 等待真实的懒加载模块和 React 提交完成，再校验审批页，避免首次编译与 DOM 查询竞争。
+    await act(async () => {
+      await vi.dynamicImportSettled()
+    })
     expect(await screen.findByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "每日记录审批" })).toHaveAttribute(
       "aria-selected",

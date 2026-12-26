@@ -132,8 +132,10 @@ test.describe("M6 会话过期后书签深链项目页", () => {
     const projectPath = new URL(page.url()).pathname
     expect(projectPath).toMatch(/^\/projects\/[^/]+\/home$/)
 
-    // 不手改令牌：只让项目级接口（含 /projects/:id/access）返回 401，模拟令牌到期。
-    await page.route("**/api/projects/**", (route) =>
+    // 只拦截深链刷新后的项目权限请求，避免上一页尚未完成的首页请求提前清掉会话。
+    const accessPath = `/api${projectPath.replace(/\/home$/, "/access")}`
+    const expired = page.waitForResponse((response) => new URL(response.url()).pathname === accessPath)
+    await page.route(`**${accessPath}`, (route) =>
       route.fulfill({
         status: 401,
         contentType: "application/json",
@@ -145,13 +147,14 @@ test.describe("M6 会话过期后书签深链项目页", () => {
       }),
     )
     await page.reload()
+    expect((await expired).status()).toBe(401)
 
     await expect(page).toHaveURL(
       (url) => url.pathname === "/login" && url.searchParams.get("returnTo") === projectPath,
     )
     await expect(page.getByText("登录已过期，请重新登录", { exact: true })).toBeVisible()
 
-    await page.unroute("**/api/projects/**")
+    await page.unroute(`**${accessPath}`)
     await submitLoginOnCurrentPage(page, owner.phone, owner.password, { remember: true })
 
     await expect(page).toHaveURL((url) => url.pathname === projectPath)

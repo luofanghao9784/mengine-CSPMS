@@ -73,10 +73,11 @@ async function advanceTo(
   tenantId: string,
   projectId: string,
   actorMemberId: string,
-  target: 'in_progress' | 'closing',
+  target: 'in_progress' | 'closing' | 'closed',
 ): Promise<void> {
   const chain = [
     { from: 'in_progress', to: 'closing' },
+    { from: 'closing', to: 'closed' },
   ] as const;
   for (const step of chain) {
     const loaded = await findProjectById(db, tScope(tenantId), projectId);
@@ -841,52 +842,53 @@ describe('F-38 监理周报接口', () => {
           const plainToken = await loginToken(app, fixture.users.plainUser.phone);
           const pidB = fixture.tenantA.projectBId;
 
-          const viewPending = await app.inject({
+          await advanceTo(db, fixture.tenantA.tenantId, pidB, ownerMemberId, 'closed');
+          const viewClosed = await app.inject({
             method: 'GET',
             url: `/projects/${pidB}/weekly-reports`,
             headers: auth(specialToken),
           });
-          expect(viewPending.statusCode).toBe(200);
+          expect(viewClosed.statusCode).toBe(200);
 
-          const createPending = await app.inject({
+          const createClosed = await app.inject({
             method: 'POST',
             url: `/projects/${pidB}/weekly-reports`,
             headers: auth(specialToken),
             payload: { action: 'draft', periodStart: '2026-09-07', periodEnd: '2026-09-13' },
           });
-          expect(createPending.statusCode).toBe(409);
-          expect(json<{ code: string }>(createPending).code).toBe('PROJECT_NOT_WRITABLE');
+          expect(createClosed.statusCode).toBe(409);
+          expect(json<{ code: string }>(createClosed).code).toBe('PROJECT_NOT_WRITABLE');
           expect(await countReports(db, fixture.tenantA.tenantId, pidB)).toBe(0);
 
           // 已有历史数据时，修改和删除同样被项目状态拦截，且库里数据不变。
-          const pendingReport = await insertReportBypassingProjectState(db, {
+          const closedReport = await insertReportBypassingProjectState(db, {
             tenantId: fixture.tenantA.tenantId,
             projectId: pidB,
             userId: fixture.users.specialUser.id,
             periodStart: '2026-09-14',
             periodEnd: '2026-09-20',
           });
-          const updatePending = await app.inject({
+          const updateClosed = await app.inject({
             method: 'PATCH',
-            url: `/projects/${pidB}/weekly-reports/${pendingReport}`,
+            url: `/projects/${pidB}/weekly-reports/${closedReport}`,
             headers: auth(specialToken),
             payload: { action: 'draft', issueProgress: '演示-不可写项目修改（测试）' },
           });
-          expect(updatePending.statusCode).toBe(409);
-          expect(json<{ code: string }>(updatePending).code).toBe('PROJECT_NOT_WRITABLE');
-          const deletePending = await app.inject({
+          expect(updateClosed.statusCode).toBe(409);
+          expect(json<{ code: string }>(updateClosed).code).toBe('PROJECT_NOT_WRITABLE');
+          const deleteClosed = await app.inject({
             method: 'POST',
             url: `/projects/${pidB}/weekly-reports/batch-delete`,
             headers: auth(specialToken),
-            payload: { ids: [pendingReport] },
+            payload: { ids: [closedReport] },
           });
-          expect(deletePending.statusCode).toBe(409);
-          expect(json<{ code: string }>(deletePending).code).toBe('PROJECT_NOT_WRITABLE');
-          const pendingRow = await db.query<{ id: string; status: string }>(
+          expect(deleteClosed.statusCode).toBe(409);
+          expect(json<{ code: string }>(deleteClosed).code).toBe('PROJECT_NOT_WRITABLE');
+          const closedRow = await db.query<{ id: string; status: string }>(
             `SELECT id, status FROM weekly_reports WHERE id = $1`,
-            [pendingReport],
+            [closedReport],
           );
-          expect(pendingRow.rows).toEqual([{ id: pendingReport, status: 'draft' }]);
+          expect(closedRow.rows).toEqual([{ id: closedReport, status: 'draft' }]);
           expect(await countReports(db, fixture.tenantA.tenantId, pidB)).toBe(1);
 
           const pidA = fixture.tenantA.projectAId;

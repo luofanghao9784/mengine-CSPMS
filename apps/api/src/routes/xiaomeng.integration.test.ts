@@ -150,6 +150,15 @@ registerDatabaseSuite('小梦业务工具权限', (database) => {
       const chief = { authorization: `Bearer ${await loginToken(app, users.chief.phone)}` };
       const admin = { authorization: `Bearer ${await loginToken(app, tenantA.ownerPhone)}` };
       const user = { authorization: `Bearer ${await loginToken(app, users.plainUser.phone)}` };
+      // 新项目默认进行中。先结束再重启，验证同一总监的写操作回查随项目状态收放。
+      for (const to of ['closing', 'closed']) {
+        const transition = await app.inject({
+          method: 'POST', url: `/company/projects/${tenantA.projectAId}/transitions`,
+          headers: { ...admin, 'x-tenant-id': tenantA.tenantId }, payload: { to },
+        });
+        expect(transition.statusCode).toBe(200);
+        expect(transition.json().project.status).toBe(to);
+      }
       const projectCheck = `/xiaomeng/verification?scope=project&workspaceId=${tenantA.projectAId}&operation=records_delete&ids=${tenantA.projectAId}`;
       expect((await app.inject({ url: projectCheck, headers: chief })).statusCode).toBe(403);
       const start = await app.inject({
@@ -202,11 +211,11 @@ registerDatabaseSuite('小梦业务工具权限', (database) => {
       const { users, tenantA } = await seedAccessFixture(db);
       const workspace = { scope: 'project', id: tenantA.projectAId };
       const admin = { authorization: `Bearer ${await loginToken(app, tenantA.ownerPhone)}` };
-      const start = await app.inject({
-        method: 'POST', url: `/company/projects/${tenantA.projectAId}/transitions`,
-        headers: { ...admin, 'x-tenant-id': tenantA.tenantId }, payload: { to: 'in_progress' },
+      const project = await app.inject({
+        url: `/company/projects/${tenantA.projectAId}`, headers: { ...admin, 'x-tenant-id': tenantA.tenantId },
       });
-      expect(start.statusCode).toBe(200);
+      expect(project.statusCode).toBe(200);
+      expect(project.json().status).toBe('in_progress');
       const payload = {
         workspace, mode: 'conversation', recordTab: { groupCode: 'construction', subType: 'progress' },
         provider: 'deepseek', model: 'test-model', apiKey: 'test'.repeat(4),
