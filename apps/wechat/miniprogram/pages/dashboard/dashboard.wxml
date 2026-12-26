@@ -4,8 +4,8 @@
     <swiper class="slides" current="{{slide}}" circular="{{true}}" autoplay="{{visible && motion && !held && !!summary}}"
       duration="{{motion ? 300 : 0}}" interval="6000" bindchange="changeSlide" bindanimationfinish="prepareNextCover" aria-label="项目概况和现场进度照片">
       <swiper-item>
-        <view class="ly-hero__card" role="button" aria-label="查看工程概况" data-page="overview" bindtap="go">
-          <image class="cover" wx:if="{{progressCover}}" src="{{progressCover}}" mode="aspectFill" aria-hidden="true"/>
+        <view class="ly-hero__card weather-card" role="button" aria-label="查看工程概况" data-page="overview" bindtap="go">
+          <image class="cover" src="{{weather.cover || '/assets/dashboard/progress-glass.jpg'}}" mode="aspectFill" aria-hidden="true"/>
           <view wx:if="{{summary}}" class="ly-hero__text">
             <view class="headline flex"><text>{{summary.elapsed}}</text><view class="ly-chev"/></view>
             <view wx:if="{{weather.condition}}" class="headline-meta">{{weather.condition}} · {{weather.detail}}</view>
