@@ -17,7 +17,9 @@ if (target !== 'unit' && (!process.env.TEST_DATABASE_URL || !process.env.APP_DAT
 const dir = mkdtempSync(join(tmpdir(), 'api-report-'));
 try {
   const output = join(dir, 'results.json');
-  execFileSync('pnpm', ['exec', 'vitest', 'run', '--dir', 'src', ...files,
+  const parallel = target !== 'unit' && process.env.CI_SECOND_DATABASE !== undefined;
+  const config = parallel ? ['--config', '../../scripts/ci/vitest-db.mjs'] : [];
+  execFileSync('pnpm', ['exec', 'vitest', 'run', ...config, '--dir', 'src', ...files,
     '--reporter=default', '--reporter=json', '--outputFile.json=' + output], { cwd, stdio: 'inherit' });
   const report = JSON.parse(readFileSync(output, 'utf8'));
   const actual = report.testResults.map(result => relative(cwd, result.name));

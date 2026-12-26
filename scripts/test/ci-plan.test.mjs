@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiFiles, splitDatabase, verifySet } from '../ci/plan.mjs';
 
 describe('CI 覆盖检查', () => {
@@ -21,5 +21,44 @@ describe('CI 覆盖检查', () => {
     const groups = splitDatabase(['a', 'b', 'c', 'd', 'new'], { a: 60, b: 60, c: 60, d: 30 });
     expect(groups.map(group => group.seconds)).toEqual([60, 60, 60, 60]);
     expect(groups.flatMap(group => group.files).sort()).toEqual(['a', 'b', 'c', 'd', 'new']);
+  });
+});
+
+describe('数据库分片内的并行隔离', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv('TEST_DATABASE_URL', 'postgresql://fake_migrator@localhost/first_test?sslmode=disable');
+    vi.stubEnv('APP_DATABASE_URL', 'postgresql://fake_app@localhost/first_test');
+    vi.stubEnv('CI_SECOND_DATABASE', 'second_test');
+    vi.stubEnv('VITEST_POOL_ID', '2');
+    vi.stubEnv('MIGRATION_DATABASE_URL', '');
+    vi.stubEnv('DATABASE_URL', '');
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([['1', 'first_test'], ['2', 'second_test']])('进程 %s 的四个连接都指向 %s，保留角色和参数', async (id, name) => {
+    vi.stubEnv('VITEST_POOL_ID', id);
+    await import('../ci/db-worker.mjs');
+    const migrator = 'postgresql://fake_migrator@localhost/' + name + '?sslmode=disable';
+    const app = 'postgresql://fake_app@localhost/' + name;
+    expect(process.env.TEST_DATABASE_URL).toBe(migrator);
+    expect(process.env.MIGRATION_DATABASE_URL).toBe(migrator);
+    expect(process.env.APP_DATABASE_URL).toBe(app);
+    expect(process.env.DATABASE_URL).toBe(app);
+  });
+
+  it.each([
+    ['CI_SECOND_DATABASE', 'first_test'],
+    ['CI_SECOND_DATABASE', 'a'.repeat(63) + '_test'],
+    ['APP_DATABASE_URL', 'postgresql://fake_app@localhost/first_test?database=other_test'],
+    ['CI_SECOND_DATABASE', 'production'],
+    ['CI_SECOND_DATABASE', 'second?db=prod_test'],
+    ['TEST_DATABASE_URL', 'postgresql://fake_migrator@localhost/production'],
+    ['APP_DATABASE_URL', 'postgresql://fake_app@localhost/another_test'],
+    ['VITEST_POOL_ID', '3'],
+  ])('拒绝无效的 %s 配置 %s', async (key, value) => {
+    vi.stubEnv(key, value);
+    await expect(import('../ci/db-worker.mjs')).rejects.toThrow(/测试库|进程/u);
   });
 });

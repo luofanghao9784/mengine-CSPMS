@@ -161,7 +161,9 @@ pnpm db:down      # 停库（保留数据卷）
 
 每次测试运行使用**独立 schema**（`test_<随机十六进制>`），跑完即删。相比独立库，schema 方案不用为每次运行建库删库、也不会撞上 `pg_database` 的并发限制，两组测试并发跑时互不可见。实现见 `apps/api/src/db/test-database.ts`。
 
-CI 把 `*.integration.test.ts` 和使用 `registerDatabaseSuite` 的混合文件只放入数据库任务。四个分片按 `scripts/ci/db-seconds.json` 的历史文件耗时（秒）分配，新增文件暂估 30 秒。可用近几轮完整 CI 中各文件的平均耗时更新。每个分片在仓库根目录配置独立的 `TEST_DATABASE_URL`、`APP_DATABASE_URL` 后运行 `node scripts/ci/run-api.mjs 1`（编号 1 到 4），缺少数据库、出现占位用例、跳过或漏跑均报错。单独在 `apps/api` 运行 `pnpm test` 仍按环境变量注册全部测试，未配置数据库时只检查跳过原因。
+CI 把 `*.integration.test.ts` 和使用 `registerDatabaseSuite` 的混合文件只放入数据库任务。四个分片按 `scripts/ci/db-seconds.json` 记录的独占测试库文件耗时（秒）分配，新增文件暂估 30 秒。更新耗时时应使用无库级锁竞争的样本。每个分片在迁移前复制一个已授权的空库，两个 Vitest 进程各用一个库，长文件优先执行。同一用例内的并发迁移仍使用同一库，保留真实的迁移锁检查。
+
+本地复现时，在仓库根目录配置独立的 `TEST_DATABASE_URL`、`APP_DATABASE_URL` 后运行 `node scripts/ci/run-api.mjs 1`（编号 1 到 4）。设置 `CI_SECOND_DATABASE` 为同一 PostgreSQL 实例上另一个授权相同的空测试库名，即可启用双库并行。两个库名均须以 `_test` 结尾。未设置时仍可单库运行。缺少数据库、出现占位用例、跳过或漏跑均报错。单独在 `apps/api` 运行 `pnpm test` 仍按环境变量注册全部测试，未配置数据库时只检查跳过原因。
 
 需要在本地跑数据库用例时：
 

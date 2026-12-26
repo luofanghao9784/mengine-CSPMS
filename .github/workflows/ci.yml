@@ -231,6 +231,15 @@ jobs:
           ALTER DEFAULT PRIVILEGES FOR ROLE mengine_migrator IN SCHEMA public
             GRANT USAGE, SELECT ON SEQUENCES TO mengine_app;
           EOSQL
+      # 在任何迁移开始前复制空库，同时保留 schema 权限和默认授权。
+      - name: 准备第二个独立测试库
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_ID" psql -v ON_ERROR_STOP=1 -U mengine_migrator -d postgres <<'EOSQL'
+          CREATE DATABASE mengine_parallel_test TEMPLATE mengine_test;
+          GRANT CONNECT ON DATABASE mengine_parallel_test TO mengine_app;
+          EOSQL
       - *shared
       - name: 运行 db:check（含空库迁移重放，仅分片 1）
         if: github.job == 'test-db-shard-1'
@@ -245,6 +254,9 @@ jobs:
 
       - name: 运行并核验数据库分片
         id: test
+        env:
+          CI_SECOND_DATABASE: mengine_parallel_test
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/db-node-cache
         run: node scripts/ci/run-api.mjs "${GITHUB_JOB##*-}"
 
   test-db-shard-2:
