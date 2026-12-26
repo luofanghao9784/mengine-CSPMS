@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 梦擎监理管理系统（演示）测试机一次性初始化脚本（F-27）。
+# 岚云监理管理系统（演示）测试机一次性初始化脚本（F-27）。
 #
 # 默认只打印计划，不对系统做任何改动；加 --apply 才会在本地服务器执行写入。
 # 写入范围仅限于：/opt/jianli、/var/lib/jianli、/etc/systemd/system/jianli-*、
@@ -163,7 +163,7 @@ write_env_skeleton() {
   chmod 600 "$SHARED_ENV"
   if [ ! -s "$SHARED_ENV" ]; then
     {
-      printf '# 梦擎监理管理系统（演示）共享环境变量\n'
+      printf '# 岚云监理管理系统（演示）共享环境变量\n'
       printf '# 键值由负责人填写后重启服务；不入库、不进日志。\n'
       printf '# TOKEN_SECRET 须为至少 32 字符的随机值（见 deploy/server/README.md）。\n'
     } >>"$SHARED_ENV"
@@ -336,7 +336,7 @@ main() {
   assert_paths_allowed
   require_root_if_apply
 
-  note "梦擎监理管理系统（演示）测试机初始化"
+  note "岚云监理管理系统（演示）测试机初始化"
   note "BASE=$BASE DATA=$DATA APPLY=$APPLY"
 
   plan_or_create_user

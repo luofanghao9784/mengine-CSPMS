@@ -1,0 +1,493 @@
+.curve {
+  display: block;
+  width: 100%;
+  height: calc(var(--notch) + 5px);
+  flex: none;
+}
+.socket {
+  --s: 96px;
+  width: var(--s);
+  height: var(--s);
+  font-size: var(--s);
+  pointer-events: none;
+  position: relative;
+  margin: 0 auto var(--ly-space-2);
+  flex: none;
+}
+.socket[data-size='mini'] {
+  --s: 44px;
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  margin: 0;
+  z-index: 3;
+}
+.character,
+.face {
+  position: absolute;
+  inset: 0;
+}
+.character {
+  background: url('/images/xiaomeng.png') center/contain no-repeat;
+  transform-origin: 50% 57%;
+  transition:
+    transform 0.4s var(--mw-ease),
+    scale 0.4s var(--mw-ease);
+}
+.face {
+  background:
+    linear-gradient(var(--ly-ai-1) 20%, transparent 45% 51%, var(--ly-ai-4) 76%),
+    linear-gradient(68deg, var(--ly-ai-4) 37%, var(--ly-ai-1) 50%, var(--ly-ai-2) 63%);
+  mask-image: radial-gradient(ellipse 26% 20% at 50% 48.5%, black 68%, transparent);
+}
+.eye {
+  position: absolute;
+  top: 41.67%;
+  left: 38.4%;
+  width: 6.8%;
+  height: 13.6%;
+  background: var(--ly-navy);
+  border-radius: var(--ly-radius-pill);
+  transition:
+    transform 0.33s var(--mw-ease),
+    height 0.33s var(--mw-ease);
+}
+.eye + .eye {
+  left: 55%;
+}
+@keyframes smile {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  80% {
+    opacity: 1;
+  }
+}
+.face:before,
+.face:after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  left: 37.5%;
+  top: 44%;
+  width: 9%;
+  height: 13%;
+  border-radius: 50%;
+  box-shadow: var(--ly-shadow-control);
+}
+.face:after {
+  left: 54%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-mode='done'] .face:before,
+  [data-mode='done'] .face:after {
+    animation: smile 1.36s ease-out;
+  }
+  @keyframes happyEyes {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    10%,
+    80% {
+      opacity: 0;
+    }
+  }
+  .socket[data-mode='done'] .eye {
+    animation:
+      happyEyes 1.36s ease-out,
+      blink 4.6s ease-in-out infinite;
+  }
+}
+.contact {
+  position: absolute;
+  left: 26%;
+  width: 48%;
+  height: 7%;
+  bottom: 7%;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--ly-ai-1) 60%, transparent), transparent 70%);
+  transition: opacity 0.3s;
+}
+[data-mode='think'] .character {
+  transform: translate(-3%, -3%) rotate(-12deg);
+}
+[data-mode='think'] .eye {
+  transform: translate(61%, -24%);
+}
+[data-mode='think'] .contact {
+  opacity: 0.45;
+}
+.thought {
+  position: absolute;
+  top: -0.042em;
+  left: 0.8em;
+  width: 0.39em;
+  height: 0.256em;
+  opacity: 0;
+  transform-origin: 0 100%;
+  transform: translate(-0.05em, 0.025em) scale(0.3);
+  transition:
+    transform 0.22s var(--mw-ease),
+    opacity 0.13s;
+}
+[data-mode='think'] .thought {
+  transform: none;
+  opacity: 1;
+  transition:
+    transform 0.39s 0.05s var(--mw-ease),
+    opacity 0.2s 0.05s;
+}
+.bubble {
+  position: absolute;
+  inset: 0;
+  background: var(--ly-on-dark);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.034em;
+  border-radius: 0.2em;
+  border: 1px solid var(--ly-ai-3);
+  box-shadow:
+    0 0.035em 0.085em color-mix(in srgb, var(--ly-navy) 15%, transparent),
+    inset 0 -0.018em 0.024em var(--ly-paper);
+}
+.bubble:before,
+.bubble:after {
+  content: '';
+  position: absolute;
+  width: 0.07em;
+  height: 0.07em;
+  border-radius: 50%;
+  left: 0.044em;
+  bottom: -0.075em;
+  background: var(--ly-on-dark);
+  box-shadow: var(--ly-shadow-control);
+}
+.bubble:after {
+  width: 0.041em;
+  height: 0.041em;
+  left: -0.017em;
+  bottom: -0.119em;
+}
+.bubble i {
+  width: 0.046em;
+  height: 0.046em;
+  border-radius: 50%;
+  background: var(--ly-blue);
+}
+.bubble i:nth-child(2) {
+  background: var(--ly-ai-violet);
+  animation-delay: 0.14s !important;
+}
+.bubble i:nth-child(3) {
+  background: var(--ly-ai-1);
+  animation-delay: 0.28s !important;
+}
+
+[data-mode='work'] .character {
+  transform: translateY(-4%) rotate(3deg);
+}
+[data-mode='work'] .eye {
+  height: 11.5%;
+  transform: translate(12%, 32%);
+}
+.computer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transform: translateY(0.09em) scale(0.64);
+  transform-origin: 50% 91%;
+  transition:
+    opacity 0.17s,
+    transform 0.25s var(--mw-ease);
+  perspective: 1.5em;
+}
+[data-mode='work'] .computer {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.18s,
+    transform 0.36s var(--mw-ease);
+}
+.keyboard {
+  position: absolute;
+  width: 0.63em;
+  height: 0.07em;
+  top: 0.79em;
+  left: 0.185em;
+  border-radius: 0.02em;
+  background: linear-gradient(color-mix(in srgb, var(--ly-purple) 55%, var(--ly-on-dark)), var(--ly-ai-3));
+  transform: rotateX(55deg);
+}
+.palm {
+  position: absolute;
+  width: 0.153em;
+  height: 0.132em;
+  top: 0.66em;
+  border-radius: 55% 55% 47% 49%;
+  background: radial-gradient(ellipse at 40% 26%, color-mix(in srgb, var(--ly-ai-1) 30%, var(--ly-on-dark)), var(--ly-ai-1) 51%, color-mix(in srgb, var(--ly-ai-1) 70%, var(--ly-red-fill)));
+  box-shadow:
+    inset 0.004em 0.009em 0.02em color-mix(in srgb, var(--ly-on-dark) 53%, transparent),
+    0 0.018em 0.03em color-mix(in srgb, var(--ly-purple) 30%, transparent);
+}
+.palm.left {
+  left: 0.153em;
+  transform: rotate(-19deg);
+  transform-origin: 0 100%;
+}
+.palm.right {
+  right: 0.153em;
+  transform: rotate(19deg);
+  transform-origin: 100% 100%;
+}
+.lid {
+  position: absolute;
+  width: 0.5em;
+  left: 0.25em;
+  height: 0.29em;
+  top: 0.568em;
+  background: linear-gradient(145deg, var(--ly-on-dark) 0%, var(--ly-ai-3) 29%, color-mix(in srgb, var(--ly-ai-3) 75%, var(--ly-purple)) 67%, color-mix(in srgb, var(--ly-ai-2) 70%, var(--ly-purple)) 100%);
+  border-radius: 0.039em 0.039em 0.024em 0.024em;
+  border: 0.009em solid color-mix(in srgb, var(--ly-purple) 60%, var(--ly-on-dark));
+  box-shadow:
+    inset 0.006em 0.009em 0.012em color-mix(in srgb, var(--ly-on-dark) 93%, transparent),
+    inset -0.009em -0.009em 0.015em color-mix(in srgb, var(--ly-purple) 45%, transparent),
+    0 -0.008em 0.035em color-mix(in srgb, var(--ly-purple) 20%, transparent);
+  transform: rotateX(-14deg);
+  transform-origin: bottom center;
+  backface-visibility: hidden;
+  display: grid;
+  place-items: center;
+}
+.lid i {
+  position: relative;
+  width: 0.097em;
+  height: 0.097em;
+  filter: drop-shadow(0 0.007em 0.008em color-mix(in srgb, var(--ly-purple) 60%, transparent));
+}
+.lid i:before,
+.lid i:after {
+  position: absolute;
+  content: '';
+  background: var(--ly-on-dark);
+  inset: 0;
+  border-radius: 100% 30%;
+  transform: rotate(45deg) scale(0.73);
+}
+.lid i:after {
+  transform: rotate(-45deg) scale(0.73);
+}
+.base {
+  position: absolute;
+  width: 0.57em;
+  top: 0.846em;
+  height: 0.037em;
+  left: 0.215em;
+  background: linear-gradient(var(--ly-on-dark), var(--ly-ai-3) 37%, var(--ly-purple));
+  box-shadow: var(--ly-shadow-control);
+  border-radius: 0.01em 0.01em 0.035em 0.035em;
+}
+.base:before {
+  position: absolute;
+  content: '';
+  width: 18%;
+  height: 43%;
+  top: 0;
+  left: 41%;
+  background: color-mix(in srgb, var(--ly-purple) 50%, var(--ly-on-dark));
+  border-radius: 0 0 0.01em 0.01em;
+}
+.taps {
+  position: absolute;
+  top: 0.67em;
+  width: 0.05em;
+  height: 0.016em;
+  background: color-mix(in srgb, var(--ly-purple) 65%, var(--ly-on-dark));
+  border-radius: 0.01em;
+}
+.taps.left {
+  left: 0.056em;
+  transform: rotate(23deg);
+}
+.taps.right {
+  right: 0.056em;
+  transform: rotate(-23deg);
+}
+.taps:before {
+  content: '';
+  width: 95%;
+  height: 100%;
+  position: absolute;
+  top: -0.05em;
+  left: 15%;
+  background: inherit;
+  transform: rotate(31deg);
+  border-radius: inherit;
+}
+.taps.right:before {
+  transform: rotate(-31deg);
+  left: -15%;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -0.023em;
+  }
+}
+@keyframes blink {
+  0%,
+  42%,
+  47%,
+  100% {
+    scale: 1 1;
+  }
+  44.5% {
+    scale: 1.06 0.08;
+  }
+}
+@keyframes ponder {
+  0%,
+  100% {
+    rotate: 0deg;
+    translate: 0 0;
+  }
+  48% {
+    rotate: 5deg;
+    translate: 0.01em -0.038em;
+  }
+}
+@keyframes glance {
+  0%,
+  33%,
+  100% {
+    transform: translate(61%, -24%);
+  }
+  50%,
+  78% {
+    transform: translate(-48%, -28%);
+  }
+}
+@keyframes pulse {
+  0%,
+  65%,
+  100% {
+    translate: 0 0;
+    opacity: 0.6;
+  }
+  30% {
+    translate: 0 -0.038em;
+    opacity: 1;
+  }
+}
+@keyframes read {
+  0%,
+  100% {
+    transform: translate(-27%, 24%);
+  }
+  80% {
+    transform: translate(30%, 28%);
+  }
+}
+@keyframes type {
+  0%,
+  100% {
+    translate: 0 -0.017em;
+  }
+  46% {
+    translate: 0 0.047em;
+  }
+  60% {
+    translate: 0 0.042em;
+  }
+}
+@keyframes nod {
+  0%,
+  100% {
+    translate: 0 0;
+    rotate: -1deg;
+  }
+  45% {
+    translate: 0 0.016em;
+    rotate: 1deg;
+  }
+}
+@keyframes tap {
+  0%,
+  32%,
+  88%,
+  100% {
+    opacity: 0;
+  }
+  49% {
+    opacity: 1;
+  }
+  74% {
+    translate: 0 -0.024em;
+  }
+}
+@keyframes unfold {
+  from {
+    transform: rotateX(74deg);
+  }
+  to {
+    transform: rotateX(-14deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .eye {
+    animation: blink 4.6s ease-in-out infinite;
+  }
+  [data-mode='idle'] .character,
+  [data-mode='done'] .character {
+    animation: breathe 3.25s ease-in-out infinite;
+  }
+  [data-mode='think'] .character {
+    animation: ponder 2.3s ease-in-out infinite;
+  }
+  [data-mode='think'] .eye {
+    animation:
+      glance 2.5s ease-in-out infinite,
+      blink 4s ease-in-out infinite;
+  }
+  [data-mode='think'] .bubble {
+    animation: breathe 1.8s ease-in-out infinite;
+  }
+  [data-mode='think'] .bubble i {
+    animation: pulse 1s ease-in-out infinite;
+  }
+  [data-mode='work'] .character {
+    animation: nod 0.64s ease-in-out infinite;
+  }
+  [data-mode='work'] .eye {
+    animation:
+      read 1.07s ease-in-out infinite,
+      blink 3.8s ease-in-out infinite;
+  }
+  [data-mode='work'] .lid {
+    animation: unfold 0.34s var(--mw-ease) both;
+  }
+  [data-mode='work'] .palm {
+    animation: type 0.36s ease-in-out infinite;
+  }
+  [data-mode='work'] .taps {
+    animation: tap 0.36s ease-in-out infinite;
+  }
+  [data-mode='work'] .computer .right {
+    animation-delay: -0.18s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .socket * {
+    transition: none;
+  }
+}

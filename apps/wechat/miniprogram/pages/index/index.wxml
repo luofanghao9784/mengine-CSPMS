@@ -1,0 +1,68 @@
+<import src="../groups/rows.wxml"/>
+<import src="../../ui/base.wxml"/>
+<template name="rectificationEntry">
+  <view class="ly-row" role="button" data-page="rectifications" hover-class="pressed" hover-stay-time="80" bindtap="go">
+    <text class="grow">整改通知单</text><text class="ly-sub">{{rectificationCount}}</text><view class="ly-chev"/>
+  </view>
+</template>
+<view wx:if="{{startupError}}" class="ly-page">
+  <template is="siteBackdrop"/>
+  <template is="notice" data="{{tone:'red',title:'项目加载失败',detail:startupError,action:'onShow'}}"/>
+  <button class="ly-btn outline" bindtap="signIn">重新登录</button>
+</view>
+<view wx:elif="{{ready && canView}}" class="ly-page has-dock">
+  <template is="siteBackdrop"/>
+  <view class="flex">
+    <view class="project grow" data-page="account" data-mode="projects" hover-class="pressed" hover-stay-time="80"
+      bindtap="go" role="button" aria-label="{{project}}，切换项目">
+      <text class="project-name">{{project}}</text><view class="down"/>
+    </view>
+    <button wx:if="{{canCreate}}" class="ly-btn add" data-page="groups" bindtap="go"><image src="/assets/{{theme}}/line-plus.png"/>新增记录</button>
+  </view>
+  <view class="flex">
+    <view class="ly-seg" role="tablist" aria-label="记录范围">
+      <view class="ly-option {{daily ? 'selected' : ''}}" role="tab" aria-selected="{{daily}}" data-range="today"
+        hover-class="pressed" hover-stay-time="80" bindtap="switchRange">今日记录</view>
+      <view class="ly-option {{!daily ? 'selected' : ''}}" role="tab" aria-selected="{{!daily}}" data-range="all"
+        hover-class="pressed" hover-stay-time="80" bindtap="switchRange">全部记录</view>
+    </view>
+    <view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" data-page="calendar" bindtap="go">记录日历</view>
+  </view>
+  <template wx:if="{{daily && canCreate && !drafts.length && total === 0 && !filter && !group && !query && !loading && !error}}"
+    is="groupRows" data="{{title:'选择分组新增记录',meta:'今日暂无记录',groups:createGroups,theme}}"/>
+  <block wx:else>
+    <include src="../records/filters.wxml"/>
+    <view wx:if="{{counts.length && (total !== 0 || filter)}}" class="status-filter">
+      <template is="counts" data="{{counts,filter}}"/>
+    </view>
+    <view wx:if="{{drafts.length && !query && !group && (!filter || filter === '草稿')}}" class="ly-cells">
+      <view class="ly-heading">本机暂存<text class="ly-meta">{{drafts.length}} 份</text></view>
+      <view wx:for="{{drafts}}" wx:key="key" class="ly-cell" data-key="{{item.key}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="continueLocal">
+        <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png"/>
+        <view class="ly-cell__main">
+          <view class="grow ly-cell__title">{{item.title}}</view>
+          <text class="ly-sub">{{item.status}}</text><view class="ly-chev"/>
+        </view>
+      </view>
+    </view>
+    <template is="recordList" data="{{sections,theme,loading,more,error,shown,total,failed,empty:query || group || filter ? '没有匹配的记录' : daily ? '今日还没有记录' : '暂无记录'}}"/>
+  </block>
+  <view wx:if="{{!canViewHome && (canCreate || canViewEvents)}}" class="ly-cells">
+    <view wx:if="{{canCreate}}" class="ly-row" role="button" data-page="photo" bindtap="go" hover-class="pressed">
+      <text class="grow">相机</text><view class="ly-chev"/>
+    </view>
+    <template wx:if="{{canViewEvents}}" is="rectificationEntry" data="{{rectificationCount}}"/>
+  </view>
+</view>
+<view wx:elif="{{ready}}" class="ly-page">
+  <template is="siteBackdrop"/>
+  <view wx:if="{{project}}" class="ly-sub">{{project}}</view>
+  <view wx:if="{{contractor || canViewEvents}}" class="ly-cells">
+    <template is="rectificationEntry" data="{{rectificationCount}}"/>
+  </view>
+  <template wx:else is="empty" data="{{title:project ? '当前项目没有每日记录查看权限' : '暂无可访问项目'}}"/>
+  <button class="ly-btn" bindtap="go" data-page="account" data-mode="projects">切换项目</button>
+  <button class="ly-btn outline" bindtap="go" data-page="account">我的</button>
+</view>
+<view wx:else class="ly-page"><template is="loading"/></view>
+<ly-feedback id="feedback"/>

@@ -1,4 +1,5 @@
-import type { MonthlyReportTextFields } from "@/components/monthly-reports/types"
+import { type Formatting } from "@/components/daily-records/rich-field"
+import type { MonthlyReportTextFields, PeriodicFields } from "@/components/monthly-reports/types"
 import type { WeeklyReportTextFields } from "@/components/weekly-reports/types"
 
 export type ApprovalTargetType =
@@ -9,7 +10,15 @@ export type ApprovalTargetType =
 
 export type ApprovalDecision = "approved" | "returned" | "rejected"
 
+export interface ApprovalFile {
+  readonly fieldCode?: string
+  readonly id: string
+  readonly fileName: string
+}
+
 export interface PendingApprovalBase {
+  formatting?: Formatting
+  readonly attachments?: readonly ApprovalFile[]
   readonly id: string
   readonly typeLabel: string
   readonly summary: string
@@ -37,7 +46,8 @@ export interface PendingMonthlyApproval extends PendingApprovalBase {
   readonly targetType: "monthly_report"
   readonly periodStart: string
   readonly periodEnd: string
-  readonly monthlyReport: MonthlyReportTextFields
+  readonly fileSections?: Record<string, readonly string[]>
+  readonly monthlyReport: MonthlyReportTextFields & Partial<PeriodicFields>
 }
 
 export type PendingApprovalItem =
@@ -52,12 +62,24 @@ export interface PendingApprovalList {
   readonly pageSize: number
 }
 
+export interface NoticeSnapshot {
+  formatting?: Formatting
+  readonly id: string
+  readonly targetType: "notice_contact_form"
+  readonly typeLabel: string
+  readonly fields: readonly (readonly [string, string])[]
+  readonly attachments?: never
+}
+
 export interface ApprovalLogItem {
   readonly id: string
   readonly targetType: ApprovalTargetType
   readonly typeLabel: string
   readonly targetSummary: string | null
   readonly targetDeleted: boolean
+  readonly hasSummarySnapshot?: boolean
+  readonly snapshot?: PendingApprovalItem | NoticeSnapshot | null
+  readonly documents?: readonly ApprovalFile[]
   readonly decision: ApprovalDecision
   readonly reason: string | null
   readonly decidedByUserId: string
@@ -74,6 +96,7 @@ export interface ApprovalLogList {
 }
 
 export interface PendingApprovalParams {
+  readonly periodic?: boolean
   readonly targetType: ApprovalTargetType
   readonly groupCode?: string
   readonly page: number
@@ -95,6 +118,7 @@ export interface ReturnPayload {
 }
 
 export interface ApproveResult {
+  readonly archiveCount?: number
   readonly approvedCount: number
   readonly batchId: string
 }
@@ -112,7 +136,7 @@ export interface ApprovalsApi {
   ): Promise<ApprovalsResult<{ readonly id: string; readonly reason: string }>>
   listLogs(
     projectId: string,
-    params: { readonly page: number; readonly pageSize: number; readonly signal?: AbortSignal },
+    params: { readonly eventId?: string; readonly page: number; readonly pageSize: number; readonly signal?: AbortSignal },
   ): Promise<ApprovalsResult<ApprovalLogList>>
 }
 
@@ -122,7 +146,9 @@ export type InstantApprovalKind = "notice" | "contact_form"
 export type InstantApprovalDecision = "approved" | "rejected"
 
 export interface InstantApprovalItem {
+  formatting?: Formatting
   readonly id: string
+  readonly createdByName?: string | null
   readonly kind: InstantApprovalKind
   readonly projectName: string
   readonly reason: string | null

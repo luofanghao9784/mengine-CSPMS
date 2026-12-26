@@ -1,6 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useMemo } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ArchiveApi } from "@/components/archive/types"
@@ -111,8 +110,7 @@ function RoutedApp({
   readonly archiveApi?: ArchiveApi
   readonly eventsApi?: EventsApi
 }) {
-  const callbacks = useMemo(() => ({ onLoginSuccess: () => {} }), [])
-  const accessSource = useSessionAccessSource(callbacks)
+  const accessSource = useSessionAccessSource()
   return (
     <AppRouter
       accessSource={accessSource}

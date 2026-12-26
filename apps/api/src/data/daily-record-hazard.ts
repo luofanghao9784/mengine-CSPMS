@@ -49,7 +49,7 @@ export async function listHazardRecordOptions(
   const result = await db.query<HazardOptionRow>(
     `SELECT id, category, content, part
      FROM hazard_projects
-     WHERE tenant_id = $1 AND project_id = $2
+     WHERE tenant_id = $1 AND project_id = $2 AND closed_at IS NULL
      ORDER BY created_at DESC, id`,
     [scope.tenantId, scope.projectId],
   );
@@ -96,14 +96,14 @@ export async function resolveHazardSnapshot(
   const result = await db.query<HazardOptionRow>(
     `SELECT id, category, content, part
      FROM hazard_projects
-     WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+     WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND closed_at IS NULL FOR SHARE`,
     [scope.tenantId, scope.projectId, hazardId],
   );
   const row = result.rows[0];
   if (row === undefined) {
     throw new DataError(
       DATA_ERROR_CODES.hazardReferenceInvalid,
-      '危大工程不存在或不属于当前项目',
+      '危大工程已销项、不存在或不属于当前项目',
     );
   }
   return {

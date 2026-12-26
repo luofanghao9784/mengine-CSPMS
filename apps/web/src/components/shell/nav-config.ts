@@ -6,19 +6,25 @@ import {
   Bell,
   BookMarked,
   BookOpen,
+  Blocks,
+  Building,
   Building2,
   CheckSquare,
   ClipboardList,
   Circle,
+  ContactRound,
   FileCheck2,
   FolderKanban,
   Gauge,
+  HandCoins,
   HardHat,
   Home,
   Landmark,
   LayoutDashboard,
   Library,
+  MapPin,
   Search,
+  Upload,
   Users,
   type LucideIcon,
 } from "lucide-react"
@@ -64,12 +70,18 @@ const NAV_ICONS: Readonly<Record<string, LucideIcon>> = {
   "folder-kanban": FolderKanban,
   users: Users,
   "building-2": Building2,
+  building: Building,
+  blocks: Blocks,
+  "contact-round": ContactRound,
+  "hand-coins": HandCoins,
+  "map-pin": MapPin,
   "hard-hat": HardHat,
   "book-open": BookOpen,
   home: Home,
   "check-square": CheckSquare,
   "alert-triangle": AlertTriangle,
   bell: Bell,
+  upload: Upload,
   archive: Archive,
   search: Search,
   "book-marked": BookMarked,
@@ -100,7 +112,14 @@ export function visibleNavGroups(nav: NavConfig, canAccess?: NavAccessCheck): Na
     const items = group.items.filter((item) =>
       item.requires === undefined ? true : (canAccess?.(item.requires) ?? false),
     )
-    if (items.length > 0) groups.push({ ...group, items })
+    if (!items.length) continue
+    // 资料归档与查询保留各自的权限分组，侧栏把连续同名的分组显示在一起。
+    const previous = groups.at(-1)
+    if (previous && group.label && previous.label === group.label) {
+      groups[groups.length - 1] = { ...previous, items: [...previous.items, ...items] }
+    } else {
+      groups.push({ ...group, items })
+    }
   }
 
   return groups

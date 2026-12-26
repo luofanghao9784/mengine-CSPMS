@@ -1,0 +1,24 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page has-foot">
+  <template is="siteBackdrop"/>
+  <view class="ly-cells">
+    <view class="ly-kv"><text>所属项目</text><text>{{project}}</text></view>
+    <view class="ly-kv"><text>{{title === '每日记录' ? '记录类型' : '单据事由'}}</text><text>{{summary}}</text></view>
+    <view class="ly-kv"><text>记录日期</text><text>{{date}}</text></view>
+    <view class="ly-kv"><text>填报人</text><text>{{author}}</text></view>
+    <view wx:if="{{instruction}}" class="ly-pad">{{instruction}}</view>
+  </view>
+  <view class="ly-group" wx:if="{{needReason}}">
+    <view class="ly-row ly-block {{errorField === 'reason' ? 'invalid' : ''}}">
+      <view>退回原因<text class="red"> *</text></view>
+      <textarea class="ly-area" auto-height maxlength="500" aria-label="退回原因" bindinput="input" placeholder="请填写需要修改的内容" disabled="{{busy || checked}}" cursor-spacing="96"/>
+      <view wx:if="{{errorField === 'reason'}}" class="field-error" role="alert">{{error}}</view>
+    </view>
+  </view>
+  <template wx:if="{{error && !errorField}}" is="notice" data="{{tone:checked ? 'amber' : 'red',title:error}}"/>
+  <view class="ly-foot">
+    <button wx:if="{{checked}}" class="ly-btn" bindtap="back">返回核对结果</button>
+    <button wx:else class="ly-btn {{approve ? '' : 'danger'}}" bindtap="submit" disabled="{{busy}}">{{busy ? '提交中' : button}}</button>
+  </view>
+</view>
+<ly-feedback id="feedback"/>

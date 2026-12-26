@@ -34,4 +34,32 @@ function RadioGroupItem({ className, ...props }: RadioPrimitive.Root.Props) {
   )
 }
 
+export function ChoiceSegments({ id, label, value, options, readOnly, invalid, onChange }: {
+  id: string
+  label: string
+  value: string
+  options: readonly { value: string; label: string }[]
+  readOnly?: boolean
+  invalid?: boolean
+  onChange: (value: string) => void
+}) {
+  return (
+    <RadioGroup
+      id={id}
+      className="ly-seg choice-segments"
+      aria-label={label}
+      value={value}
+      disabled={readOnly}
+      aria-invalid={invalid}
+      onValueChange={(next) => onChange(String(next ?? ""))}
+    >
+      {options.map((option) => (
+        <RadioPrimitive.Root key={option.value} value={option.value} nativeButton render={<button type="button" />}>
+          {option.label}
+        </RadioPrimitive.Root>
+      ))}
+    </RadioGroup>
+  )
+}
+
 export { RadioGroup, RadioGroupItem }

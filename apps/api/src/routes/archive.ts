@@ -1,3 +1,5 @@
+import { changeWorkbook } from '../data/payment-changes.ts';
+import { lockWritableProject } from '../data/daily-records.ts';
 /**
  * F-44 资料归档接口（项目级）。
  *
@@ -6,6 +8,7 @@
  * 列表看不到的文件，直链下载/预览同样拿不到（404，不泄露存在性）。
  */
 
+import { isOfficeDocument, type OfficePreviews, setPreviewSize } from '../files/office-preview.ts';
 import { rm } from 'node:fs/promises';
 
 import multipart from '@fastify/multipart';
@@ -16,6 +19,9 @@ import '../session/session-types.ts';
 
 import {
   ARCHIVE_PUBLICATIONS,
+  archiveParties,
+  archiveViewer,
+  changeArchivePublication,
   ARCHIVE_VISIBILITY,
   ArchiveFileError,
   ARCHIVE_FILE_ERROR_CODES,
@@ -26,9 +32,9 @@ import {
   findArchiveFileById,
   incrementArchiveDownloadCount,
   listArchiveFiles,
+  listArchivePreviewFiles,
   listArchiveFolderCounts,
   type ArchiveFileRecord,
-  type ArchivePublication,
 } from '../data/archive-files.ts';
 import {
   archiveFolderMatchCodes,
@@ -38,10 +44,17 @@ import {
   type ArchiveFolderNode,
 } from '../data/archive-catalog.ts';
 import type { Db } from '../data/db.ts';
+import { archiveDownloadName } from '../files/archive-batch.ts';
+import { archiveText, stagedText } from '../files/archive-text.ts';
+import { HOME_PHOTO_FOLDER_CODE } from '../data/project-home.ts';
+import { suggestArchiveFolder } from '../data/archive-suggestion.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
   ARCHIVE_EXTENSION_MIME,
+  KNOWLEDGE_EXTENSION_MIME,
+  knowledgeFileMagicMatches,
+  normalizeKnowledgeExtension,
   archiveHeaderMatches,
   defaultArchiveFileName,
   isArchivePreviewable,
@@ -75,6 +88,10 @@ const dateSchema = z
   .refine(isCalendarDate, '日期不存在');
 
 const projectParamSchema = z.object({ pid: z.string().uuid() });
+const publicationSchema = z.object({
+  publication: z.enum(ARCHIVE_PUBLICATIONS),
+  sharedPartyIds: z.array(z.string().uuid()).max(50),
+}).strict();
 const fileParamSchema = z.object({
   pid: z.string().uuid(),
   fileId: z.string().uuid(),
@@ -94,6 +111,7 @@ const listQuerySchema = z
   });
 
 export interface ArchiveRoutesDeps {
+  readonly previews: OfficePreviews;
   readonly db: Db | null;
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
@@ -189,8 +207,11 @@ function handleArchiveError(error: unknown, reply: FastifyReply, requestId: stri
     case ARCHIVE_FILE_ERROR_CODES.notFound:
       sendError(reply, requestId, 404, ERROR_CODES.fileNotFound, '资料文件不存在');
       return true;
+    case ARCHIVE_FILE_ERROR_CODES.recipients:
+      sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, error.message);
+      return true;
     case ARCHIVE_FILE_ERROR_CODES.forbidden:
-      sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权删除该资料');
+      sendError(reply, requestId, 403, ERROR_CODES.forbidden, error.message);
       return true;
     case ARCHIVE_FILE_ERROR_CODES.projectNotFound:
       sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
@@ -205,6 +226,7 @@ function handleArchiveError(error: unknown, reply: FastifyReply, requestId: stri
 
 function presentFile(file: ArchiveFileRecord, request: FastifyRequest) {
   const access = request.access;
+  const canDelete = access !== undefined && !file.closedHazard && canDeleteArchiveFile(file, access);
   return {
     id: file.id,
     folderCode: file.folderCode,
@@ -214,14 +236,15 @@ function presentFile(file: ArchiveFileRecord, request: FastifyRequest) {
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
     publication: file.publication,
+    remark: file.remark,
     keywords: file.keywords,
     uploadedByUserId: file.uploadedByUserId,
     uploadedByName: file.uploadedByName,
     uploadedAt: file.createdAt,
     downloadCount: file.downloadCount,
-    canDelete:
-      access !== undefined &&
-      canDeleteArchiveFile(file, { userId: access.userId, permissions: access.permissions }),
+    canDelete,
+    canChangePublication: file.canChangePublication && canDelete,
+    sharedPartyIds: canSeeInternal(request) ? file.sharedPartyIds : [],
   };
 }
 
@@ -257,8 +280,8 @@ function parseKeywords(values: readonly string[]): string[] | null {
   return result;
 }
 
-function asciiFallbackName(file: ArchiveFileRecord): string {
-  const sanitized = [...file.originalName]
+function asciiFallbackName(name: string, extension: string): string {
+  const sanitized = [...name]
     .map((character) => {
       const code = character.codePointAt(0) ?? 0;
       if (code < 0x20 || code > 0x7e || character === '"' || character === '\\') {
@@ -268,15 +291,16 @@ function asciiFallbackName(file: ArchiveFileRecord): string {
     })
     .join('')
     .trim();
-  return sanitized.length > 0 ? sanitized : `archive-${file.id.slice(0, 8)}.${file.extension}`;
+  return sanitized.length > 0 ? sanitized : `archive.${extension}`;
 }
 
 function contentDisposition(disposition: 'attachment' | 'inline', file: ArchiveFileRecord): string {
-  const encoded = encodeURIComponent(file.originalName).replace(
+  const name = archiveDownloadName(file.originalName);
+  const encoded = encodeURIComponent(name).replace(
     /['()*]/gu,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
   );
-  return `${disposition}; filename="${asciiFallbackName(file)}"; filename*=UTF-8''${encoded}`;
+  return `${disposition}; filename="${asciiFallbackName(name, file.extension)}"; filename*=UTF-8''${encoded}`;
 }
 
 function fileResponseHeaders(
@@ -335,7 +359,7 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
       if (params === undefined) return;
 
       const counts = await runWithDb(request, reply, async (db) =>
-        listArchiveFolderCounts(db, projectScopeOf(request), canSeeInternal(request)),
+        listArchiveFolderCounts(db, projectScopeOf(request), archiveViewer(request.access)),
       );
       if (counts === undefined) return;
 
@@ -384,7 +408,7 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
             page: query.page,
             pageSize: query.pageSize,
           },
-          canSeeInternal(request),
+          archiveViewer(request.access),
         ),
       );
       if (result === undefined) return;
@@ -398,89 +422,135 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
     },
   );
 
-  app.get(
-    '/projects/:pid/archive/files/:fileId/download',
-    {
-      config: {
-        access: { permission: ARCHIVE_VISIBILITY.viewPermission, scope: 'project', projectParam: 'pid' },
-      },
-    },
-    async (request, reply) => {
-      const params = parseOrReply(fileParamSchema, request.params, reply, request.id);
-      if (params === undefined) return;
 
-      const loaded = await runWithDb(request, reply, async (db) => {
-        const scope = projectScopeOf(request);
-        const file = await findArchiveFileById(db, scope, params.fileId, canSeeInternal(request));
-        if (file === null) return { kind: 'not-found' as const };
-        let content: Buffer;
-        try {
-          content = await readStoredFile(deps.fileStorageDir, file.storageKey);
-        } catch (error) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'archive file missing on disk',
-          );
-          return { kind: 'not-found' as const };
-        }
-        await incrementArchiveDownloadCount(db, scope, file.id);
-        return { kind: 'ok' as const, file, content };
-      });
-      if (loaded === undefined) return;
-      if (loaded.kind === 'not-found') {
+  const uploadAccess = {
+    permission: ARCHIVE_VISIBILITY.uploadPermission, scope: 'project', projectParam: 'pid',
+  } as const;
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/projects/:pid/archive/preview-cache',
+    config: { access: { permission: 'project.approval.decide', scope: 'project', projectParam: 'pid' } },
+    async handler(request, reply) {
+      if (!parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+      if (!request.access?.permissions.includes(ARCHIVE_VISIBILITY.viewPermission)) {
+        sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权管理预览缓存');
+        return;
+      }
+      const rows = await runWithDb(request, reply, db =>
+        listArchivePreviewFiles(db, projectScopeOf(request), archiveViewer(request.access)));
+      if (!rows) return;
+      const files = rows.filter(file => isOfficeDocument(file.extension));
+      reply.header('Cache-Control', 'private, no-store');
+      if (request.method === 'GET') return reply.send(await deps.previews.inspect(files));
+      const body = parseOrReply(z.object({
+        action: z.enum(['warm', 'retry', 'clear']),
+        fileId: z.string().uuid().optional(),
+      }).strict(), request.body, reply, request.id);
+      if (!body) return;
+      const targets = body.fileId ? files.filter(file => file.id === body.fileId) : files;
+      if (body.fileId && !targets.length) {
         sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '资料文件不存在');
         return;
       }
-      fileResponseHeaders(reply, loaded.file, 'attachment', loaded.content.length);
-      reply.send(loaded.content);
+      if (body.action === 'clear') {
+        const cleared = await deps.previews.clear(targets);
+        return reply.send({ count: cleared, skipped: targets.length - cleared });
+      }
+      const count = await deps.previews.enqueue(targets, body.action === 'retry');
+      return reply.send({ count, skipped: targets.length - count });
     },
-  );
+  });
 
-  app.get(
-    '/projects/:pid/archive/files/:fileId/preview',
-    {
-      config: {
-        access: { permission: ARCHIVE_VISIBILITY.viewPermission, scope: 'project', projectParam: 'pid' },
-      },
-    },
+  app.get('/projects/:pid/archive/recipients', { config: { access: uploadAccess } }, async (request, reply) => {
+    if (!parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+    const items = await runWithDb(request, reply, (db) => archiveParties(db, projectScopeOf(request)));
+    if (items) reply.send({ items });
+  });
+
+  app.patch('/projects/:pid/archive/files/:fileId/publication', { config: { access: uploadAccess } },
     async (request, reply) => {
       const params = parseOrReply(fileParamSchema, request.params, reply, request.id);
-      if (params === undefined) return;
-
-      const loaded = await runWithDb(request, reply, async (db) => {
-        const file = await findArchiveFileById(
-          db,
-          projectScopeOf(request),
-          params.fileId,
-          canSeeInternal(request),
-        );
-        if (file === null) return { kind: 'not-found' as const };
-        if (!isArchivePreviewable(file.extension)) return { kind: 'unsupported' as const };
-        let content: Buffer;
-        try {
-          content = await readStoredFile(deps.fileStorageDir, file.storageKey);
-        } catch (error) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'archive file missing on disk',
-          );
-          return { kind: 'not-found' as const };
-        }
-        return { kind: 'ok' as const, file, content };
-      });
-      if (loaded === undefined) return;
-      if (loaded.kind === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '资料文件不存在');
-        return;
-      }
-      if (loaded.kind === 'unsupported') {
-        sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '该文件类型不支持预览');
-        return;
-      }
-      fileResponseHeaders(reply, loaded.file, 'inline', loaded.content.length);
-      reply.send(loaded.content);
+      if (!params) return;
+      const body = parseOrReply(publicationSchema, request.body, reply, request.id);
+      if (!body) return;
+      const access = request.access;
+      if (!access) throw new Error('缺少项目权限上下文');
+      const result = await runWithDb(request, reply, (db) =>
+        changeArchivePublication(db, projectScopeOf(request), params.fileId, access,
+          body.publication, body.sharedPartyIds));
+      if (result) reply.send(presentFile(result, request));
     },
   );
+
+  // 施工单位只允许从首页收取发给本单位的资料，直链和普通资料库使用同一套校验。
+  for (const inbox of [false, true]) {
+    const prefix = inbox ? 'received-files' : 'archive/files';
+    const permission = inbox ? 'project.home.view' : ARCHIVE_VISIBILITY.viewPermission;
+    for (const operation of ['download', 'preview']) {
+      const preview = operation === 'preview';
+      app.get(`/projects/:pid/${prefix}/:fileId/${operation}`,
+        { config: { access: { permission, scope: 'project', projectParam: 'pid' } } },
+        async (request, reply) => {
+          const params = parseOrReply(fileParamSchema, request.params, reply, request.id);
+          if (!params) return;
+          const scope = projectScopeOf(request);
+          const memberId = request.access?.memberId;
+          const viewer = inbox && memberId ? { memberId, inbox } : archiveViewer(request.access);
+          const lookup = () => runWithDb(request, reply, async (db) => {
+            if (inbox && !memberId) return null;
+            return findArchiveFileById(db, scope, params.fileId, viewer);
+          });
+          const file = await lookup();
+          if (file === undefined) return;
+          const missing = () => sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '资料文件不存在');
+          if (!file) return missing();
+          const officePreview = preview && isOfficeDocument(file.extension);
+          const textPreview = officePreview && !process.env.ONLYOFFICE_CONVERTER && ['docx', 'xlsx'].includes(file.extension);
+          const progressPhoto = file.folderCode === HOME_PHOTO_FOLDER_CODE &&
+            (file.extension === 'png' || file.extension === 'gif');
+          if (preview && !officePreview && !progressPhoto && !isArchivePreviewable(file.extension)) {
+            sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '无法预览此文件，请下载原件查看');
+            return;
+          }
+          const readContent = async (storageKey: string) => {
+            try {
+              return await readStoredFile(deps.fileStorageDir, storageKey);
+            } catch (error) {
+              deps.logger.warn(
+                { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+                'archive file missing on disk',
+              );
+              return null;
+            }
+          };
+          if (officePreview && !textPreview) {
+            await deps.previews.send(reply, file, lookup);
+            return;
+          }
+          let content = await readContent(file.storageKey);
+          if (!content) return missing();
+          if (textPreview) {
+            const source = content;
+            const text = await archiveText(file.extension, source.length, async () => source);
+            if (!text) {
+              sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '无法预览此文件，请下载原件查看');
+              return;
+            }
+            content = Buffer.from(text);
+          }
+          if (!preview) {
+            await runWithDb(request, reply, (db) => incrementArchiveDownloadCount(db, scope, file.id));
+            if (reply.sent) return;
+          }
+          if (preview && file.extension === 'pdf') await setPreviewSize(reply, content);
+          fileResponseHeaders(reply, file, preview ? 'inline' : 'attachment', content.length);
+          reply.header('Cache-Control', 'private, no-store');
+          if (textPreview) reply.header('Content-Type', 'text/plain; charset=utf-8');
+          reply.send(content);
+        },
+      );
+    }
+  }
 
   app.delete(
     '/projects/:pid/archive/files/:fileId',
@@ -507,7 +577,7 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
           projectScopeOf(request),
           params.fileId,
           { userId: access.userId, permissions: access.permissions },
-          canSeeInternal(request),
+          archiveViewer(request.access),
         ),
       );
       if (deleted === undefined) return;
@@ -541,6 +611,37 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
         );
       }
       reply.code(204).send();
+    },
+  );
+
+  app.post(
+    '/projects/:pid/weather/export',
+    {
+      config: {
+        access: { permission: ARCHIVE_VISIBILITY.uploadPermission, scope: 'project', projectParam: 'pid' },
+      },
+    },
+    async (request, reply) => {
+      if (!parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+      const access = request.access;
+      if (!access?.permissions.includes('project.home.view') || !canSeeInternal(request)
+        || !access.permissions.includes(ARCHIVE_VISIBILITY.viewPermission)) {
+        sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权导出天气台账');
+        return;
+      }
+      const scope = projectScopeOf(request);
+      const created = await runWithDb(request, reply, async (db) => {
+        return db.transaction(async tx => {
+          await lockWritableProject(tx,scope);
+          const book = await changeWorkbook(tx,scope,deps,access.userId,{code:'weather',subType:'environment'},{},false);
+          if (!book) sendError(reply,request.id,422,ERROR_CODES.invalidRequest,'暂无可导出的天气记录');
+          return book;
+        });
+      });
+      if (created) {
+        await deps.previews.prepare(created);
+        reply.code(201).send(presentFile(created, request));
+      }
     },
   );
 
@@ -630,6 +731,10 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
               else existing.push(value);
             }
           } catch (error) {
+            if (request.raw.aborted && error instanceof Error && 'code' in error && error.code === 'ECONNRESET') {
+              deps.logger.warn({ requestId: request.id }, '客户端已中断文件上传');
+              return;
+            }
             if (handleArchiveError(error, reply, request.id)) return;
             throw error;
           }
@@ -644,7 +749,10 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
             return;
           }
 
-          const extension = normalizeArchiveExtension(originalName);
+          const folderCode = fields.get('folderCode')?.[0]?.trim() ?? '';
+          // 只为现场进度照片开放额外格式，普通资料和其他业务的上传规则保持不变。
+          const photo = folderCode === HOME_PHOTO_FOLDER_CODE ? normalizeKnowledgeExtension(originalName) : null;
+          const extension = photo === 'png' || photo === 'gif' ? photo : normalizeArchiveExtension(originalName);
           if (extension === null) {
             sendError(
               reply,
@@ -668,27 +776,12 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
             return;
           }
 
-          const folderCode = fields.get('folderCode')?.[0]?.trim() ?? '';
-          if (!isLeafArchiveFolderCode(folderCode)) {
-            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '归档目录不存在或不是叶子目录');
-            return;
-          }
-
-          const publicationRaw = fields.get('publication')?.[0]?.trim() ?? 'internal';
-          if (!(ARCHIVE_PUBLICATIONS as readonly string[]).includes(publicationRaw)) {
-            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '公开方式不合法');
-            return;
-          }
-          const publication = publicationRaw as ArchivePublication;
-
-          const keywords = parseKeywords(fields.get('keywords') ?? []);
-          if (keywords === null) {
-            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '关键词最多 10 个，每个 1～20 字');
-            return;
-          }
-
           const head = await stagedFile.readHead(8);
-          if (!archiveHeaderMatches(extension, head)) {
+          const extraImage = extension === 'png' || extension === 'gif';
+          const validHeader = extraImage
+            ? knowledgeFileMagicMatches(extension, head)
+            : archiveHeaderMatches(extension, head);
+          if (!validHeader) {
             sendError(
               reply,
               request.id,
@@ -699,17 +792,55 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
             return;
           }
 
+          if (fields.get('analyze')?.[0] === 'true') {
+            const contentText = await stagedText(extension, stagedFile);
+            const duplicates = await runWithDb(request, reply, async (db) => db.query(
+              `SELECT count(*) FILTER (WHERE file_name=$3)::int AS "sameName",
+                      count(*) FILTER (WHERE sha256=$4)::int AS "sameContent"
+               FROM document_files WHERE tenant_id=$1 AND project_id=$2 AND scope_kind='project'
+                 AND ($5::boolean OR publication='public')`,
+              [scope.tenantId, scope.projectId, fileName, stagedFile.sha256, canSeeInternal(request)],
+            ));
+            if (duplicates) reply.send({ ...suggestArchiveFolder(fileName, contentText), ...duplicates.rows[0] });
+            return;
+          }
+
+          if (!isLeafArchiveFolderCode(folderCode)) {
+            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '归档目录不存在或不是叶子目录');
+            return;
+          }
+
+          const recipientIds = fields.get('sharedPartyIds')?.[0];
+          const sharing = parseOrReply(publicationSchema, {
+            publication: fields.get('publication')?.[0]?.trim() ?? 'internal',
+            sharedPartyIds: recipientIds ? recipientIds.split(',') : [],
+          }, reply, request.id);
+          if (!sharing) return;
+
+          const remark = fields.get('remark')?.[0]?.trim() ?? '';
+          if (remark.length > 500) {
+            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '备注最多 500 字');
+            return;
+          }
+          const keywords = parseKeywords(fields.get('keywords') ?? []);
+          if (keywords === null) {
+            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '关键词最多 10 个，每个 1～20 字');
+            return;
+          }
+
           const created = await runWithDb(request, reply, async (db) =>
             createArchiveFile(db, scope, {
               folderCode,
               fileName,
               originalName,
               extension,
-              mimeType: ARCHIVE_EXTENSION_MIME[extension],
+              mimeType: extraImage ? KNOWLEDGE_EXTENSION_MIME[extension] : ARCHIVE_EXTENSION_MIME[extension],
               sizeBytes: stagedFile.sizeBytes,
               sha256: stagedFile.sha256,
               storageKey,
-              publication,
+              ...sharing,
+              contentText: await stagedText(extension, stagedFile),
+              remark,
               keywords,
               uploadedByUserId: access.userId,
             }),
@@ -738,6 +869,7 @@ export function registerArchiveRoutes(app: FastifyInstance, deps: ArchiveRoutesD
             return;
           }
           committed = true;
+          await deps.previews.prepare(created);
           reply
             .code(201)
             .type('application/json; charset=utf-8')

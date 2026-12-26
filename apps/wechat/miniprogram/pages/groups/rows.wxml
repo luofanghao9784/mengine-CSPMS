@@ -1,0 +1,12 @@
+<template name="groupRows">
+  <view class="ly-cells">
+    <view class="ly-heading">{{title}}<text wx:if="{{meta}}" class="ly-meta">{{meta}}</text></view>
+    <view wx:for="{{groups}}" wx:key="code" class="ly-cell" role="button" hover-class="pressed" data-code="{{item.code}}" hover-stay-time="80" bindtap="choose">
+      <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png"/>
+      <view class="ly-cell__main">
+        <view class="grow"><view class="ly-cell__title">{{item.label}}</view><view wx:if="{{item.matches}}" class="ly-sub">{{item.matches}}</view></view>
+        <view class="ly-cell__value">{{item.count}} 种</view><view class="ly-chev"/>
+      </view>
+    </view>
+  </view>
+</template>

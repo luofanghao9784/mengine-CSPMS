@@ -1,0 +1,460 @@
+/* 记录、报表与审批共用的局部布局，以工作区实际宽度为准。 */
+.record-tabs[data-slot="tabs-list"] {
+  width: 100%;
+  height: auto;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  row-gap: var(--ly-space-2);
+}
+
+.record-tabs [data-slot="tabs-trigger"] {
+  flex: none;
+  min-height: 2rem;
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.record-list {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.record-entry fieldset { min-inline-size: 0; }
+.record-entry legend { padding-inline-end: var(--ly-space-3); }
+.record-entry [data-slot="dialog-footer"] {
+  flex-flow: row wrap;
+  justify-content: flex-end;
+}
+
+/* 日期宽度由区间控件分配，日期框不能覆盖相邻的“至”和快捷选择。 */
+.project-workspace .range-filter .cspms-date [data-slot="input"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.project-workspace .report-toolbar {
+  container: report-toolbar / inline-size;
+}
+
+.project-workspace .report-toolbar .record-filter {
+  min-width: 0;
+  padding-block: 0;
+  position: static;
+}
+
+.project-workspace .record-types {
+  padding-inline: var(--ly-space-3);
+}
+
+/* 空间不足时先保留记录导航和主操作，条件整体移至下一行。 */
+@container report-toolbar (width < 1100px) {
+  .report-toolbar > div:has(form) {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .project-workspace :is(.report-toolbar, .record-types) {
+    padding-inline: 0;
+  }
+}
+@container report-toolbar (width < 292px) {
+  .report-toolbar > div:last-child > button { padding-inline: var(--ly-space-2); }
+}
+@media (max-width: 680px) {
+  .record-types > * { max-width: 100%; }
+  .record-types + .record-filter {
+    padding-block: 0;
+    container-type: inline-size;
+  }
+}
+@container (width >= 312px) and (width < 640px) {
+  .record-types + .record-filter .range-filter .cspms-date {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* 窄屏按记录阅读，沿用原行的勾选、查看和操作入口。 */
+@container (width < 904px) {
+  .daily-record-list .cspms-list-body > .cspms-data {
+    max-height: none;
+  }
+  .daily-record-list .cspms-data > [role="row"] {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto auto !important;
+    gap: var(--ly-space-1) var(--ly-space-2);
+    padding: var(--ly-space-3);
+  }
+  .daily-record-list [role="columnheader"]:not(:has([role="checkbox"])),
+  .daily-record-list .cspms-data > [role="row"]:first-child:not(:has([role="checkbox"])) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    padding: 0;
+  }
+  .daily-record-list [role="columnheader"]:has([role="checkbox"]) {
+    display: flex;
+    align-items: center;
+    gap: var(--ly-space-2);
+  }
+  .daily-record-list [role="columnheader"]:has([role="checkbox"])::after { content: "全选当前页"; }
+  .daily-record-list [data-row-control] { grid-area: 1 / 1; justify-self: start; }
+  .daily-record-list [data-row-control] + [data-column="summary"] { margin-left: var(--ly-space-8); }
+  .daily-record-list [data-column="summary"] { grid-area: 1 / 1 / 2 / 3; }
+  .daily-record-list .record-actions { grid-area: 1 / 3; justify-self: end; }
+  .daily-record-list .record-date { grid-area: 2 / 1 / 3 / 3; justify-self: start; }
+  .daily-record-list :is(.record-date, .record-author, .record-time)::before {
+    content: attr(data-label);
+    margin-inline-end: var(--ly-space-2);
+    color: var(--ly-ink-2);
+    font-size: var(--text-xs);
+  }
+  .daily-record-list .record-status { grid-area: 2 / 3; justify-self: end; }
+  .daily-record-list .record-status:has(.text-destructive) { grid-area: 2 / 1 / 3 / -1; justify-self: start; }
+  .daily-record-list [role="row"]:has(.record-status .text-destructive) .record-date { grid-area: 3 / 1; }
+  .daily-record-list [role="row"]:has(.record-status .text-destructive) .record-author { grid-area: 4 / 1; }
+  .daily-record-list [role="row"]:has(.record-status .text-destructive) .record-time { grid-area: 4 / 2 / 5 / -1; }
+  .daily-record-list .record-author { grid-area: 3 / 1; }
+  .daily-record-list .record-time { grid-area: 3 / 2 / 4 / -1; }
+  @container (width < 480px) {
+    .daily-record-list .record-author { grid-area: 3 / 1 / 4 / -1; }
+    .daily-record-list .record-time { grid-area: 4 / 1 / 5 / -1; justify-self: start; text-align: start; }
+    .daily-record-list [role="row"]:has(.record-status .text-destructive) .record-author { grid-column: 1 / -1; }
+    .daily-record-list [role="row"]:has(.record-status .text-destructive) .record-time { grid-area: 5 / 1 / 6 / -1; }
+  }
+  .daily-record-list :is(.record-author, .record-time) {
+    color: var(--ly-ink-2);
+    font-size: 12px;
+  }
+}
+
+/* 填写日期与天气开关并排，清单和可增删的明细占整行。 */
+.daily-record-form .cspms-form-cell:has(fieldset, [data-slot="record-table-field"], [role="radiogroup"]) {
+  grid-column: 1 / -1;
+}
+.daily-record-form .cspms-form-cell:first-child:has(+ div [role="switch"]) > div > label {
+  flex-basis: auto;
+}
+.daily-record-form .cspms-form-cell:has([data-slot="record-table-add"]) > div {
+  & > label { flex: 1; }
+  & > label + div, & [data-slot="record-table-field"] { display: contents; }
+  & [data-slot="record-table-add"] { margin: 0; }
+  & [data-slot="record-table-add"] + * {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}
+.daily-record-form .record-document {
+  padding: var(--ly-space-3);
+}
+.daily-record-form .record-document + .record-document {
+  border-top: 1px solid var(--ly-sep);
+}
+.daily-record-form .record-thumbnail {
+  position: relative;
+  width: 5rem;
+}
+.daily-record-form .record-thumbnail-remove {
+  position: absolute;
+  top: var(--ly-space-1);
+  right: var(--ly-space-1);
+  background: var(--ly-surface);
+}
+
+/* 台账申请的正文和原因独占整行，底部操作始终留在滚动区之外。 */
+.change-dialog .change-fields,
+.change-dialog .cspms-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ly-space-3) var(--ly-space-4);
+  align-items: start;
+}
+.change-fields > label {
+  display: grid;
+  min-width: 0;
+  gap: var(--ly-space-1);
+}
+.change-dialog .change-reason {
+  display: grid;
+  gap: var(--ly-space-1);
+}
+.change-reason > span {
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+.change-reason textarea, .change-fields textarea {
+  width: 100%;
+  min-height: 76px;
+  font-weight: 400;
+  resize: vertical;
+}
+.change-original > div {
+  display: grid;
+  grid-template-columns: minmax(74px, 24%) minmax(0, 1fr);
+  gap: var(--ly-space-3);
+  padding-block: var(--ly-space-2);
+  line-height: 1.6;
+}
+.change-original > div + div {
+  border-top: 1px solid var(--border);
+}
+
+/* 危大工程选择与关联信息独占一行。 */
+.change-dialog [data-slot="select-trigger"][id$="-hazardId"] {
+  height: auto;
+  min-height: var(--ly-control-md);
+  padding-block: var(--ly-space-1);
+  border-radius: var(--ly-radius-sm);
+}
+.change-dialog [id$="-hazardId"] [data-slot="select-value"] {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+.change-dialog .cspms-form-cell :has(> [id$="-hazardId"]) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ly-space-2) var(--ly-space-4);
+}
+.change-dialog .cspms-form-cell :has(> [id$="-hazardId"]) > * {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.change-dialog .cspms-form-cell :has(> [id$="-hazardId"]) > :not(div) {
+  grid-column: 1 / -1;
+}
+.inspection-correction .cspms-form-cell:has(.choice-segments) > div > label {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.inspection-correction fieldset {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ly-space-3);
+  margin: 0;
+  padding: var(--ly-space-2) 0;
+}
+.inspection-correction fieldset + fieldset {
+  border-top: 1px solid var(--border);
+}
+.inspection-correction fieldset legend {
+  float: left;
+  flex: 1;
+  margin: 0;
+  text-wrap: pretty;
+}
+.inspection-correction .choice-segments {
+  flex-shrink: 0;
+  margin: 0;
+}
+.inspection-correction .choice-segments [aria-checked="true"] ~ label {
+  color: var(--ly-blue-text);
+}
+@media (max-width: 680px) {
+  .change-dialog .change-fields,
+  .change-dialog .cspms-field-grid,
+  .change-dialog .cspms-form-cell :has(> [id$="-hazardId"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inspection-correction fieldset {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ly-space-2);
+  }
+}
+
+/* 只读详情按面板可用宽度分栏。长说明、清单和子表保留整行。 */
+.record-summary {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ly-space-3) var(--ly-space-4);
+}
+.record-summary > div {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-narrative > div + div {
+  border-top: 1px solid var(--border);
+  padding-top: var(--ly-space-3);
+}
+.record-summary > :is(.record-wide, .record-block),
+.record-narrative > div {
+  flex-basis: 100%;
+}
+[data-panel-kind="detail"] .record-summary > div > dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  line-height: var(--text-sm--line-height);
+  margin: 0 0 var(--ly-space-1);
+}
+.record-summary dd {
+  min-width: 0;
+  line-height: 1.6;
+}
+/* 与项目详情共用窄屏的标签和值排列，保留长文、检查清单和子表的阅读宽度。 */
+@media screen {
+  .record-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+    row-gap: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .record-summary > :is(.record-wide, .record-block),
+  .record-narrative > div { grid-column: 1 / -1; }
+  .record-summary > div:not(.record-block):first-child:has(+ :is(.record-wide, .record-block)) {
+    grid-column: 1 / -1;
+  }
+  .record-summary > div:not(.record-block) {
+    border-top: 1px solid var(--ly-sep);
+    padding-block: var(--ly-space-3);
+  }
+  .record-summary > .record-block + div { margin-top: var(--ly-space-3); }
+  .record-summary > div > dt { color: var(--ly-ink-2); }
+  .review-line, .change-original { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  @container (width < 536px) {
+    .record-summary:not(.record-narrative) > div:not(.record-wide, .record-block) {
+      display: grid;
+      grid-template-columns: min(42%, 132px) minmax(0, 1fr);
+      align-items: baseline;
+      gap: var(--ly-space-2);
+    }
+    [data-panel-kind="detail"] .record-summary:not(.record-narrative) > div:not(.record-wide, .record-block) > dt {
+      text-wrap: balance;
+      margin: 0;
+    }
+  }
+}
+.record-summary > .record-block {
+  overflow: auto;
+  border-radius: var(--ly-radius-sm);
+  border: 1px solid var(--border);
+}
+[data-panel-kind="detail"] .record-summary > .record-block > dt {
+  padding: var(--ly-space-3) var(--ly-space-4);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--foreground);
+  background: var(--muted);
+}
+.record-checks li {
+  grid-template-columns: 24px minmax(0, 1fr) minmax(80px, 20%);
+  align-items: baseline;
+  gap: var(--ly-space-2);
+  padding: var(--ly-space-2) var(--ly-space-4);
+}
+.record-checks li + li {
+  border-top: 1px solid var(--border);
+}
+.record-checks li > :last-child {
+  padding-left: var(--ly-space-4);
+  border-left: 1px solid var(--border);
+}
+@container (min-width: 600px) {
+  .record-narrative > div {
+    display: grid;
+    grid-template-columns: minmax(128px, 22%) minmax(0, 1fr);
+    gap: var(--ly-space-4);
+    align-items: baseline;
+  }
+}
+@container (width < 480px) {
+  .record-checks li {
+    padding: var(--ly-space-2) var(--ly-space-3);
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: var(--ly-space-1) var(--ly-space-2);
+  }
+  .record-checks li > :last-child {
+    grid-column: 2;
+    border: 0;
+    padding: 0;
+  }
+}
+
+/* 申请人和总监查看同一份变更快照。 */
+.ledger-review { overflow-wrap: anywhere; }
+.ledger-review .cspms-panel-body {
+  gap: var(--ly-space-3);
+  line-height: 1.6;
+}
+.review-reason {
+  display: grid;
+  gap: var(--ly-space-1);
+  padding: var(--ly-space-3) var(--ly-space-4);
+  border-radius: var(--ly-radius-md);
+  background: var(--ly-blue-soft);
+}
+.review-reason h4 { font-weight: 600; color: var(--ly-blue-text); }
+.review-void { background: var(--ly-red-soft); }
+.review-void h4 { color: var(--destructive); }
+.review-grid {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--ly-radius-md);
+  overflow: hidden;
+}
+.review-line, .review-head {
+  display: grid;
+  grid-template-columns: minmax(120px, 26%) minmax(0, 1fr);
+  align-items: stretch;
+}
+.review-head, .review-line:has(.review-new) {
+  grid-template-columns: minmax(120px, 24%) repeat(2, minmax(0, 1fr));
+}
+.review-head {
+  font-weight: 600;
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.review-line + .review-line { border-top: 1px solid var(--border); }
+.review-line > *, .review-head > * {
+  padding: var(--ly-space-2) var(--ly-space-3);
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.review-line dd { border-left: 1px solid var(--border); }
+.ledger-review .review-line dt { font-size: var(--text-sm); }
+.review-new, .review-head > :last-child {
+  background: var(--ly-blue-soft);
+  color: var(--ly-blue-text);
+}
+.review-side { display: none; }
+.review-unmodified summary {
+  cursor: pointer;
+  color: var(--ly-blue-text);
+  padding-block: var(--ly-space-2);
+}
+.ledger-review .review-footer {
+  width: 100%;
+  align-items: flex-end;
+}
+.review-footer label { flex: 1 1 300px; min-width: 0; }
+.ledger-review .review-footer textarea {
+  display: block;
+  width: 100%;
+  height: 60px;
+  min-height: 50px;
+  margin-top: var(--ly-space-1);
+  resize: none;
+}
+@media (max-width: 680px) {
+  .ledger-review .review-head { display: none; }
+  .ledger-review .review-line { display: block; }
+  .ledger-review .review-line > * { padding: var(--ly-space-2) var(--ly-space-3); border: 0; }
+  .ledger-review .review-line dt { font-weight: 600; background: var(--muted); }
+  .review-side {
+    display: block;
+    color: var(--muted-foreground);
+  }
+  .review-footer label { flex-basis: 100%; }
+}

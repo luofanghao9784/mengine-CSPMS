@@ -1,0 +1,6 @@
+/* 保留摘要一行，完整内容在记录详情查看。 */
+.ly-cell__main .ly-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

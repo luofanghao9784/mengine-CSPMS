@@ -1,0 +1,53 @@
+.ly-cells {
+  background-color: var(--ly-surface);
+}
+.ly-heading {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0;
+  margin-bottom: var(--ly-space-2);
+  font-size: 16px;
+  white-space: pre-wrap;
+}
+.detail-status {
+  flex: none;
+  font-size: 15px;
+}
+.ly-kv {
+  padding: 0;
+  gap: var(--ly-space-3);
+}
+.ly-kv + .ly-kv {
+  margin-top: 6px;
+  border: 0;
+}
+.ly-kv > text:last-child {
+  min-width: 0;
+}
+.part-label {
+  color: var(--ly-ink-3);
+  font-size: 14px;
+  line-height: 20px;
+  margin-bottom: var(--ly-space-1);
+}
+.detail-content {
+  display: block;
+  font-size: 15px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.detail-content + .ly-kv {
+  margin-top: var(--ly-space-2);
+}
+.round-part + .round-part {
+  margin-top: var(--ly-space-3);
+  padding-top: var(--ly-space-2);
+  border-top: 0.5px solid var(--ly-sep);
+}
+.ly-foot {
+  pointer-events: auto;
+  padding-top: var(--ly-space-2);
+  background: var(--ly-surface);
+  box-shadow: 0 -0.5px 0 var(--ly-sep);
+}

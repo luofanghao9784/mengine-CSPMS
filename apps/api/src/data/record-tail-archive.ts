@@ -18,7 +18,8 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, rename, rm } from 'node:fs/promises';
+import { archiveText } from '../files/archive-text.ts';
+import { copyFile, mkdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 import {
@@ -196,7 +197,7 @@ async function listNewTailAttachments(
             ra.mime_type, ra.uploaded_by_user_id
      FROM record_attachments ra
      WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
-       AND ra.slot = ANY($4::text[])
+       AND ra.payment_inactive IS NULL AND ra.slot = ANY($4::text[])
        AND ra.claimed_at IS NOT NULL
        ${idCondition}
        AND NOT EXISTS (
@@ -291,7 +292,7 @@ async function listNewFormAttachments(
             ra.sha256, ra.mime_type, ra.uploaded_by_user_id
      FROM record_attachments ra
      WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
-       AND ra.slot = ANY($4::text[])
+       AND ra.payment_inactive IS NULL AND ra.slot = ANY($4::text[])
        AND ra.field_code IS NOT NULL
        AND ra.claimed_at IS NOT NULL
        ${idCondition}
@@ -388,9 +389,9 @@ async function archiveAttachmentEntries(
         `INSERT INTO document_files
            (tenant_id, scope_kind, project_id, folder_code, file_name, original_name,
             extension, mime_type, size_bytes, sha256, storage_key, publication,
-            keywords, uploaded_by_user_id, source_record_attachment_id)
+            keywords, uploaded_by_user_id, source_record_attachment_id, content_text)
          VALUES ($1, 'project', $2, $3, $4, $5, $6, $7, $8, $9, $10, 'internal',
-                 '{}', $11, $12)
+                 '{}', $11, $12, $13)
          ON CONFLICT DO NOTHING
          RETURNING id`,
         [
@@ -406,6 +407,11 @@ async function archiveAttachmentEntries(
           copyItem.storageKey,
           copyItem.attachment.uploaded_by_user_id,
           copyItem.attachment.id,
+          await archiveText(
+            archiveExtension(copyItem.attachment.file_name),
+            Number(copyItem.attachment.size_bytes),
+            () => readFile(copyItem.tempPath),
+          ),
         ],
       );
       if (result.rows[0] !== undefined) inserted.push(copyItem);
@@ -433,4 +439,28 @@ async function archiveAttachmentEntries(
     ]);
     throw error;
   }
+}
+/** 审批通过后把周月报附件复制到与正式报告相同的目录。 */
+export async function archiveReportAttachments(
+  tx: Db,
+  scope: ProjectScope,
+  storageDir: string,
+  reportType: 'weekly_report' | 'monthly_report',
+  ids: readonly string[],
+): Promise<void> {
+  const weekly = reportType === 'weekly_report';
+  const column = weekly ? 'weekly_report_id' : 'monthly_report_id';
+  const result = await tx.query<TailAttachmentRow>(
+    `SELECT id, slot, file_name, storage_key, size_bytes, sha256, mime_type, uploaded_by_user_id
+     FROM record_attachments ra
+     WHERE tenant_id = $1 AND project_id = $2 AND ${column} = ANY($3::uuid[])
+       AND claimed_at IS NOT NULL AND slot = 'record_file'
+       AND NOT EXISTS (SELECT 1 FROM document_files df WHERE df.source_record_attachment_id = ra.id)
+     FOR UPDATE`,
+    [scope.tenantId, scope.projectId, ids],
+  );
+  if (result.rows.length === 0) return;
+  const folderCode = weekly ? 'f26' : 'f27';
+  await archiveAttachmentEntries(tx, scope, storageDir,
+    result.rows.map((attachment) => ({ attachment, folderCode })), copyFile);
 }

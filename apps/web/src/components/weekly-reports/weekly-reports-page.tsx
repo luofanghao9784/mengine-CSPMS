@@ -1,7 +1,27 @@
+import { SuccessFeedback } from "@/components/business/success-feedback"
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { FormGroup, Section, Stack, Toolbar } from "@lanyun/ui"
+import { DateRangeFilter, dateRangeLabel } from "@/components/list/date-range-filter"
+import { submissionLabel } from "@/components/daily-records/catalog"
+import { PageHelp } from "@/components/ui/popover"
+import { RichField, RichText, formatPayload, type Formatting } from "@/components/daily-records/rich-field"
+import { initialReportView, ReportViewFilter } from "@/components/daily-records/report-view-filter"
+import { useProjectTaskRefresh } from "@/components/project-home/project-tasks"
+import "@/components/daily-records/record-layout.css"
+
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
-import { ArrowLeft, Plus } from "lucide-react"
+import { Eye, Pencil, Trash2, Plus } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
+import { ReportSourceButton } from "@/components/daily-records/report-source-button"
+import { createDailyRecordsApi } from "@/components/daily-records/daily-records-api"
+import {
+  recordAttachmentApi,
+  RecordFileUploader,
+  recordTailDraftFromRecord,
+  type RecordTailAttachmentDraft,
+} from "@/components/daily-records/record-tail-uploads"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog"
 import { BatchBar, ListPage } from "@/components/list"
@@ -15,8 +35,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { navigateTo } from "@/components/shell/shell-state"
+import { ReportNavigation } from "@/components/daily-records/report-navigation"
 
 import { createWeeklyReportsApi } from "./weekly-reports-api"
 import type {
@@ -191,6 +210,8 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   const canCreate = permissions.has("project.record.create")
   const canUpdateOwn = permissions.has("project.record.update_own")
 
+  const [viewInput, setViewInput] = useState(initialReportView)
+  const [view, setView] = useState(viewInput)
   const [fromInput, setFromInput] = useState("")
   const [toInput, setToInput] = useState("")
   const [from, setFrom] = useState("")
@@ -201,10 +222,16 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   const [items, setItems] = useState<WeeklyReportListItem[]>([])
   const [total, setTotal] = useState(0)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [writeNotice, setWriteNotice] = useState("")
   const [actionError, setActionError] = useState<string | undefined>()
 
+  const fileApi = useMemo(() => recordAttachmentApi(createDailyRecordsApi(), pid), [pid])
+  const [files, setFiles] = useState<readonly RecordTailAttachmentDraft[]>([])
+  const [saving, setSaving] = useState(false)
+  const [fileBusy, setFileBusy] = useState(false)
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<WeeklyReportDetail | null>(null)
+  const [formatting, setFormatting] = useState<Formatting>({})
   const [values, setValues] = useState<FormDialogValues>(emptyValues)
   const [dirty, setDirty] = useState(false)
   const [formError, setFormError] = useState<string | undefined>()
@@ -219,6 +246,7 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
     setLoadState("loading")
     void api
       .list(pid, {
+        ...(view !== "all" ? { view } : {}),
         from: from.length > 0 ? from : undefined,
         to: to.length > 0 ? to : undefined,
         page,
@@ -233,21 +261,29 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
           return
         }
         const nextItems = [...result.data.items]
+        if (page > 1 && nextItems.length === 0) {
+          setPage(Math.max(1, Math.ceil(result.data.total / PAGE_SIZE)))
+          return
+        }
         setItems(nextItems)
+        setSelectedIds(new Set())
         setTotal(result.data.total)
         setLoadState(nextItems.length === 0 ? "empty" : "ready")
       })
     return () => {
       controller.abort()
     }
-  }, [api, from, page, pid, reloadKey, to])
+  }, [api, from, page, pid, reloadKey, to, view])
 
+  const refreshTasks = useProjectTaskRefresh()
   const refresh = useCallback(() => {
     setReloadKey((value) => value + 1)
-  }, [])
+    refreshTasks?.()
+  }, [refreshTasks])
 
   const handleQuery = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setView(viewInput)
     setFrom(fromInput)
     setTo(toInput)
     setPage(1)
@@ -255,6 +291,8 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   }
 
   const handleReset = () => {
+    setViewInput("all")
+    setView("all")
     setFromInput("")
     setToInput("")
     setFrom("")
@@ -264,10 +302,13 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   }
 
   const openCreate = () => {
+    setFiles([])
     setEditing(null)
+    setFormatting({})
     setValues(emptyValues())
     setFormError(undefined)
     setDirty(false)
+    setWriteNotice("")
     setFormOpen(true)
   }
 
@@ -287,10 +328,13 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
     const detail = await loadDetail(row.id)
     if (detail === null) return
     setActionError(undefined)
+    setFiles(recordTailDraftFromRecord(detail).files)
     setEditing(detail)
+    setFormatting(detail.formatting ?? {})
     setValues(valuesFromDetail(detail))
     setFormError(undefined)
     setDirty(false)
+    setWriteNotice("")
     setFormOpen(true)
   }
 
@@ -307,31 +351,47 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
     setEditing(null)
   }
 
-  const handleFieldChange = (fieldId: string, value: string) => {
+  const handleFieldChange = (fieldId: string, value: string, ranges: Formatting[string] = []) => {
+    setFormatting((previous) => ({ ...previous, [fieldId]: ranges }))
     setValues((previous) => ({ ...previous, [fieldId]: value }))
     setDirty(true)
     setFormError(undefined)
   }
 
+  useEffect(() => {
+    setWriteNotice("")
+  }, [pid, view, from, to, page])
+
   const persist = useCallback(
     async (action: WeeklyReportWriteAction, nextValues: FormDialogValues): Promise<boolean> => {
-      const payload = buildPayload(nextValues, action)
-      const result =
-        editing === null
-          ? await api.create(pid, payload)
-          : await api.update(pid, editing.id, payload)
-      if (!result.ok) {
-        setFormError(errorMessage(result.error))
+      if (fileBusy || saving) return false
+      const payload = { ...buildPayload(nextValues, action), ...formatPayload(nextValues, formatting) }
+      if (files.length || editing?.files?.length) payload.fileIds = files.map((file) => file.id)
+      setSaving(true)
+      try {
+        const result =
+          editing === null
+            ? await api.create(pid, payload)
+            : await api.update(pid, editing.id, payload)
+        if (!result.ok) {
+          setFormError(errorMessage(result.error))
+          return false
+        }
+        setFormError(undefined)
+        setDirty(false)
+        setEditing(null)
+        setFormOpen(false)
+        setWriteNotice(`周报已保存，当前状态为「${STATUS_META[result.data.status].label}」`)
+        refresh()
+        return true
+      } catch (error) {
+        setFormError(error instanceof Error ? error.message : "周报保存失败，请重试")
         return false
+      } finally {
+        setSaving(false)
       }
-      setFormError(undefined)
-      setDirty(false)
-      setEditing(null)
-      setFormOpen(false)
-      refresh()
-      return true
     },
-    [api, editing, pid, refresh],
+    [api, editing, pid, refresh, files, fileBusy, saving, formatting],
   )
 
   const handleDraft = (nextValues: FormDialogValues) => {
@@ -339,7 +399,7 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
       setFormError("请填写周报周期（开始与结束日期）")
       return
     }
-    void persist("draft", nextValues)
+    return persist("draft", nextValues)
   }
 
   const handleSave = async (nextValues: FormDialogValues): Promise<boolean | undefined> => {
@@ -365,60 +425,65 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   const columns = useMemo<ListColumn<WeeklyReportListItem>[]>(() => {
     return [
       {
-        id: "id",
-        header: "ID",
-        className: "font-mono text-xs",
-        render: (row) => row.id.slice(0, 8),
-      },
-      { id: "createdBy", header: "填写人", render: (row) => row.createdByDisplayName },
-      {
         id: "period",
-        header: "周期",
+        className: "record-period ly-num ly-r text-right w-52",
+        header: "报告周期",
         render: (row) => `${row.periodStart} 至 ${row.periodEnd}`,
       },
-      { id: "submittedAt", header: "提交时间", render: (row) => formatDateTime(row.submittedAt) },
       {
         id: "status",
+        className: "record-status",
         header: "状态",
         render: (row) => (
           <div className="flex flex-col items-start gap-1">
             <StatusTag status={STATUS_META[row.status].label} tone={STATUS_META[row.status].tone} />
             {row.status === "returned" && row.returnReason !== null ? (
-              <span className="text-xs text-destructive">退回原因：{row.returnReason}</span>
+              <span className="line-clamp-2 ly-footnote text-destructive" title={row.returnReason}>退回原因：{row.returnReason}</span>
             ) : null}
           </div>
         ),
       },
+      { id: "createdBy", className: "record-author", header: "填写人", render: (row) => row.createdByDisplayName },
+      {
+        id: "attachment",
+        className: "record-count",
+        header: "附件",
+        render: (row) => row.files?.length ? `${row.files.length} 个` : "无附件",
+      },
+      { id: "submittedAt", className: "record-time ly-num ly-r text-right", header: "提交时间", render: (row) => formatDateTime(row.submittedAt) },
       {
         id: "actions",
+        className: "record-actions w-20",
         header: "操作",
         render: (row) => {
           const editable = canEditReport(row, permissions)
           const deletable = canDeleteReport(row, permissions)
           return (
-            <div className="flex items-center gap-1">
-              <Button variant="ghost" size="sm" onClick={() => void openView(row)}>
+            <ActionMenu>
+              <Button variant="outline" size="xs" onClick={() => void openView(row)}>
+                <Eye className="size-3.5" aria-hidden="true" />
                 查看
               </Button>
               {editable ? (
-                <Button variant="ghost" size="sm" onClick={() => void openEdit(row)}>
+                <Button variant="outline" size="xs" onClick={() => void openEdit(row)}>
+                  <Pencil className="size-3.5" aria-hidden="true" />
                   编辑
                 </Button>
               ) : null}
               {deletable ? (
                 <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-destructive"
+                  variant="outline"
+                  size="xs"
                   onClick={() => {
                     setDeleteError(undefined)
                     setDeleteIds([row.id])
                   }}
                 >
+                  <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
                   删除
                 </Button>
               ) : null}
-            </div>
+            </ActionMenu>
           )
         },
       },
@@ -426,29 +491,19 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
   }, [permissions])
 
   return (
-    <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-2 mb-1"
-            onClick={() => navigateTo(`/projects/${pid}/records`)}
-          >
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
-            返回每日记录
-          </Button>
-          <h2 className="text-lg font-semibold text-foreground">监理周报</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            按周填写形象进度、问题分析与监理工作重点，暂存后仍可继续编辑。
-          </p>
-        </div>
-      </div>
-
+    <div className="cspms-page flex w-full flex-col gap-4">
+      <h2 className="sr-only">监理周报</h2>
+      {writeNotice && !actionError && (
+        <SuccessFeedback message={writeNotice} />
+      )}
       <ListPage
+        primaryColumn="period"
+        className="record-list report-list"
+        isRowSelectable={(row) => canDeleteReport(row, permissions)}
         loadState={loadState}
         columns={columns}
         rows={items}
+        onRowOpen={openView}
         pagination={{
           total,
           page,
@@ -458,51 +513,55 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
         selectable={canUpdateOwn}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
+        appliedFilters={{
+          onClear: handleReset,
+          items: [
+            {
+              label: "日期",
+              value: dateRangeLabel(from, to),
+              remove: () => {
+                setFromInput("")
+                setToInput("")
+                setFrom("")
+                setTo("")
+                setPage(1)
+                setSelectedIds(new Set())
+              },
+            },
+            {
+              label: "范围",
+              value: view === "all" ? "" : view === "reported" ? "已填报（不含暂存）" : "退回给我的",
+              remove: () => {
+                setView("all")
+                setViewInput("all")
+                setPage(1)
+                setSelectedIds(new Set())
+              },
+            },
+          ],
+        }}
         filters={
-          <div className="flex flex-wrap items-end justify-between gap-3">
+          <Toolbar className="page-toolbar report-toolbar"
+            lead={<ReportNavigation projectId={pid} current="weekly" />}
+            actions={<>
+              <PageHelp>按周填写形象进度、问题分析与监理工作重点，暂存后仍可继续编辑。</PageHelp>
+              {canCreate ? (
+                <Button size="sm" onClick={openCreate}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  写周报
+                </Button>
+              ) : null}
+            </>}
+          >
             <form className="flex flex-wrap items-end gap-2" onSubmit={handleQuery}>
-              <div className="space-y-1">
-                <label htmlFor="weekly-from" className="text-xs text-muted-foreground">
-                  查询时间（开始）
-                </label>
-                <Input
-                  id="weekly-from"
-                  type="date"
-                  value={fromInput}
-                  onChange={(event) => setFromInput(event.target.value)}
-                  className="w-40"
-                />
-              </div>
-              <div className="space-y-1">
-                <label htmlFor="weekly-to" className="text-xs text-muted-foreground">
-                  查询时间（结束）
-                </label>
-                <Input
-                  id="weekly-to"
-                  type="date"
-                  value={toInput}
-                  onChange={(event) => setToInput(event.target.value)}
-                  className="w-40"
-                />
-              </div>
-              <Button type="submit" variant="outline" size="sm">
-                查询
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={handleReset}>
-                重置
-              </Button>
+              <DateRangeFilter id="weekly" kind="report" from={fromInput} to={toInput} setFrom={setFromInput} setTo={setToInput} />
+              <ReportViewFilter value={viewInput} onChange={setViewInput} />
+              <FilterActions onReset={handleReset} />
             </form>
-            {canCreate ? (
-              <Button size="sm" onClick={openCreate}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                添加记录
-              </Button>
-            ) : null}
-          </div>
+          </Toolbar>
         }
         onRetry={refresh}
         emptyTitle="暂无周报"
-        emptyDescription="当前项目或筛选条件下没有周报，可以调整条件后重试。"
         errorDescription="周报列表暂时无法显示，请稍后重试。"
       />
 
@@ -527,7 +586,7 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
       ) : null}
 
       {actionError ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
@@ -535,81 +594,104 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
       <FormDialog
         open={formOpen}
         onOpenChange={setFormOpen}
-        title={editing === null ? "添加记录" : "编辑记录"}
-        description="填写本周进度、问题分析与工作重点。"
+        title={editing === null ? "新增监理周报" : "编辑监理周报"}
+        saveLabel={submissionLabel(editing?.status)}
         groups={[...FORM_GROUPS]}
         fields={[...FORM_FIELDS]}
         values={values}
         onFieldChange={handleFieldChange}
+        renderField={(field, context) => field.type === "textarea" ? (
+          <RichField
+            id={context.fieldId}
+            label={field.label}
+            value={values[field.id] ?? ""}
+            placeholder={field.placeholder}
+            readOnly={context.readOnly}
+            invalid={context.invalid}
+            required={field.required}
+            ranges={formatting[field.id]}
+            onChange={(value, ranges) => handleFieldChange(field.id, value, ranges)}
+          />
+        ) : undefined}
         dirty={dirty}
+        disableSubmit={fileBusy || saving}
+        preventDismiss={fileBusy || saving}
         onCancel={closeForm}
         onDraft={handleDraft}
+        submitError={formError}
         onSave={handleSave}
         hideDraftAction={editing !== null && editing.status !== "draft"}
-        className="sm:max-w-2xl"
+        className="record-entry report-entry"
       >
-        <div className="space-y-1.5">
-          <span className="text-sm font-medium text-foreground">上传文件</span>
-          <div className="rounded-lg border border-dashed border-input px-3 py-4 text-xs text-muted-foreground">
-            待接入
-          </div>
-          {formError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {formError}
-            </p>
-          ) : null}
-        </div>
+        <FormGroup title="记录提取与附件">
+          <Stack direction="row" wrap gap="md" className="p-3">
+            <ReportSourceButton projectId={pid} kind="weekly" values={values} onChange={handleFieldChange} />
+            <RecordFileUploader
+              api={fileApi}
+              editable
+              files={files}
+              onBusyChange={setFileBusy}
+              onChange={(next) => {
+                setFiles(next)
+                setDirty(true)
+              }}
+            />
+          </Stack>
+        </FormGroup>
       </FormDialog>
 
       <Dialog open={viewing !== null} onOpenChange={(open) => !open && setViewing(null)}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent kind="detail" className="record-entry">
           <DialogHeader>
-            <DialogTitle>查看周报</DialogTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <DialogTitle>查看周报</DialogTitle>
+              {viewing && <StatusTag status={STATUS_META[viewing.status].label} tone={STATUS_META[viewing.status].tone} />}
+            </div>
             <DialogDescription>
               {viewing === null ? "" : `${viewing.periodStart} 至 ${viewing.periodEnd}`}
             </DialogDescription>
           </DialogHeader>
           {viewing !== null ? (
-            <div className="max-h-[min(60vh,28rem)] space-y-4 overflow-y-auto pr-1">
-              <div className="flex items-center gap-2">
-                <StatusTag
-                  status={STATUS_META[viewing.status].label}
-                  tone={STATUS_META[viewing.status].tone}
-                />
-                {viewing.status === "returned" && viewing.returnReason !== null ? (
-                  <span className="text-xs text-destructive">退回原因：{viewing.returnReason}</span>
-                ) : null}
-              </div>
-              <dl className="space-y-3">
-                {TEXT_FIELD_DEFS.map((field) => (
-                  <div key={field.id} className="space-y-1">
-                    <dt className="text-xs font-medium text-muted-foreground">{field.label}</dt>
-                    <dd className="whitespace-pre-wrap text-sm text-foreground">
-                      {viewing[field.id] ?? "—"}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+            <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
+              {viewing.status === "returned" && viewing.returnReason && (
+                <p className="rounded-lg bg-tone-rose-bg p-3 ly-body text-tone-rose-fg">退回原因：{viewing.returnReason}</p>
+              )}
+              <Section title="报告内容">
+                <dl className="record-summary record-narrative">
+                  {TEXT_FIELD_DEFS.map((field) => (
+                    <div key={field.id} className="space-y-1">
+                      <dt className="ly-footnote font-medium text-muted-foreground">{field.label}</dt>
+                      <dd className="whitespace-pre-wrap ly-body text-foreground">
+                        <RichText value={viewing[field.id] ?? "—"} ranges={viewing.formatting?.[field.id]} />
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </Section>
+              {viewing.files?.length ? (
+                <Section title="报告附件">
+                  <RecordFileUploader
+                    api={fileApi}
+                    editable={false}
+                    files={recordTailDraftFromRecord(viewing).files}
+                  />
+                </Section>
+              ) : null}
             </div>
           ) : null}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setViewing(null)}>
-              关闭
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog
         open={deleteIds.length > 0}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !deleting) {
             setDeleteIds([])
             setDeleteError(undefined)
           }
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>删除周报？</DialogTitle>
             <DialogDescription>
@@ -617,13 +699,14 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
             </DialogDescription>
           </DialogHeader>
           {deleteError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {deleteError}
             </p>
           ) : null}
           <DialogFooter>
             <Button
-              variant="ghost"
+              variant="outline"
+              disabled={deleting}
               onClick={() => {
                 setDeleteIds([])
                 setDeleteError(undefined)
@@ -631,8 +714,8 @@ export function WeeklyReportsPage({ pid, permissions, api: injectedApi }: Weekly
             >
               取消
             </Button>
-            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
-              {deleting ? "删除中…" : "确认删除"}
+            <Button loading={deleting} variant="default" onClick={() => void confirmDelete()}>
+              确认删除
             </Button>
           </DialogFooter>
         </DialogContent>

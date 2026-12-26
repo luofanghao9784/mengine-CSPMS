@@ -15,6 +15,7 @@ import { transitionProjectStatus } from '../data/project-status.ts';
 import {
   findProjectById,
   getCompanyOverview,
+  type CompanyOverviewSummary,
   OVERVIEW_PENDING_METRIC_KEYS,
   createProject,
 } from '../data/projects.ts';
@@ -79,30 +80,30 @@ interface OverviewProjectBody {
   readonly positions: ReadonlyArray<{ readonly position: string; readonly displayName: string }>;
   readonly partyCount: number;
   readonly pendingMetrics: readonly string[];
+  readonly recordTotal: number;
   readonly siteLocation: string | null;
-  readonly supervisionLog: null;
-  readonly safetyLog: null;
+  readonly supervisionLog: number;
+  readonly safetyLog: number;
   readonly hazards: { readonly total: number; readonly active: number };
   readonly events: { readonly handled: number; readonly pending: number };
   readonly workers: { readonly count: number; readonly trend: readonly number[] };
   readonly investmentProgress: string | null;
-  readonly contractAmount: null;
+  readonly contractAmount: string | null;
   readonly constructionProgress: string | null;
   readonly supervisionFeeProgress: string | null;
 }
 
 interface OverviewTrendPointBody {
   readonly date: string;
-  readonly negotiating: number;
   readonly inProgress: number;
   readonly closing: number;
   readonly total: number;
 }
 
 interface OverviewBody {
+  readonly summary: CompanyOverviewSummary;
   readonly tenant: { readonly id: string; readonly name: string };
   readonly counts: {
-    readonly negotiating: number;
     readonly inProgress: number;
     readonly closing: number;
     readonly total: number;
@@ -110,7 +111,6 @@ interface OverviewBody {
   readonly trend: {
     readonly points: readonly OverviewTrendPointBody[];
     readonly delta: {
-      readonly negotiating: number;
       readonly inProgress: number;
       readonly closing: number;
       readonly total: number;
@@ -137,11 +137,11 @@ interface Fixture {
   readonly chiefDisplayName: string;
   readonly inactiveDisplayName: string;
   readonly ownerPartyId: string;
-  readonly projectNegotiatingId: string;
+  readonly projectInProgressCId: string;
   readonly projectInProgressAId: string;
   readonly projectInProgressBId: string;
   readonly projectClosingId: string;
-  readonly projectPendingId: string;
+  readonly projectArchivedId: string;
   readonly projectClosedId: string;
   readonly tenantBProjectId: string;
 }
@@ -168,8 +168,6 @@ async function advanceTo(
   target: ProjectStatus,
 ): Promise<void> {
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -412,9 +410,9 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<T
     name: '测试-总览主管部门二（演示）',
   });
 
-  const projectNegotiating = await createProject(db, tScope(tenantA.id), {
-    code: `测试-OV-商议-${suffix}`,
-    name: '演示项目-商议中（测试）',
+  const projectInProgressC = await createProject(db, tScope(tenantA.id), {
+    code: `测试-OV-进行丙-${suffix}`,
+    name: '演示项目-进行中丙（测试）',
     startDate: '2026-01-10',
   });
   const projectInProgressA = await createProject(db, tScope(tenantA.id), {
@@ -432,9 +430,9 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<T
     name: '演示项目-结束申请（测试）',
     startDate: '2026-02-01',
   });
-  const projectPending = await createProject(db, tScope(tenantA.id), {
-    code: `测试-OV-待审-${suffix}`,
-    name: '演示项目-待审批（测试）',
+  const projectArchived = await createProject(db, tScope(tenantA.id), {
+    code: `测试-OV-归档-${suffix}`,
+    name: '演示项目-归档（测试）',
     startDate: '2026-03-01',
   });
   const projectClosed = await createProject(db, tScope(tenantA.id), {
@@ -463,16 +461,14 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<T
     tenantMemberId: readonlyMember.id,
     position: 'inspector',
   });
-  await addProjectMember(db, pScope(tenantA.id, projectNegotiating.id), {
+  await addProjectMember(db, pScope(tenantA.id, projectInProgressC.id), {
     tenantMemberId: plainMember.id,
     position: 'prof_supervisor',
   });
   await linkPartyToProject(db, pScope(tenantA.id, projectInProgressA.id), partyOne.id);
   await linkPartyToProject(db, pScope(tenantA.id, projectInProgressA.id), partyTwo.id);
 
-  await advanceTo(db, tenantA.id, projectNegotiating.id, adminA.id, 'negotiating');
-  await advanceTo(db, tenantA.id, projectInProgressA.id, adminA.id, 'in_progress');
-  await advanceTo(db, tenantA.id, projectInProgressB.id, adminA.id, 'in_progress');
+  await advanceTo(db, tenantA.id, projectArchived.id, adminA.id, 'closed');
   await advanceTo(db, tenantA.id, projectClosing.id, adminA.id, 'closing');
   await advanceTo(db, tenantA.id, projectClosed.id, adminA.id, 'closed');
   await setTenantMemberActive(db, tScope(tenantA.id), inactiveMember.id, false);
@@ -516,11 +512,11 @@ async function setup(config: DatabaseSuite['config'], suffix: string): Promise<T
       chiefDisplayName: '测试-总览总监（演示）',
       inactiveDisplayName: '测试-总览停用成员（演示）',
       ownerPartyId: partyOne.id,
-      projectNegotiatingId: projectNegotiating.id,
+      projectInProgressCId: projectInProgressC.id,
       projectInProgressAId: projectInProgressA.id,
       projectInProgressBId: projectInProgressB.id,
       projectClosingId: projectClosing.id,
-      projectPendingId: projectPending.id,
+      projectArchivedId: projectArchived.id,
       projectClosedId: projectClosed.id,
       tenantBProjectId: tenantBProject.id,
     },
@@ -556,7 +552,135 @@ describe('F-34 公司首页项目总览接口', () => {
   registerDatabaseSuite('公司首页项目总览', (database: DatabaseSuite) => {
     const { config } = database;
 
-    it('验收1：管理员看到本公司全部三态项目，计数与夹具精确相等', async () => {
+    it('经营统计跨页配对金额，缺项和超额筛选遵守项目可见范围', async () => {
+      const ctx = await setup(config, 'finance');
+      try {
+        const { tenantAId, adminAToken, plainToken, projectInProgressAId, projectInProgressBId,
+          projectInProgressCId, projectClosingId } = ctx.fixture;
+        await ctx.db.query(
+          `INSERT INTO project_profiles (tenant_id, project_id, provisional_sum)
+           VALUES ($1,$2,'1000'), ($1,$3,'500'), ($1,$4,'测试-未定'), ($1,$5,'0')`,
+          [tenantAId, projectInProgressAId, projectInProgressBId, projectInProgressCId, projectClosingId],
+        );
+        await ctx.db.query(
+          `UPDATE projects SET supervision_fee_progress = CASE id
+             WHEN $2 THEN 250.50 WHEN $3 THEN 600.01 WHEN $4 THEN 40.58 END
+           WHERE tenant_id=$1`,
+          [tenantAId, projectInProgressAId, projectInProgressBId, projectInProgressCId],
+        );
+        const view = (query: string) => overviewBody(ctx.app, adminAToken, tenantAId, query);
+        const page = await view('?pageSize=1&page=2');
+        expect(page.projects).toHaveLength(1);
+        expect(page.total).toBe(4);
+        expect(page.summary).toMatchObject({
+          contractTotal: '1500.00', contractCount: 3, progressTotal: '891.09', progressCount: 3,
+          pairedContract: '1500.00', pairedProgress: '850.51', pairedCount: 2,
+          progressRate: '56.70', overCount: 1,
+        });
+        const missing = await view('?attention=contract_missing');
+        expect(missing.projects.map((project) => project.id)).toEqual([projectInProgressCId]);
+        expect(missing.summary.progressRate).toBeNull();
+        const missingProgress = await view('?attention=progress_missing');
+        expect(missingProgress.projects.map((project) => project.id)).toEqual([projectClosingId]);
+        const over = await view('?attention=over_contract');
+        expect(over.projects.map((project) => project.id)).toEqual([projectInProgressBId]);
+        expect(over.summary.progressRate).toBe('120.00');
+        const plain = await overviewBody(ctx.app, plainToken, tenantAId, '?attention=over_contract');
+        expect(plain.total).toBe(0);
+        expect(plain.summary.overCount).toBe(0);
+        expect(plain.summary.pairedContract).toBeNull();
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('履职按在岗员工去重，区分报告期、草稿和当前状态。公司只处理待办结项目', async () => {
+      const ctx = await setup(config, 'staff_tasks');
+      try {
+        const { tenantAId, tenantBId, adminAToken, adminBToken, plainToken, readonlyToken,
+          projectInProgressAId, projectInProgressCId, projectClosingId, plainUserId } = ctx.fixture;
+        const headers = auth(adminAToken, tenantAId);
+        const read = (url: string) => ctx.app.inject({ method: 'GET', url: `/company/overview/${url}`, headers });
+        for (const url of ['/company/overview/staff', '/company/overview/tasks']) {
+          for (const token of [plainToken, readonlyToken]) {
+            const denied = await ctx.app.inject({ method: 'GET', url, headers: auth(token, tenantAId) });
+            expect(denied.statusCode).toBe(403);
+          }
+          const other = await ctx.app.inject({ method: 'GET', url, headers: auth(adminBToken, tenantBId) });
+          expect(other.statusCode).toBe(200);
+          expect(other.json().items).toEqual([]);
+          expect(other.json().total).toBe(0);
+        }
+        const before = await read('tasks');
+        expect(before.statusCode).toBe(200);
+        expect(before.json().total).toBe(1);
+        expect(before.json().items).toMatchObject([{ id: projectClosingId, status: 'closing' }]);
+        const after = await read('tasks?pageSize=1');
+        expect(after.json().total).toBe(1);
+        expect(after.json().items).toHaveLength(1);
+        const args = [tenantAId, projectInProgressAId, plainUserId];
+        await ctx.db.query(
+          `INSERT INTO daily_records
+            (tenant_id, project_id, created_by_user_id, group_code, sub_type, record_date, content, summary, status)
+           SELECT $1, $2, $3, 'payment_claim', 'construction_payment', '2026-07-03', '{}', '测试-履职', status
+           FROM unnest(ARRAY['draft','returned','approved']) AS status`, args,
+        );
+        await ctx.db.query(
+          `INSERT INTO weekly_reports (tenant_id, project_id, created_by_user_id, period_start, period_end, status)
+           VALUES ($1,$2,$3,'2026-07-01','2026-07-07','submitted')`, args,
+        );
+        await ctx.db.query(
+          `INSERT INTO monthly_reports (tenant_id, project_id, created_by_user_id, period_start, period_end, status)
+           VALUES ($1,$2,$3,'2026-07-01','2026-07-31','approved')`, args,
+        );
+        await ctx.db.query(
+          `INSERT INTO monthly_reports
+             (tenant_id, project_id, created_by_user_id, period_start, period_end, status, periodic_fields)
+           VALUES ($1,$2,$3,'2026-07-01','2026-07-15','approved','{"periodProgress":"测试-进展"}'),
+                  ($1,$2,$3,'2026-07-03','2026-07-04','draft','{"periodProgress":"测试-草稿"}')`, args,
+        );
+        const overview = await overviewBody(ctx.app, adminAToken, tenantAId);
+        expect(overview.projects.find(project => project.id === projectInProgressAId)?.recordTotal).toBe(2);
+        const inspector = overview.projects.find(project => project.id === projectInProgressAId)
+          ?.positions.find(position => position.position === 'inspector');
+        expect(inspector).toMatchObject({ recordCount: 2, recordDays: 1 });
+        const ordinary = await overviewBody(ctx.app, plainToken, tenantAId);
+        const restricted = ordinary.projects.find(project => project.id === projectInProgressAId)
+          ?.positions.find(position => position.position === 'inspector');
+        expect(restricted).toEqual({ position: 'inspector', displayName: '测试-总览普通用户（演示）' });
+        expect(overview.projects.find(project => project.id === projectInProgressCId)?.recordTotal).toBe(0);
+        const staff = await read('staff?pageSize=1');
+        expect(staff.statusCode).toBe(200);
+        expect(staff.json().total).toBe(4);
+        expect(staff.json().items).toHaveLength(1);
+        const query = `staff?member=${encodeURIComponent('普通用户')}&from=2026-07-03&to=2026-07-03`;
+        const person = (await read(query)).json();
+        expect(person.total).toBe(1);
+        expect(person.items[0].projects).toHaveLength(2);
+        expect(person.items[0].projects).toEqual(expect.arrayContaining([
+          expect.objectContaining({ projectId: projectInProgressAId, daily: 2, weekly: 1, monthly: 1, periodic: 1, submitted: 1, returned: 1 }),
+          expect.objectContaining({ projectId: projectInProgressCId, daily: 0, weekly: 0, monthly: 0, periodic: 0, submitted: 0, returned: 0 }),
+        ]));
+        await ctx.db.query(
+          `UPDATE daily_records SET status='submitted'
+           WHERE tenant_id=$1 AND project_id=$2 AND created_by_user_id=$3 AND status='returned'`, args,
+        );
+        const updated = await overviewBody(ctx.app, adminAToken, tenantAId);
+        expect(updated.projects.find(project => project.id === projectInProgressAId)?.recordTotal).toBe(2);
+        const again = await read(`${query}&status=in_progress`);
+        expect(again.json().items[0].projects).toHaveLength(2);
+        expect(again.json().items[0].projects).toEqual(expect.arrayContaining([
+          expect.objectContaining({ projectId: projectInProgressAId, daily: 2, submitted: 2, returned: 0 }),
+          expect.objectContaining({ projectId: projectInProgressCId, daily: 0, submitted: 0, returned: 0 }),
+        ]));
+        expect((await read('staff?from=2026-07-03&to=2026-07-02')).statusCode).toBe(400);
+        expect((await read('staff?member=%25')).json().total).toBe(0);
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('验收1：管理员看到本公司全部未结束项目，计数与夹具精确相等', async () => {
       const ctx = await setup(config, 'admin');
       try {
         const body = await overviewBody(ctx.app, ctx.fixture.adminAToken, ctx.fixture.tenantAId);
@@ -565,27 +689,26 @@ describe('F-34 公司首页项目总览接口', () => {
           name: ctx.fixture.tenantAName,
         });
         expect(body.counts).toEqual({
-          negotiating: 1,
-          inProgress: 2,
+          inProgress: 3,
           closing: 1,
           total: 4,
         });
         expect(body.trend.points).toHaveLength(12);
         expect(body.trend.points[body.trend.points.length - 1]?.total).toBe(4);
         for (const point of body.trend.points) {
-          expect(point.total).toBe(point.negotiating + point.inProgress + point.closing);
+          expect(point.total).toBe(point.inProgress + point.closing);
         }
         expect(body.total).toBe(4);
         expect(body.projects.map((project) => project.id).sort()).toEqual(
           [
-            ctx.fixture.projectNegotiatingId,
+            ctx.fixture.projectInProgressCId,
             ctx.fixture.projectInProgressAId,
             ctx.fixture.projectInProgressBId,
             ctx.fixture.projectClosingId,
           ].sort(),
         );
         expect(body.projects.map((project) => project.id)).not.toContain(
-          ctx.fixture.projectPendingId,
+          ctx.fixture.projectArchivedId,
         );
         expect(body.projects.map((project) => project.id)).not.toContain(
           ctx.fixture.projectClosedId,
@@ -610,17 +733,15 @@ describe('F-34 公司首页项目总览接口', () => {
         );
 
         expect(plain.counts).toEqual({
-          negotiating: 1,
-          inProgress: 1,
+          inProgress: 2,
           closing: 0,
           total: 2,
         });
         expect(plain.projects.map((project) => project.id).sort()).toEqual(
-          [ctx.fixture.projectNegotiatingId, ctx.fixture.projectInProgressAId].sort(),
+          [ctx.fixture.projectInProgressCId, ctx.fixture.projectInProgressAId].sort(),
         );
 
         expect(readonly.counts).toEqual({
-          negotiating: 0,
           inProgress: 1,
           closing: 0,
           total: 1,
@@ -719,9 +840,9 @@ describe('F-34 公司首页项目总览接口', () => {
           displayName: ctx.fixture.chiefDisplayName,
         });
         expect(project?.positions).toEqual([
-          { position: 'chief_supervisor', displayName: '测试-总览总监（演示）' },
-          { position: 'prof_supervisor', displayName: '测试-总览专监（演示）' },
-          { position: 'inspector', displayName: '测试-总览普通用户（演示）' },
+          { position: 'chief_supervisor', displayName: '测试-总览总监（演示）', recordCount: 0, recordDays: 0 },
+          { position: 'prof_supervisor', displayName: '测试-总览专监（演示）', recordCount: 0, recordDays: 0 },
+          { position: 'inspector', displayName: '测试-总览普通用户（演示）', recordCount: 0, recordDays: 0 },
         ]);
         expect(
           project?.positions.some(
@@ -795,11 +916,11 @@ describe('F-34 公司首页项目总览接口', () => {
           ctx.app,
           ctx.fixture.adminAToken,
           ctx.fixture.tenantAId,
-          '?pageSize=50&q=%E5%95%86%E8%AE%AE%E4%B8%AD',
+          '?pageSize=50&q=%E4%B8%99',
         );
         expect(keyword.total).toBe(1);
-        expect(keyword.projects[0]?.id).toBe(ctx.fixture.projectNegotiatingId);
-        expect(keyword.projects[0]?.name).toBe('演示项目-商议中（测试）');
+        expect(keyword.projects[0]?.id).toBe(ctx.fixture.projectInProgressCId);
+        expect(keyword.projects[0]?.name).toBe('演示项目-进行中丙（测试）');
 
         const closing = await overviewBody(
           ctx.app,
@@ -812,8 +933,7 @@ describe('F-34 公司首页项目总览接口', () => {
           ctx.fixture.projectClosingId,
         ]);
         expect(closing.counts).toEqual({
-          negotiating: 1,
-          inProgress: 2,
+          inProgress: 3,
           closing: 1,
           total: 4,
         });
@@ -869,20 +989,16 @@ describe('F-34 公司首页项目总览接口', () => {
           `UPDATE projects SET created_at = '2026-01-01T00:00:00Z' WHERE tenant_id = $1`,
           [tenantId],
         );
-        await retimeEvents(ctx.db, ctx.fixture.projectNegotiatingId, ['2026-06-20T12:00:00Z']);
-        await retimeEvents(ctx.db, ctx.fixture.projectInProgressAId, [
-          '2026-04-01T12:00:00Z',
-          '2026-05-01T12:00:00Z',
-        ]);
-        await retimeEvents(ctx.db, ctx.fixture.projectInProgressBId, [
-          '2026-04-01T12:00:00Z',
-          '2026-07-01T12:00:00Z',
-        ]);
-        await retimeEvents(ctx.db, ctx.fixture.projectClosingId, [
-          '2026-03-01T12:00:00Z',
-          '2026-04-01T12:00:00Z',
-          '2026-06-01T12:00:00Z',
-        ]);
+        // 两个已结束项目在抽样区间前办结，另两个项目分别在 5 月、6 月创建。
+        for (const id of [ctx.fixture.projectClosedId, ctx.fixture.projectArchivedId]) {
+          await retimeEvents(ctx.db, id, ['2026-01-02T12:00:00Z', '2026-01-03T12:00:00Z']);
+        }
+        await ctx.db.query(
+          `UPDATE projects SET created_at = CASE WHEN id=$1 THEN '2026-05-01'::date ELSE '2026-06-20'::date END
+           WHERE id IN ($1, $2)`,
+          [ctx.fixture.projectInProgressAId, ctx.fixture.projectInProgressCId],
+        );
+        await retimeEvents(ctx.db, ctx.fixture.projectClosingId, ['2026-06-01T12:00:00Z']);
 
         // 无事件项目：状态直接取 projects.status；created_at 早于全部抽样点时全程计入。
         const noEventProject = await createProject(ctx.db, tScope(tenantId), {
@@ -890,16 +1006,6 @@ describe('F-34 公司首页项目总览接口', () => {
           name: '演示项目-无事件（测试）',
           startDate: '2026-01-01',
         });
-        await advanceTo(
-          ctx.db,
-          tenantId,
-          noEventProject.id,
-          ctx.fixture.chiefMemberId,
-          'in_progress',
-        );
-        await ctx.db.query(`DELETE FROM project_status_events WHERE project_id = $1`, [
-          noEventProject.id,
-        ]);
         await ctx.db.query(
           `UPDATE projects SET created_at = '2026-01-01T00:00:00Z' WHERE tenant_id = $1 AND id = $2`,
           [tenantId, noEventProject.id],
@@ -911,10 +1017,6 @@ describe('F-34 公司首页项目总览接口', () => {
           name: '演示项目-后建（测试）',
           startDate: '2026-07-01',
         });
-        await advanceTo(ctx.db, tenantId, lateProject.id, ctx.fixture.chiefMemberId, 'in_progress');
-        await ctx.db.query(`DELETE FROM project_status_events WHERE project_id = $1`, [
-          lateProject.id,
-        ]);
         await ctx.db.query(
           `UPDATE projects SET created_at = '2026-07-10T00:00:00Z' WHERE tenant_id = $1 AND id = $2`,
           [tenantId, lateProject.id],
@@ -942,40 +1044,11 @@ describe('F-34 公司首页项目总览接口', () => {
           '2026-06-15',
           '2026-07-15',
         ]);
-        expect(admin.trend.points[8]).toEqual({
-          date: '2026-04-15',
-          negotiating: 2,
-          inProgress: 2,
-          closing: 0,
-          total: 4,
-        });
-        expect(admin.trend.points[9]).toEqual({
-          date: '2026-05-15',
-          negotiating: 1,
-          inProgress: 3,
-          closing: 0,
-          total: 4,
-        });
-        expect(admin.trend.points[10]).toEqual({
-          date: '2026-06-15',
-          negotiating: 1,
-          inProgress: 2,
-          closing: 1,
-          total: 4,
-        });
-        expect(admin.trend.points[11]).toEqual({
-          date: '2026-07-15',
-          negotiating: 1,
-          inProgress: 4,
-          closing: 1,
-          total: 6,
-        });
-        expect(admin.trend.delta).toEqual({
-          negotiating: -1,
-          inProgress: 2,
-          closing: 1,
-          total: 2,
-        });
+        expect(admin.trend.points[8]).toEqual({ date: '2026-04-15', inProgress: 3, closing: 0, total: 3 });
+        expect(admin.trend.points[9]).toEqual({ date: '2026-05-15', inProgress: 4, closing: 0, total: 4 });
+        expect(admin.trend.points[10]).toEqual({ date: '2026-06-15', inProgress: 3, closing: 1, total: 4 });
+        expect(admin.trend.points[11]).toEqual({ date: '2026-07-15', inProgress: 5, closing: 1, total: 6 });
+        expect(admin.trend.delta).toEqual({ inProgress: 2, closing: 1, total: 3 });
 
         const plain = await getCompanyOverview(
           ctx.db,
@@ -984,20 +1057,8 @@ describe('F-34 公司首页项目总览接口', () => {
           { userId: ctx.fixture.plainUserId, kind: 'staff', roleCode: 'company_user' },
           fixedNow,
         );
-        expect(plain.trend.points[8]).toEqual({
-          date: '2026-04-15',
-          negotiating: 1,
-          inProgress: 0,
-          closing: 0,
-          total: 1,
-        });
-        expect(plain.trend.points[11]).toEqual({
-          date: '2026-07-15',
-          negotiating: 1,
-          inProgress: 1,
-          closing: 0,
-          total: 2,
-        });
+        expect(plain.trend.points[8]).toEqual({ date: '2026-04-15', inProgress: 0, closing: 0, total: 0 });
+        expect(plain.trend.points[11]).toEqual({ date: '2026-07-15', inProgress: 2, closing: 0, total: 2 });
         expect(plain.trend.points.every((point) => point.total <= 2)).toBe(true);
       } finally {
         await ctx.close();
@@ -1013,6 +1074,10 @@ describe('F-34 公司首页项目总览接口', () => {
           `UPDATE projects SET created_at = '2026-01-01T00:00:00Z' WHERE tenant_id = $1`,
           [tenantId],
         );
+        await retimeEvents(ctx.db, ctx.fixture.projectClosedId, [
+          '2026-01-02T12:00:00Z',
+          '2026-01-03T12:00:00Z',
+        ]);
         const actor = {
           userId: ctx.fixture.plainUserId,
           kind: 'staff',
@@ -1026,10 +1091,8 @@ describe('F-34 公司首页项目总览接口', () => {
           fixedNow,
         );
 
-        // 已结束项目：3 月进入进行中，5 月 1 日申请结束，6 月 1 日结束。
+        // 已结束项目改为 5 月 1 日申请结束，6 月 1 日结束。
         await retimeEvents(ctx.db, ctx.fixture.projectClosedId, [
-          '2026-03-01T12:00:00Z',
-          '2026-03-15T12:00:00Z',
           '2026-05-01T12:00:00Z',
           '2026-06-01T12:00:00Z',
         ]);
@@ -1076,9 +1139,9 @@ describe('F-34 公司首页项目总览接口', () => {
         );
         await ctx.db.query(
           `INSERT INTO project_profiles
-             (tenant_id, project_id, construction_site, building_installation_investment)
-           VALUES ($1, $2, $3, $4)`,
-          [ctx.fixture.tenantAId, projectAId, '演示建设地点（测试）', '1000000.00'],
+             (tenant_id, project_id, construction_site, building_installation_investment, provisional_sum)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [ctx.fixture.tenantAId, projectAId, '演示建设地点（测试）', '1000000.00', '356.00'],
         );
         await ctx.db.query(
           `INSERT INTO daily_records
@@ -1104,7 +1167,7 @@ describe('F-34 公司首页项目总览接口', () => {
         const projectA = body.projects.find((project) => project.id === projectAId);
         expect(projectA).toBeDefined();
         expect(projectA?.siteLocation).toBe('演示建设地点（测试）');
-        expect(projectA?.constructionProgress).toBe('53.70');
+        expect(projectA?.constructionProgress).toBe('53.57');
         expect(projectA?.investmentProgress).toBe('20.00');
         expect(projectA?.daysSinceStart).toBe(195);
 
@@ -1125,13 +1188,14 @@ describe('F-34 公司首页项目总览接口', () => {
 
         for (const project of body.projects) {
           expect(project.pendingMetrics).toEqual([...OVERVIEW_PENDING_METRIC_KEYS]);
-          expect(project.supervisionLog).toBeNull();
-          expect(project.safetyLog).toBeNull();
+          expect(project.supervisionLog).toBe(0);
+          expect(project.safetyLog).toBe(0);
           expect(project.hazards).toEqual({ total: 0, active: 0 });
           expect(project.events).toEqual({ handled: 0, pending: 0 });
           expect(project.workers.count).toBe(0);
           expect(project.workers.trend).toEqual(Array.from({ length: 12 }, () => 0));
-          expect(project.contractAmount).toBeNull();
+          expect(project.contractAmount).toBe(project.id === projectAId ? '356.00' : null);
+          expect(project.pendingMetrics).not.toContain('contractAmount');
           expect(project).not.toHaveProperty('feeProgress');
           expect(project.pendingMetrics).not.toContain('feeProgress');
           expect(project.supervisionFeeProgress).toBeNull();

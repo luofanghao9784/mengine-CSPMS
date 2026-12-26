@@ -15,6 +15,9 @@ function buildListPath(params: WorkersListParams): string {
     pageSize: String(params.pageSize),
   })
   if (params.name !== undefined && params.name.length > 0) search.set("name", params.name)
+  if (params.projectId) search.set("projectId", params.projectId)
+  if (params.partyId) search.set("partyId", params.partyId)
+  if (params.onSite !== undefined) search.set("onSite", String(params.onSite))
   return `/company/workers?${search.toString()}`
 }
 

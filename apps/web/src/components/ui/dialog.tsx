@@ -1,9 +1,11 @@
+import { Alert, Sheet } from "@lanyun/ui"
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { BrandLogo } from "@/components/brand/brand-logo"
 
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />
@@ -29,7 +31,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs",
         className
       )}
       {...props}
@@ -40,38 +42,62 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
-  showCloseButton = true,
+  kind = "form",
+  showCloseButton = kind === "detail" || kind === "preview" || kind === "message",
+  closeLabel = kind === "detail" ? "关闭" : "关闭面板",
   ...props
 }: DialogPrimitive.Popup.Props & {
+  kind?: "form" | "large-form" | "alert" | "detail" | "preview" | "message"
   showCloseButton?: boolean
+  closeLabel?: string
 }) {
+  const panel = React.useRef<HTMLDivElement>(null)
+  const parts = React.Children.toArray(children)
+  const header = parts.find((child) => React.isValidElement(child) && child.type === DialogHeader)
+  const footer = parts.find((child) => React.isValidElement(child) && child.type === DialogFooter)
+  const body = parts.filter((child) => child !== header && child !== footer)
+  const close = showCloseButton && !(kind === "message" && footer) ? (
+    <DialogPrimitive.Close data-slot="dialog-close" className="ly-close" aria-label={closeLabel}>
+      <XIcon aria-hidden="true" className="size-4" />
+    </DialogPrimitive.Close>
+  ) : null
+  // 由外层统一处理焦点、嵌套关闭和未保存拦截，岚云面板负责标题、滚动区与操作栏。
+  const size = kind === "detail" ? "xl" : kind === "large-form" ? "lg" : "md"
+
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Popup
+        ref={panel}
+        initialFocus={kind === "alert" ? () =>
+          panel.current?.querySelector<HTMLElement>('[data-variant="primary"]:enabled') ?? true : undefined}
         data-slot="dialog-content"
+        data-panel-kind={kind}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none",
+          kind === "preview" && "grid gap-4 rounded-xl p-4",
           className
         )}
         {...props}
       >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-2 right-2"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
-            />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
+        {kind === "preview" ? (
+          <>
+            {children}
+            {close}
+          </>
+        ) : kind === "alert" ? (
+          <Alert
+            open inline embedded
+            title={header}
+            icon={<BrandLogo size="sm" alt="" />}
+            accessory={body}
+            actions={[]}
+            actionSlot={footer}
+          />
+        ) : (
+          <Sheet open inline embedded size={size} title={header} headerAccessory={close} footer={footer}>
+            <div className="cspms-panel-body">{body}</div>
+          </Sheet>
         )}
       </DialogPrimitive.Popup>
     </DialogPortal>
@@ -100,7 +126,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "flex min-w-0 flex-wrap items-center justify-end gap-2",
         className
       )}
       {...props}
@@ -108,7 +134,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close render={<Button variant="outline" />}>
-          Close
+          关闭
         </DialogPrimitive.Close>
       )}
     </div>

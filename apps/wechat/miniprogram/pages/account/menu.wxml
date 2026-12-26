@@ -1,0 +1,11 @@
+<view class="ly-cells">
+  <view class="ly-cell" wx:for="{{menu}}" wx:key="mode" role="button" hover-class="pressed" hover-stay-time="80" bindtap="go" data-mode="{{item.mode}}">
+    <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png"/>
+    <view class="ly-cell__main">
+      <view class="grow ly-cell__title">{{item.label}}</view>
+      <text class="ly-cell__value" wx:if="{{item.mode === 'profile'}}">{{me.user}}</text>
+      <text class="ly-cell__value" wx:elif="{{item.mode === 'projects'}}">{{project}}</text>
+      <view class="ly-chev"/>
+    </view>
+  </view>
+</view>

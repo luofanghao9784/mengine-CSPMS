@@ -22,7 +22,6 @@ const ROW: WorkerRow = {
   id: "worker-01",
   name: "测试-花名册人员甲（演示）",
   gender: "male",
-  idCardLast6: "123456",
   hometown: "演示省/演示市/演示区",
   entryTime: "2026-01-01",
   screenTime: null,
@@ -43,7 +42,6 @@ const ROW_SECOND: WorkerRow = {
   id: "worker-02",
   name: "测试-花名册人员乙（演示）",
   gender: null,
-  idCardLast6: null,
   telMasked: null,
   partyId: null,
   partyName: null,
@@ -134,21 +132,21 @@ describe("F-51 施工人员管理页面列表", () => {
     ).toBeInTheDocument()
   })
 
-  it("验收 1：列顺序与立达一致，手机号脱敏、未知值显示 —、分页显示总条数", async () => {
+  it("验收 1：优先显示所在项目、岗位和单位，手机号脱敏、未知值显示 —、分页显示总条数", async () => {
     await renderPage({ items: [ROW, ROW_SECOND], permissions: VIEW_PERMISSIONS })
 
     const headers = screen.getAllByRole("columnheader").map((item) => item.textContent)
     expect(headers).toEqual([
       "人员名字",
-      "联系方式",
-      "性别",
-      "是否农民工",
+      "所在项目",
       "人员岗位",
       "所属单位",
-      "所在项目",
+      "联系方式",
+      "是否农民工",
+      "性别",
     ])
 
-    const first = screen.getByText("测试-花名册人员甲（演示）").closest("tr")
+    const first = screen.getByText("测试-花名册人员甲（演示）").closest<HTMLElement>('[role="row"]')
     expect(first).not.toBeNull()
     expect(within(first as HTMLElement).getByText("199****1111")).toBeInTheDocument()
     expect(within(first as HTMLElement).getByText("男")).toBeInTheDocument()
@@ -156,7 +154,7 @@ describe("F-51 施工人员管理页面列表", () => {
     expect(within(first as HTMLElement).getByText(CONTRACTOR.name)).toBeInTheDocument()
     expect(within(first as HTMLElement).getByText(PROJECTS[0]!.name)).toBeInTheDocument()
 
-    const second = screen.getByText("测试-花名册人员乙（演示）").closest("tr")
+    const second = screen.getByText("测试-花名册人员乙（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(second as HTMLElement).getAllByText("—")).toHaveLength(5)
     expect(within(second as HTMLElement).getByText("否")).toBeInTheDocument()
 
@@ -168,8 +166,8 @@ describe("F-51 施工人员管理页面列表", () => {
   it("反向：无 manage 权限时不显示添加、删除、编辑与勾选列", async () => {
     await renderPage({ items: [ROW], permissions: VIEW_PERMISSIONS, canManage: false })
 
-    expect(screen.queryByRole("button", { name: "添加账号" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "删除账号" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "添加施工人员" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除施工人员档案" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
   })
@@ -178,41 +176,43 @@ describe("F-51 施工人员管理页面列表", () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [ROW, ROW_SECOND], permissions: MANAGE_PERMISSIONS })
 
-    expect(screen.getByRole("button", { name: "添加账号" })).toBeInTheDocument()
-    const deleteButton = screen.getByRole("button", { name: "删除账号" })
-    expect(deleteButton).toBeDisabled()
+    expect(screen.getByRole("button", { name: "添加施工人员" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除施工人员档案" })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 worker-01" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-花名册人员甲（演示）" }))
+    const deleteButton = screen.getByRole("button", { name: "删除施工人员档案" })
     expect(deleteButton).toBeEnabled()
     await user.click(deleteButton)
 
-    const dialog = await screen.findByRole("dialog", { name: "删除账号" })
-    expect(within(dialog).getByText("确定要删除吗？")).toBeInTheDocument()
+    const dialog = await screen.findByRole("dialog", { name: "删除施工人员档案" })
+    expect(within(dialog).getByText("将删除 1 份施工人员档案，仅影响花名册，不删除登录账号。")).toBeInTheDocument()
+    expect(within(dialog).getByRole("listitem").textContent).toBe(ROW.name + (ROW.projectName ? " · " + ROW.projectName : ""))
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
     await waitFor(() => {
       expect(harness.remove).toHaveBeenCalledWith(["worker-01"])
     })
-    expect(screen.queryByRole("dialog", { name: "删除账号" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("dialog", { name: "删除施工人员档案" })).not.toBeInTheDocument()
   })
 
-  it("正向：编辑弹窗沿用「员工信息」与「确认」「关闭」，手机号留空不提交", async () => {
+  it("正向：编辑弹窗沿用「员工信息」与「保存修改」「取消」，手机号留空不提交", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
 
     await user.click(screen.getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "员工信息" })
-    expect(within(dialog).getByRole("button", { name: "确认" })).toBeInTheDocument()
-    expect(within(dialog).getByRole("button", { name: "关闭" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "保存修改" })).toBeInTheDocument()
+    expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
-    expect(within(dialog).queryByRole("button", { name: "取消" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "关闭" })).not.toBeInTheDocument()
 
+    expect(within(dialog).queryByLabelText(/身份证/)).not.toBeInTheDocument()
     const tel = within(dialog).getByLabelText(/^手机号/)
     expect(tel).toHaveValue("")
     const position = within(dialog).getByLabelText("工种")
     await user.clear(position)
     await user.type(position, "测试-电工（演示）")
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await user.click(within(dialog).getByRole("button", { name: "保存修改" }))
 
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
@@ -221,10 +221,10 @@ describe("F-51 施工人员管理页面列表", () => {
     expect(call?.[0]).toBe("worker-01")
     const payload = call?.[1] as Record<string, unknown>
     expect(payload).not.toHaveProperty("tel")
+    expect(payload).not.toHaveProperty("idCardLast6")
     expect(payload).toMatchObject({
       name: "测试-花名册人员甲（演示）",
       gender: "male",
-      idCardLast6: "123456",
       partyId: CONTRACTOR.id,
       projectId: PROJECTS[0]!.id,
       position: "测试-电工（演示）",
@@ -240,13 +240,13 @@ describe("F-51 施工人员管理新建表单", () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.click(screen.getByRole("button", { name: "添加施工人员" }))
     const dialog = await screen.findByRole("dialog", { name: "员工信息" })
 
+    expect(within(dialog).queryByLabelText(/身份证/)).not.toBeInTheDocument()
     for (const label of [
       /员工姓名/,
       "性别",
-      /身份证后六位/,
       "籍贯",
       "进场时间",
       "出场时间",
@@ -254,11 +254,11 @@ describe("F-51 施工人员管理新建表单", () => {
       "所属单位",
       "工作项目",
       "工种",
-      "是否农民工",
-      "是否拖欠工资",
-      "是否签订合同",
     ]) {
       expect(within(dialog).getByLabelText(label)).toBeInTheDocument()
+    }
+    for (const label of ["是否农民工", "是否拖欠工资", "是否签订合同"]) {
+      expect(within(dialog).getByRole("switch", { name: label })).toHaveAttribute("aria-checked", "false")
     }
 
     await user.type(within(dialog).getByLabelText(/员工姓名/), "测试-新建人员（演示）")
@@ -267,19 +267,18 @@ describe("F-51 施工人员管理新建表单", () => {
     await user.click(await screen.findByRole("option", { name: CONTRACTOR.name }))
     await user.click(within(dialog).getByRole("combobox", { name: "工作项目" }))
     await user.click(await screen.findByRole("option", { name: PROJECTS[1]!.name }))
-    await user.click(within(dialog).getByRole("combobox", { name: "性别" }))
-    await user.click(await screen.findByRole("option", { name: "女" }))
+    const group = within(dialog).getByRole("radiogroup", { name: "性别" })
+    await user.click(within(group).getByRole("radio", { name: "女" }))
     fireEvent.change(within(dialog).getByLabelText("进场时间"), {
       target: { value: "2026-03-01" },
     })
 
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加施工人员" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledWith({
         name: "测试-新建人员（演示）",
         gender: "female",
-        idCardLast6: null,
         hometown: null,
         entryTime: "2026-03-01",
         screenTime: null,
@@ -294,24 +293,16 @@ describe("F-51 施工人员管理新建表单", () => {
     })
   })
 
-  it("验收 4：身份证须 6 位、手机号须 11 位、出场不得早于进场", async () => {
+  it("验收 4：手机号须 11 位、出场不得早于进场", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [ROW], permissions: MANAGE_PERMISSIONS })
 
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.click(screen.getByRole("button", { name: "添加施工人员" }))
     const dialog = await screen.findByRole("dialog", { name: "员工信息" })
     await user.type(within(dialog).getByLabelText(/员工姓名/), "测试-校验人员（演示）")
 
-    await user.type(within(dialog).getByLabelText(/身份证后六位/), "12345")
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后六位须为 6 位数字")
-    expect(harness.create).not.toHaveBeenCalled()
-
-    const idCard = within(dialog).getByLabelText(/身份证后六位/)
-    await user.clear(idCard)
-    await user.type(idCard, "123456")
     await user.type(within(dialog).getByLabelText(/手机号/), "1990000111")
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加施工人员" }))
     expect(within(dialog).getByRole("alert")).toHaveTextContent("手机号须为 11 位数字")
     expect(harness.create).not.toHaveBeenCalled()
 
@@ -324,14 +315,14 @@ describe("F-51 施工人员管理新建表单", () => {
     fireEvent.change(within(dialog).getByLabelText("出场时间"), {
       target: { value: "2026-01-01" },
     })
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加施工人员" }))
     expect(within(dialog).getByRole("alert")).toHaveTextContent("出场时间不得早于进场时间")
     expect(harness.create).not.toHaveBeenCalled()
 
     fireEvent.change(within(dialog).getByLabelText("出场时间"), {
       target: { value: "2026-12-31" },
     })
-    await user.click(within(dialog).getByRole("button", { name: "确认" }))
+    await user.click(within(dialog).getByRole("button", { name: "添加施工人员" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -339,7 +330,7 @@ describe("F-51 施工人员管理新建表单", () => {
 
   it("validateWorkerForm 校验单项格式", () => {
     expect(validateWorkerForm({})).toBeNull()
-    expect(validateWorkerForm({ idCardLast6: "12345" })).toBe("身份证后六位须为 6 位数字")
+    expect(validateWorkerForm({ idCardLast6: "12345" })).toBeNull()
     expect(validateWorkerForm({ tel: "1990000111" })).toBe("手机号须为 11 位数字")
     expect(validateWorkerForm({ entryTime: "2026-06-30", screenTime: "2026-01-01" })).toBe(
       "出场时间不得早于进场时间",

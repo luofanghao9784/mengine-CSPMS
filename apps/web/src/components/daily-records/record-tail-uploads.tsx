@@ -1,20 +1,19 @@
+import { archiveDisplayName } from "@/components/archive/archive-api"
+import { isOfficeFileName, OfficeEditButton } from "@/components/archive/office-editor"
+import { Button as LanyunButton, ButtonGroup, FormGroup, FormRow, Stack } from "@lanyun/ui"
 import { useId, useRef, useState } from "react"
-import { Download, Plus, Trash2 } from "lucide-react"
+import { Download, Paperclip, Plus, Trash2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
+import { AttachmentActions } from "@/components/archive/archive-preview"
 import { Label } from "@/components/ui/label"
 
 import { TextField } from "./fields/text-field"
-import { NoticeImageWall } from "./record-images"
+import { isPhotoName } from "@/components/business/attachment-photos"
+import { ImageCard, NoticeImageWall } from "./record-images"
 import { FULL_RECORD_TAIL_CAPABILITY, type RecordTailCapability } from "./catalog"
 import type {
+  DailyRecordsApi,
   DailyRecordsBlobResult,
   DailyRecordsResult,
   NoticeContactFormImage,
@@ -22,8 +21,7 @@ import type {
 
 /** 立达口径：尾部上传文件最多 3 个。 */
 export const RECORD_TAIL_FILE_MAX_COUNT = 3
-/** 我方口径：尾部图片最多 9 张（立达不限张数）。 */
-export const RECORD_TAIL_IMAGE_MAX_COUNT = 9
+const FILE_ACCEPT = ".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
 /** 我方口径：水印内容最多 100 字（立达长度未获取）。 */
 export const RECORD_WATERMARK_MAX_LENGTH = 100
 
@@ -40,11 +38,33 @@ export interface RecordTailAttachmentsDraft {
 
 /** F-65 尾部上传/删除/预览/下载；旧调用方不传时不显示上传按钮与操作。 */
 export interface RecordTailAttachmentApi {
+  readonly projectId?: string
   readonly uploadFile?: (file: File) => Promise<DailyRecordsResult<NoticeContactFormImage>>
   readonly uploadImage?: (file: File) => Promise<DailyRecordsResult<NoticeContactFormImage>>
   readonly remove?: (attachmentId: string) => Promise<DailyRecordsResult<null>>
   readonly preview?: (attachmentId: string) => Promise<DailyRecordsBlobResult>
   readonly download?: (attachmentId: string) => Promise<DailyRecordsBlobResult>
+}
+
+export function recordAttachmentApi(api: DailyRecordsApi, projectId: string): RecordTailAttachmentApi {
+  const upload = api.uploadRecordTailAttachment
+  const remove = api.deleteRecordAttachment
+  const preview = api.previewRecordAttachment
+  const download = api.downloadRecordAttachment
+  return {
+    projectId,
+    ...(upload === undefined
+      ? {}
+      : {
+        uploadFile: (file: File) => upload(projectId, "record_file", file),
+        uploadImage: (file: File) => upload(projectId, "record_image", file),
+      }),
+    ...(remove === undefined ? {} : { remove: (id: string) => remove(projectId, id) }),
+    ...(preview === undefined ? {} : { preview: (id: string) => preview(projectId, id) }),
+    ...(download === undefined
+      ? {}
+      : { download: (id: string) => download(projectId, id) }),
+  }
 }
 
 export function createEmptyRecordTailDraft(): RecordTailAttachmentsDraft {
@@ -90,18 +110,6 @@ function formatFileSize(sizeBytes: number): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-type PreviewKind = "image" | "pdf"
-
-/** 预览只对 PDF、JPG、PNG 开放；其余文件只能下载。 */
-function previewKindOf(fileName: string): PreviewKind | null {
-  const index = fileName.lastIndexOf(".")
-  if (index <= 0 || index === fileName.length - 1) return null
-  const extension = fileName.slice(index + 1).toLowerCase()
-  if (extension === "jpg" || extension === "jpeg" || extension === "png") return "image"
-  if (extension === "pdf") return "pdf"
-  return null
-}
-
 function saveBlob(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement("a")
@@ -124,29 +132,9 @@ export function RecordFileItem({
   readonly onRemove?: (file: RecordTailAttachmentDraft) => void
 }) {
   const [error, setError] = useState<string | undefined>(undefined)
-  const [previewUrl, setPreviewUrl] = useState<string | undefined>(undefined)
-  const [open, setOpen] = useState(false)
-  const kind = previewKindOf(file.fileName)
-
-  const openPreview = () => {
-    const preview = api?.preview
-    if (preview === undefined || kind === null) return
-    void (async () => {
-      try {
-        const result = await preview(file.id)
-        if (!result.ok) {
-          setError(result.error.message)
-          return
-        }
-        setError(undefined)
-        setPreviewUrl(URL.createObjectURL(result.blob))
-        setOpen(true)
-      } catch {
-        setError("文件预览失败，请重试")
-      }
-    })()
-  }
-
+  const [savedFile, setSavedFile] = useState<Pick<RecordTailAttachmentDraft, "fileName" | "sizeBytes">>()
+  const { sizeBytes } = savedFile ?? file
+  const fileName = archiveDisplayName((savedFile ?? file).fileName)
   const download = () => {
     const fetchFile = api?.download
     if (fetchFile === undefined) return
@@ -158,7 +146,7 @@ export function RecordFileItem({
           return
         }
         setError(undefined)
-        saveBlob(result.blob, file.fileName)
+        saveBlob(result.blob, fileName)
       } catch {
         setError("文件下载失败，请重试")
       }
@@ -166,89 +154,65 @@ export function RecordFileItem({
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
-      {kind !== null && api?.preview !== undefined ? (
-        <button
-          type="button"
-          aria-label={`预览 ${file.fileName}`}
-          className="max-w-full truncate text-left transition-colors duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:text-primary hover:underline"
-          onClick={openPreview}
-        >
-          {file.fileName}
-        </button>
-      ) : (
-        <span className="max-w-full truncate" title={file.fileName}>
-          {file.fileName}
-        </span>
-      )}
-      <span className="text-xs tabular-nums text-muted-foreground">
-        {formatFileSize(file.sizeBytes)}
+    <li className="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1 ly-body">
+      <span className="min-w-0 flex-1 break-all">{fileName}</span>
+      <span className="ly-footnote tabular-nums text-muted-foreground">
+        {formatFileSize(sizeBytes)}
       </span>
+      <AttachmentActions id={file.id} fileName={fileName} load={api?.preview}>
+        {editable && api?.projectId && !file.archiveFolderName && isOfficeFileName(fileName) && (
+          <OfficeEditButton path={"/projects/" + api.projectId + "/office/record"} fileId={file.id} name={fileName} onSaved={setSavedFile} />
+        )}
+        {api?.download !== undefined ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label={`下载 ${fileName}`}
+            onClick={download}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            下载
+          </Button>
+        ) : null}
+        {editable && api?.remove !== undefined && onRemove !== undefined ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 ly-footnote text-destructive"
+            aria-label={`移除 ${fileName}`}
+            onClick={() => onRemove(file)}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            移除
+          </button>
+        ) : null}
+      </AttachmentActions>
       {!editable && file.archiveFolderName ? (
-        <span className="w-full text-xs text-muted-foreground">
+        <span className="w-full ly-footnote text-muted-foreground">
           已归档：{file.archiveFolderName}
         </span>
       ) : null}
-      {api?.download !== undefined ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-label={`下载 ${file.fileName}`}
-          onClick={download}
-        >
-          <Download className="size-3.5" aria-hidden="true" />
-        </Button>
-      ) : null}
-      {editable && api?.remove !== undefined && onRemove !== undefined ? (
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-xs text-destructive"
-          aria-label={`移除 ${file.fileName}`}
-          onClick={() => onRemove(file)}
-        >
-          <Trash2 className="size-3.5" aria-hidden="true" />
-          移除
-        </button>
-      ) : null}
       {error !== undefined ? (
-        <p role="alert" className="w-full text-xs text-destructive">
+        <p role="alert" className="w-full ly-footnote text-destructive">
           {error}
         </p>
       ) : null}
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          setOpen(next)
-          if (!next) setPreviewUrl(undefined)
-        }}
-      >
-        <DialogContent className="sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>{file.fileName}</DialogTitle>
-            <DialogDescription>文件预览</DialogDescription>
-          </DialogHeader>
-          {previewUrl === undefined ? null : kind === "pdf" ? (
-            <iframe src={previewUrl} title={file.fileName} className="h-[70vh] w-full" />
-          ) : (
-            <img src={previewUrl} alt={file.fileName} className="max-h-[70vh] w-full object-contain" />
-          )}
-        </DialogContent>
-      </Dialog>
     </li>
   )
 }
 
-function RecordFileUploader({
+export function RecordFileUploader({
   files,
   editable,
   api,
   onChange,
+  onBusyChange,
 }: {
   readonly files: readonly RecordTailAttachmentDraft[]
   readonly editable: boolean
   readonly api?: RecordTailAttachmentApi
-  readonly onChange: (files: readonly RecordTailAttachmentDraft[]) => void
+  readonly onBusyChange?: (busy: boolean) => void
+  readonly onChange?: (files: readonly RecordTailAttachmentDraft[]) => void
 }) {
   const inputId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -263,6 +227,8 @@ function RecordFileUploader({
     const nextFiles = files.filter((item) => item.id !== file.id)
     if (file.staged && remove !== undefined) {
       void (async () => {
+        setUploading(true)
+        onBusyChange?.(true)
         try {
           const result = await remove(file.id)
           if (!result.ok) {
@@ -270,15 +236,18 @@ function RecordFileUploader({
             return
           }
           setError(undefined)
-          onChange(nextFiles)
+          onChange?.(nextFiles)
         } catch {
           setError("文件删除失败，请重试")
+        } finally {
+          setUploading(false)
+          onBusyChange?.(false)
         }
       })()
       return
     }
     setError(undefined)
-    onChange(nextFiles)
+    onChange?.(nextFiles)
   }
 
   const addFiles = async (selected: readonly File[]) => {
@@ -292,6 +261,7 @@ function RecordFileUploader({
       return
     }
     setUploading(true)
+    onBusyChange?.(true)
     try {
       const uploaded: RecordTailAttachmentDraft[] = []
       for (const file of accepted) {
@@ -306,9 +276,10 @@ function RecordFileUploader({
           setError("文件上传失败，请重试")
         }
       }
-      if (uploaded.length > 0) onChange([...files, ...uploaded])
+      if (uploaded.length > 0) onChange?.([...files, ...uploaded])
     } finally {
       setUploading(false)
+      onBusyChange?.(false)
       if (inputRef.current !== null) inputRef.current.value = ""
     }
   }
@@ -321,7 +292,7 @@ function RecordFileUploader({
             ref={inputRef}
             id={inputId}
             type="file"
-            accept=".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
+            accept={FILE_ACCEPT}
             multiple
             className="sr-only"
             aria-label="上传文件："
@@ -332,8 +303,8 @@ function RecordFileUploader({
             }}
           />
         ) : null}
-        <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
-          上传文件：
+        <Label htmlFor={canUpload ? inputId : undefined} className={canUpload ? "sr-only" : "ly-body font-medium"}>
+          {editable ? "上传文件：" : "附件"}
         </Label>
         {canUpload ? (
           <Button
@@ -348,7 +319,7 @@ function RecordFileUploader({
           </Button>
         ) : null}
         {atLimit ? (
-          <p className="text-xs text-muted-foreground">最多 {RECORD_TAIL_FILE_MAX_COUNT} 个</p>
+          <p className="ly-footnote text-muted-foreground">最多 {RECORD_TAIL_FILE_MAX_COUNT} 个</p>
         ) : null}
       </div>
       {files.length > 0 ? (
@@ -357,16 +328,16 @@ function RecordFileUploader({
             <RecordFileItem
               key={file.id}
               file={file}
-              editable={editable}
+              editable={editable && !uploading}
               api={api}
               onRemove={removeFile}
             />
           ))}
         </ul>
       ) : null}
-      {uploading ? <p className="text-xs text-muted-foreground">文件上传中…</p> : null}
+      {uploading ? <p className="ly-footnote text-muted-foreground">文件上传中…</p> : null}
       {error !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           {error}
         </p>
       ) : null}
@@ -375,115 +346,163 @@ function RecordFileUploader({
 }
 
 export interface RecordTailUploadsSectionProps {
+  readonly camera?: React.ReactNode
   readonly draft: RecordTailAttachmentsDraft
   readonly onChange: (next: RecordTailAttachmentsDraft) => void
+  readonly onBusyChange?: (busy: boolean) => void
   readonly disabled: boolean
   readonly api?: RecordTailAttachmentApi
-  /** F-70 子表单的尾部能力；不传时三项全显示，保持旧调用方行为。 */
   readonly capability?: RecordTailCapability
 }
 
-/** 每日记录子表单共用的尾部；按子表单能力显示上传文件 / 上传图片 / 水印内容。 */
 export function RecordTailUploadsSection({
+  camera,
   draft,
   onChange,
+  onBusyChange,
   disabled,
   api,
-  capability = FULL_RECORD_TAIL_CAPABILITY,
+  capability = { ...FULL_RECORD_TAIL_CAPABILITY, watermark: false },
 }: RecordTailUploadsSectionProps) {
+  const inputRef = useRef<HTMLInputElement>(null)
   const watermarkId = useId()
-  const [imageError, setImageError] = useState<string | undefined>(undefined)
-  const remove = api?.remove
+  const [error, setError] = useState<string>()
+  const [uploading, setUploading] = useState(false)
+  const uploadFile = capability.files ? api?.uploadFile : undefined
+  const uploadImage = capability.images ? api?.uploadImage : undefined
+  const fileLimit = draft.files.length >= RECORD_TAIL_FILE_MAX_COUNT
+  const imagesOnly = uploadImage && (!uploadFile || fileLimit)
+  const accept = imagesOnly ? "image/jpeg,image/png" : uploadImage ? FILE_ACCEPT + ",.png" : FILE_ACCEPT
+  const uploadLabel = imagesOnly ? "上传图片" : uploadImage ? "上传附件" : "上传文件"
+  const hasFiles = capability.files && draft.files.length > 0
+  const hasImages = capability.images && draft.images.length > 0
+  const hasAttachments = !!camera || !!uploadFile || !!uploadImage || hasFiles || hasImages
+  const busy = disabled || uploading
+  const uploadDisabled = busy || (!uploadImage && fileLimit)
 
-  const showFiles = capability.files
-  const showImages = capability.images
-  const showWatermark = capability.watermark
-  const legend = [
-    showFiles ? "上传文件" : null,
-    showImages ? "上传图片" : null,
-    showWatermark ? "水印内容" : null,
-  ]
-    .filter((item): item is string => item !== null)
-    .join(" / ")
+  if (!hasAttachments && !capability.watermark) return null
 
-  if (!showFiles && !showImages && !showWatermark) return null
-
-  const removeImage = (imageId: string) => {
-    const image = draft.images.find((item) => item.id === imageId)
-    const nextImages = draft.images.filter((item) => item.id !== imageId)
-    if (image?.staged === true && remove !== undefined) {
-      void (async () => {
-        try {
-          const result = await remove(imageId)
-          if (!result.ok) {
-            setImageError(result.error.message)
-            return
-          }
-          setImageError(undefined)
-          onChange({ ...draft, images: nextImages })
-        } catch {
-          setImageError("图片删除失败，请重试")
+  async function addFiles(selected: File[]) {
+    setError(undefined)
+    setUploading(true)
+    onBusyChange?.(true)
+    const files = [...draft.files]
+    const images = [...draft.images]
+    try {
+      for (const file of selected) {
+        // 报验只接收文件，现场照片也要保存在原有的文件栏。
+        const asImage = !!uploadImage && isPhotoName(file.name)
+        const upload = asImage ? uploadImage : uploadFile
+        if (!upload) {
+          setError("请选择 JPG 或 PNG 图片")
+          continue
         }
-      })()
-      return
+        if (!asImage && files.length >= RECORD_TAIL_FILE_MAX_COUNT) {
+          setError(`文件最多 ${RECORD_TAIL_FILE_MAX_COUNT} 个`)
+          continue
+        }
+        try {
+          const result = await upload(file)
+          if (!result.ok) {
+            setError(result.error.message)
+            continue
+          }
+          const target = asImage ? images : files
+          target.push({ ...result.data, staged: true })
+        } catch {
+          setError("附件上传失败，请重试")
+        }
+      }
+      if (files.length !== draft.files.length || images.length !== draft.images.length) {
+        onChange({ ...draft, files, images })
+      }
+    } finally {
+      setUploading(false)
+      onBusyChange?.(false)
     }
-    setImageError(undefined)
-    onChange({ ...draft, images: nextImages })
   }
 
+  async function remove(file: RecordTailAttachmentDraft) {
+    setError(undefined)
+    if (file.staged && api?.remove) {
+      onBusyChange?.(true)
+      try {
+        const result = await api.remove(file.id)
+        if (!result.ok) {
+          setError(result.error.message)
+          return
+        }
+      } catch {
+        setError("附件删除失败，请重试")
+        return
+      } finally {
+        onBusyChange?.(false)
+      }
+    }
+    onChange({
+      ...draft,
+      files: draft.files.filter(item => item.id !== file.id),
+      images: draft.images.filter(item => item.id !== file.id),
+    })
+  }
+
+  const uploadButton = (uploadImage || uploadFile) && (
+    <LanyunButton type="button" variant="outline" icon={<Paperclip size={14} strokeWidth={1.6} />}
+      loading={uploading} disabled={uploadDisabled} onClick={() => inputRef.current?.click()}>
+      {uploadLabel}
+    </LanyunButton>
+  )
+
   return (
-    <fieldset className="space-y-4">
-      <legend className="text-sm font-medium text-foreground">{legend}</legend>
-      {showFiles ? (
-        <RecordFileUploader
-          files={draft.files}
-          editable={!disabled}
-          api={api}
-          onChange={(files) => onChange({ ...draft, files })}
-        />
-      ) : null}
-      {showImages ? (
-        <div className="space-y-2">
-          <NoticeImageWall
-            images={draft.images}
-            editable={!disabled}
-            upload={api?.uploadImage}
-            preview={api?.preview}
-            onUploaded={(uploaded) => {
-              setImageError(undefined)
-              onChange({
-                ...draft,
-                images: [
-                  ...draft.images,
-                  ...uploaded.map((image) => ({ ...image, staged: true })),
-                ],
-              })
-            }}
-            onRemove={removeImage}
-          />
-          {imageError !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
-              {imageError}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {showWatermark ? (
-        <div className="space-y-1.5">
-          <Label htmlFor={watermarkId} className="text-sm font-medium">
-            水印内容：
-          </Label>
-          <TextField
-            id={watermarkId}
-            label="水印内容："
-            value={draft.watermark}
-            readOnly={disabled}
-            maxLength={RECORD_WATERMARK_MAX_LENGTH}
-            onChange={(watermark) => onChange({ ...draft, watermark })}
-          />
-        </div>
-      ) : null}
-    </fieldset>
+    <FormGroup>
+      <Stack role="group" aria-label="附件" gap="sm" className="p-3">
+        {hasAttachments && (
+          <Stack direction="row" gap="xs" justify="between" wrap>
+            <span className="ly-body">附件</span>
+            {uploadButton && (
+              <input ref={inputRef} type="file" multiple hidden accept={accept} aria-label={uploadLabel}
+                disabled={uploadDisabled}
+                onChange={event => {
+                  const files = Array.from(event.target.files ?? [])
+                  event.target.value = ""
+                  if (files.length) void addFiles(files)
+                }} />
+            )}
+            {camera && uploadButton ? (
+              <ButtonGroup>{camera}{uploadButton}</ButtonGroup>
+            ) : camera || uploadButton}
+          </Stack>
+        )}
+        {error && <p role="alert" className="ly-footnote text-destructive">{error}</p>}
+        {hasImages && (
+          <Stack direction="row" gap="sm" wrap>
+            {draft.images.map(image => (
+              <ImageCard compact key={image.id} image={image} editable={!busy} preview={api?.preview}
+                onRemove={() => void remove(image)} />
+            ))}
+          </Stack>
+        )}
+        {hasFiles && (
+          <ul className="space-y-1">
+            {draft.files.map(file => (
+              <RecordFileItem key={file.id} file={file} editable={!busy} api={api} onRemove={remove} />
+            ))}
+          </ul>
+        )}
+        {capability.watermark && (
+          <FormRow label="水印内容" htmlFor={watermarkId}>
+            <TextField
+              id={watermarkId}
+              label="水印内容"
+              value={draft.watermark}
+              readOnly={busy}
+              maxLength={RECORD_WATERMARK_MAX_LENGTH}
+              onChange={watermark => onChange({ ...draft, watermark })}
+            />
+          </FormRow>
+        )}
+      </Stack>
+    </FormGroup>
   )
 }
 
@@ -492,48 +511,35 @@ export interface RecordTailUploadsViewProps {
   readonly images?: readonly NoticeContactFormImage[]
   readonly watermark?: string | null
   readonly api?: RecordTailAttachmentApi
-  /**
-   * F-70 子表单的尾部能力；不传时三项全显示，保持旧调用方行为。
-   * 子表单本不支持但历史记录里已有的内容仍要显示，避免数据「消失」。
-   */
-  readonly capability?: RecordTailCapability
 }
 
-/** 记录详情只读尾巴：文件名可预览/下载、缩略图、水印文本。 */
+/** 只读详情展示实际保存的附件与水印，包含旧版表单留下的资料。 */
 export function RecordTailUploadsView({
   files = [],
   images = [],
   watermark = null,
   api,
-  capability = FULL_RECORD_TAIL_CAPABILITY,
 }: RecordTailUploadsViewProps) {
-  const showFiles = capability.files || files.length > 0
-  const showImages = capability.images || images.length > 0
-  const showWatermark = capability.watermark || (watermark ?? "").length > 0
-  if (!showFiles && !showImages && !showWatermark) return null
+  if (!files.length && !images.length && !watermark) return null
 
   return (
-    <section aria-label="上传文件 / 上传图片 / 水印内容" className="space-y-3 rounded-lg border p-3">
-      {showFiles ? (
+    <section aria-label="上传文件 / 上传图片 / 水印内容" className="space-y-3 rounded-lg bg-card p-4">
+      {files.length > 0 ? (
         <>
-          <h4 className="text-sm font-medium">上传文件：</h4>
-          {files.length > 0 ? (
-            <ul className="space-y-1">
-              {files.map((file) => (
-                <RecordFileItem
-                  key={file.id}
-                  file={{ ...file, staged: false }}
-                  editable={false}
-                  api={api}
-                />
-              ))}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">—</p>
-          )}
+          <h4 className="ly-body font-medium">上传文件：</h4>
+          <ul className="space-y-1">
+            {files.map((file) => (
+              <RecordFileItem
+                key={file.id}
+                file={{ ...file, staged: false }}
+                editable={false}
+                api={api}
+              />
+            ))}
+          </ul>
         </>
       ) : null}
-      {showImages ? (
+      {images.length > 0 ? (
         <NoticeImageWall
           images={images}
           editable={false}
@@ -542,10 +548,10 @@ export function RecordTailUploadsView({
           onRemove={() => undefined}
         />
       ) : null}
-      {showWatermark ? (
+      {watermark ? (
         <>
-          <h4 className="text-sm font-medium">水印内容：</h4>
-          <p className="whitespace-pre-wrap text-sm">{watermark ?? "—"}</p>
+          <h4 className="ly-body font-medium">水印内容：</h4>
+          <p className="whitespace-pre-wrap ly-body">{watermark}</p>
         </>
       ) : null}
     </section>

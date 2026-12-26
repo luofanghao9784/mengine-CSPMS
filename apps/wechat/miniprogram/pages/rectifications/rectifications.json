@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "整改通知单",
+  "enablePullDownRefresh": true,
+  "usingComponents": {
+    "ly-select": "/components/ly-select/index"
+  }
+}

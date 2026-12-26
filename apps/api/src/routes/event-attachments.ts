@@ -13,6 +13,7 @@ import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { isOfficeDocument, type OfficePreviews } from '../files/office-preview.ts';
 import '../session/session-types.ts';
 
 import {
@@ -26,6 +27,7 @@ import {
   type EventAttachmentRecord,
 } from '../data/event-attachments.ts';
 import type { Db } from '../data/db.ts';
+import { RectificationError } from '../data/rectifications.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
@@ -70,6 +72,7 @@ const REPLY_FILE_ALLOWED_MESSAGE = '只允许上传 rar、zip、doc、docx、pdf
 const IMAGE_ALLOWED_MESSAGE = '只允许上传 jpg、jpeg、png 图片';
 
 export interface EventAttachmentRoutesDeps {
+  readonly previews: OfficePreviews;
   readonly db: Db | null;
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
@@ -137,6 +140,10 @@ function handleAttachmentError(
   reply: FastifyReply,
   requestId: string,
 ): boolean {
+  if (error instanceof RectificationError) {
+    sendError(reply, requestId, error.status, ERROR_CODES.projectNotWritable, error.message);
+    return true;
+  }
   if (error instanceof FileTooLargeError || statusCodeOf(error) === 413) {
     sendError(reply, requestId, 413, ERROR_CODES.fileTooLarge, '文件超过大小上限');
     return true;
@@ -189,7 +196,7 @@ function asciiFallbackName(file: EventAttachmentRecord): string {
     })
     .join('')
     .trim();
-  return sanitized.length > 0 ? sanitized : `event-attachment-${file.id.slice(0, 8)}`;
+  return sanitized.length > 0 ? sanitized : `event-attachment`;
 }
 
 /** RFC 5987 `filename*=UTF-8''…` + ASCII 兜底名。 */
@@ -304,31 +311,35 @@ export function registerEventAttachmentRoutes(
       const scope = projectScopeOf(request, reply);
       if (scope === null) return;
 
-      const loaded = await runWithDb(request, reply, async (db) => {
+      const lookup = () => runWithDb(request, reply, async (db) => {
         const file = await findEventAttachmentById(db, scope, params.id, params.attachmentId);
-        if (file === null) return { kind: 'not-found' as const };
-        if (!isEventAttachmentPreviewable(file.fileName)) return { kind: 'unsupported' as const };
-        try {
-          return { kind: 'ok' as const, file, content: await readStoredFile(deps.fileStorageDir, file.storageKey) };
-        } catch (error) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'event attachment missing on disk',
-          );
-          return { kind: 'not-found' as const };
-        }
+        if (!file) return null;
+        return { ...file, extension: normalizeEventReplyFileExtension(file.fileName) ?? '' };
       });
-      if (loaded === undefined) return;
-      if (loaded.kind === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.eventAttachmentNotFound, '事件附件不存在');
+      const file = await lookup();
+      if (file === undefined) return;
+      const missing = () => sendError(reply, request.id, 404, ERROR_CODES.eventAttachmentNotFound, '事件附件不存在');
+      if (!file) return missing();
+      if (isOfficeDocument(file.extension)) {
+        await deps.previews.send(reply, file, lookup);
         return;
       }
-      if (loaded.kind === 'unsupported') {
+      if (!isEventAttachmentPreviewable(file.fileName)) {
         sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '该文件类型不支持预览');
         return;
       }
-      fileResponseHeaders(reply, loaded.file, 'inline', loaded.content.length);
-      reply.send(loaded.content);
+      let content: Buffer;
+      try {
+        content = await readStoredFile(deps.fileStorageDir, file.storageKey);
+      } catch (error) {
+        deps.logger.warn(
+          { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+          '事件附件读取失败',
+        );
+        return missing();
+      }
+      fileResponseHeaders(reply, file, 'inline', content.length);
+      reply.send(content);
     },
   );
 
@@ -524,6 +535,10 @@ export function registerEventAttachmentRoutes(
             return;
           }
           committed = true;
+          const extension = normalizeEventReplyFileExtension(originalName);
+          if (extension && isOfficeDocument(extension)) {
+            await deps.previews.prepare({ extension, storageKey, sha256: stagedFile.sha256 });
+          }
           reply
             .code(201)
             .type('application/json; charset=utf-8')

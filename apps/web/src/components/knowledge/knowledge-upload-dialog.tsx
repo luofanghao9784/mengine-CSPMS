@@ -1,3 +1,4 @@
+import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { useEffect, useMemo, useState } from "react"
 import { Upload } from "lucide-react"
 
@@ -77,6 +78,13 @@ export function KnowledgeUploadDialog({
   const [error, setError] = useState<string | undefined>()
   const [submitError, setSubmitError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
+  const { requestClose, discardDialog } = useFormDismiss({
+    open,
+    dirty: file !== null || fileName !== "" || folderCode !== initialFolderCode || publication !== "kb_normal",
+    busy: submitting,
+    onClose: () => onOpenChange(false),
+  })
+
 
   useEffect(() => {
     if (!open) return
@@ -119,6 +127,7 @@ export function KnowledgeUploadDialog({
     }
     const trimmedName = fileName.trim()
     if (trimmedName.length < 1 || trimmedName.length > 120) {
+      document.getElementById("knowledge-upload-name")?.focus()
       setError("文件名称长度须在 1～120 字")
       return
     }
@@ -151,34 +160,36 @@ export function KnowledgeUploadDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
+      <DialogContent kind="form">
         <DialogHeader>
           <DialogTitle>文档上传</DialogTitle>
           <DialogDescription>
-            上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。
+            每次上传一个文件，上传时间由系统记录。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="knowledge-upload-file">文件</Label>
+        <div className="cspms-form-section space-y-3">
+          <div className="space-y-1">
+            <Label data-required htmlFor="knowledge-upload-file">文件</Label>
             <Input
               id="knowledge-upload-file"
+              aria-required
               type="file"
               accept={KNOWLEDGE_ACCEPT_ATTRIBUTE}
               disabled={submitting}
               onChange={(event) => handleFileChange(event.target.files?.[0] ?? null)}
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="ly-footnote text-muted-foreground">
               允许 {KNOWLEDGE_ALLOWED_EXTENSION_LIST}，单个不超过 50 MiB。
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="knowledge-upload-name">文件名</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="knowledge-upload-name">文件名</Label>
             <Input
               id="knowledge-upload-name"
+              aria-required
               value={fileName}
               placeholder="请输入文件名"
               disabled={submitting}
@@ -186,8 +197,8 @@ export function KnowledgeUploadDialog({
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="knowledge-upload-folder">{isCompany ? "归档路径" : "归档路径："}</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="knowledge-upload-folder">{isCompany ? "归档路径" : "归档路径："}</Label>
             {isCompany ? (
               <>
                 <Select<string>
@@ -212,9 +223,6 @@ export function KnowledgeUploadDialog({
                     </SelectItem>
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground">
-                  「{PLATFORM_FOLDER_NAME}」由平台维护，公司端只读，不支持公司上传。
-                </p>
               </>
             ) : (
               <>
@@ -225,7 +233,7 @@ export function KnowledgeUploadDialog({
                   disabled
                 />
                 {missingProjectFolder ? (
-                  <p className="text-xs text-destructive" role="alert">
+                  <p className="ly-footnote text-destructive" role="alert">
                     未找到「{PROJECT_UPLOAD_FOLDER_NAME}」目录，请刷新后重试
                   </p>
                 ) : null}
@@ -234,7 +242,7 @@ export function KnowledgeUploadDialog({
           </div>
 
           {isCompany ? (
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label htmlFor="knowledge-upload-publication">公开方式</Label>
               <Select<string>
                 value={publication}
@@ -263,18 +271,18 @@ export function KnowledgeUploadDialog({
         </div>
 
         {error ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="ly-footnote text-destructive" role="alert">
             {error}
           </p>
         ) : null}
         {submitError ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="ly-footnote text-destructive" role="alert">
             {submitError}
           </p>
         ) : null}
 
         <DialogFooter>
-          <Button variant="ghost" type="button" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" type="button" onClick={requestClose}>
             取消
           </Button>
           <Button
@@ -286,6 +294,7 @@ export function KnowledgeUploadDialog({
             确认上传
           </Button>
         </DialogFooter>
+        {discardDialog}
       </DialogContent>
     </Dialog>
   )

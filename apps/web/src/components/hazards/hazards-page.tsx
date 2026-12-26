@@ -1,9 +1,14 @@
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { FilterSelect } from "@/components/list/filter-select"
+import { Toolbar } from "@lanyun/ui"
+import { PageHelp } from "@/components/ui/popover"
 import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { Plus, RotateCcw, Search, Settings2 } from "lucide-react"
+import { Plus, Settings2 } from "lucide-react"
 
 import { ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
-import { Badge } from "@/components/ui/badge"
+import { Tag } from "@lanyun/ui"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import {
@@ -15,6 +20,7 @@ import {
 } from "@/components/ui/select"
 
 import { defaultHazardsApi } from "./hazards-api"
+import { HazardWorkflowDialog } from "./hazard-workflow"
 import { HazardFormDialog } from "./hazard-form-dialog"
 import type {
   HazardCategory,
@@ -58,6 +64,8 @@ export function HazardsPage({
   const [listError, setListError] = useState<string | undefined>()
   const [listToken, setListToken] = useState(0)
 
+  const [workflowReadOnly, setWorkflowReadOnly] = useState(false)
+  const [workflowId, setWorkflowId] = useState<string>()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [dialogMode, setDialogMode] = useState<"create" | "edit">("create")
   const [editing, setEditing] = useState<HazardDetail | undefined>()
@@ -168,42 +176,30 @@ export function HazardsPage({
   const columns = useMemo<ListColumn<HazardSummary>[]>(() => {
     const base: ListColumn<HazardSummary>[] = [
       {
-        id: "index",
-        header: "序号",
-        className: "w-16",
-        render: (row) => <span className="tnum">{String(row.index)}</span>,
-      },
-      {
         id: "content",
         header: "危大工程内容",
-        className: "min-w-[240px] max-w-[420px]",
-        render: (row) => <span className="whitespace-pre-wrap">{row.content}</span>,
+        className: "w-60",
+        render: (row) => <span className="line-clamp-2 whitespace-pre-wrap" title={row.content}>{row.content || "—"}</span>,
       },
       {
         id: "part",
         header: "危大工程部位",
-        render: (row) => row.part,
-      },
-      {
-        id: "declarationDate",
-        header: "时间（申报日期）",
-        className: "w-36",
-        render: (row) => <span className="tnum">{row.declarationDate}</span>,
+        render: (row) => <span className="line-clamp-2" title={row.part ?? undefined}>{row.part || "—"}</span>,
       },
       {
         id: "isSuperDanger",
         header: "是否超危大",
-        className: "w-28",
+        className: "w-20",
         render: (row) => (
-          <Badge variant={row.isSuperDanger ? "secondary" : "outline"}>{yesNo(row.isSuperDanger)}</Badge>
+          <Tag tone={row.isSuperDanger ? "amber" : "neutral"}>{yesNo(row.isSuperDanger)}</Tag>
         ),
       },
       {
         id: "status",
         header: "状态",
-        className: "w-36",
+        className: "w-28",
         render: (row) => (
-          <Select
+          row.closedAt ? <Tag tone="green">已销项</Tag> : <Select
             value={String(row.status)}
             disabled={!canManage || statusUpdatingId === row.id}
             onValueChange={(value) => {
@@ -223,25 +219,45 @@ export function HazardsPage({
           </Select>
         ),
       },
+      {
+        id: "declarationDate",
+        header: "申报日期",
+        className: "ly-num ly-r text-right",
+        render: (row) => <span className="ly-num">{row.declarationDate}</span>,
+      },
+      {
+        id: "index",
+        header: "序号",
+        className: "w-12 text-right",
+        render: (row) => <span className="tnum">{String(row.index)}</span>,
+      },
     ]
-    if (canManage) {
-      base.push({
-        id: "actions",
-        header: "操作",
-        className: "w-24",
-        render: (row) => (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={detailLoadingId === row.id}
-            onClick={() => void openEdit(row)}
-          >
-            <Settings2 aria-hidden="true" />
-            编辑
+    base.push({
+      id: "actions",
+      header: "操作",
+      className: "w-24",
+      render: (row) => (
+        <ActionMenu>
+          <Button size="xs" variant="outline" onClick={() => {
+            setWorkflowReadOnly(false)
+            setWorkflowId(row.id)
+          }}>
+            {row.closedAt ? "销项记录" : "进度与销项"}
           </Button>
-        ),
-      })
-    }
+          {canManage && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!!row.closedAt || detailLoadingId === row.id}
+              onClick={() => void openEdit(row)}
+            >
+              <Settings2 className="size-3.5" aria-hidden="true" />
+              编辑
+            </Button>
+          )}
+        </ActionMenu>
+      ),
+    })
     return base
   }, [canManage, detailLoadingId, statusUpdatingId])
 
@@ -249,29 +265,16 @@ export function HazardsPage({
     loadState === "loading" ? "loading" : loadState === "error" ? "error" : "ready"
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">危大管理</h2>
-          <p className="text-xs text-muted-foreground">
-            记录危险性较大的分部分项工程，附件归档到资料归档对应目录。
-          </p>
-        </div>
-        {canManage ? (
-          <Button size="sm" disabled={!categoriesReady} onClick={openCreate}>
-            <Plus aria-hidden="true" />
-            添加记录
-          </Button>
-        ) : null}
-      </header>
+    <div className="cspms-page flex w-full flex-col gap-4">
+      <h2 className="sr-only">危大管理</h2>
 
       {categoriesError !== undefined ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 ly-footnote text-destructive">
           类型字典加载失败：{categoriesError}
           <Button
             className="ml-2"
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => setCategoriesToken((value) => value + 1)}
           >
             重试
@@ -279,73 +282,83 @@ export function HazardsPage({
         </p>
       ) : null}
       {actionError !== undefined ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
       {listError !== undefined && loadState === "error" ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 ly-footnote text-destructive">
           危大工程列表加载失败：{listError}
         </p>
       ) : null}
 
       <ListPage
+        primaryColumn="content"
         loadState={listLoadState}
         columns={columns}
         rows={[...items]}
+        onRowOpen={(row) => {
+          setWorkflowReadOnly(true)
+          setWorkflowId(row.id)
+        }}
         pagination={{
           page,
           pageSize: PAGE_SIZE,
           total,
           onPageChange: setPage,
         }}
+        appliedFilters={{
+          onClear: handleReset,
+          items: [
+            {
+              label: "工程类别",
+              value: categories.find((item) => item.value === appliedCategory)?.name,
+              remove: handleReset,
+            },
+          ],
+        }}
         filters={
           <form
             aria-label="危大工程筛选"
-            className="flex flex-wrap items-end gap-3 rounded-xl bg-card p-3 ring-1 ring-foreground/10"
+            className="min-w-0"
             onSubmit={handleQuery}
           >
-            <div className="space-y-1">
-              <Label htmlFor="hazard-category-filter">筛选类型：</Label>
-              <Select
-                value={categoryInput}
-                onValueChange={(value) => setCategoryInput(String(value))}
-              >
-                <SelectTrigger id="hazard-category-filter" className="w-52">
-                  <SelectValue>
-                    {categoryInput === "all"
-                      ? "全部"
-                      : (categories.find((item) => String(item.value) === categoryInput)?.name ??
-                        "全部")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">全部</SelectItem>
-                  {categories.map((category) => (
-                    <SelectItem key={category.value} value={String(category.value)}>
-                      {category.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <Button type="submit" size="sm">
-              <Search aria-hidden="true" />
-              查询
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={handleReset}>
-              <RotateCcw aria-hidden="true" />
-              重置
-            </Button>
+            <Toolbar className="page-toolbar"
+              actions={<>
+                <PageHelp>记录危险性较大的分部分项工程，附件归档到资料归档对应目录。</PageHelp>
+                {canManage ? (
+                  <Button type="button" size="sm" disabled={!categoriesReady} onClick={openCreate}>
+                    <Plus aria-hidden="true" />
+                    新增危大工程
+                  </Button>
+                ) : null}
+              </>}
+            >
+              <div className="space-y-1">
+                <Label htmlFor="hazard-category-filter">筛选类型：</Label>
+                <FilterSelect
+                  id="hazard-category-filter"
+                  className="w-52"
+                  value={categoryInput}
+                  onValueChange={(value) => setCategoryInput(String(value))}
+                  options={[{ value: "all", label: "全部" }, ...categories.map(({value, name}) => ({ value: String(value), label: name }))]}
+                />
+              </div>
+              <FilterActions onReset={handleReset} />
+            </Toolbar>
           </form>
         }
         emptyTitle="暂无危大工程记录"
-        emptyDescription="当前筛选条件下没有危大工程记录，可以调整筛选条件或添加记录。"
         onRetry={() => setListToken((value) => value + 1)}
       />
 
+      {workflowId && (
+        <HazardWorkflowDialog readOnly={workflowReadOnly} id={workflowId} projectId={projectId} permissions={permissions}
+          onClose={() => setWorkflowId(undefined)} onSaved={() => setListToken((value) => value + 1)} />
+      )}
       {canManage ? (
         <HazardFormDialog
+          canPreview={permissions.has("project.archive.view")}
           open={dialogOpen}
           onOpenChange={(open) => {
             setDialogOpen(open)

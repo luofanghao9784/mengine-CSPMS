@@ -1,0 +1,71 @@
+<import src="../../ui/base.wxml"/>
+<view wx:if="{{theme}}" class="ly-page {{mode === 'password' ? 'has-foot' : ''}}">
+  <template is="siteBackdrop"/>
+  <block wx:if="{{mode === 'me'}}">
+    <include src="menu.wxml"/>
+  </block>
+  <block wx:elif="{{mode === 'projects'}}">
+    <view class="ly-cells" wx:if="{{projects.length}}">
+      <view class="ly-cell" wx:for="{{projects}}" wx:key="id" role="button" hover-class="pressed" hover-stay-time="80" bindtap="switchProject" data-id="{{item.id}}">
+        <image class="ly-glyph" src="/assets/{{theme}}/building.png"/>
+        <view class="ly-cell__main">
+          <view class="grow"><view class="ly-cell__title">{{item.name}}</view><view class="ly-sub">{{item.unit}}</view></view>
+          <text wx:if="{{item.active}}" class="ly-sub link">当前项目</text><view wx:else class="ly-chev"/>
+        </view>
+      </view>
+    </view>
+    <template wx:elif="{{!busy && !error}}" is="empty" data="{{title:'暂无可访问项目'}}"/>
+    <template wx:if="{{!projects.length}}" is="loadState" data="{{loading:busy,error}}"/>
+  </block>
+  <block wx:elif="{{mode === 'profile'}}">
+    <view class="ly-cells">
+      <view class="ly-kv"><text>姓名</text><text>{{me.user}}</text></view>
+      <view class="ly-kv"><text>手机号</text><text>{{me.phone}}</text></view>
+      <view class="ly-kv"><text>单位</text><text>{{me.unit || '—'}}</text></view>
+      <view class="ly-kv"><text>项目</text><text>{{project || '—'}}</text></view>
+      <view class="ly-kv"><text>岗位</text><text>{{me.title || '—'}}</text></view>
+    </view>
+  </block>
+  <block wx:elif="{{mode === 'password'}}">
+    <template wx:if="{{forced}}" is="notice" data="{{title:'首次登录，请先修改密码'}}"/>
+    <form bindsubmit="password">
+      <view class="ly-group">
+        <view class="ly-row {{errorField === 'oldPass' ? 'invalid' : ''}}">当前密码
+          <input class="ly-field" password name="oldPass" aria-label="当前密码" disabled="{{busy}}" data-field="oldPass" bindinput="clearError" cursor-spacing="96" placeholder="请输入"/>
+          <view wx:if="{{errorField === 'oldPass'}}" class="field-error" role="alert">{{error}}</view>
+        </view>
+        <view class="ly-row {{errorField === 'pass' ? 'invalid' : ''}}">新密码
+          <input class="ly-field" password name="pass" aria-label="新密码" disabled="{{busy}}" data-field="pass" bindinput="clearError" cursor-spacing="96" placeholder="请输入"/>
+          <view wx:if="{{errorField === 'pass'}}" class="field-error" role="alert">{{error}}</view>
+        </view>
+        <view class="ly-row {{errorField === 'repeat' ? 'invalid' : ''}}">确认新密码
+          <input class="ly-field" password name="repeat" aria-label="确认新密码" disabled="{{busy}}" data-field="repeat" bindinput="clearError" cursor-spacing="96" placeholder="请再次输入"/>
+          <view wx:if="{{errorField === 'repeat'}}" class="field-error" role="alert">{{error}}</view>
+        </view>
+      </view>
+      <view class="ly-foot"><button class="ly-btn" form-type="submit" disabled="{{busy}}" loading="{{busy}}">确认修改</button></view>
+    </form>
+  </block>
+  <form wx:elif="{{mode === 'login'}}" bindsubmit="enter">
+    <view class="login">
+      <image class="brand" src="/assets/brand-blue.png" aria-label="岚云监理"/>
+      <view class="ly-group">
+        <view class="ly-row {{errorField === 'phone' ? 'invalid' : ''}}">账号
+          <input class="ly-field" name="phone" aria-label="账号" disabled="{{busy}}" data-field="phone" bindinput="clearError" cursor-spacing="96" type="text" maxlength="20" placeholder="请输入登录电话"/>
+          <view wx:if="{{errorField === 'phone'}}" class="field-error" role="alert">{{error}}</view>
+        </view>
+        <view class="ly-row {{errorField === 'password' ? 'invalid' : ''}}">密码
+          <input class="ly-field" name="password" aria-label="密码" disabled="{{busy}}" data-field="password" bindinput="clearError" cursor-spacing="96" password placeholder="请输入密码"/>
+          <view wx:if="{{errorField === 'password'}}" class="field-error" role="alert">{{error}}</view>
+        </view>
+      </view>
+      <template wx:if="{{error && !errorField}}" is="notice" data="{{tone:'red',title:error}}"/>
+      <template wx:elif="{{loginMessage && !error}}" is="notice" data="{{title:loginMessage}}"/>
+      <button class="ly-btn" form-type="submit" disabled="{{busy}}" loading="{{busy}}">登录</button>
+    </view>
+  </form>
+  <template wx:if="{{mode === 'password' && error && !errorField}}" is="notice" data="{{tone:'red',title:error}}"/>
+  <button wx:if="{{mode === 'me' || forced || (mode === 'projects' && !project)}}" class="ly-btn danger-text" disabled="{{busy}}" bindtap="logout">退出登录</button>
+</view>
+<view wx:else class="ly-page"><template is="loading"/></view>
+<ly-feedback id="feedback"/>

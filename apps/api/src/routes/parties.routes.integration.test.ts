@@ -3,14 +3,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { redactPhone } from '@mengine/shared';
+import { redactPhone, TENANT_PERMISSION_CODES } from '@mengine/shared';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { hashPassword } from '../auth/password.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { DATA_ERROR_CODES } from '../data/errors.ts';
 import { createParty, linkPartyToProject, listPartyProjectIds, syncPartyProjects } from '../data/parties.ts';
-import { transitionProjectStatusAsPlatform } from '../data/project-status.ts';
+import { transitionProjectStatus } from '../data/project-status.ts';
 import { createProject } from '../data/projects.ts';
 import { findRoleIdByCode } from '../data/tenant-members.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
@@ -1065,14 +1065,17 @@ describe('F-36 参建单位接口', () => {
           code: '测试-同步期间硬删', name: '测试-同步期间硬删项目', startDate: '2026-01-01',
         });
         const transitions = [
-          ['pending_approval', 'negotiating'],
-          ['negotiating', 'in_progress'],
           ['in_progress', 'closing'],
           ['closing', 'closed'],
         ] as const;
-        const platformScope = { kind: 'platform-admin', userId: fixture.users.platformAdmin.id } as const;
+        const owner = await db.query<{ id: string }>(
+          'SELECT id FROM tenant_members WHERE tenant_id=$1 AND is_owner AND is_active',
+          [tenantId],
+        );
         for (const [expectedFromStatus, toStatus] of transitions) {
-          await transitionProjectStatusAsPlatform(db, platformScope, {
+          await transitionProjectStatus(db, scope, {
+            actorMemberId: owner.rows[0]!.id,
+            actorPermissions: TENANT_PERMISSION_CODES,
             projectId: project.id, expectedFromStatus, toStatus,
           });
         }

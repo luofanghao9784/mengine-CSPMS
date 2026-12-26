@@ -99,8 +99,6 @@ async function advanceTo(
   target: 'in_progress' | 'closed',
 ): Promise<void> {
   const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ] as const;
@@ -771,9 +769,11 @@ describe('F-50 危大工程接口', () => {
         );
         expect(publicAttachment.statusCode).toBe(400);
 
-        const disabledUpload = await uploadAttachment(app, chief, pid, 'owner_review');
-        expect(disabledUpload.statusCode).toBe(400);
-        expect(disabledUpload.body.code).toBe('INVALID_REQUEST');
+        for (const item of ['owner_review', 'briefing', 'conclusion_of_the_critical_review']) {
+          const uploadedItem = await uploadAttachment(app, chief, pid, item);
+          expect(uploadedItem.statusCode).toBe(201);
+          expect(uploadedItem.body.uploadItem).toBe(item);
+        }
         const unknownUpload = await uploadAttachment(app, chief, pid, 'unknown_item');
         expect(unknownUpload.statusCode).toBe(400);
 

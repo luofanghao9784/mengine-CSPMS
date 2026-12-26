@@ -1,0 +1,16 @@
+.login {
+  min-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.brand {
+  width: 56px;
+  height: 56px;
+}
+.login .ly-group,
+.login button.ly-btn {
+  align-self: stretch;
+}

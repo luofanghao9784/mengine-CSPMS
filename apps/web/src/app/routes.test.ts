@@ -50,6 +50,14 @@ describe("matchRoute", () => {
     })
   })
 
+  it("旧资料上传链接进入同一项目的资料归档，不接受多余路径", () => {
+    expect(matchRoute("/projects/demo-pid-001/upload")).toEqual({
+      kind: "redirect",
+      to: "/projects/demo-pid-001/archive",
+    })
+    expect(matchRoute("/projects/demo-pid-001/upload/extra")).toEqual({ kind: "not-found" })
+  })
+
   it("非法 pid 与多余路径段", () => {
     expect(matchRoute("/projects/x/records")).toEqual({ kind: "not-found" })
     expect(matchRoute("/projects/demo-pid-001/records/extra")).toEqual({ kind: "not-found" })

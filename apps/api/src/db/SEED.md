@@ -20,9 +20,9 @@
 | `a_chief` | `company_user` | 进行中总监；结束申请中专监 | `DEMO-A-01`、`DEMO-A-04` | `/company/overview` |
 | `a_prof` | `company_user` | 进行中专业监理 | `DEMO-A-01` | `/company/overview` |
 | `a_safety` | `company_user` | 进行中安全监理 | `DEMO-A-01` | `/company/overview` |
-| `a_inspector` | `company_user` | 商议中监理员 | `DEMO-A-02` | `/company/overview` |
+| `a_inspector` | `company_user` | 进行中监理员 | `DEMO-A-02` | `/company/overview` |
 | `a_ext_authority` | 外部 / 主管部门 | 进行中外部 | `DEMO-A-01` | 进行中项目首页 |
-| `a_ext_owner` | 外部 / 建设单位 | 进行中 + 商议中 | `DEMO-A-01`、`DEMO-A-02` | `/projects` |
+| `a_ext_owner` | 外部 / 建设单位 | 两个进行中项目 | `DEMO-A-01`、`DEMO-A-02` | `/projects` |
 | `a_ext_contractor` | 外部 / 施工单位 | 仅进行中 | `DEMO-A-01` | 进行中项目首页 |
 | `b_owner` | 主管理员 / `company_admin` | — | 乙公司 | `/company/overview` |
 | `b_chief` | `company_user` | 乙公司进行中总监 | `DEMO-B-01` | `/company/overview` |
@@ -35,12 +35,12 @@
 | 编号 | 状态 |
 | --- | --- |
 | `DEMO-A-01` | `in_progress` |
-| `DEMO-A-02` | `negotiating` |
-| `DEMO-A-03` | `pending_approval` |
+| `DEMO-A-02` | `in_progress` |
+| `DEMO-A-03` | `in_progress` |
 | `DEMO-A-04` | `closing` |
 | `DEMO-A-05` | `closed` |
 
-状态均经 `transitionProjectStatus` 推进，事件表保留完整链。
+项目从进行中开始，后续状态均经 `transitionProjectStatus` 推进，事件表保留完整链。
 
 ## 使用
 

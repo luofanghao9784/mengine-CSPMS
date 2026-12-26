@@ -60,6 +60,7 @@ interface Harness {
 }
 
 interface TableBody {
+  readonly changeIds?: readonly (string | null)[];
   readonly columns: readonly string[];
   readonly rows: readonly (readonly string[])[];
   readonly total: number;
@@ -486,6 +487,7 @@ describe('F-66 不合格项处理台账', () => {
         expect(table.columns).toEqual([...NONCONFORMITY_LEDGER_COLUMNS]);
         expect(table.columns).toHaveLength(8);
         expect(table.total).toBe(5);
+        expect(table.changeIds).toEqual([qualityRecord, safetyRecord, lotRecord, acceptanceRecord, externalRecord]);
         expect(table.projectName).toBe('测试-项目甲（演示）');
         expect(table.rows.map((row) => row[0])).toEqual(['1', '2', '3', '4', '5']);
         // 按生成时间倒序，通知单/联系单事件不出现。

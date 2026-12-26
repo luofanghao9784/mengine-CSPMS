@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -136,7 +137,7 @@ afterEach(() => {
 })
 
 describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () => {
-  it("施工情况、巡视检查、旁站、会议情况四个分组的子表单都出现三项", async () => {
+  it("施工情况、巡视检查、旁站、会议情况四个分组合并上传，不再手填水印，只有适用的表单可现场拍摄", async () => {
     const user = userEvent.setup()
     const cases = [
       { group: "施工情况", subType: "施工环境情况" },
@@ -146,12 +147,17 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     ] as const
     await renderPage(createHarness([]))
     for (const item of cases) {
+      await user.click(screen.getByRole("button", { name: "选择记录分组" }))
       await user.click(screen.getByRole("tab", { name: item.group }))
       await user.click(await screen.findByRole("tab", { name: item.subType }))
       const dialog = await openAddDialog(user)
-      expect(within(dialog).getByLabelText("上传文件：")).toBeInTheDocument()
-      expect(within(dialog).getByLabelText("上传图片：")).toBeInTheDocument()
-      expect(within(dialog).getByLabelText("水印内容：")).toBeInTheDocument()
+      const attachments = within(within(dialog).getByRole("group", { name: "附件" }))
+      expect(attachments.getByRole("button", { name: "上传附件" })).toBeEnabled()
+      expect(attachments.getByLabelText("上传附件")).toHaveAttribute("accept", ".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg,.png")
+      expect(attachments.getAllByRole("button")).toHaveLength(item.group === "施工情况" ? 1 : 2)
+      if (item.group !== "施工情况") expect(attachments.getByRole("button", { name: "现场拍摄" })).toBeEnabled()
+      expect(within(dialog).queryByText("附件与水印")).not.toBeInTheDocument()
+      expect(within(dialog).queryByRole("textbox", { name: /水印内容/u })).not.toBeInTheDocument()
       await user.click(within(dialog).getByRole("button", { name: "取消" }))
       await waitFor(() => {
         expect(screen.queryByRole("dialog", { name: "添加记录" })).not.toBeInTheDocument()
@@ -159,48 +165,55 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     }
   })
 
-  it("选择文件与图片后立即上传暂存，保存时提交 id 与水印", async () => {
+  it("只有查看权限时，不能在详情里拍摄、上传或修改水印", async () => {
+    const detail = makeRow({ watermark: "只读水印（测试）" })
+    const harness = createHarness([detail])
+    render(<DailyRecordsPage projectId="demo-pid-001" permissions={new Set(["project.record.view"])} api={harness.api} />)
+    await screen.findByText(detail.summary)
+    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole("button", { name: "查看" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "查看记录" }))
+    expect(dialog.getByText("只读水印（测试）")).toBeInTheDocument()
+    expect(dialog.queryByRole("button", { name: "现场拍摄" })).not.toBeInTheDocument()
+    expect(dialog.queryByRole("button", { name: "上传附件" })).not.toBeInTheDocument()
+    expect(dialog.queryByRole("textbox", { name: /水印内容/u })).not.toBeInTheDocument()
+    expect(harness.upload).not.toHaveBeenCalled()
+  })
+
+  it("同一次选择文件与图片，分别暂存并提交到原有栏目，新记录不另填水印", async () => {
     installObjectUrlStubs()
     const user = userEvent.setup()
     const harness = createHarness([])
     await renderPage(harness)
     const dialog = await openAdd(user)
 
-    const fileInput = within(dialog).getByLabelText("上传文件：")
+    const fileInput = within(dialog).getByLabelText("上传附件")
     const fileA = fileOf("演示文件甲（测试）.pdf")
     const fileB = fileOf("演示文件乙（测试）.pdf")
-    await user.upload(fileInput, [fileA, fileB])
-    await waitFor(() => {
-      expect(harness.upload).toHaveBeenCalledWith("demo-pid-001", "record_file", fileA)
-    })
-    expect(harness.upload).toHaveBeenCalledWith("demo-pid-001", "record_file", fileB)
-    expect(await within(dialog).findByText("演示文件甲（测试）.pdf")).toBeInTheDocument()
-
-    const imageInput = within(dialog).getByLabelText("上传图片：")
     const images = [
       fileOf("演示图片甲（测试）.jpg", "image/jpeg"),
       fileOf("演示图片乙（测试）.jpg", "image/jpeg"),
       fileOf("演示图片丙（测试）.jpg", "image/jpeg"),
     ]
-    await user.upload(imageInput, images)
+    await user.upload(fileInput, [fileA, ...images, fileB])
+    expect(harness.upload).toHaveBeenCalledWith("demo-pid-001", "record_file", fileA)
+    expect(harness.upload).toHaveBeenCalledWith("demo-pid-001", "record_file", fileB)
+    expect(await within(dialog).findByText("演示文件甲（测试）.pdf")).toBeInTheDocument()
     await waitFor(() => {
       expect(harness.upload).toHaveBeenCalledWith("demo-pid-001", "record_image", images[0])
     })
-    await within(dialog).findByText("演示图片甲（测试）.jpg")
-
-    fireEvent.change(within(dialog).getByLabelText("水印内容："), {
-      target: { value: "演示水印（测试）" },
-    })
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    expect(await within(dialog).findByRole("button", { name: "查看大图 演示图片甲（测试）.jpg" })).toBeEnabled()
+    expect(within(dialog).queryByRole("textbox", { name: /水印内容/u })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
     expect(harness.create).toHaveBeenLastCalledWith(
       "demo-pid-001",
       expect.objectContaining({
-        fileIds: ["att-1", "att-2"],
-        imageIds: ["att-3", "att-4", "att-5"],
-        watermark: "演示水印（测试）",
+        fileIds: ["att-1", "att-5"],
+        imageIds: ["att-2", "att-3", "att-4"],
+        watermark: null,
       }),
     )
   })
@@ -211,13 +224,13 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     const harness = createHarness([])
     await renderPage(harness)
     const dialog = await openAddDialog(user)
-    await user.upload(within(dialog).getByLabelText("上传文件："), fileOf("演示文件（测试）.pdf"))
+    await user.upload(within(dialog).getByLabelText("上传附件"), fileOf("演示文件（测试）.pdf"))
     await within(dialog).findByText("演示文件（测试）.pdf")
     await user.upload(
-      within(dialog).getByLabelText("上传图片："),
+      within(dialog).getByLabelText("上传附件"),
       fileOf("演示图片（测试）.jpg", "image/jpeg"),
     )
-    await within(dialog).findByText("演示图片（测试）.jpg")
+    await within(dialog).findByRole("button", { name: "查看大图 演示图片（测试）.jpg" })
 
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
     const discard = await screen.findByRole("dialog", { name: "放弃未保存的修改？" })
@@ -228,7 +241,7 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     })
   })
 
-  it("上传文件满 3 个、图片满 9 张时按钮禁用并提示；水印 101 字校验不通过", async () => {
+  it("文件满 3 个后仅可添加图片，图片满 9 张仍可添加，旧水印保留 100 字上限", async () => {
     const files = Array.from({ length: RECORD_TAIL_FILE_MAX_COUNT }, (_, index) =>
       attachment(`file-${index}`, `演示文件${index}（测试）.pdf`))
     const images = Array.from({ length: 9 }, (_, index) =>
@@ -245,14 +258,31 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
         }}
       />,
     )
-    expect(screen.getByText("最多 3 个")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "上传文件" })).toBeDisabled()
-    expect(screen.getByText("最多 9 张")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "添加图片" })).toBeDisabled()
+    expect(screen.getByLabelText("上传图片")).toHaveAttribute("accept", "image/jpeg,image/png")
+    expect(screen.queryByRole("button", { name: "上传附件" })).not.toBeInTheDocument()
+    expect(screen.queryByText("最多 9 张")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "上传图片" })).toBeEnabled()
 
     const draft = recordTailDraftFromRecord({ watermark: "演".repeat(101) })
     expect(validateRecordTailDraft(draft)).toBe("水印内容最多 100 个字")
     expect(validateRecordTailDraft(createEmptyRecordTailDraft())).toBeNull()
+  })
+
+  it("编辑已有手填水印的旧草稿，水印原样带出且可修改后提交", async () => {
+    const user = userEvent.setup()
+    const detail = makeRow({ watermark: "原水印（测试）" })
+    const harness = createHarness([detail], detail)
+    await renderPage(harness)
+    await screen.findByText(detail.summary)
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "编辑记录" }))
+    const watermark = dialog.getByLabelText("水印内容")
+    expect(watermark).toHaveValue("原水印（测试）")
+    await user.clear(watermark)
+    await user.type(watermark, "更正水印（测试）")
+    await user.click(dialog.getByRole("button", { name: "提交审批" }))
+    await waitFor(() => expect(harness.update).toHaveBeenCalledTimes(1))
+    expect(harness.update.mock.calls[0]?.[2].watermark).toBe("更正水印（测试）")
   })
 
   it("查看详情显示文件名、缩略图与水印，可下载与预览", async () => {
@@ -266,7 +296,7 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     const harness = createHarness([makeRow({ id: detail.id })], detail)
     await renderPage(harness)
     await screen.findByText("天气良好（测试）")
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看记录" })
     expect(within(dialog).getByText("上传文件：")).toBeInTheDocument()
     expect(within(dialog).getByText("上传图片：")).toBeInTheDocument()
@@ -274,11 +304,11 @@ describe("F-65 公共尾部：上传文件 / 上传图片 / 水印内容", () =>
     expect(await within(dialog).findByText("演示文件（测试）.pdf")).toBeInTheDocument()
     expect(within(dialog).getByText("演示水印（测试）")).toBeInTheDocument()
 
-    await user.click(within(dialog).getByRole("button", { name: "下载 演示文件（测试）.pdf" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "下载 演示文件（测试）.pdf" }))
     await waitFor(() => {
       expect(harness.download).toHaveBeenCalledWith("demo-pid-001", "att-file")
     })
-    await user.click(within(dialog).getByRole("button", { name: "预览 演示文件（测试）.pdf" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "预览 演示文件（测试）.pdf" }))
     await waitFor(() => {
       expect(harness.preview).toHaveBeenCalledWith("demo-pid-001", "att-file")
     })

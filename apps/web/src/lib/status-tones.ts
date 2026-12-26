@@ -1,7 +1,7 @@
 /**
  * 状态 → 语义色映射（F-06，F-35 增补公司成员启用状态）。
  *
- * 收录项目状态五种、审批状态两种，以及公司成员启用/停用两种。
+ * 收录项目状态三种、审批状态两种，以及公司成员启用/停用两种。
  * 公司成员的「启用/停用」也会进入全局 `STATUS_TONE` 映射：启用=emerald、停用=gray；
  * 后续若有其它模块复用同名文案但需要不同语义，应另建独立映射，不要改这里的全局结果。
  * 未收录的状态一律落到中性色 gray，调用方不需要自己兜底，也不会抛错。
@@ -9,7 +9,7 @@
 
 export type Tone = 'amber' | 'violet' | 'emerald' | 'sky' | 'gray' | 'rose'
 
-export const PROJECT_STATUSES = ['待审批', '商议中', '进行中', '结束申请中', '已结束'] as const
+export const PROJECT_STATUSES = ['进行中', '结束申请中', '已结束'] as const
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number]
 
 export const APPROVAL_STATUSES = ['已通过', '已退回'] as const
@@ -23,8 +23,6 @@ export type MemberStatus = (typeof MEMBER_STATUSES)[number]
 export const NEUTRAL_TONE: Tone = 'gray'
 
 export const projectStatusTone: Record<ProjectStatus, Tone> = {
-  待审批: 'amber',
-  商议中: 'violet',
   进行中: 'emerald',
   结束申请中: 'sky',
   已结束: 'gray',

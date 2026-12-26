@@ -1,0 +1,77 @@
+.project-home {
+  container: home / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ly-space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-task-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.home-analysis-loading > .ly-panel__body {
+  display: grid;
+  place-items: center;
+  min-height: 82px;
+}
+
+/* 按趋势图和整改指标的实际高度预留位置，避免加载完成后下方卡片跳动。 */
+.home-risk-loading { min-height: 340px; }
+.home-timeliness-loading { min-height: 325px; }
+@container home (width < 340px) {
+  .home-risk-loading { min-height: 390px; }
+}
+
+.project-photo-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  border-radius: var(--ly-radius-md);
+  overflow: hidden;
+  background: var(--ly-scene-paper);
+}
+
+/* 只给占位内容预留高度，照片按原始比例撑开卡片。 */
+.project-photo-view:not(:has(img)) { min-height: 120px; }
+.project-photo-view[aria-busy="true"] { background: transparent; }
+.project-photo-view img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.project-photo-empty { text-align: center; color: var(--ly-ink-2); }
+.project-photo-empty svg { margin: 0 auto var(--ly-space-2); color: var(--ly-blue-text); opacity: 0.7; }
+
+/* 统计说明对齐标题栏右侧的操作区。 */
+.home-daily-help summary {
+  display: grid;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+  width: var(--ly-control-lg);
+  height: var(--ly-control-lg);
+}
+.home-daily-help summary::-webkit-details-marker { display: none; }
+.home-daily-help p {
+  position: absolute;
+  z-index: 2;
+  top: 100%;
+  right: 0;
+  width: min(260px, 72cqw);
+  padding: var(--ly-space-3);
+  border-radius: var(--ly-radius-sm);
+  background: var(--ly-scene-surface);
+  box-shadow: var(--ly-shadow-pop);
+}
+
+@container home (width < 680px) {
+  .project-photo-view[aria-busy="true"] { min-height: clamp(155px, 43cqw, 290px); }
+  .project-photo-view:has(.project-photo-empty) { min-height: 94px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .project-home-photos img { animation: cspms-appear var(--cspms-normal) var(--ly-ease); }
+}

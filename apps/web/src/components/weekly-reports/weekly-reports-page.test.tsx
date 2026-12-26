@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -102,6 +103,7 @@ describe("WeeklyReportsPage 权限与列表", () => {
       listItem({ id: "draft-1", status: "draft", isOwn: true }),
       listItem({
         id: "submit-1",
+        createdByDisplayName: "测试-同事周报（演示）",
         status: "submitted",
         isOwn: false,
         createdByUserId: "user-2",
@@ -114,11 +116,11 @@ describe("WeeklyReportsPage 权限与列表", () => {
         isOwn: true,
         returnReason: "演示-请补充安全问题（测试）",
       }),
-      listItem({ id: "ownsub-1", status: "submitted", isOwn: true }),
+      listItem({ id: "ownsub-1", status: "submitted", isOwn: true, createdByDisplayName: "测试-本人周报（演示）" }),
     ]
     await renderPage(rows)
 
-    expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "写周报" })).toBeInTheDocument()
     expect(screen.getByText("退回原因：演示-请补充安全问题（测试）")).toBeInTheDocument()
     expect(screen.getByText("暂存").closest("[data-slot='status-tag']")?.getAttribute("data-tone")).toBe("gray")
     for (const node of screen.getAllByText("待审批")) {
@@ -127,27 +129,28 @@ describe("WeeklyReportsPage 权限与列表", () => {
     expect(screen.getByText("已通过").closest("[data-slot='status-tag']")?.getAttribute("data-tone")).toBe("emerald")
     expect(screen.getByText("已退回").closest("[data-slot='status-tag']")?.getAttribute("data-tone")).toBe("rose")
 
-    const draftRow = screen.getByText("draft-1").closest("tr")
-    expect(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    expect(within(draftRow as HTMLElement).getByRole("button", { name: "删除" })).toBeInTheDocument()
+    const draftRow = screen.getByText("暂存").closest<HTMLElement>('[role="row"]')
+    const actions = openActions(within(draftRow as HTMLElement))
+    expect(actions.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除" })).toBeInTheDocument()
 
-    const submittedRow = screen.getByText("submit-1").closest("tr")
+    const submittedRow = screen.getByText("测试-同事周报（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(submittedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(within(submittedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
 
     // 本人已提交但没有 update_any：前端不显示编辑；服务端同样 403（见接口用例）。
-    const ownSubmittedRow = screen.getByText("ownsub-1").closest("tr")
+    const ownSubmittedRow = screen.getByText("测试-本人周报（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(ownSubmittedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(within(ownSubmittedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
 
-    const approvedRow = screen.getByText("apprv-1").closest("tr")
+    const approvedRow = screen.getByText("已通过").closest<HTMLElement>('[role="row"]')
     expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
   })
 
   it("反向：只读权限没有添加、编辑、删除、勾选与批量删除", async () => {
     await renderPage([listItem({ id: "draft-1", status: "draft", isOwn: true })], READONLY_PERMISSIONS)
 
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "写周报" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
     expect(screen.queryByRole("checkbox", { name: /选择/ })).not.toBeInTheDocument()
@@ -157,15 +160,15 @@ describe("WeeklyReportsPage 权限与列表", () => {
   it("总监可编辑他人待审批记录，不能编辑已通过记录", async () => {
     await renderPage(
       [
-        listItem({ id: "submit-1", status: "submitted", isOwn: false, createdByUserId: "user-2" }),
+        listItem({ id: "submit-1", status: "submitted", isOwn: false, createdByUserId: "user-2", createdByDisplayName: "测试-同事周报（演示）" }),
         listItem({ id: "apprv-1", status: "approved", isOwn: false, createdByUserId: "user-2" }),
       ],
       CHIEF_PERMISSIONS,
     )
 
-    const submittedRow = screen.getByText("submit-1").closest("tr")
-    expect(within(submittedRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    const approvedRow = screen.getByText("apprv-1").closest("tr")
+    const submittedRow = screen.getByText("测试-同事周报（演示）").closest<HTMLElement>('[role="row"]')
+    expect(openActions(within(submittedRow as HTMLElement)).getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    const approvedRow = screen.getByText("已通过").closest<HTMLElement>('[role="row"]')
     expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
   })
 })
@@ -174,22 +177,22 @@ describe("WeeklyReportsPage 表单与状态", () => {
   it("保存时前端校验三项必填，不调用接口", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([])
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    await user.click(screen.getByRole("button", { name: "写周报" }))
 
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-03-02" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-03-08" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     expect(screen.getAllByRole("alert").some((node) => node.textContent === "请填写此项")).toBe(true)
     expect(harness.create).not.toHaveBeenCalled()
   })
 
-  it("暂存发 action=draft，保存发 action=submit，上传文件栏显示待接入", async () => {
+  it("暂存发 action=draft，提交审批发 action=submit，提供上传文件按钮", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([])
 
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
-    expect(screen.getByText("待接入")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "写周报" }))
+    expect(screen.getByRole("button", { name: "上传文件" })).toBeEnabled()
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-03-02" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-03-08" } })
     await user.click(screen.getByRole("button", { name: "暂存" }))
@@ -200,13 +203,15 @@ describe("WeeklyReportsPage 表单与状态", () => {
       )
     })
 
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    expect(await screen.findByText("周报已保存，当前状态为「暂存」")).toBeInTheDocument()
+    harness.create.mockResolvedValueOnce({ ok: true, data: detailOf(listItem({ status: "submitted" })) })
+    await user.click(screen.getByRole("button", { name: "写周报" }))
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-03-09" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-03-15" } })
     await user.type(screen.getByLabelText(/截止本周末完成形象进度/), "演示-本周进度（测试）")
     await user.type(screen.getByLabelText(/下周计划完成形象进度/), "演示-下周进度（测试）")
     await user.type(screen.getByLabelText(/工程监理的工作重点/), "演示-工作重点（测试）")
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenLastCalledWith(
@@ -214,13 +219,14 @@ describe("WeeklyReportsPage 表单与状态", () => {
         expect.objectContaining({ action: "submit", progressCompleted: "演示-本周进度（测试）" }),
       )
     })
+    expect(await screen.findByText("周报已保存，当前状态为「待审批」")).toBeInTheDocument()
   })
 
   it("查看为只读弹窗，显示内容且没有可编辑控件", async () => {
     const user = userEvent.setup()
     await renderPage([listItem({ id: "draft-1", status: "draft", isOwn: true })])
 
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看周报" })
     expect(within(dialog).getByText("演示-本周完成主体结构二层（测试）")).toBeInTheDocument()
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument()
@@ -231,7 +237,7 @@ describe("WeeklyReportsPage 表单与状态", () => {
     const user = userEvent.setup()
     const harness = await renderPage([listItem({ id: "draft-1", status: "draft", isOwn: true })])
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 draft-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择第 1 行" }))
     await user.click(screen.getByRole("button", { name: "批量删除" }))
     expect(screen.getByRole("dialog", { name: "删除周报？" })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "确认删除" }))
@@ -280,14 +286,14 @@ describe("WeeklyReportsPage 表单与状态", () => {
     })
   })
 
-  it("编辑暂存记录走 update 接口，保存发 action=submit", async () => {
+  it("编辑暂存记录走 update 接口，提交审批发 action=submit", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([listItem({ id: "draft-1", status: "draft", isOwn: true })])
 
-    const row = screen.getByText("draft-1").closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
-    expect(await screen.findByRole("dialog", { name: "编辑记录" })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    const row = screen.getByText("暂存").closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
+    expect(await screen.findByRole("dialog", { name: "编辑监理周报" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledWith(
@@ -302,7 +308,7 @@ describe("WeeklyReportsPage 表单与状态", () => {
     const user = userEvent.setup()
     await renderPage(
       [
-        listItem({ id: "submit-1", status: "submitted", isOwn: false, createdByUserId: "user-2" }),
+        listItem({ id: "submit-1", status: "submitted", isOwn: false, createdByUserId: "user-2", createdByDisplayName: "测试-同事周报（演示）" }),
         listItem({
           id: "ret-1",
           status: "returned",
@@ -314,33 +320,33 @@ describe("WeeklyReportsPage 表单与状态", () => {
       CHIEF_PERMISSIONS,
     )
 
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
-    const createDialog = await screen.findByRole("dialog", { name: "添加记录" })
+    await user.click(screen.getByRole("button", { name: "写周报" }))
+    const createDialog = await screen.findByRole("dialog", { name: "新增监理周报" })
     expect(within(createDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
     await user.click(within(createDialog).getByRole("button", { name: "取消" }))
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "添加记录" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("dialog", { name: "新增监理周报" })).not.toBeInTheDocument()
     })
 
-    const draftRow = screen.getByText("draft-1").closest("tr")
-    await user.click(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" }))
-    const draftDialog = await screen.findByRole("dialog", { name: "编辑记录" })
+    const draftRow = screen.getByText("暂存").closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(draftRow as HTMLElement)).getByRole("button", { name: "编辑" }))
+    const draftDialog = await screen.findByRole("dialog", { name: "编辑监理周报" })
     expect(within(draftDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
     await user.click(within(draftDialog).getByRole("button", { name: "取消" }))
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "编辑记录" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("dialog", { name: "编辑监理周报" })).not.toBeInTheDocument()
     })
 
-    for (const id of ["submit-1", "ret-1"]) {
-      const row = screen.getByText(id).closest("tr")
-      await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
-      const dialog = await screen.findByRole("dialog", { name: "编辑记录" })
+    for (const status of ["待审批", "已退回"]) {
+      const row = screen.getByText(status).closest<HTMLElement>('[role="row"]')
+      await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
+      const dialog = await screen.findByRole("dialog", { name: "编辑监理周报" })
       expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
       expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
-      expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: status === "已退回" ? "重新提交" : "更新送审" })).toBeInTheDocument()
       await user.click(within(dialog).getByRole("button", { name: "取消" }))
       await waitFor(() => {
-        expect(screen.queryByRole("dialog", { name: "编辑记录" })).not.toBeInTheDocument()
+        expect(screen.queryByRole("dialog", { name: "编辑监理周报" })).not.toBeInTheDocument()
       })
     }
   })

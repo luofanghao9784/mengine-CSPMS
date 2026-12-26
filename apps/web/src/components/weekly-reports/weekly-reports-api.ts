@@ -19,6 +19,7 @@ function buildListPath(pid: string, params: WeeklyReportListParams): string {
   })
   if (params.from !== undefined && params.from.length > 0) search.set("from", params.from)
   if (params.to !== undefined && params.to.length > 0) search.set("to", params.to)
+  if (params.view !== undefined) search.set("view", params.view)
   if (params.status !== undefined) search.set("status", params.status)
   return `${reportBase(pid)}?${search.toString()}`
 }

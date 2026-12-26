@@ -92,6 +92,11 @@ pid 与日志均在 `/opt/jianli` 下。代理临时目录为 `/opt/jianli/nginx
 （`client_body_temp`、`proxy_temp`、`fastcgi_temp`、`uwsgi_temp`、`scgi_temp`），
 由 `init-server.sh` 创建，nginx 启动时也会自建；不得落回系统 nginx 的 `/var/lib/nginx`。
 
+PDF 兼容阅读的工作线程随前端构建生成原始脚本和同名 `.js.gz` 文件。
+独立 Nginx 需要支持 `gzip_static`，可用 `nginx -V 2>&1 | grep -- --with-http_gzip_static_module` 核对。
+已有实例需同步 `nginx-jianli.conf` 才能使用预压缩文件。浏览器不接受 gzip 或压缩文件缺失时，
+Nginx 返回原脚本。一年缓存只适用于带内容哈希的工作线程脚本，文档及接口不受影响。
+
 ## 端口冲突检查
 
 初始化前与卸载后，在测试机上执行（与 F-25 README 一致）：

@@ -1,0 +1,91 @@
+<import src="../../ui/base.wxml"/>
+<template name="detailFields">
+  <view wx:for="{{fields}}" wx:key="key" class="ly-kv {{item.multiline ? 'detail-text' : ''}}">
+    <text>{{item.label}}</text>
+    <text class="{{item.tone}}" user-select="{{true}}">{{item.display}}</text>
+  </view>
+</template>
+<template name="photoGrid">
+  <view wx:if="{{images.length}}" class="ly-photos">
+    <view wx:for="{{images}}" wx:key="id" class="ly-photo ly-photo__img" role="button"
+      hover-class="pressed" hover-stay-time="80" bindtap="previewPhoto" data-id="{{item.id}}"
+      aria-label="{{previews[item.id] === 'failed' ? '重新加载' : '预览'}}第 {{index + 1}} 张{{label}}">
+      <image wx:if="{{previews[item.id] && previews[item.id] !== 'failed'}}" class="ly-fade"
+        src="{{previews[item.id]}}" mode="aspectFill" lazy-load binderror="photoFailed" data-id="{{item.id}}"/>
+      <text wx:elif="{{previews[item.id] === 'failed'}}">重试</text>
+      <template wx:else is="loading" data="{{compact:true,label:'正在读取照片'}}"/>
+    </view>
+  </view>
+</template>
+<view class="ly-page {{editable || reviewable ? 'has-foot' : ''}}">
+  <template is="siteBackdrop"/>
+  <template is="loadState" data="{{loading,error}}"/>
+  <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
+  <block wx:if="{{title && !error && !loading}}">
+    <view class="ly-cells ly-pad">
+      <view class="ly-heading">
+        <text class="grow">{{project}}</text>
+        <text class="detail-status {{statusTones[status] || ''}}">{{status}}</text>
+      </view>
+      <view class="ly-kv"><text>分组</text><text>{{group}}</text></view>
+      <view class="ly-kv"><text>记录日期</text><text>{{recordDate}}</text></view>
+      <view class="ly-kv"><text>填报人</text><text>{{author}}</text></view>
+      <view class="ly-kv detail-text" wx:if="{{reason}}">
+        <text class="red">退回意见</text><text user-select="{{true}}">{{reason}}</text>
+      </view>
+      <view class="ly-kv detail-text" wx:if="{{summary}}"><text>摘要</text><text user-select="{{true}}">{{summary}}</text></view>
+    </view>
+    <view wx:for="{{blocks}}" wx:key="id" wx:for-item="part" class="ly-cells ly-pad">
+      <view class="ly-heading">{{part.label}}</view>
+      <block wx:if="{{part.quantities}}">
+        <view class="flex between ly-sub">
+          <text wx:for="{{part.rows[0].fields}}" wx:key="key">{{item.label}}</text>
+        </view>
+        <view class="flex quantity-row" wx:for="{{part.rows}}" wx:key="id" wx:for-item="row">
+          <text class="grow" user-select="{{true}}">{{row.fields[0].display}}</text>
+          <text user-select="{{true}}">{{row.fields[1].display}}</text>
+        </view>
+      </block>
+      <block wx:else>
+        <view class="detail-row" wx:for="{{part.rows}}" wx:key="id" wx:for-item="row">
+          <view class="ly-sub" wx:if="{{part.rows.length > 1}}">第 {{index + 1}} 行</view>
+          <template is="detailFields" data="{{fields:row.fields}}"/>
+        </view>
+      </block>
+    </view>
+    <view wx:for="{{slots}}" wx:key="code" wx:for-item="slot" class="ly-cells ly-pad">
+      <view class="ly-heading">{{slot.label}}</view>
+      <template is="photoGrid" data="{{images:slot.images,label:slot.label,previews}}"/>
+      <view class="ly-row" wx:for="{{slot.files}}" wx:key="id">
+        <text class="grow">{{item.fileName}}</text>
+        <view wx:if="{{item.previewable}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="preview" data-id="{{item.id}}" data-name="{{item.fileName}}">预览</view>
+      </view>
+    </view>
+    <view wx:for="{{documents}}" wx:key="id" wx:for-item="doc" class="ly-cells ly-pad" id="doc-{{doc.id}}">
+      <view class="ly-heading">
+        <text class="grow">{{doc.title}}</text>
+        <text class="detail-status {{statusTones[doc.status] || ''}}">{{doc.status}}</text>
+      </view>
+      <template is="detailFields" data="{{fields:doc.fields}}"/>
+      <template is="photoGrid" data="{{images:doc.images,label:doc.title,previews}}"/>
+      <view wx:if="{{canViewEvents && doc.key === 'notice' && doc.status === '已通过' && !loading && !stale}}" class="ly-row" role="button" data-id="{{doc.id}}" hover-class="pressed" hover-stay-time="80" bindtap="rectification">
+        <text class="grow">查看整改</text><view class="ly-chev"/>
+      </view>
+      <view class="ly-row" wx:if="{{canDecide && doc.pending && !loading && !stale}}">
+        <view class="ly-link red" data-action="return" data-form="{{doc.id}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="handle">单据不通过</view>
+        <view class="ly-link" data-action="approve" data-form="{{doc.id}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="handle">通过单据</view>
+      </view>
+    </view>
+    <view class="ly-group" wx:if="{{canReview}}">
+      <view class="ly-row" hover-class="pressed" hover-stay-time="80" bindtap="logs" role="button">审批记录<view class="ly-chev"/></view>
+    </view>
+    <view class="ly-foot" wx:if="{{reviewable && !loading && !stale}}">
+      <button class="ly-btn danger-text" data-action="return" bindtap="handle">退回记录</button>
+      <button class="ly-btn" data-action="approve" bindtap="handle">通过每日记录</button>
+    </view>
+    <view class="ly-foot" wx:if="{{editable && !loading && !stale}}">
+      <button class="ly-btn" bindtap="edit">{{returned ? '修改后重新提交' : '继续填写'}}</button>
+    </view>
+  </block>
+</view>
+<ly-feedback id="feedback"/>

@@ -4,6 +4,9 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { hashPassword } from '../auth/password.ts';
+import { MAX_PASSWORD_CHARS } from '../auth/constants.ts';
+import { findCredentialById, updatePasswordHash } from '../data/users.ts';
 import { passwordHashPolicyFrom } from '../auth/config.ts';
 import {
   describeRegionCodes,
@@ -75,6 +78,13 @@ export const createPartyBodySchema = z.object({
   isActive: z.boolean().optional(),
   projectIds: z.array(z.string().uuid()).max(200).optional(),
   firstContact: firstContactSchema.optional(),
+});
+
+// 仅公司侧新建单位时允许为首联系人设置初始密码，其他开户和编辑入口保留原约束。
+const companyCreateSchema = createPartyBodySchema.extend({
+  firstContact: firstContactSchema.extend({
+    initialPassword: z.string().min(8).max(MAX_PASSWORD_CHARS).refine(value => value.trim().length >= 8).optional(),
+  }).optional(),
 });
 
 export const patchPartyBodySchema = z.object({
@@ -301,7 +311,7 @@ export function validateCreditCode(value: string | null, required: boolean): str
     return required ? '建设单位必须填写统一社会信用代码' : null;
   }
   if (!CREDIT_CODE_PATTERN.test(value)) {
-    return '统一社会信用代码格式不正确：须为 18 位字母数字';
+    return '统一社会信用代码须为 18 位数字或大写字母，不含 I、O、S、V、Z';
   }
   return null;
 }
@@ -467,7 +477,7 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
     '/company/parties',
     { config: { access: { permission: 'company.party.manage', scope: 'tenant' } } },
     async (request, reply) => {
-      const body = parseOrReply(createPartyBodySchema, request.body, reply, request.id);
+      const body = parseOrReply(companyCreateSchema, request.body, reply, request.id);
       if (body === undefined) {
         return;
       }
@@ -548,6 +558,15 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
                   passwordHashPolicyFrom(deps.env),
                 );
 
+          const initialPassword = body.firstContact?.initialPassword;
+          if (account && initialPassword !== undefined) {
+            // 只更新本事务刚创建的用户，沿用强制首次改密标志。任一步失败与单位一并回滚。
+            const user = await findCredentialById(tx, account.account.userId);
+            const hash = await hashPassword(initialPassword, passwordHashPolicyFrom(deps.env));
+            if (!user || !await updatePasswordHash(tx, user.id, user.passwordHash, hash)) {
+              throw new Error('首联系人初始密码设置失败');
+            }
+          }
           const saved = await findPartyWithProjects(tx, scope, party.id, party.type);
           return { party: saved, account };
         });
@@ -580,7 +599,9 @@ export function registerPartyRoutes(app: FastifyInstance, deps: PartyRoutesDeps)
             projectIds: [...created.account.account.projectIds],
             accountStatus: 'opened' as const,
           },
-          temporaryPassword: created.account.temporaryPassword,
+          ...(body.firstContact?.initialPassword === undefined
+            ? { temporaryPassword: created.account.temporaryPassword }
+            : {}),
         });
     },
   );

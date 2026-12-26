@@ -16,11 +16,12 @@ export interface PageTransitionProps extends HTMLAttributes<HTMLDivElement> {
  */
 export function PageTransition({ children, className = "", style, ...rest }: PageTransitionProps) {
   const reduced = useReducedMotion()
+  const transitionStyle: CSSProperties = { ...motionVars("normal"), ...style }
 
   return (
     <div
       className={`${reduced ? "" : "motion-page-enter"} ${className}`.trim()}
-      style={{ ...motionVars("normal"), ...style } as CSSProperties}
+      style={transitionStyle}
       data-motion-state={reduced ? "static" : "animated"}
       {...rest}
     >

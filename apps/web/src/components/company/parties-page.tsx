@@ -1,5 +1,10 @@
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { FilterSelect } from "@/components/list/filter-select"
+import { Grid, SearchField, Toolbar } from "@lanyun/ui"
+import { PageHelp } from "@/components/ui/popover"
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
-import { Plus, Users } from "lucide-react"
+import { Pencil, Trash2, Plus, Users } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { AuthorityRegionField } from "@/components/company/authority-region-field"
@@ -82,6 +87,7 @@ interface PartiesPageProps {
   /** 数据源适配器；省略时走公司侧现有 `/company/*` 调用。 */
   readonly api?: PartiesPageApi
   /** 平台参建单位配置；省略时为公司侧参建单位页。 */
+  readonly companyType?: PartyType
   readonly platform?: PartiesPagePlatformConfig
 }
 
@@ -105,12 +111,13 @@ function buildFields(tab: PartyType, platformMode: boolean, isEditing: boolean):
       requiredMessage: "请选择所属公司",
     })
   }
-  fields.push({ id: "name", groupId: "basic", label: "单位名称", required: true })
+  fields.push({ id: "name", groupId: "basic", label: "单位名称", fullWidth: !platformMode && tab === "authority", required: true })
   if (tab === "authority") {
     fields.push({
       id: "region",
       groupId: "basic",
       label: "地区",
+      fullWidth: true,
       type: "custom",
     })
   }
@@ -119,8 +126,9 @@ function buildFields(tab: PartyType, platformMode: boolean, isEditing: boolean):
       id: "creditCode",
       groupId: "basic",
       label: "统一社会信用代码",
+      fullWidth: platformMode,
       required: true,
-      placeholder: "18 位字母数字",
+      placeholder: "18位数字/大写字母，不含 IOSVZ",
     })
   }
   fields.push({ id: "remark", groupId: "basic", label: "备注", type: "textarea" })
@@ -188,10 +196,10 @@ function levelText(level: PartyListItem["level"]): string {
   return "—"
 }
 
-export function PartiesPage({ permissions, api: injectedApi, platform }: PartiesPageProps) {
+export function PartiesPage({ permissions, projects, api: injectedApi, platform, companyType }: PartiesPageProps) {
   const platformMode = platform !== undefined
   const showLegacyContact = platform?.showLegacyContact !== false
-  const fixedType = platform?.fixedType
+  const fixedType = platform?.fixedType ?? companyType
   const fixedLevel = platform?.fixedLevel
   const tenantOptions = useMemo(() => platform?.tenants ?? [], [platform?.tenants])
   const createTenantOptions = useMemo(
@@ -240,6 +248,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
 
   // F-97-11：新增单位时可选首联系人；新建默认只勾首页并显式提交。
   const [firstContactName, setFirstContactName] = useState("")
+  const [firstPassword, setFirstPassword] = useState("")
   const [firstContactPhone, setFirstContactPhone] = useState("")
   const [firstContactAccess, setFirstContactAccess] = useState(1)
   const [firstContactProjectIds, setFirstContactProjectIds] = useState<string[]>([])
@@ -356,6 +365,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     if (!isPartyType(value)) return
     invalidateDetailRequest()
     collapseExpanded()
+    setCredential(null)
     setTab(value)
     setPage(1)
     setActionError(undefined)
@@ -371,8 +381,22 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     setCredential(null)
   }
 
+  const clearSearch = () => {
+    invalidateDetailRequest()
+    collapseExpanded()
+    setSearch("")
+    setSearchInput("")
+    setPage(1)
+  }
+
+  const clearFilters = () => {
+    clearSearch()
+    if (platformMode) handleTenantFilterChange("")
+  }
+
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    invalidateDetailRequest()
     collapseExpanded()
     setSearch(searchInput.trim())
     setPage(1)
@@ -398,6 +422,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     setRegionTouched(false)
     setFirstContactName("")
     setFirstContactPhone("")
+    setFirstPassword("")
     setFirstContactAccess(1)
     setFirstContactProjectIds([])
     setFirstContactError(undefined)
@@ -448,6 +473,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const closeForm = () => {
+    setFirstPassword("")
     formSessionRef.current += 1
     invalidateDetailRequest()
     resetFormProjects()
@@ -457,6 +483,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const handleFormOpenChange = (open: boolean) => {
+    if (!open) setFirstPassword("")
     formSessionRef.current += 1
     if (!open) {
       invalidateDetailRequest()
@@ -499,6 +526,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }
 
   const toggleProject = (projectId: string, checked: boolean) => {
+    if (!checked) setFirstContactProjectIds((current) => current.filter((id) => id !== projectId))
     setSelectedProjectIds((previous) =>
       checked ? [...previous.filter((id) => id !== projectId), projectId] : previous.filter((id) => id !== projectId),
     )
@@ -529,6 +557,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     const name = firstContactName.trim()
     const phone = firstContactPhone.trim()
     if (name.length === 0 && phone.length === 0) {
+      if (firstPassword) return "设置初始密码时请填写首联系人姓名和联系电话"
+      if (firstContactProjectIds.length) return "已选择授权项目，请填写首联系人姓名和联系电话"
       return null
     }
     if (name.length === 0) {
@@ -544,10 +574,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     if (phoneError !== undefined) {
       return phoneError
     }
+    if (firstPassword && firstPassword.trim().length < 8) return "初始密码至少 8 位"
     const allowed = new Set(firstContactProjects.map((project) => project.id))
     return {
       name,
       phone,
+      ...(!platformMode && firstPassword ? { initialPassword: firstPassword } : {}),
       projectIds: firstContactProjectIds.filter((id) => allowed.has(id)),
       ...(formType === "contractor" ? {} : { partyAccess: firstContactAccess }),
     }
@@ -759,7 +791,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         header: "单位名称",
         render: (row) => (
           <div className="flex items-center gap-2">
-            <span className="font-medium text-foreground">{row.name}</span>
+            <span className="line-clamp-2 min-w-0 font-medium text-foreground" title={row.name}>{row.name}</span>
             {row.isActive ? null : <StatusTag status="停用" />}
           </div>
         ),
@@ -769,7 +801,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       base.push({
         id: "tenantName",
         header: "所属公司",
-        render: (row) => row.tenantName ?? "—",
+        render: (row) => <span className="line-clamp-2" title={row.tenantName ?? undefined}>{row.tenantName ?? "—"}</span>,
       })
     }
     if (tab === "authority") {
@@ -778,30 +810,49 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
         { id: "level", header: "级别", render: (row) => levelText(row.level) },
       )
     }
+    if (tab === "contractor") {
+      // 施工人数来自后端按本租户花名册行数的统计；零人时展示 0。
+      base.push({
+        id: "workerCount", header: "施工人数", render: (row) => (
+          <div>
+            <span>{row.workerCount}</span>
+            {!platformMode && row.onSiteCount !== undefined && <div className="ly-footnote text-muted-foreground">今日在场 {row.onSiteCount}</div>}
+          </div>
+        ),
+      })
+    }
+    if (tab === "owner") {
+      base.push({ id: "projectCount", header: "关联项目数", render: (row) => String(row.projectCount) })
+    }
+    if (!platformMode) {
+      base.push({
+        id: "linkedProjects",
+        header: "关联项目",
+        render: (row) => {
+          const names = row.projectIds.map((id) =>
+            projects.find((project) => project.id === id)?.name ?? "未在当前项目列表",
+          ).join("、")
+          return <span className="line-clamp-2" title={names}>{names || "未关联"}</span>
+        },
+      })
+    }
     // 平台名册不返回信用代码，建设单位页仅在公司侧显示该列。
     if (tab === "owner" && !platformMode) {
       base.push({ id: "creditCode", header: "信用代码", render: (row) => row.creditCode ?? "—" })
     }
-    if (tab === "contractor") {
-      // 施工人数来自后端按本租户花名册行数的统计；零人时展示 0。
-      base.push({ id: "workerCount", header: "施工人数", render: (row) => String(row.workerCount) })
-    }
     if (showLegacyContact) {
       base.push(
-        { id: "contactName", header: "旧联系人", render: (row) => row.contactName ?? "—" },
+        { id: "contactName", header: "旧联系人", className: "w-20", render: (row) => row.contactName ?? "—" },
         { id: "contactPhone", header: "旧联系方式", render: (row) => row.contactPhone ?? "—" },
       )
-    }
-    if (tab === "owner") {
-      base.push({ id: "projectCount", header: "关联项目数", render: (row) => String(row.projectCount) })
     }
     base.push({
       id: "accounts",
       header: "联系人账号",
       render: (row) => (
         <Button
-          variant="ghost"
-          size="sm"
+          variant="outline"
+          size="xs"
           aria-expanded={expanded?.party.id === row.id}
           onClick={() => toggleExpanded(row)}
         >
@@ -813,6 +864,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
     base.push({
       id: "actions",
       header: "单位操作",
+      className: canManage ? "w-28" : "w-20",
       render: (row) => (
         <div className="flex items-center gap-2">
           {canManage ? (
@@ -828,30 +880,31 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             <StatusTag status={row.isActive ? "启用" : "停用"} />
           )}
           {canManage ? (
-            <>
+            <ActionMenu>
               {canEditParty ? (
-                <Button variant="ghost" size="sm" onClick={() => void openEdit(row)}>
+                <Button variant="outline" size="xs" onClick={() => void openEdit(row)}>
+                  <Pencil className="size-3.5" aria-hidden="true" />
                   编辑
                 </Button>
               ) : null}
               <Button
-                variant="ghost"
-                size="sm"
-                className="text-destructive"
+                variant="outline"
+                size="xs"
                 onClick={() => {
                   setDeleteTarget(row)
                   setDeleteError(undefined)
                 }}
               >
+                <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
                 删除
               </Button>
-            </>
+            </ActionMenu>
           ) : null}
         </div>
       ),
     })
     return base
-  }, [canEditParty, canManage, expanded?.party.id, platformMode, showLegacyContact, tab])
+  }, [canEditParty, canManage, expanded?.party.id, platformMode, projects, showLegacyContact, tab])
 
   const formType = editing?.type ?? fixedType ?? tab
   const isEditing = editing !== null
@@ -877,60 +930,74 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
   }[formProjectsState]
   const typeLabel = TABS.find((item) => item.value === tab)?.label ?? ""
   const platformHeading = fixedType === "authority" ? `${levelText(fixedLevel ?? null)}${typeLabel}` : typeLabel
-  const pageHeading = platformMode ? platformHeading : "参建单位"
+  const pageHeading = platformMode ? platformHeading : companyType ? `${typeLabel}管理` : "参建单位"
   const pageDescription = platformMode
     ? fixedType === "authority"
       ? "按所属公司维护主管部门资料与联系人账号；三个入口分别对应省、市、区级。"
       : `按所属公司维护${typeLabel}资料与联系人账号；项目授权只能选择所属公司已有项目。`
-    : "按主管部门、建设单位、施工单位分类维护单位资料与项目关联。"
+    : companyType ? `维护${typeLabel}资料、联系人账号和关联项目。` : "按主管部门、建设单位、施工单位分类维护单位资料与项目关联。"
 
   return (
-    <div className="mx-auto flex max-w-[1080px] flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold text-foreground">{pageHeading}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{pageDescription}</p>
-      </div>
+    <div className="cspms-page flex w-full flex-col gap-4">
+      <h2 className="sr-only">{pageHeading}</h2>
 
       <Tabs value={tab} onValueChange={handleTabChange}>
-        {platformMode ? null : (
-          <TabsList variant="line" aria-label="参建单位分类">
-            {TABS.map((item) => (
-              <TabsTrigger key={item.value} value={item.value}>
-                {item.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        )}
         <TabsContent value={tab} className="mt-4">
           <ListPage
+            primaryColumn="name"
             loadState={loadState}
             columns={columns}
             rows={items}
+            onRowOpen={toggleExpanded}
             pagination={{
               total,
               page,
               pageSize: PAGE_SIZE,
               onPageChange: handlePageChange,
             }}
+            appliedFilters={{
+              onClear: clearFilters,
+              items: [
+                {
+                  label: "所属公司",
+                  value: tenantOptions.find((tenant) => tenant.id === tenantFilter)?.name,
+                  remove: () => handleTenantFilterChange(""),
+                },
+                {
+                  label: "单位名称",
+                  value: search,
+                  remove: clearSearch,
+                },
+              ],
+            }}
             filters={
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <form className="flex items-center gap-2" onSubmit={handleSearch}>
-                    <Input
-                      aria-label="按单位名称筛选"
-                      placeholder="输入单位名称"
-                      value={searchInput}
-                      onChange={(event) => setSearchInput(event.target.value)}
-                      className="w-56"
-                    />
-                    <Button type="submit" variant="outline" size="sm">
-                      筛选
+              <Toolbar className="page-toolbar"
+                actions={<>
+                  <PageHelp>{pageDescription}</PageHelp>
+                  {canManage ? (
+                    <Button size="sm" onClick={openCreate}>
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      {fixedType ? `新增${typeLabel}` : "新增参建单位"}
                     </Button>
-                  </form>
+                  ) : null}
+                </>}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {fixedType ? null : (
+                    <TabsList aria-label="参建单位分类">
+                      {TABS.map((item) => (
+                        <TabsTrigger key={item.value} value={item.value}>
+                          {item.label}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  )}
                   {platformMode ? (
-                    <Select<string>
+                    <FilterSelect
+                      aria-label="按所属公司筛选"
+                      className="w-56"
                       value={tenantFilter.length === 0 ? "all" : tenantFilter}
-                      items={[
+                      options={[
                         { value: "all", label: "全部公司" },
                         ...tenantOptions.map((tenant) => ({
                           value: tenant.id,
@@ -940,33 +1007,20 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                       onValueChange={(value) =>
                         handleTenantFilterChange(value === null || value === "all" ? "" : value)
                       }
-                    >
-                      <SelectTrigger aria-label="按所属公司筛选" className="w-56">
-                        <SelectValue>
-                          {tenantFilter.length === 0
-                            ? "全部公司"
-                            : (tenantOptions.find((tenant) => tenant.id === tenantFilter)?.name ??
-                              "全部公司")}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">全部公司</SelectItem>
-                        {tenantOptions.map((tenant) => (
-                          <SelectItem key={tenant.id} value={tenant.id}>
-                            {tenant.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    />
                   ) : null}
+                  <form className="flex items-center gap-2" onSubmit={handleSearch}>
+                    <SearchField
+                      aria-label="按单位名称筛选"
+                      placeholder="输入单位名称"
+                      value={searchInput}
+                      onChange={(event) => setSearchInput(event.target.value)}
+                      className="w-56"
+                    />
+                    <FilterActions onReset={clearFilters} />
+                  </form>
                 </div>
-                {canManage ? (
-                  <Button size="sm" onClick={openCreate}>
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    {platformMode ? `新增${typeLabel}` : "新增参建单位"}
-                  </Button>
-                ) : null}
-              </div>
+              </Toolbar>
             }
             onRetry={refresh}
             emptyTitle="暂无数据"
@@ -976,15 +1030,16 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
           {expanded !== null ? (
             <div className="mt-3">
               {expanded.loading ? (
-                <p className="rounded-xl border border-input p-4 text-xs text-muted-foreground">
+                <p className="rounded-xl border border-input p-4 ly-footnote text-muted-foreground">
                   正在加载「{expanded.party.name}」的联系人账号…
                 </p>
               ) : expanded.detail === null ? (
-                <p role="alert" className="rounded-xl border border-input p-4 text-xs text-destructive">
+                <p role="alert" className="rounded-xl border border-input p-4 ly-footnote text-destructive">
                   {expanded.error ?? "联系人账号暂时无法显示，请稍后重试。"}
                 </p>
               ) : (
                 <PartyAccountList
+                  key={expanded.party.id}
                   partyId={expanded.party.id}
                   tenantId={expanded.party.tenantId}
                   partyType={expanded.party.type}
@@ -1002,7 +1057,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             </div>
           ) : null}
           {actionError ? (
-            <p role="alert" className="mt-2 text-xs text-destructive">
+            <p role="alert" className="mt-2 ly-footnote text-destructive">
               {actionError}
             </p>
           ) : null}
@@ -1017,26 +1072,25 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             ? `新增${platformMode ? platformHeading : typeLabel}`
             : "编辑参建单位"
         }
-        description={platformMode && !isEditing ? "显式选择所属公司后维护单位资料与联系人账号。" : "单位资料与项目关联。"}
+        description={platformMode && !isEditing ? "请先选择所属公司。" : undefined}
         groups={formGroups}
         fields={formFields}
         values={values}
         onFieldChange={handleFieldChange}
         dirty={dirty}
         onCancel={closeForm}
-        onDraft={() => undefined}
+        submitError={formError}
         onSave={handleSave}
-        hideDraftAction={platformMode}
         disableSubmit={!isEditing && formRequiresProjects && formProjectsState !== "ready"}
         renderField={(field, context) => {
           if (field.id === "tenant" && platformMode) {
             if (editing !== null) {
               const tenantName = editing.tenantName ??
                 tenantOptions.find((tenant) => tenant.id === editing.tenantId)?.name
-              return <Input id={context.fieldId} value={tenantName ?? editing.tenantId ?? ""} readOnly />
+              return <Input id={context.fieldId} value={tenantName ?? "所属公司暂不可用"} readOnly />
             }
             return (
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <Select<string>
                   value={formTenantId.length === 0 ? "none" : formTenantId}
                   items={[
@@ -1052,6 +1106,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                 >
                   <SelectTrigger
                     id={context.fieldId}
+                    className="w-full"
                     aria-label="所属公司"
                     aria-required="true"
                     aria-invalid={context.invalid}
@@ -1090,12 +1145,12 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       >
         <div className="space-y-3">
           {formProjectsState === "loading" ? (
-            <p className="text-xs text-muted-foreground">正在加载当前公司项目…</p>
+            <p className="ly-footnote text-muted-foreground">正在加载当前公司项目…</p>
           ) : null}
           {formProjectsState === "error" ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input p-3 text-xs text-destructive"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input p-3 ly-footnote text-destructive"
             >
               <span>{formProjectsError ?? "当前公司项目加载失败，请稍后重试。"}</span>
               <Button
@@ -1108,24 +1163,42 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               </Button>
             </div>
           ) : null}
-          {formError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {formError}
-            </p>
+          {projectSelectable ? (
+            <fieldset className="space-y-2">
+              <legend className="ly-body font-medium text-foreground">关联项目</legend>
+              <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
+                {projectOptionsMessage !== undefined ? (
+                  <p className="ly-footnote text-muted-foreground">{projectOptionsMessage}</p>
+                ) : formProjects.length === 0 ? (
+                  <p className="ly-footnote text-muted-foreground">当前公司暂无可关联项目。</p>
+                ) : (
+                  formProjects.map((project) => (
+                    <label key={project.id} className="flex items-center gap-2 ly-body">
+                      <Checkbox
+                        checked={selectedProjectIds.includes(project.id)}
+                        aria-label={`关联项目 ${formatCompanyProjectOption(project)}`}
+                        onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
+                      />
+                      <span>{formatCompanyProjectOption(project)}</span>
+                    </label>
+                  ))
+                )}
+              </div>
+            </fieldset>
           ) : null}
           {editing === null ? (
-            <fieldset className="space-y-3 rounded-lg border border-dashed border-input p-3">
-              <legend className="px-1 text-sm font-medium text-foreground">首联系人（可选）</legend>
-              <p className="text-xs text-muted-foreground">
-                填写首联系人后，单位与登录账号在同一事务开户；姓名与联系电话需同时填写，缺一项不提交。
+            <fieldset className="cspms-form-section space-y-3">
+              <legend className="px-1 ly-body font-medium text-foreground">首联系人（可选）</legend>
+              <p className="ly-footnote text-muted-foreground">
+                填写姓名和联系电话可同时开通登录账号。请勾选该联系人可访问的项目。
               </p>
               {firstContactError !== undefined ? (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="ly-footnote text-destructive">
                   {firstContactError}
                 </p>
               ) : null}
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
+              <Grid min={208} className="cspms-field-grid">
+                <div className="space-y-1">
                   <Label htmlFor="first-contact-name">首联系人姓名</Label>
                   <Input
                     id="first-contact-name"
@@ -1138,7 +1211,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                     }}
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <Label htmlFor="first-contact-phone">首联系人联系电话</Label>
                   <Input
                     id="first-contact-phone"
@@ -1152,19 +1225,37 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                     }}
                   />
                 </div>
-              </div>
+              </Grid>
+              {!platformMode && (
+                <div className="space-y-1">
+                  <Label htmlFor="first-contact-password">首联系人初始密码</Label>
+                  <Input
+                    id="first-contact-password"
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={256}
+                    placeholder="至少 8 位，留空自动生成，首次登录须修改"
+                    value={firstPassword}
+                    onChange={(event) => {
+                      setFirstPassword(event.currentTarget.value)
+                      setFirstContactError(undefined)
+                      setDirty(true)
+                    }}
+                  />
+                </div>
+              )}
               {formType === "contractor" ? null : (
                 <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium text-foreground">首联系人访问位</legend>
+                  <legend className="ly-body font-medium text-foreground">首联系人访问权限</legend>
                   <div className="flex flex-wrap gap-4">
                     {[
                       { bit: 1, label: "首页" },
                       { bit: 2, label: "资料归档" },
                       { bit: 4, label: "事件提醒" },
                     ].map((option) => (
-                      <label key={option.bit} className="flex items-center gap-2 text-sm">
+                      <label key={option.bit} className="flex items-center gap-2 ly-body">
                         <Checkbox
-                          aria-label={`首联系人访问位 ${option.label}`}
+                          aria-label={`首联系人访问权限 ${option.label}`}
                           checked={(firstContactAccess & option.bit) !== 0}
                           onCheckedChange={(checked) =>
                             toggleFirstContactAccess(option.bit, checked === true)
@@ -1177,17 +1268,23 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                 </fieldset>
               )}
               <fieldset className="space-y-2">
-                <legend className="text-sm font-medium text-foreground">首联系人项目</legend>
+                <legend className="ly-body font-medium text-foreground">首联系人项目</legend>
+                {!platformMode && tab !== "authority" && firstContactProjects.length > 0 && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    setFirstContactProjectIds(firstContactProjects.map((item) => item.id))
+                    setDirty(true)
+                  }}>授权全部已选项目</Button>
+                )}
                 <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
                   {projectOptionsMessage !== undefined ? (
-                    <p className="text-xs text-muted-foreground">{projectOptionsMessage}</p>
+                    <p className="ly-footnote text-muted-foreground">{projectOptionsMessage}</p>
                   ) : firstContactProjects.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
+                    <p className="ly-footnote text-muted-foreground">
                       {formProjects.length === 0 ? "当前公司暂无可选项目。" : "请先在上方选择关联项目。"}
                     </p>
                   ) : (
                     firstContactProjects.map((project) => (
-                      <label key={project.id} className="flex items-center gap-2 text-sm">
+                      <label key={project.id} className="flex items-center gap-2 ly-body">
                         <Checkbox
                           aria-label={`首联系人项目 ${formatCompanyProjectOption(project)}`}
                           checked={firstContactProjectIds.includes(project.id)}
@@ -1203,33 +1300,10 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
               </fieldset>
             </fieldset>
           ) : null}
-          {projectSelectable ? (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-foreground">关联项目</legend>
-              <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
-                {projectOptionsMessage !== undefined ? (
-                  <p className="text-xs text-muted-foreground">{projectOptionsMessage}</p>
-                ) : formProjects.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">当前公司暂无可关联项目。</p>
-                ) : (
-                  formProjects.map((project) => (
-                    <label key={project.id} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={selectedProjectIds.includes(project.id)}
-                        aria-label={`关联项目 ${formatCompanyProjectOption(project)}`}
-                        onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
-                      />
-                      <span>{formatCompanyProjectOption(project)}</span>
-                    </label>
-                  ))
-                )}
-              </div>
-            </fieldset>
-          ) : null}
           {!isEditing ? (
             <>
-              <div className="flex items-center justify-between rounded-lg border border-input px-3 py-2">
-                <span className="text-sm">启用该单位</span>
+              <div className="cspms-form-section flex items-center justify-between">
+                <span className="ly-body">启用该单位</span>
                 <Switch
                   aria-label="启用该单位"
                   checked={formActive}
@@ -1239,7 +1313,7 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
                   }}
                 />
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="ly-footnote text-muted-foreground">
                 停用后该单位所有联系人账号会立即退出登录；重新启用不会自动恢复联系人账号与项目岗位。
               </p>
             </>
@@ -1250,13 +1324,13 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       <Dialog
         open={deactivateTarget !== null}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !deactivating) {
             setDeactivateTarget(null)
             setDeactivateError(undefined)
           }
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>停用参建单位？</DialogTitle>
             <DialogDescription>
@@ -1264,13 +1338,14 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             </DialogDescription>
           </DialogHeader>
           {deactivateError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {deactivateError}
             </p>
           ) : null}
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={deactivating}
               onClick={() => {
                 setDeactivateTarget(null)
                 setDeactivateError(undefined)
@@ -1278,8 +1353,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             >
               取消
             </Button>
-            <Button variant="destructive" disabled={deactivating} onClick={() => void confirmDeactivate()}>
-              {deactivating ? "停用中…" : "确认停用"}
+            <Button loading={deactivating} variant="default" onClick={() => void confirmDeactivate()}>
+              确认停用
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1288,13 +1363,13 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
-          if (!open) {
+          if (!open && !deleting) {
             setDeleteTarget(null)
             setDeleteError(undefined)
           }
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>删除参建单位？</DialogTitle>
             <DialogDescription>
@@ -1302,13 +1377,14 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             </DialogDescription>
           </DialogHeader>
           {deleteError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {deleteError}
             </p>
           ) : null}
           <DialogFooter>
             <Button
               variant="outline"
+              disabled={deleting}
               onClick={() => {
                 setDeleteTarget(null)
                 setDeleteError(undefined)
@@ -1316,8 +1392,8 @@ export function PartiesPage({ permissions, api: injectedApi, platform }: Parties
             >
               取消
             </Button>
-            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
-              {deleting ? "删除中…" : "确认删除"}
+            <Button loading={deleting} variant="default" onClick={() => void confirmDelete()}>
+              确认删除
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,3 +1,4 @@
+import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { useEffect, useMemo, useState } from "react"
 import { Upload } from "lucide-react"
 
@@ -58,6 +59,10 @@ export function PlatformKnowledgeUploadDialog({
   api,
   onUploaded,
 }: PlatformKnowledgeUploadDialogProps) {
+  const folderOptions = folders.map((folder) => ({
+    value: folder.code,
+    label: folder.code === "kb270" ? `${folder.name} · 全部公司可见` : folder.name,
+  }))
   const initialFolderCode = useMemo(() => {
     const current = folders.find((folder) => folder.code === defaultFolderCode)
     return current?.code ?? folders[0]?.code ?? ""
@@ -69,6 +74,13 @@ export function PlatformKnowledgeUploadDialog({
   const [error, setError] = useState<string | undefined>()
   const [submitError, setSubmitError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
+  const { requestClose, discardDialog } = useFormDismiss({
+    open,
+    dirty: file !== null || fileName !== "" || folderCode !== initialFolderCode,
+    busy: submitting,
+    onClose: () => onOpenChange(false),
+  })
+
 
   useEffect(() => {
     if (!open) return
@@ -104,6 +116,7 @@ export function PlatformKnowledgeUploadDialog({
     }
     const trimmedName = fileName.trim()
     if (trimmedName.length < 1 || trimmedName.length > 120) {
+      document.getElementById("platform-knowledge-upload-name")?.focus()
       setError("文件名称长度须在 1～120 字")
       return
     }
@@ -133,21 +146,21 @@ export function PlatformKnowledgeUploadDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+    <Dialog open={open} onOpenChange={(next) => { if (!next) requestClose() }}>
+      <DialogContent kind="form">
         <DialogHeader>
           <DialogTitle>文档上传</DialogTitle>
           <DialogDescription>
-            上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。
+            每次上传一个文件，上传时间由系统记录。
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="platform-knowledge-upload-folder">归档路径</Label>
+        <div className="cspms-form-section space-y-3">
+          <div className="space-y-1">
+            <Label data-required htmlFor="platform-knowledge-upload-folder">归档路径</Label>
             <Select<string>
               value={folderCode}
-              items={folders.map((folder) => ({ value: folder.code, label: folder.name }))}
+              items={folderOptions}
               onValueChange={(value) => setFolderCode(value ?? "")}
             >
               <SelectTrigger
@@ -158,33 +171,35 @@ export function PlatformKnowledgeUploadDialog({
                 <SelectValue placeholder="请选择归档目录" />
               </SelectTrigger>
               <SelectContent>
-                {folders.map((folder) => (
-                  <SelectItem key={folder.code} value={folder.code}>
-                    {folder.name}
+                {folderOptions.map((folder) => (
+                  <SelectItem key={folder.value} value={folder.value}>
+                    {folder.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="platform-knowledge-upload-file">文件</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="platform-knowledge-upload-file">文件</Label>
             <Input
               id="platform-knowledge-upload-file"
+              aria-required
               type="file"
               accept={ACCEPT_ATTRIBUTE}
               disabled={submitting}
               onChange={(event) => handleFileChange(event.target.files?.[0] ?? null)}
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="ly-footnote text-muted-foreground">
               允许 {KNOWLEDGE_ALLOWED_EXTENSION_LIST}，单个不超过 50 MiB。
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="platform-knowledge-upload-name">文件名</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="platform-knowledge-upload-name">文件名</Label>
             <Input
               id="platform-knowledge-upload-name"
+              aria-required
               value={fileName}
               placeholder="请输入文件名"
               disabled={submitting}
@@ -194,18 +209,18 @@ export function PlatformKnowledgeUploadDialog({
         </div>
 
         {error ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="ly-footnote text-destructive" role="alert">
             {error}
           </p>
         ) : null}
         {submitError ? (
-          <p className="text-xs text-destructive" role="alert">
+          <p className="ly-footnote text-destructive" role="alert">
             {submitError}
           </p>
         ) : null}
 
         <DialogFooter>
-          <Button variant="ghost" type="button" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" type="button" onClick={requestClose}>
             取消
           </Button>
           <Button type="button" onClick={() => void handleSubmit()} disabled={submitting}>
@@ -213,6 +228,7 @@ export function PlatformKnowledgeUploadDialog({
             上传
           </Button>
         </DialogFooter>
+        {discardDialog}
       </DialogContent>
     </Dialog>
   )

@@ -62,8 +62,8 @@ function validateReplyDate(value: ReplyDateValue, context: z.RefinementCtx): voi
 const periodShape = {
   topic: textField(),
   organizer: textField(),
-  checkUnit: textField(),
-  inspectors: textField(),
+  checkUnit: textField().optional(),
+  inspectors: textField().optional(),
   checkDate: dateField(),
   problems: tableField(problemColumns, { maxRows: 20 }),
   replyDate: optionalDateField(),
@@ -86,7 +86,7 @@ const externalSchema = z
     category: selectField(CHECK_CATEGORY_VALUES),
     checkUnit: textField(),
     checkDate: dateField(),
-    record: longTextField(),
+    record: longTextField().optional(),
     replyDate: optionalDateField(),
     handling: optionalTextField(),
   })
@@ -105,7 +105,7 @@ const migrantWorkerSchema = z
 
 /**
  * F-73 外部检查专用上传（立达前端源码核对的键名、标签与目录）。
- * 立达未限张数，我方口径沿用记录图片上限 9 张。
+ * 图片按文件逐张校验，不限制张数。
  * - 外部检查记录进 f99（立达目录名「外部检查记录」，新增与编辑页一致）；
  * - 检查签到表及人员照片按立达不归档。
  */
@@ -114,14 +114,14 @@ const EXTERNAL_UPLOADS: readonly DailyRecordUploadField[] = [
     code: 'external_check_record',
     label: '上传外部检查记录',
     kind: 'image',
-    max: 9,
+    max: Number.POSITIVE_INFINITY,
     archiveFolderCode: 'f99',
   },
   {
     code: 'sign_in_photos',
     label: '上传检查签到表及人员照片',
     kind: 'image',
-    max: 9,
+    max: Number.POSITIVE_INFINITY,
     archiveFolderCode: null,
   },
 ];

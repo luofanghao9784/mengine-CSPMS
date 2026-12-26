@@ -1,3 +1,4 @@
+import { cn } from "cn"
 import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react"
 
 import { createFrameLoop } from "./frame-loop"
@@ -88,7 +89,7 @@ const Magnet = ({
       inner.style.transform =
         Math.abs(current.x) < 0.05 && Math.abs(current.y) < 0.05
           ? ""
-          : `translate3d(${current.x.toFixed(2)}px, ${current.y.toFixed(2)}px, 0)`
+          : `translate3d(${current.x}px, ${current.y}px, 0)`
       return moving
     })
 
@@ -119,8 +120,8 @@ const Magnet = ({
   }, [padding, maxOffset, strength, duration, reduced, disabled])
 
   return (
-    <div ref={wrapperRef} className={className} style={{ display: "inline-block", ...style }} {...rest}>
-      <div ref={innerRef} className={innerClassName} style={{ willChange: "transform" }}>
+    <div ref={wrapperRef} className={cn("inline-block", className)} style={style} {...rest}>
+      <div ref={innerRef} className={cn("will-change-transform", innerClassName)}>
         {children}
       </div>
     </div>

@@ -1,3 +1,5 @@
+import { formattingSchema } from '../data/formatting.ts';
+import { RECORD_ATTACHMENT_MAX_FILES, RecordAttachmentError } from '../data/record-attachments.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
@@ -40,6 +42,8 @@ const textSchema = z.string().trim().max(2000).nullish();
 const createBodySchema = z
   .object({
     action: z.enum(['draft', 'submit']),
+    formatting: formattingSchema.optional(),
+    fileIds: z.array(z.string().uuid()).max(RECORD_ATTACHMENT_MAX_FILES).optional(),
     periodStart: dateSchema,
     periodEnd: dateSchema,
     progressCompleted: textSchema,
@@ -61,6 +65,8 @@ const createBodySchema = z
 const patchBodySchema = z
   .object({
     action: z.enum(['draft', 'submit']).optional(),
+    formatting: formattingSchema.optional(),
+    fileIds: z.array(z.string().uuid()).max(RECORD_ATTACHMENT_MAX_FILES).optional(),
     periodStart: dateSchema.optional(),
     periodEnd: dateSchema.optional(),
     progressCompleted: textSchema,
@@ -84,6 +90,7 @@ const listQuerySchema = z
     from: dateSchema.optional(),
     to: dateSchema.optional(),
     status: z.enum(WEEKLY_REPORT_STATUSES).optional(),
+    view: z.enum(['reported', 'mineReturned']).optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
   })
@@ -185,7 +192,7 @@ function textPatchFrom(
   body: Partial<Record<keyof WeeklyReportTextFields, string | null | undefined>>,
 ): Partial<WeeklyReportTextFields> {
   const patch: { -readonly [K in keyof WeeklyReportTextFields]?: string | null } = {};
-  const keys = Object.keys(body) as (keyof WeeklyReportTextFields)[];
+  const keys = Object.keys(textFieldsFrom(body)) as (keyof WeeklyReportTextFields)[];
   for (const key of keys) {
     const value = body[key];
     if (value !== undefined) {
@@ -208,6 +215,10 @@ function handleWeeklyReportError(
   reply: FastifyReply,
   requestId: string,
 ): boolean {
+  if (error instanceof RecordAttachmentError) {
+    sendError(reply, requestId, 400, ERROR_CODES.recordAttachmentInvalid, error.message);
+    return true;
+  }
   if (!(error instanceof WeeklyReportError)) {
     return false;
   }
@@ -314,6 +325,8 @@ export function registerWeeklyReportRoutes(
           from: query.from,
           to: query.to,
           status: query.status,
+          reported: query.view === 'reported',
+          returnedTo: query.view === 'mineReturned' ? request.access?.userId : undefined,
           page: query.page,
           pageSize: query.pageSize,
         });
@@ -387,6 +400,8 @@ export function registerWeeklyReportRoutes(
       const created = await runWithDb(request, reply, async (db) => {
         const scope = projectScopeOf(request);
         return createWeeklyReport(db, scope, {
+          formatting: body.formatting,
+          fileIds: body.fileIds,
           periodStart: body.periodStart,
           periodEnd: body.periodEnd,
           status: body.action === 'submit' ? 'submitted' : 'draft',
@@ -430,6 +445,8 @@ export function registerWeeklyReportRoutes(
       const updated = await runWithDb(request, reply, async (db) => {
         const scope = projectScopeOf(request);
         return updateWeeklyReport(db, scope, params.wid, {
+          formatting: body.formatting,
+          fileIds: body.fileIds,
           periodStart: body.periodStart,
           periodEnd: body.periodEnd,
           action: body.action,

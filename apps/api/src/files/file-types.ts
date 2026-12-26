@@ -13,7 +13,7 @@ export const ARCHIVE_EXTENSION_MIME: Readonly<Record<ArchiveFileExtension, strin
   jpg: 'image/jpeg',
 };
 
-/** 预览仅对 PDF、JPG 开放。 */
+/** 仅 PDF、JPG 可直接预览原件，Office 文件只提供转换后的正文。 */
 export const ARCHIVE_PREVIEW_EXTENSIONS = ['pdf', 'jpg'] as const satisfies readonly ArchiveFileExtension[];
 
 const HEADER_BY_EXTENSION: Readonly<Record<ArchiveFileExtension, readonly number[]>> = {

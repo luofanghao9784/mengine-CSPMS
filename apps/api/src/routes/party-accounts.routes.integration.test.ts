@@ -233,6 +233,38 @@ async function countRows(
 describe('需要真实数据库：F-97-9 联系人开户与资料编辑', () => {
   registerDatabaseSuite('联系人开户与资料编辑', (database: DatabaseSuite) => {
     it(
+      '三类单位首联系人可指定初始密码，不回显且首次登录仍需改密',
+      async () => {
+        await withAccountsApp(database, 'custom_first', async ({ handle, fixture, logs }) => {
+          const { tenantA } = fixture;
+          const token = await loginToken(handle.app, tenantA.ownerPhone);
+          for (const type of ['owner', 'contractor', 'authority']) {
+            const phone = nextUniqueTestPhone();
+            const initialPassword = `测试-${crypto.randomUUID()}`;
+            const created = await createPartyWithFirstContact(handle, token, tenantA.tenantId, {
+              type,
+              name: `（测试）开户-${type}`,
+              ...(type === 'owner' ? { creditCode: VALID_CREDIT_CODE } : {}),
+              ...(type === 'authority' ? {} : { projectIds: [tenantA.projectAId] }),
+              firstContact: {
+                name: '（测试）首联系人',
+                phone,
+                initialPassword,
+                projectIds: [tenantA.projectAId],
+                ...(type === 'contractor' ? {} : { partyAccess: 1 }),
+              },
+            });
+            expect(created).not.toHaveProperty('temporaryPassword');
+            expect(JSON.stringify(created)).not.toContain(initialPassword);
+            expect((await loginWithPassword(handle, phone, initialPassword)).mustChangePassword).toBe(true);
+            expect(logs.join('')).not.toContain(initialPassword);
+          }
+        });
+      },
+      DATABASE_INTEGRATION_TIMEOUT_MS,
+    );
+
+    it(
       '新单位+首联系人一次开户；口令只展示一次；首登强制改密后只见所选项目',
       async () => {
         await withAccountsApp(database, 'open', async ({ db, handle, fixture, logs }) => {

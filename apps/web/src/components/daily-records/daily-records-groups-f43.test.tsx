@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -71,6 +72,7 @@ describe("F-43 前端分组注册表", () => {
 
     const construction = findRecordSubType("payment_claim", "construction_payment")
     expect(construction?.fields.map((field) => [field.id, field.type, field.required])).toEqual([
+      ["contractFileId", "text", false],
       ["requestUnit", "text", true],
       ["totalInvestment", "decimal", false],
       ["contractAmount", "decimal", true],
@@ -82,7 +84,8 @@ describe("F-43 前端分组注册表", () => {
       ["paymentRatio", "percent", true],
       ["payableAmount", "decimal", false],
       ["actualPaidAmount", "decimal", true],
-      ["supervisorOpinion", "textarea", true],
+      ["supervisorOpinion", "textarea", false],
+      ["notes", "text", false],
     ])
     expect(construction?.fields.find((field) => field.id === "periodNo")).toMatchObject({ min: 1 })
     expect(construction?.fields.find((field) => field.id === "contractAmount")).toMatchObject({
@@ -138,6 +141,7 @@ describe("F-43 前端分组注册表", () => {
       "subject",
       "content",
       "notes",
+      "replyRequired",
       "replied",
       "replyStatus",
     ])
@@ -193,6 +197,7 @@ describe("F-43 新分组表单", () => {
     const harness = createApi()
     await renderPage(harness.api)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "工程款支付及索赔" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
@@ -235,6 +240,7 @@ describe("F-43 新分组表单", () => {
     const harness = createApi()
     await renderPage(harness.api)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "工程款支付及索赔" }))
     await user.click(screen.getByRole("tab", { name: "工期索赔" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -246,14 +252,14 @@ describe("F-43 新分组表单", () => {
     fireEvent.change(screen.getByLabelText(/索赔事由/u), { target: { value: "工期索赔事由（测试）" } })
     fireEvent.change(screen.getByLabelText(/监理审核意见/u), { target: { value: "同意（测试）" } })
     fireEvent.change(screen.getByLabelText(/审批日期/u), { target: { value: "2026-11-19" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent("审批日期不得早于索赔时间")
     expect(harness.create).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText(/审批日期/u), { target: { value: "2026-11-25" } })
     fireEvent.change(screen.getByLabelText(/审批工期/u), { target: { value: "8" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -278,6 +284,7 @@ describe("F-43 新分组表单", () => {
     const harness = createApi()
     await renderPage(harness.api)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "工程单据" }))
     await user.click(screen.getByRole("tab", { name: "工程签证" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -310,18 +317,20 @@ describe("F-43 新分组表单", () => {
   it("总结：长文本必填项全部提交", async () => {
     const user = userEvent.setup()
     const harness = createApi()
-    await renderPage(harness.api)
+    render(<DailyRecordsPage projectId="demo-pid-001" projectName="演示项目-甲（测试）" permissions={OWN_PERMISSIONS} api={harness.api} />)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "其他/工作记录及总结" }))
     await user.click(screen.getByRole("tab", { name: "总结" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
+    expect(screen.getByLabelText(/项目名/u)).toHaveValue("演示项目-甲（测试）")
     fireEvent.change(screen.getByLabelText(/项目名/u), { target: { value: "演示项目-甲（测试）" } })
     fireEvent.change(screen.getByLabelText(/项目监理机构/u), { target: { value: "演示监理项目部（测试）" } })
     fireEvent.change(screen.getByLabelText(/建设工程监理合同履约情况/u), { target: { value: "合同履约情况：正常（测试）" } })
     fireEvent.change(screen.getByLabelText(/监理工作成效/u), { target: { value: "监理工作成效：质量安全受控（测试）" } })
     fireEvent.change(screen.getByLabelText(/监理工作中发现的问题及处理情况/u), { target: { value: "问题处理情况：已闭环（测试）" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
@@ -362,12 +371,13 @@ describe("F-43 新分组表单", () => {
     })
     await renderPage(createApi([row]).api)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "工程款支付及索赔" }))
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看记录" })
     expect(within(dialog).getByText("请款单位")).toBeInTheDocument()
     expect(within(dialog).getByText("演示施工单位-甲（测试）")).toBeInTheDocument()
-    expect(within(dialog).getByText("15000000.00 元")).toBeInTheDocument()
+    expect(within(dialog).getByText("¥15,000,000.00")).toBeInTheDocument()
     expect(within(dialog).getByText("80.00%")).toBeInTheDocument()
   })
 })

@@ -9,8 +9,8 @@ import { LoginPage } from "@/components/auth/login-page"
 export function LoginGallerySection() {
   return (
     <section id="login" className="rounded-xl bg-card p-6 ring-1 ring-foreground/10">
-      <h2 className="text-base font-semibold text-foreground">登录页（F-10）</h2>
-      <p className="mt-1 text-xs text-muted-foreground">
+      <h2 className="ly-headline font-semibold text-foreground">登录页（F-10）</h2>
+      <p className="mt-1 ly-footnote text-muted-foreground">
         点阵背景 + 逐字标题 + 扫光标签 + 磁吸按钮；不发请求、不预填账号、不存密码。
         提交回调只在本页打一行日志，便于观察校验与加载态。
       </p>

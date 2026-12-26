@@ -15,6 +15,7 @@ export const HAZARD_ERROR_CODES = {
   projectNotFound: 'HAZARD_PROJECT_NOT_FOUND',
   projectNotWritable: 'HAZARD_PROJECT_NOT_WRITABLE',
   invalidAttachment: 'HAZARD_INVALID_ATTACHMENT',
+  workflow: 'HAZARD_WORKFLOW',
   attachmentConflict: 'HAZARD_ATTACHMENT_CONFLICT',
 } as const;
 
@@ -62,6 +63,7 @@ export interface HazardProjectRecord {
   readonly isPass: boolean | null;
   readonly passingTime: string | null;
   readonly status: HazardStatus;
+  readonly closedAt: Date | null;
   readonly createdByUserId: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
@@ -114,6 +116,7 @@ interface HazardRow {
   declaration_date: string;
   is_pass: boolean | null;
   passing_time: string | null;
+  closed_at: Date | null;
   status: number;
   created_by_user_id: string;
   created_at: Date;
@@ -134,7 +137,7 @@ const HAZARD_SELECT = `
   SELECT h.id, h.tenant_id, h.project_id, h.category, h.content, h.part, h.is_super_danger,
          h.description, h.construction_plan_name, h.approval_unit, h.approval_time, h.reviewer,
          h.audit_conclusion, h.argument_situation, h.review_status, h.declaration_date,
-         h.is_pass, h.passing_time, h.status, h.created_by_user_id, h.created_at, h.updated_at
+         h.is_pass, h.passing_time, h.status, h.closed_at, h.created_by_user_id, h.created_at, h.updated_at
   FROM hazard_projects h`;
 
 function toHazardRecord(row: HazardRow, attachments: readonly HazardAttachmentRecord[]): HazardProjectRecord {
@@ -158,6 +161,7 @@ function toHazardRecord(row: HazardRow, attachments: readonly HazardAttachmentRe
     isPass: row.is_pass,
     passingTime: row.passing_time,
     status: row.status as HazardStatus,
+    closedAt: row.closed_at,
     createdByUserId: row.created_by_user_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -187,6 +191,7 @@ function toSummary(row: HazardRow): HazardProjectSummary {
     isPass: record.isPass,
     passingTime: record.passingTime,
     status: record.status,
+    closedAt: record.closedAt,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -206,7 +211,7 @@ function toAttachmentRecord(row: AttachmentRow): HazardAttachmentRecord {
 
 const WRITABLE_PROJECT_STATUSES = new Set(['in_progress', 'closing']);
 
-async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
+export async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
   const result = await tx.query<{ status: string }>(
     `SELECT status FROM projects
      WHERE tenant_id = $1 AND id = $2
@@ -269,7 +274,7 @@ async function listAttachments(
   return result.rows.map(toAttachmentRecord);
 }
 
-async function readHazard(
+export async function readHazard(
   db: Db,
   scope: ProjectScope,
   id: string,
@@ -350,7 +355,7 @@ async function assertAttachmentFiles(
   const uploadItems = new Set<string>();
   for (const attachment of attachments) {
     const uploadItem = findHazardUploadItem(attachment.uploadItem);
-    if (uploadItem === undefined || uploadItem.folderCode === null) {
+    if (uploadItem === undefined) {
       throw new HazardError(HAZARD_ERROR_CODES.invalidAttachment, '附件上传项不合法');
     }
     if (uploadItems.has(attachment.uploadItem)) {
@@ -376,7 +381,6 @@ async function assertAttachmentFiles(
     if (
       file === undefined ||
       uploadItem === undefined ||
-      uploadItem.folderCode === null ||
       file.folder_code !== uploadItem.folderCode ||
       file.publication !== 'internal'
     ) {
@@ -412,6 +416,27 @@ async function replaceAttachments(
     }
     throw error;
   }
+}
+
+export async function logHazardAction(
+  tx: Db, scope: ProjectScope, id: string, actor: string, description: string,
+): Promise<void> {
+  await tx.query(
+    `INSERT INTO hazard_actions (tenant_id, project_id, hazard_id, actor_id, description)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [scope.tenantId, scope.projectId, id, actor, description],
+  );
+}
+
+function describeHazard(action: string, record: HazardProjectRecord): string {
+  const labels = [action, ['未进行', '进行中', '已完成'][record.status]];
+  if (record.isPass !== null) labels.push(record.isPass ? '审核通过' : '审核未通过');
+  if (record.reviewer) labels.push(record.reviewer);
+  if (record.auditConclusion) labels.push(record.auditConclusion);
+  for (const file of record.attachments) {
+    labels.push(`${findHazardUploadItem(file.uploadItem)?.label}（${file.originalName}）`);
+  }
+  return labels.join(' · ');
 }
 
 /** 新建危大工程记录与附件关联；整体在一个事务里，失败全部回滚。 */
@@ -468,6 +493,7 @@ export async function createHazardProject(
     if (created === null) {
       throw new Error('创建危大工程后未能读回');
     }
+    await logHazardAction(tx, scope, id, createdByUserId, describeHazard('建档', created));
     return created;
   });
 }
@@ -478,6 +504,7 @@ export async function updateHazardProject(
   scope: ProjectScope,
   id: string,
   input: HazardProjectInput,
+  actor: string,
 ): Promise<HazardProjectRecord> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
@@ -485,6 +512,7 @@ export async function updateHazardProject(
     if (existing === null) {
       throw new HazardError(HAZARD_ERROR_CODES.notFound, '危大工程记录不存在');
     }
+    if (existing.closed_at) throw new HazardError(HAZARD_ERROR_CODES.workflow, '危大工程已销项，不可再修改');
     await assertAttachmentFiles(tx, scope, input.attachments);
     await tx.query(
       `UPDATE hazard_projects
@@ -530,6 +558,7 @@ export async function updateHazardProject(
     if (updated === null) {
       throw new Error('修改危大工程后未能读回');
     }
+    await logHazardAction(tx, scope, id, actor, describeHazard('修改档案', updated));
     return updated;
   });
 }
@@ -540,9 +569,12 @@ export async function updateHazardProjectStatus(
   scope: ProjectScope,
   id: string,
   status: HazardStatus,
+  actor: string,
 ): Promise<HazardProjectRecord> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
+    const existing = await readHazardRow(tx, scope, id, true);
+    if (existing?.closed_at) throw new HazardError(HAZARD_ERROR_CODES.workflow, '危大工程已销项，不可再修改');
     const result = await tx.query<{ id: string }>(
       `UPDATE hazard_projects
        SET status = $4
@@ -557,6 +589,7 @@ export async function updateHazardProjectStatus(
     if (updated === null) {
       throw new Error('切换危大工程状态后未能读回');
     }
+    await logHazardAction(tx, scope, id, actor, `施工状态改为${['未进行', '进行中', '已完成'][status]}`);
     return updated;
   });
 }

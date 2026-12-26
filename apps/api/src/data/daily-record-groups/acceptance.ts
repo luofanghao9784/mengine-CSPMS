@@ -49,6 +49,8 @@ const resultLabel = (value: string): string =>
 const equipmentEntrySchema = z
   .object({
     equipmentName: textField(),
+    usagePart: optionalTextField(),
+    annualInspectionUntil: optionalDateField(),
     specification: optionalTextField(),
     quantity: decimalField(),
     unit: textField({ maxLength: 20 }),
@@ -58,6 +60,7 @@ const equipmentEntrySchema = z
     applicantUnit: textField(),
     acceptor: textField(),
     entryDate: dateField(),
+    acceptanceDate: optionalDateField(),
     nextCheckDate: optionalDateField(),
     exitDate: optionalDateField(),
     conclusion: selectField(CONCLUSION_VALUES),

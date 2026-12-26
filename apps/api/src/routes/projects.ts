@@ -5,12 +5,16 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { companyProjectPrices } from '../data/project-fees.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
+import { PROJECT_STAFF_POSITIONS } from '../data/project-members.ts';
 import {
   ProjectStatusError,
   PROJECT_STATUS_ERROR_CODES,
+  BILLED_PROJECT_DELETE_MESSAGE,
+  RETAINED_PROJECT_DELETE_MESSAGE,
   deleteProject,
   transitionProjectStatus,
 } from '../data/project-status.ts';
@@ -23,6 +27,7 @@ import {
   parseSupervisionFeeProgress,
   updateProjectWithChief,
   updateSupervisionFeeProgress,
+  updateContractAmount,
 } from '../data/projects.ts';
 import type { ProjectRecord, ProjectStatus } from '../data/types.ts';
 import {
@@ -39,16 +44,12 @@ export interface ProjectRoutesDeps {
 }
 
 const STATUS_VALUES = [
-  'pending_approval',
-  'negotiating',
   'in_progress',
   'closing',
   'closed',
 ] as const satisfies readonly ProjectStatus[];
 
 const STATUS_LABELS: Readonly<Record<ProjectStatus, string>> = {
-  pending_approval: '待审批',
-  negotiating: '商议中',
   in_progress: '进行中',
   closing: '结束申请中',
   closed: '已结束',
@@ -88,6 +89,10 @@ const createBodySchema = z
     startDate: dateSchema,
     endDate: dateSchema.nullish(),
     chiefMemberId: chiefIdSchema.nullish(),
+    staff: z.array(z.object({
+      tenantMemberId: z.string().uuid(),
+      position: z.enum(PROJECT_STAFF_POSITIONS),
+    }).strict()).optional(),
     cost: costSchema.nullish(),
   })
   .strict();
@@ -141,48 +146,38 @@ const BATCH_CLOSE_SOURCE_STATUSES: ReadonlySet<ProjectStatus> = new Set(['in_pro
 export interface ProjectCapabilities {
   readonly canClose: boolean;
   readonly canDelete: boolean;
+  readonly deleteBlockedReason?: string;
 }
 
 /**
  * 按当前请求者的公司级权限、主管理员身份与该行状态计算可操作标记，不写库。
  * - canClose：有 `company.project.manage` 且状态允许转到批量结束目标；
- * - canDelete：有 `company.project.delete` 且当前成员 `is_owner=true` 且项目已结束
- *   （与单条删除的数据层规则一致）。
+ * - canDelete：有 `company.project.delete` 且当前成员 `is_owner=true` 且项目已结束，未登记平台收费。
  */
 export function projectCapabilities(
   permissions: readonly string[],
   status: ProjectStatus,
   isOwner: boolean,
+  hasBilling: boolean,
+  hasRetention: boolean,
 ): ProjectCapabilities {
+  const canDeleteClosed = permissions.includes('company.project.delete') && isOwner && status === 'closed';
   return {
     canClose:
       permissions.includes('company.project.manage') && BATCH_CLOSE_SOURCE_STATUSES.has(status),
-    canDelete:
-      permissions.includes('company.project.delete') && isOwner && status === 'closed',
+    canDelete: canDeleteClosed && !hasBilling && !hasRetention,
+    ...(canDeleteClosed && !hasBilling && hasRetention ? { deleteBlockedReason: RETAINED_PROJECT_DELETE_MESSAGE } : {}),
+    ...(canDeleteClosed && hasBilling ? { deleteBlockedReason: BILLED_PROJECT_DELETE_MESSAGE } : {}),
   };
 }
 
-function withProjectCapabilities<T extends { readonly status: ProjectStatus }>(
+function withProjectCapabilities<T extends { readonly status: ProjectStatus; readonly hasBilling: boolean; readonly hasRetention: boolean }>(
   item: T,
   permissions: readonly string[],
   isOwner: boolean,
-): T & ProjectCapabilities {
-  return { ...item, ...projectCapabilities(permissions, item.status, isOwner) };
-}
-
-/**
- * F-89（PC-6）：立项审批（待审批 → 商议中 / 进行中、商议中 → 进行中）改由平台执行。
- * 公司接口对这几步统一 403；转换表与 `project.approve` 权限点保持不变，
- * 平台接口走 `transitionProjectStatusAsPlatform`。
- */
-const PLATFORM_ONLY_COMPANY_TRANSITIONS: ReadonlySet<string> = new Set([
-  'pending_approval->negotiating',
-  'pending_approval->in_progress',
-  'negotiating->in_progress',
-]);
-
-function isPlatformOnlyCompanyTransition(from: ProjectStatus, to: ProjectStatus): boolean {
-  return PLATFORM_ONLY_COMPANY_TRANSITIONS.has(`${from}->${to}`);
+): Omit<T, 'hasBilling' | 'hasRetention'> & ProjectCapabilities {
+  const { hasBilling, hasRetention, ...project } = item;
+  return { ...project, ...projectCapabilities(permissions, item.status, isOwner, hasBilling, hasRetention) };
 }
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
@@ -234,13 +229,13 @@ function handleProjectError(
         sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '不允许的状态转换');
         return true;
       case PROJECT_STATUS_ERROR_CODES.staleStatus:
-        sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '项目当前状态已变化');
+        sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, error.message);
         return true;
       case PROJECT_STATUS_ERROR_CODES.alreadyClosed:
         sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '项目已结束');
         return true;
       case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
-        sendError(reply, requestId, 409, ERROR_CODES.projectDeleteNotAllowed, '仅已结束的项目可删除');
+        sendError(reply, requestId, 409, ERROR_CODES.projectDeleteNotAllowed, error.message);
         return true;
       case PROJECT_STATUS_ERROR_CODES.permissionDenied:
         sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
@@ -252,6 +247,9 @@ function handleProjectError(
 
   if (error instanceof DataError) {
     switch (error.code) {
+      case DATA_ERROR_CODES.permissionDenied:
+        sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权访问');
+        return true;
       case DATA_ERROR_CODES.projectNotFound:
         sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
         return true;
@@ -262,7 +260,7 @@ function handleProjectError(
         sendError(reply, requestId, 400, ERROR_CODES.projectDateRangeInvalid, '项目结束时间不能早于开始时间');
         return true;
       case DATA_ERROR_CODES.projectCodeConflict:
-        sendError(reply, requestId, 409, ERROR_CODES.projectCodeConflict, '项目编号生成冲突，请重试');
+        sendError(reply, requestId, 409, ERROR_CODES.projectCodeConflict, '项目创建冲突，请重试');
         return true;
       case DATA_ERROR_CODES.memberHasActiveProjectPosition:
         sendError(
@@ -272,6 +270,12 @@ function handleProjectError(
           ERROR_CODES.projectChiefPositionConflict,
           '该成员在本项目已有其他岗位，请先停用原岗位后再指定为总监',
         );
+        return true;
+      case DATA_ERROR_CODES.staffInvalid:
+        sendError(reply, requestId, 422, ERROR_CODES.projectStaffInvalid, error.message);
+        return true;
+      case DATA_ERROR_CODES.staffAlreadyActive:
+        sendError(reply, requestId, 409, ERROR_CODES.projectStaffAlreadyExists, '同一成员不能重复担任项目岗位');
         return true;
       case DATA_ERROR_CODES.memberNotFound:
       case DATA_ERROR_CODES.memberInactive:
@@ -383,7 +387,7 @@ function batchDeleteFailure(error: ProjectStatusError): BatchItemFailure | null 
     case PROJECT_STATUS_ERROR_CODES.projectNotFound:
       return { code: error.code, message: '项目不存在' };
     case PROJECT_STATUS_ERROR_CODES.deleteNotAllowed:
-      return { code: error.code, message: '仅已结束的项目可删除' };
+      return { code: error.code, message: error.message };
     case PROJECT_STATUS_ERROR_CODES.permissionDenied:
       return { code: error.code, message: '仅公司主管理员可删除项目' };
     default:
@@ -567,7 +571,7 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
     async (request, reply) => {
       const db = requireDb(request, reply);
       const scope = tenantScopeFrom(request, reply);
-      if (db === null || scope === null) return;
+      if (db === null || scope === null || request.access === undefined) return;
 
       const parsed = parseBody(createBodySchema, request.body);
       if (!parsed.ok) {
@@ -583,10 +587,12 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       try {
         const project = await createProjectWithGeneratedCode(db, scope, {
+          actorUserId: request.access.userId,
           name: body.name,
           startDate: body.startDate,
           endDate,
           chiefMemberId: body.chiefMemberId ?? null,
+          staff: body.staff,
           costCents: body.cost ?? null,
         });
         reply.code(201).type('application/json; charset=utf-8').send(serializeProject(project));
@@ -623,6 +629,53 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           costCents: parsed.data.cost,
         });
         reply.type('application/json; charset=utf-8').send(serializeProject(project));
+      } catch (error) {
+        if (handleProjectError(error, reply, request.id)) return;
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.get(
+    '/company/projects/:projectId/prices',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (!db || !scope || !projectId) return;
+      try {
+        const data = await companyProjectPrices(db, scope, projectId);
+        if (!data) {
+          sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
+          return;
+        }
+        reply.send(data);
+      } catch (error) {
+        if (isDatabaseUnavailable(error, request, reply, deps)) return;
+        throw error;
+      }
+    },
+  );
+
+  app.patch(
+    '/company/projects/:projectId/contract-amount',
+    { config: { access: { permission: 'company.project.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const db = requireDb(request, reply);
+      const scope = tenantScopeFrom(request, reply);
+      const projectId = parseParam(request, reply);
+      if (!db || !scope || !projectId || !request.access) return;
+      const body = z.object({ contractAmount: z.string().max(32).nullable() }).strict().safeParse(request.body);
+      const amount = body.success ? parseSupervisionFeeProgress(body.data.contractAmount) : null;
+      if (!amount?.ok) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '监理合同金额须为非负金额，最多两位小数');
+        return;
+      }
+      try {
+        await updateContractAmount(db, scope, projectId, amount.value, request.access.userId);
+        reply.send({ contractAmount: amount.value });
       } catch (error) {
         if (handleProjectError(error, reply, request.id)) return;
         if (isDatabaseUnavailable(error, request, reply, deps)) return;
@@ -798,8 +851,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
 
       try {
         const current = await findProjectById(db, scope, projectId);
-        if (current !== null && isPlatformOnlyCompanyTransition(current.status, parsed.data.to)) {
-          sendError(reply, request.id, 403, ERROR_CODES.forbidden, '立项审批由平台管理员执行');
+        if (current === null) {
+          sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
           return;
         }
 
@@ -809,9 +862,8 @@ export function registerProjectRoutes(app: FastifyInstance, deps: ProjectRoutesD
           actorMemberId: access.memberId,
           actorPermissions: access.permissions,
           reason: parsed.data.reason,
-          // 把预读状态带进事务做校验：预读与行锁之间状态可能被其他事务改掉，
-          // 否则公司侧可能按旧状态绕过「立项审批由平台执行」的限制。
-          ...(current === null ? {} : { expectedFromStatus: current.status }),
+          // 按预读状态校验，防止并发操作改变本次流转的含义。
+          expectedFromStatus: current.status,
         });
         reply.type('application/json; charset=utf-8').send({
           project: serializeProject(project),

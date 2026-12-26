@@ -1,9 +1,9 @@
-# 梦擎监理管理系统（演示）API — systemd 单元
+# 岚云监理管理系统（演示）API — systemd 单元
 # 安装路径：/etc/systemd/system/jianli-api.service
 # 监听 127.0.0.1:4100（由 shared/.env 的 HOST / PORT 决定，测试环境固定本机回环）
 
 [Unit]
-Description=梦擎监理管理系统（演示）API
+Description=岚云监理管理系统（演示）API
 Documentation=file:///opt/jianli/README.md
 After=network-online.target docker.service
 Wants=network-online.target

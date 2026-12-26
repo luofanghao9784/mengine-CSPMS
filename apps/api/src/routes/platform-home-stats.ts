@@ -1,7 +1,7 @@
 /**
  * F-87 平台首页统计接口（只读）。
  *
- * 两条路由都声明 `{ platformAdmin: true }`，由权限守卫在服务端强制校验
+ * 统计路由都声明 `{ platformAdmin: true }`，由权限守卫在服务端强制校验
  * `users.is_platform_admin`；处理函数再按 `routes/platform.ts` 的写法复核
  * `isActive` 与 `isPlatformAdmin`，公司管理员 / 普通 / 特殊 / 只读 / 外部账号一律 403。
  */
@@ -13,7 +13,7 @@ import '../session/session-types.ts';
 
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
-import { getPlatformPriceStats, getPlatformUserStats } from '../data/platform-home-stats.ts';
+import { getPlatformOverview, getPlatformTasks, getPlatformPriceStats, getPlatformUserStats } from '../data/platform-home-stats.ts';
 import { platformAdminScopeOf, type PlatformAdminScope } from '../data/platform-scope.ts';
 import { findUserById } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody } from '../errors.ts';
@@ -24,9 +24,36 @@ export interface PlatformHomeStatsRoutesDeps {
   readonly logger: AppLogger;
 }
 
+const overviewQuerySchema = z.object({
+  period: z.enum(['7','30']).default('7'),
+  view: z.enum([
+    'all','active','mine','unassigned','risk','watch','technical','callback','open','review',
+    'scheduled','unactivated','closed','renewals','appointments','retention',
+  ]).default('all'),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+});
+
 const priceQuerySchema = z.object({
+  status: z.enum(['serving', 'in_progress', 'closing', 'closed']).optional(),
+  billing: z.enum(['overdue', 'review', 'missing', 'below', 'above', 'matched']).optional(),
+  collection: z.enum([
+    'all', 'outstanding', 'overdue', 'today', 'upcoming', 'month', 'unplanned', 'unverified',
+    'review', 'scheduled', 'settled', 'excess', 'checked', 'unchecked',
+    'notDue', 'age30', 'age60', 'age90', 'over90', 'nextMonth', 'promised', 'broken', 'chase',
+  ]).optional(),
+  companyPage: z.coerce.number().int().min(1).optional(),
+  historyPage: z.coerce.number().int().min(1).optional(),
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+  tenantId: z.string().uuid().optional(),
+  q: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(10),
+}).refine(({ companyPage, historyPage, from, to }) => {
+  if (companyPage && historyPage) return false;
+  if (!historyPage && (from || to)) return false;
+  if (from?.startsWith('0000') || to?.startsWith('0000')) return false;
+  return !from || !to || from <= to;
 });
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
@@ -89,6 +116,45 @@ export function registerPlatformHomeStatsRoutes(
   deps: PlatformHomeStatsRoutesDeps,
 ): void {
   app.get(
+    '/platform/home/overview',
+    { config: { access: { platformAdmin: true } } },
+    async (request, reply) => {
+      const scope = await requirePlatformAdminScope(request, reply, deps);
+      if (!scope || !deps.db) return;
+      const parsed = overviewQuerySchema.safeParse(request.query);
+      if (!parsed.success) {
+        reply.code(400).send(buildErrorBody(ERROR_CODES.invalidRequest, '请求不合法', request.id));
+        return;
+      }
+      try {
+        if (request.platformRole === 'operations' && parsed.data.view === 'retention') {
+          return forbidden(reply, request.id);
+        }
+        const role = request.platformRole;
+        if (role === 'billing' || role === 'knowledge' || role === 'maintenance') {
+          return reply.send(await getPlatformTasks(deps.db, role));
+        }
+        const data: Record<string, unknown> = await getPlatformOverview(
+          deps.db, scope, parsed.data.page, parsed.data.period, parsed.data.view, role === 'operations',
+        );
+        if (request.platformRole === 'operations') {
+          const { page, pageSize, asOf, companies, customerTotal, usage, projects } = data;
+          const customers = (data.customers as Record<string, unknown>[]).map((row) => {
+            const { id, name, serving, recent, participants, available, idle, signals, work, reviewOn, activated, latest, health, mine, responsible } = row;
+            return { id, name, serving, recent, participants, available, idle, signals, work, reviewOn, activated, latest, health, mine, responsible };
+          });
+          return reply.send({ page, pageSize, asOf, companies, customerTotal, usage, projects, customers, activityOnly: true,
+            renewals: data.renewals, deadlines: data.deadlines });
+        }
+        reply.send(data);
+      } catch (error) {
+        if (!isDbUnavailableError(error)) throw error;
+        databaseUnavailable(reply, request.id);
+      }
+    },
+  );
+
+  app.get(
     '/platform/home/user-stats',
     { config: { access: { platformAdmin: true } } },
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -139,9 +205,9 @@ export function registerPlatformHomeStatsRoutes(
       }
 
       try {
-        const stats = await getPlatformPriceStats(deps.db, scope, {
-          page: parsed.data.page,
-          pageSize: parsed.data.pageSize,
+        const stats = await deps.db.transaction(async (tx) => {
+          await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+          return getPlatformPriceStats(tx, scope, parsed.data);
         });
         reply.type('application/json; charset=utf-8').send(stats);
       } catch (error) {

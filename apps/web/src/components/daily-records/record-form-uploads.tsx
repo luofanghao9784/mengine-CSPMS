@@ -6,6 +6,7 @@
  * 这里复用 F-65 尾部上传的文件行样式与交互，不含归档目录配置（目录由后端管）。
  */
 
+import { FormGroup, Grid } from "@lanyun/ui"
 import { useId, useRef, useState } from "react"
 import { Plus } from "lucide-react"
 
@@ -27,6 +28,7 @@ export type RecordFormUploadsDraft = Readonly<
 >
 
 export interface RecordFormUploadApi {
+  readonly projectId?: string
   readonly upload?: (
     field: RecordUploadFieldDef,
     file: File,
@@ -79,12 +81,14 @@ export function validateRecordFormUploadsDraft(
 }
 
 function RecordFormFieldUploader({
+  camera,
   field,
   files,
   editable,
   api,
   onChange,
 }: {
+  readonly camera?: React.ReactNode
   readonly field: RecordUploadFieldDef
   readonly files: readonly RecordTailAttachmentDraft[]
   readonly editable: boolean
@@ -158,6 +162,7 @@ function RecordFormFieldUploader({
     <div className="space-y-2">
       {field.kind === "image" ? (
         <NoticeImageWall
+          camera={camera}
           label={`${field.label}：`}
           max={field.max}
           images={files}
@@ -194,7 +199,7 @@ function RecordFormFieldUploader({
                 }}
               />
             ) : null}
-            <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
+            <Label htmlFor={canUpload ? inputId : undefined} className="ly-body font-medium">
               {field.label}：
             </Label>
             {canUpload ? (
@@ -209,8 +214,9 @@ function RecordFormFieldUploader({
                 上传文件
               </Button>
             ) : null}
+            {camera}
             {atLimit ? (
-              <p className="text-xs text-muted-foreground">最多 {field.max} 个</p>
+              <p className="ly-footnote text-muted-foreground">最多 {field.max} 个</p>
             ) : null}
           </div>
           {files.length > 0 ? (
@@ -226,9 +232,9 @@ function RecordFormFieldUploader({
               ))}
             </ul>
           ) : null}
-          {uploading ? <p className="text-xs text-muted-foreground">文件上传中…</p> : null}
+          {uploading ? <p className="ly-footnote text-muted-foreground">文件上传中…</p> : null}
           {error !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {error}
             </p>
           ) : null}
@@ -239,6 +245,7 @@ function RecordFormFieldUploader({
 }
 
 export interface RecordFormUploadsSectionProps {
+  readonly camera?: (field: RecordUploadFieldDef) => React.ReactNode
   readonly fields: readonly RecordUploadFieldDef[]
   readonly draft: RecordFormUploadsDraft
   readonly onChange: (next: RecordFormUploadsDraft) => void
@@ -248,6 +255,7 @@ export interface RecordFormUploadsSectionProps {
 
 /** 新增/编辑弹窗：按字段顺序渲染「<标签>:」+ 文件列表 + 「上传文件」按钮；图片字段复用图片卡片墙。 */
 export function RecordFormUploadsSection({
+  camera,
   fields,
   draft,
   onChange,
@@ -256,18 +264,21 @@ export function RecordFormUploadsSection({
 }: RecordFormUploadsSectionProps) {
   if (fields.length === 0) return null
   return (
-    <fieldset aria-label="表单专用上传" className="space-y-4">
-      {fields.map((field) => (
-        <RecordFormFieldUploader
-          key={field.code}
-          field={field}
-          files={draft[field.code] ?? []}
-          editable={!disabled}
-          api={api}
-          onChange={(files) => onChange({ ...draft, [field.code]: files })}
-        />
-      ))}
-    </fieldset>
+    <FormGroup title="专项附件">
+      <Grid role="group" aria-label="表单专用上传" min={288} className="p-3">
+        {fields.map((field) => (
+          <RecordFormFieldUploader
+            camera={camera?.(field)}
+            key={field.code}
+            field={field}
+            files={draft[field.code] ?? []}
+            editable={!disabled}
+            api={api}
+            onChange={(files) => onChange({ ...draft, [field.code]: files })}
+          />
+        ))}
+      </Grid>
+    </FormGroup>
   )
 }
 
@@ -283,28 +294,25 @@ export function RecordFormUploadsView({
   formUploads,
   api,
 }: RecordFormUploadsViewProps) {
-  if (fields.length === 0) return null
+  const uploaded = fields.filter(field => formUploads?.[field.code]?.length)
+  if (uploaded.length === 0) return null
   return (
-    <section aria-label="表单专用上传" className="space-y-3 rounded-lg border p-3">
-      {fields.map((field) => {
+    <section aria-label="表单专用上传" className="space-y-3 rounded-lg bg-card p-4">
+      {uploaded.map((field) => {
         const files = formUploads?.[field.code] ?? []
         return (
           <div key={field.code} className="space-y-1">
-            <h4 className="text-sm font-medium">{field.label}：</h4>
-            {files.length > 0 ? (
-              <ul className="space-y-1">
-                {files.map((file) => (
-                  <RecordFileItem
-                    key={file.id}
-                    file={{ ...file, staged: false }}
-                    editable={false}
-                    api={api}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">—</p>
-            )}
+            <h4 className="ly-body font-medium">{field.label}：</h4>
+            <ul className="space-y-1">
+              {files.map((file) => (
+                <RecordFileItem
+                  key={file.id}
+                  file={{ ...file, staged: false }}
+                  editable={false}
+                  api={api}
+                />
+              ))}
+            </ul>
           </div>
         )
       })}

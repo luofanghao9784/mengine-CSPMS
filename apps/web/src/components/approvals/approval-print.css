@@ -1,0 +1,89 @@
+/* 简单记录收窄，报表、清单和子表保留完整详情宽度。 */
+@media screen {
+  .record-entry:has(.approval-content .record-summary:not(.record-narrative)):not(:has(.record-block)) {
+    max-width: min(780px, 100vw - 32px);
+  }
+}
+
+@page approval {
+  size: A4;
+  margin: 18mm;
+}
+
+@media print {
+  .approval-content dl > div {
+    display: grid;
+    grid-template-columns: minmax(9rem, 30%) minmax(0, 1fr);
+    gap: var(--ly-space-3);
+    margin: 0;
+    border-bottom: 1px solid var(--border);
+    padding: var(--ly-space-2) 0;
+  }
+
+  /* 只输出当前审批快照，不包含背景列表、下载操作或其他弹窗。 */
+  body:has([data-approval-copy]),
+  body :has([data-approval-copy]) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    color-scheme: light;
+    background: Canvas;
+    page: approval;
+  }
+
+  body :is([data-approval-copy], :has([data-approval-copy])) > :is([data-slot="dialog-close"], [data-slot="dialog-footer"]),
+  body:has([data-approval-copy]) > :not(:has([data-approval-copy]), [data-approval-copy]),
+  body :has([data-approval-copy]) > :not(:has([data-approval-copy]), [data-approval-copy]),
+  [data-approval-copy] :is([role="alert"], [data-slot="dialog-close"], footer) {
+    display: none !important;
+  }
+
+  [data-approval-copy] {
+    display: block;
+    position: static;
+    max-width: none;
+    max-height: none;
+    translate: none;
+    transform: none;
+    box-shadow: none;
+    color-scheme: light;
+    background: Canvas;
+    padding: 0;
+    font-family: var(--font-sans);
+  }
+
+  [data-approval-copy] > div {
+    width: 100%;
+    background: Canvas;
+    box-shadow: none;
+    animation: none;
+  }
+
+  [data-approval-copy] * {
+    color: CanvasText;
+    text-shadow: none;
+    overflow: visible;
+    max-height: none;
+  }
+
+  [data-approval-copy] [data-slot="dialog-title"] {
+    text-align: center;
+    font-size: 22px;
+    line-height: 1.5;
+  }
+
+  [data-approval-copy] [data-slot="dialog-header"] {
+    padding: 0 0 10pt;
+    border-bottom: 1pt solid CanvasText;
+    break-after: avoid;
+  }
+
+  [data-approval-copy] table { table-layout: fixed; width: 100%; }
+  [data-approval-copy] :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+  [data-approval-copy] :is(dl > div, li, tr) { break-inside: avoid; }
+  [data-approval-copy] :is(dt, dd, button) { font-size: 15px; line-height: 1.6; }
+  [data-approval-copy] button { padding: 0; }
+}

@@ -6,7 +6,6 @@
  * 预览排版（验收 8）在前端组件用例里覆盖。
  */
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
@@ -14,7 +13,6 @@ import type { AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { findNoticeContactForms } from '../data/notice-contact-forms.ts';
 import { findProjectById } from '../data/projects.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
@@ -25,7 +23,6 @@ import {
   DEFAULT_FILE_STORAGE_DIR,
   type ApiEnv,
 } from '../env.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { loginToken, seedAccessFixture, type AccessFixture } from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
@@ -52,7 +49,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
 const HAZARD_INSPECTION_ITEMS_COUNT = 16;
 
@@ -149,37 +145,6 @@ function recordsPath(projectId: string): string {
   return `/projects/${projectId}/records`;
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: ProjectStatus,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到目标状态 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
-}
-
 async function insertHazard(db: Db, tenantId: string, projectId: string, userId: string): Promise<string> {
   const result = await db.query<{ id: string }>(
     `INSERT INTO hazard_projects
@@ -218,9 +183,9 @@ async function setupContext(db: Db, suffix: string): Promise<{ fixture: AccessFi
   if (adminA === null || adminB === null || chief === null) {
     throw new Error('测试夹具缺少公司成员');
   }
-  await advanceTo(db, tenantAId, fixture.tenantA.projectAId, adminA.id, 'in_progress');
-  await advanceTo(db, tenantAId, fixture.tenantA.projectBId, adminA.id, 'in_progress');
-  await advanceTo(db, tenantBId, fixture.tenantB.projectId, adminB.id, 'in_progress');
+  expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectAId))?.status).toBe('in_progress');
+  expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectBId))?.status).toBe('in_progress');
+  expect((await findProjectById(db, tScope(tenantBId), fixture.tenantB.projectId))?.status).toBe('in_progress');
   // 记录创建者可以是公司主管理员本人；跨项目用例需要同一人同时能进两个项目。
   const hazardId = await insertHazard(db, tenantAId, fixture.tenantA.projectAId, fixture.tenantA.ownerUserId);
   // 供「跨项目」用例使用：项目乙（同公司）也有一条带单据的记录。

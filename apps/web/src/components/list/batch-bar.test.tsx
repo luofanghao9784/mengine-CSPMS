@@ -14,7 +14,7 @@ describe("BatchBar 显隐与条数", () => {
 
   it("正向：勾选后展示已选条数", () => {
     render(<BatchBar selectedIds={selected} totalSelectable={10} />)
-    expect(document.querySelector('[data-slot="batch-bar-count"]')?.textContent).toBe("2")
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")?.textContent).toBe("已选 2 项")
     expect(screen.getByText(/共 10 条/)).toBeInTheDocument()
   })
 })
@@ -34,7 +34,7 @@ describe("BatchBar 全选与批量删除", () => {
     )
 
     await user.click(screen.getByRole("button", { name: "全选" }))
-    await user.click(screen.getByRole("button", { name: "取消全选" }))
+    await user.click(screen.getByRole("button", { name: "取消选择" }))
     expect(onSelectAll).toHaveBeenCalledTimes(1)
     expect(onDeselectAll).toHaveBeenCalledTimes(1)
   })

@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -102,7 +103,7 @@ describe("联系人账号列表", () => {
   it("行内停用需二次确认，确认后调用状态接口并刷新", async () => {
     const user = userEvent.setup()
     const { onReload } = renderList()
-    await user.click(screen.getAllByRole("button", { name: "停用" })[0]!)
+    await user.click(openActions(within(screen.getAllByRole("row")[1]!)).getByRole("button", { name: "停用" }))
     const dialog = await screen.findByRole("dialog", { name: "停用联系人？" })
     expect(within(dialog).getByText(/立即退出登录/u)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "确认停用" }))
@@ -115,7 +116,7 @@ describe("联系人账号列表", () => {
   it("重置口令成功后用一次性口令弹窗展示，关闭即清", async () => {
     const user = userEvent.setup()
     renderList()
-    await user.click(screen.getAllByRole("button", { name: "重置口令" })[0]!)
+    await user.click(openActions(within(screen.getAllByRole("row")[1]!)).getByRole("button", { name: "重置口令" }))
     const confirm = await screen.findByRole("dialog", { name: "重置联系人口令？" })
     await user.click(within(confirm).getByRole("button", { name: "确认重置" }))
 

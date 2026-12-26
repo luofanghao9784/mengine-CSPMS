@@ -71,15 +71,15 @@ export function HazardField({
         </SelectContent>
       </Select>
       {options.length === 0 ? (
-        <p className="text-xs text-muted-foreground">本项目暂无危大工程，请先在危大管理中添加</p>
+        <p className="ly-footnote text-muted-foreground">本项目暂无危大工程，请先在危大管理中添加</p>
       ) : null}
       <div className="space-y-1">
-        <p className="text-xs font-medium text-muted-foreground">危险性较大分部分项工程名称</p>
-        <p className="whitespace-pre-wrap text-sm">{name.length === 0 ? "—" : name}</p>
+        <p className="ly-footnote font-medium text-muted-foreground">危险性较大分部分项工程名称</p>
+        <p className="whitespace-pre-wrap ly-body">{name.length === 0 ? "—" : name}</p>
       </div>
       <div className="space-y-1">
-        <p className="text-xs font-medium text-muted-foreground">危大工程内容</p>
-        <p className="whitespace-pre-wrap text-sm">{content.length === 0 ? "—" : content}</p>
+        <p className="ly-footnote font-medium text-muted-foreground">危大工程内容</p>
+        <p className="whitespace-pre-wrap ly-body">{content.length === 0 ? "—" : content}</p>
       </div>
     </div>
   )

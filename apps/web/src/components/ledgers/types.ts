@@ -20,6 +20,7 @@ export interface LedgerCard {
   readonly groupCode?: string
   readonly subTypes: readonly LedgerSubType[]
   readonly recordCount: number
+  readonly approvedCount?: number
   readonly fileCount: number
   readonly latestUpdatedAt: string | null
   readonly downloadCount: number
@@ -29,7 +30,16 @@ export interface LedgerList {
   readonly items: readonly LedgerCard[]
 }
 
+export interface LedgerPhoto {
+  readonly id: string
+  readonly field: string | null
+  readonly eventId: string | null
+}
+
 export interface LedgerRecordItem {
+  readonly photos?: readonly LedgerPhoto[]
+  readonly canChange?: boolean
+  readonly contractName?: string
   readonly id: string
   readonly groupCode: string
   readonly subType: string
@@ -51,6 +61,7 @@ export interface LedgerRecordsList {
 
 /** F-62 表格型台账：后端按立达表头逐字返回列名，每行与列一一对应。 */
 export interface LedgerTableList {
+  readonly changeIds?: readonly (string | null)[]
   readonly columns: readonly string[]
   readonly rows: readonly (readonly string[])[]
   readonly total: number
@@ -87,6 +98,13 @@ export interface LedgerExportResult {
 }
 
 export interface LedgersApi {
+  previewTemplate?(projectId: string, code: string): Promise<LedgersResult<Blob>>
+  downloadTemplate?(projectId: string, code: string): Promise<LedgersResult<Blob>>
+  archive?(
+    projectId: string,
+    code: string,
+    filters: { subType?: string; from?: string; to?: string },
+  ): Promise<LedgersResult<{ id: string; fileName: string; total: number; reused?: boolean }>>
   list(projectId: string, signal?: AbortSignal): Promise<LedgersResult<LedgerList>>
   listRecords(params: LedgerRecordsParams): Promise<LedgersResult<LedgerRecordsResponse>>
   recordExport(projectId: string, code: string): Promise<LedgersResult<LedgerExportResult>>

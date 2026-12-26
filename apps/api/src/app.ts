@@ -1,9 +1,12 @@
+import { registerXiaomengRoutes } from './routes/xiaomeng.ts';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 
+import { registerOfficeEditor } from './routes/office-editor.ts';
+import { OfficePreviews } from './files/office-preview.ts';
 import type { ApiEnv } from './env.ts';
 import { trustProxyForFastify } from './env/trust-proxy.ts';
 import { type DatabaseProbe, createDatabaseProbe } from './db/probe.ts';
@@ -37,8 +40,9 @@ import { registerPlatformPartyAccountWriteRoutes } from './routes/platform-party
 import { registerPlatformPartyAccountStateRoutes } from './routes/platform-party-account-state.ts';
 import { registerPlatformPartyAccountEditRoutes } from './routes/platform-party-account-edit.ts';
 import { registerPlatformPartyAccountReadRoutes } from './routes/platform-party-account-reads.ts';
+import { registerPlatformSystem } from './routes/platform-system.ts';
 import { registerPlatformRoutes } from './routes/platform.ts';
-import { registerPlatformProjectApprovalRoutes } from './routes/platform-project-approvals.ts';
+import { registerPlatformProjectBillingRoutes } from './routes/platform-project-approvals.ts';
 import { registerPlatformTenantRoutes } from './routes/platform-tenants.ts';
 import { registerPlatformUserRoutes } from './routes/platform-users.ts';
 import { registerPlatformUserBatchDeleteRoutes } from './routes/platform-user-batch-delete.ts';
@@ -121,6 +125,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   const logger = createLogger(options.env.LOG_LEVEL, options.sink ?? STDOUT_SINK);
   const database = options.database ?? createDatabaseProbe(options.env.DATABASE_URL);
   const appDb = options.db ?? null;
+  const previews = new OfficePreviews(options.env.FILE_STORAGE_DIR, logger);
   const tokenService = createTokenServiceFromEnv(options.env);
   const accessGuardEnabled = options.accessGuardEnabled ?? true;
   if (accessGuardEnabled === false && options.env.APP_ENV !== 'test') {
@@ -140,6 +145,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     },
   });
 
+  if (appDb) app.addHook('onReady', async () => previews.start(appDb));
+  app.addHook('onClose', async () => previews.close());
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header(REQUEST_ID_HEADER, request.id);
     return payload;
@@ -224,6 +231,8 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     });
   }
 
+  registerPlatformSystem(app, appDb, options.env, previews, logger);
+
   app.get('/healthz', {
     config: { access: { public: true } },
   }, async (request, reply) => {
@@ -284,9 +293,12 @@ export function buildApp(options: BuildAppOptions): AppHandle {
         : null,
   });
 
+  registerOfficeEditor(app, appDb, options.env, previews, logger);
+  registerXiaomengRoutes(app, appDb);
   registerCompanyOverviewRoutes(app, { db: appDb, logger });
   registerPlatformRoutes(app, { db: appDb, logger });
   registerPlatformKnowledgeRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,
@@ -306,7 +318,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerPlatformUserResetRoutes(app, { db: appDb, logger, env: options.env });
   registerPlatformUserStateRoutes(app, { db: appDb, logger });
   registerPlatformUserEditRoutes(app, { db: appDb, logger });
-  registerPlatformProjectApprovalRoutes(app, { db: appDb, logger });
+  registerPlatformProjectBillingRoutes(app, { db: appDb, logger });
   registerProjectRoutes(app, { db: appDb, logger });
   registerProjectSealRoutes(app, { db: appDb, logger, env: options.env });
   registerProjectStaffRoutes(app, { db: appDb, logger });
@@ -320,31 +332,56 @@ export function buildApp(options: BuildAppOptions): AppHandle {
     fileStorageDir: options.env.FILE_STORAGE_DIR,
   });
   registerQualificationPersonnelRoutes(app, { db: appDb, logger });
-  registerLedgerRoutes(app, { db: appDb, logger });
+  registerLedgerRoutes(app, {
+    previews,
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerWeeklyReportRoutes(app, { db: appDb, logger });
   registerMonthlyReportRoutes(app, { db: appDb, logger });
-  registerApprovalRoutes(app, { db: appDb, logger });
-  registerInstantApprovalRoutes(app, { db: appDb, logger });
-  registerEventRoutes(app, { db: appDb, logger });
+  registerApprovalRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
+  registerInstantApprovalRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
+  registerEventRoutes(app, {
+    db: appDb,
+    logger,
+    fileStorageDir: options.env.FILE_STORAGE_DIR,
+    fileMaxBytes: options.env.FILE_MAX_BYTES,
+  });
   registerEventAttachmentRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,
     fileMaxBytes: options.env.FILE_MAX_BYTES,
   });
   registerRecordAttachmentRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,
     fileMaxBytes: options.env.FILE_MAX_BYTES,
   });
   registerHazardRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,
     fileMaxBytes: options.env.FILE_MAX_BYTES,
   });
   registerArchiveRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,
@@ -361,6 +398,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   });
   registerSearchRoutes(app, { db: appDb, logger });
   registerKnowledgeRoutes(app, {
+    previews,
     db: appDb,
     logger,
     fileStorageDir: options.env.FILE_STORAGE_DIR,

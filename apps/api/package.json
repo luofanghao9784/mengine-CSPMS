@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "node --conditions=development --watch src/index.ts",
     "start": "node dist/index.js",
+    "monitor": "node --env-file-if-exists=.env src/monitor/index.ts",
     "lint": "oxlint --deny-warnings --disable-nested-config --config ../../.oxlintrc.json src prisma.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.typecheck.json --noEmit && tsc -p tsconfig.tools.json --noEmit",
     "test": "vitest run --dir src",
     "build": "tsc -p tsconfig.build.json",
     "db:migrate": "node --env-file-if-exists=.env src/db/cli.ts migrate",
+    "archive:index": "node --env-file-if-exists=.env src/db/archive-index.ts",
     "db:reset": "node --env-file-if-exists=.env src/db/cli.ts reset",
     "db:seed": "node --env-file-if-exists=.env src/db/cli.ts seed",
     "db:check": "node --env-file-if-exists=.env src/db/cli.ts check",
@@ -23,11 +25,15 @@
   "dependencies": {
     "@fastify/multipart": "10.1.9",
     "@mengine/shared": "workspace:*",
+    "@napi-rs/canvas": "1.2.1",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.8",
     "jose": "6.2.18",
     "pg": "8.23.1",
     "prisma": "7.10.1",
+    "saxes": "6.0.0",
+    "unpdf": "3.1.0",
+    "yauzl": "3.4.0",
     "yazl": "3.3.1",
     "zod": "4.6.7"
   },
@@ -38,7 +44,6 @@
     "vitest": "catalog:",
     "@types/pg": "8.23.1",
     "@types/yauzl": "3.4.0",
-    "@types/yazl": "3.3.1",
-    "yauzl": "3.4.0"
+    "@types/yazl": "3.3.1"
   }
 }

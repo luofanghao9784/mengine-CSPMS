@@ -51,6 +51,7 @@ export function RecordFieldControl({
           label={field.label}
           value={value}
           readOnly={readOnly}
+          required={field.required}
           maxLength={field.maxLength}
           placeholder={field.placeholder}
           invalid={invalid}
@@ -65,6 +66,7 @@ export function RecordFieldControl({
           label={field.label}
           value={value}
           readOnly={readOnly}
+          required={field.required}
           multiline
           maxLength={field.maxLength}
           placeholder={field.placeholder}
@@ -104,6 +106,7 @@ export function RecordFieldControl({
           label={field.label}
           value={value}
           readOnly={readOnly}
+          required={field.required}
           invalid={invalid}
           onChange={onChange}
         />

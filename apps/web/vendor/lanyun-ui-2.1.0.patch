@@ -1,0 +1,465 @@
+diff --git a/dist/index.js b/dist/index.js
+index b3a710b..93001c6 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -65,6 +65,7 @@ function List({ columns, children, className, label, testId, minWidth, stickyFir
+     "div",
+     {
+       className: cx("ly-list", className),
++      tabIndex: minWidth ? 0 : void 0,
+       role: "table",
+       "aria-label": label,
+       "data-testid": testId,
+@@ -173,7 +174,7 @@ function Pagination({ page, pageSize, total, onChange }) {
+     ] }),
+     /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u4E0A\u4E00\u9875", disabled: page <= 1, onClick: () => onChange == null ? void 0 : onChange(page - 1), children: /* @__PURE__ */ jsx2(IconChevronLeft, {}) }),
+     list.map(
+-      (p, i) => p === "\u2026" ? /* @__PURE__ */ jsx2("i", { children: "\u2026" }, `e${i}`) : /* @__PURE__ */ jsx2("button", { type: "button", "aria-current": p === page ? "page" : void 0, onClick: () => onChange == null ? void 0 : onChange(p), children: p }, p)
++      (p, i) => p === "\u2026" ? /* @__PURE__ */ jsx2("i", { children: "\u2026" }, `e${i}`) : /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": `\u7B2C ${p} \u9875`, "aria-current": p === page ? "page" : void 0, onClick: () => onChange == null ? void 0 : onChange(p), children: p }, p)
+     ),
+     /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u4E0B\u4E00\u9875", disabled: page >= pages, onClick: () => onChange == null ? void 0 : onChange(page + 1), children: /* @__PURE__ */ jsx2(IconChevronRight, {}) })
+   ] });
+@@ -245,7 +246,7 @@ function Stat({ label, value, unit, icon, trend, footer, tone = "neutral", size
+     footer && /* @__PURE__ */ jsx2("div", { className: "ly-stat__foot", children: footer })
+   ] });
+ }
+-function Progress({ value = 0, segments, label, valueText, tone = "blue", legend }) {
++function Progress({ ariaLabel, value = 0, segments, label, valueText, tone = "blue", legend }) {
+   const segs = segments != null ? segments : [{ value, tone }];
+   const total = segments ? segments.reduce((s, x) => s + x.value, 0) || 1 : 100;
+   return /* @__PURE__ */ jsxs2("div", { className: "ly-progress", children: [
+@@ -253,7 +254,7 @@ function Progress({ value = 0, segments, label, valueText, tone = "blue", legend
+       /* @__PURE__ */ jsx2("span", { children: label }),
+       /* @__PURE__ */ jsx2("b", { children: valueText })
+     ] }),
+-    /* @__PURE__ */ jsx2("div", { className: "ly-progress__track", role: "progressbar", "aria-valuenow": segments ? void 0 : value, "aria-valuemin": 0, "aria-valuemax": 100, children: segs.map((s, i) => /* @__PURE__ */ jsx2("i", { "data-tone": s.tone && s.tone !== "blue" ? s.tone : void 0, style: { width: `${s.value / total * 100}%` } }, i)) }),
++    /* @__PURE__ */ jsx2("div", { className: "ly-progress__track", role: "progressbar", "aria-label": ariaLabel ?? (typeof label === "string" ? label : void 0), "aria-valuenow": segments ? void 0 : value, "aria-valuemin": 0, "aria-valuemax": 100, children: segs.map((s, i) => /* @__PURE__ */ jsx2("i", { "data-tone": s.tone && s.tone !== "blue" ? s.tone : void 0, style: { width: `${s.value / total * 100}%` } }, i)) }),
+     legend && segments && /* @__PURE__ */ jsx2("div", { className: "ly-progress__legend", children: segments.map((s, i) => /* @__PURE__ */ jsxs2("span", { children: [
+       /* @__PURE__ */ jsx2("i", { "data-tone": s.tone && s.tone !== "blue" ? s.tone : void 0 }),
+       s.label,
+@@ -845,8 +846,10 @@ function Listbox({
+     else if (e.key === "Home") setActive(0);
+     else if (e.key === "End") setActive(enabled.length - 1);
+     else if (e.key === "Enter" && enabled[active]) onPick(enabled[active].value);
+-    else if (e.key === "Escape" || e.key === "Tab") onClose();
+-    else return;
++    else if (e.key === "Escape" || e.key === "Tab") {
++      e.stopPropagation();
++      onClose();
++    } else return;
+     e.preventDefault();
+   };
+   let lastGroup;
+@@ -921,6 +924,9 @@ function SelectShell({
+       {
+         ref: anchor,
+         type: "button",
++        "aria-describedby": base.describedBy,
++        id: base.id,
++        role: "combobox",
+         className: "ly-select",
+         "data-variant": base.variant === "field" ? "field" : void 0,
+         "data-active": isActive || void 0,
+@@ -1577,7 +1583,7 @@ function Calendar({ value, range, onSelect, month, onMonthChange, today, min, ma
+       i
+     )) }) : /* @__PURE__ */ jsxs4(Fragment6, { children: [
+       /* @__PURE__ */ jsx4("div", { className: "ly-cal__week", "aria-hidden": true, children: WEEK.map((w, i) => /* @__PURE__ */ jsx4("span", { "data-weekend": i >= 5 || void 0, children: w }, w)) }),
+-      /* @__PURE__ */ jsx4("div", { className: "ly-cal__grid", role: "grid", ref: grid, onKeyDown: key, onMouseLeave: () => onHover == null ? void 0 : onHover(null), children: cells.map((c) => {
++      /* @__PURE__ */ jsx4("div", { className: "ly-cal__grid", role: "group", "aria-label": "选择日期", ref: grid, onKeyDown: key, onMouseLeave: () => onHover == null ? void 0 : onHover(null), children: cells.map((c) => {
+         const n = toNum(c);
+         const s = fmtYMD(c);
+         const outside = c.m !== shown.m;
+@@ -1597,7 +1603,11 @@ function Calendar({ value, range, onSelect, month, onMonthChange, today, min, ma
+                 type: "button",
+                 className: "ly-cal__day",
+                 tabIndex: n === toNum(focus) ? 0 : -1,
++                onFocus: () => {
++                  if (n !== toNum(focus)) setFocus(c);
++                },
+                 "aria-selected": !outside && !!isSel || void 0,
++                "aria-pressed": !outside && !!isSel,
+                 "aria-current": n === toNum(t) ? "date" : void 0,
+                 "data-outside": outside || void 0,
+                 disabled,
+@@ -2319,19 +2329,19 @@ function Steps({ steps, current }) {
+     ] })
+   ] }, s)) });
+ }
+-function Sheet({ open, onClose, title, subtitle, size = "md", headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }) {
++function Sheet({ embedded, open, onClose, title, subtitle, size = "md", headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }) {
+   const titleId = React6.useId();
+   if (!open) return null;
+-  const sheet = /* @__PURE__ */ jsxs6("div", { className: cx2("ly-sheet", className), "data-testid": testId, "data-size": size === "md" ? void 0 : size, role: "dialog", "aria-modal": !inline, "aria-labelledby": titleId, children: [
++  const sheet = /* @__PURE__ */ jsxs6("div", { className: cx2("ly-sheet", className), "data-testid": testId, "data-size": size === "md" ? void 0 : size, role: embedded ? void 0 : "dialog", "aria-modal": embedded ? void 0 : !inline, "aria-labelledby": embedded ? void 0 : titleId, children: [
+     /* @__PURE__ */ jsxs6("header", { className: "ly-sheet__head", children: [
+       /* @__PURE__ */ jsxs6("div", { className: "ly-sheet__title", children: [
+-        /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
++        embedded ? title : /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
+         subtitle && /* @__PURE__ */ jsx6("p", { children: subtitle })
+       ] }),
+       headerAccessory,
+       showClose && /* @__PURE__ */ jsx6("button", { type: "button", className: "ly-close", "aria-label": "\u5173\u95ED", onClick: onClose, children: /* @__PURE__ */ jsx6(CloseIcon, {}) })
+     ] }),
+-    /* @__PURE__ */ jsx6("div", { className: "ly-sheet__body", children }),
++    /* @__PURE__ */ jsx6("div", { className: "ly-sheet__body", tabIndex: 0, children }),
+     (footer || hint) && /* @__PURE__ */ jsxs6("footer", { className: "ly-sheet__foot", children: [
+       /* @__PURE__ */ jsx6("span", { className: "ly-sheet__hint", "data-tone": hintTone === "red" ? "red" : void 0, children: hint }),
+       footer
+@@ -2355,7 +2365,7 @@ function FormRow({ label, required, error, children, htmlFor }) {
+     error && /* @__PURE__ */ jsx6("div", { className: "ly-row__error", children: error })
+   ] });
+ }
+-function Alert({ open, title, message, actions, icon, iconTone = "app", accessory, onCancel, inline, testId }) {
++function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone = "app", accessory, onCancel, inline, testId }) {
+   var _a;
+   const titleId = React6.useId();
+   if (!open) return null;
+@@ -2365,12 +2375,12 @@ function Alert({ open, title, message, actions, icon, iconTone = "app", accessor
+     return order[(_a2 = a.role) != null ? _a2 : "cancel"] - order[(_b = b.role) != null ? _b : "cancel"];
+   });
+   const preferred = (_a = sorted.find((a) => a.role === "default" && !a.disabled)) != null ? _a : sorted.find((a) => a.role === "cancel" && !a.disabled);
+-  const box = /* @__PURE__ */ jsxs6("div", { className: "ly-alert", "data-testid": testId, role: "alertdialog", "aria-modal": !inline, "aria-labelledby": titleId, children: [
++  const box = /* @__PURE__ */ jsxs6("div", { className: "ly-alert", "data-testid": testId, role: embedded ? void 0 : "alertdialog", "aria-modal": embedded ? void 0 : !inline, "aria-labelledby": embedded ? void 0 : titleId, children: [
+     (icon || iconTone === "caution") && /* @__PURE__ */ jsx6("div", { className: "ly-alert__icon", "data-tone": iconTone === "caution" ? "caution" : void 0, children: iconTone === "caution" ? /* @__PURE__ */ jsx6(IconCaution, {}) : icon }),
+-    /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
++    embedded ? title : /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
+     message && /* @__PURE__ */ jsx6("p", { children: message }),
+     accessory,
+-    /* @__PURE__ */ jsx6("div", { className: "ly-alert__actions", children: sorted.map((a) => /* @__PURE__ */ jsx6(
++    /* @__PURE__ */ jsx6("div", { className: "ly-alert__actions", children: actionSlot != null ? actionSlot : sorted.map((a) => /* @__PURE__ */ jsx6(
+       Button,
+       {
+         size: "lg",
+@@ -2479,6 +2489,8 @@ function TabBar({ tabs, activeKey, onSelect, onClose, after, onReorder, onToggle
+       {
+         className: "ly-tab",
+         role: "tab",
++        "aria-label": t.label,
++        "aria-keyshortcuts": t.pinned ? void 0 : "Delete",
+         tabIndex: t.key === activeKey ? 0 : -1,
+         "aria-selected": t.key === activeKey,
+         "data-pinned": t.pinned || void 0,
+@@ -2513,11 +2525,11 @@ function TabBar({ tabs, activeKey, onSelect, onClose, after, onReorder, onToggle
+           t.icon && /* @__PURE__ */ jsx7("span", { className: "ly-tab__icon", children: t.icon }),
+           /* @__PURE__ */ jsx7("span", { className: "ly-tab__label", children: t.label }),
+           !t.pinned && /* @__PURE__ */ jsx7(
+-            "button",
++            "span",
+             {
+-              type: "button",
+               className: "ly-tab__close",
+-              "aria-label": `\u5173\u95ED ${t.label}`,
++              title: `\u5173\u95ED ${t.label}`,
++              "aria-hidden": "true",
+               onClick: (e) => {
+                 e.stopPropagation();
+                 onClose == null ? void 0 : onClose(t.key);
+diff --git a/dist/types/components/layout.d.ts b/dist/types/components/layout.d.ts
+index 12add20..d571ea3 100644
+--- a/dist/types/components/layout.d.ts
++++ b/dist/types/components/layout.d.ts
+@@ -161,6 +161,7 @@ export interface ProgressSegment {
+     label?: string;
+ }
+ export interface ProgressProps {
++    ariaLabel?: string;
+     /** 单值 0–100，或多段构成（如房态） */
+     value?: number;
+     segments?: ProgressSegment[];
+@@ -169,7 +170,7 @@ export interface ProgressProps {
+     tone?: Tone;
+     legend?: boolean;
+ }
+-export declare function Progress({ value, segments, label, valueText, tone, legend }: ProgressProps): React.JSX.Element;
++export declare function Progress({ ariaLabel, value, segments, label, valueText, tone, legend }: ProgressProps): React.JSX.Element;
+ export interface LoaderProps {
+     /** sm 16 行内 · md 28 分区 / 面板（默认）· lg 56 整页 */
+     size?: 'sm' | 'md' | 'lg';
+diff --git a/dist/types/components/panels.d.ts b/dist/types/components/panels.d.ts
+index a5ce201..74f6fed 100644
+--- a/dist/types/components/panels.d.ts
++++ b/dist/types/components/panels.d.ts
+@@ -5,6 +5,8 @@ export interface StepsProps {
+ }
+ export declare function Steps({ steps, current }: StepsProps): React.JSX.Element;
+ export interface SheetProps {
++    /** 由外层弹窗管理焦点和标题语义。 */
++    embedded?: boolean;
+     open: boolean;
+     /** Esc 与「取消」调用；有未保存改动时由调用方先弹 Alert 确认 */
+     onClose?: () => void;
+@@ -33,7 +35,7 @@ export interface SheetProps {
+     testId?: string;
+ }
+ /** 面板：表单弹窗与详情面板的统一外壳 */
+-export declare function Sheet({ open, onClose, title, subtitle, size, headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps): React.JSX.Element | null;
++export declare function Sheet({ embedded, open, onClose, title, subtitle, size, headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps): React.JSX.Element | null;
+ export interface FormGroupProps {
+     title?: React.ReactNode;
+     /** 组下方的灰字说明 */
+@@ -63,6 +65,8 @@ export interface AlertAction {
+     disabled?: boolean;
+ }
+ export interface AlertProps {
++    embedded?: boolean;
++    actionSlot?: React.ReactNode;
+     open: boolean;
+     title: React.ReactNode;
+     message?: React.ReactNode;
+@@ -79,7 +83,7 @@ export interface AlertProps {
+     testId?: string;
+ }
+ /** 提醒框：左对齐标题与说明，整宽胶囊按钮上下排列 */
+-export declare function Alert({ open, title, message, actions, icon, iconTone, accessory, onCancel, inline, testId }: AlertProps): React.JSX.Element | null;
++export declare function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone, accessory, onCancel, inline, testId }: AlertProps): React.JSX.Element | null;
+ export interface PopoverProps {
+     title: React.ReactNode;
+     subtitle?: React.ReactNode;
+diff --git a/dist/types/components/pickers.d.ts b/dist/types/components/pickers.d.ts
+index d37c588..1573a74 100644
+--- a/dist/types/components/pickers.d.ts
++++ b/dist/types/components/pickers.d.ts
+@@ -11,6 +11,8 @@ export interface SelectOption {
+     group?: string;
+ }
+ interface SelectBase {
++    id?: string;
++    describedBy?: string;
+     options: SelectOption[];
+     /** 没有选择时显示；筛选器写「全部 xx」 */
+     placeholder?: string;
+@@ -45,7 +47,7 @@ export interface MultiSelectProps extends SelectBase {
+ export declare function Select(props: SelectProps): React.JSX.Element;
+ /** 多选下拉：列表筛选里一次选多个楼栋、状态。选中后不收起 */
+ export declare function MultiSelect(props: MultiSelectProps): React.JSX.Element;
+-type ShellBase = Pick<SelectBase, 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
++type ShellBase = Pick<SelectBase, 'describedBy' | 'id' | 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
+ export interface TimePickerProps extends ShellBase {
+     /** "HH:mm"，24 小时制 */
+     value?: string;
+diff --git a/src/components/layout.tsx b/src/components/layout.tsx
+index c915773..e91217e 100644
+--- a/src/components/layout.tsx
++++ b/src/components/layout.tsx
+@@ -75,6 +75,7 @@ export function List({ columns, children, className, label, testId, minWidth, st
+       <div
+         className={cx('ly-list', className)}
+         role="table"
++        tabIndex={minWidth ? 0 : undefined}
+         aria-label={label}
+         data-testid={testId}
+         data-scroll-x={minWidth ? true : undefined}
+@@ -242,7 +243,7 @@ export function Pagination({ page, pageSize, total, onChange }: PaginationProps)
+         p === '…' ? (
+           <i key={`e${i}`}>…</i>
+         ) : (
+-          <button key={p} type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onChange?.(p)}>
++          <button key={p} type="button" aria-label={`第 ${p} 页`} aria-current={p === page ? 'page' : undefined} onClick={() => onChange?.(p)}>
+             {p}
+           </button>
+         ),
+@@ -396,6 +397,7 @@ export interface ProgressSegment {
+   label?: string;
+ }
+ export interface ProgressProps {
++  ariaLabel?: string;
+   /** 单值 0–100，或多段构成（如房态） */
+   value?: number;
+   segments?: ProgressSegment[];
+@@ -404,7 +406,7 @@ export interface ProgressProps {
+   tone?: Tone;
+   legend?: boolean;
+ }
+-export function Progress({ value = 0, segments, label, valueText, tone = 'blue', legend }: ProgressProps) {
++export function Progress({ ariaLabel, value = 0, segments, label, valueText, tone = 'blue', legend }: ProgressProps) {
+   const segs = segments ?? [{ value, tone }];
+   const total = segments ? segments.reduce((s, x) => s + x.value, 0) || 1 : 100;
+   return (
+@@ -415,7 +417,7 @@ export function Progress({ value = 0, segments, label, valueText, tone = 'blue',
+           <b>{valueText}</b>
+         </div>
+       )}
+-      <div className="ly-progress__track" role="progressbar" aria-valuenow={segments ? undefined : value} aria-valuemin={0} aria-valuemax={100}>
++      <div className="ly-progress__track" role="progressbar" aria-label={ariaLabel ?? (typeof label === "string" ? label : undefined)} aria-valuenow={segments ? undefined : value} aria-valuemin={0} aria-valuemax={100}>
+         {segs.map((s, i) => (
+           <i key={i} data-tone={s.tone && s.tone !== 'blue' ? s.tone : undefined} style={{ width: `${(s.value / total) * 100}%` }} />
+         ))}
+diff --git a/src/components/panels.tsx b/src/components/panels.tsx
+index 580648f..b0af712 100644
+--- a/src/components/panels.tsx
++++ b/src/components/panels.tsx
+@@ -89,6 +89,8 @@ export function Steps({ steps, current }: StepsProps) {
+ }
+ 
+ export interface SheetProps {
++  /** 由外层弹窗管理焦点和标题语义。 */
++  embedded?: boolean;
+   open: boolean;
+   /** Esc 与「取消」调用；有未保存改动时由调用方先弹 Alert 确认 */
+   onClose?: () => void;
+@@ -117,14 +119,14 @@ export interface SheetProps {
+   testId?: string;
+ }
+ /** 面板：表单弹窗与详情面板的统一外壳 */
+-export function Sheet({ open, onClose, title, subtitle, size = 'md', headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps) {
++export function Sheet({ embedded, open, onClose, title, subtitle, size = 'md', headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps) {
+   const titleId = React.useId();
+   if (!open) return null;
+   const sheet = (
+-    <div className={cx('ly-sheet', className)} data-testid={testId} data-size={size === 'md' ? undefined : size} role="dialog" aria-modal={!inline} aria-labelledby={titleId}>
++    <div className={cx('ly-sheet', className)} data-testid={testId} data-size={size === 'md' ? undefined : size} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : !inline} aria-labelledby={embedded ? undefined : titleId}>
+       <header className="ly-sheet__head">
+         <div className="ly-sheet__title">
+-          <h2 id={titleId}>{title}</h2>
++          {embedded ? title : <h2 id={titleId}>{title}</h2>}
+           {subtitle && <p>{subtitle}</p>}
+         </div>
+         {headerAccessory}
+@@ -134,7 +136,7 @@ export function Sheet({ open, onClose, title, subtitle, size = 'md', headerAcces
+           </button>
+         )}
+       </header>
+-      <div className="ly-sheet__body">{children}</div>
++      <div className="ly-sheet__body" tabIndex={0}>{children}</div>
+       {(footer || hint) && (
+         <footer className="ly-sheet__foot">
+           <span className="ly-sheet__hint" data-tone={hintTone === 'red' ? 'red' : undefined}>{hint}</span>
+@@ -209,6 +211,8 @@ export interface AlertAction {
+   disabled?: boolean;
+ }
+ export interface AlertProps {
++  embedded?: boolean;
++  actionSlot?: React.ReactNode;
+   open: boolean;
+   title: React.ReactNode;
+   message?: React.ReactNode;
+@@ -225,7 +229,7 @@ export interface AlertProps {
+   testId?: string;
+ }
+ /** 提醒框：左对齐标题与说明，整宽胶囊按钮上下排列 */
+-export function Alert({ open, title, message, actions, icon, iconTone = 'app', accessory, onCancel, inline, testId }: AlertProps) {
++export function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone = 'app', accessory, onCancel, inline, testId }: AlertProps) {
+   const titleId = React.useId();
+   if (!open) return null;
+   const order = { default: 0, destructive: 1, cancel: 2 } as const;
+@@ -233,17 +237,17 @@ export function Alert({ open, title, message, actions, icon, iconTone = 'app', a
+   const preferred = sorted.find(a => a.role === 'default' && !a.disabled)
+     ?? sorted.find(a => a.role === 'cancel' && !a.disabled);
+   const box = (
+-    <div className="ly-alert" data-testid={testId} role="alertdialog" aria-modal={!inline} aria-labelledby={titleId}>
++    <div className="ly-alert" data-testid={testId} role={embedded ? undefined : 'alertdialog'} aria-modal={embedded ? undefined : !inline} aria-labelledby={embedded ? undefined : titleId}>
+       {(icon || iconTone === 'caution') && (
+         <div className="ly-alert__icon" data-tone={iconTone === 'caution' ? 'caution' : undefined}>
+           {iconTone === 'caution' ? <IconCaution /> : icon}
+         </div>
+       )}
+-      <h2 id={titleId}>{title}</h2>
++      {embedded ? title : <h2 id={titleId}>{title}</h2>}
+       {message && <p>{message}</p>}
+       {accessory}
+       <div className="ly-alert__actions">
+-        {sorted.map((a) => (
++        {actionSlot ?? sorted.map((a) => (
+           <Button
+             key={a.label}
+             size="lg"
+diff --git a/src/components/pickers.tsx b/src/components/pickers.tsx
+index 7d48895..a61552b 100644
+--- a/src/components/pickers.tsx
++++ b/src/components/pickers.tsx
+@@ -120,6 +120,8 @@ export interface SelectOption {
+   group?: string;
+ }
+ interface SelectBase {
++  id?: string;
++  describedBy?: string;
+   options: SelectOption[];
+   /** 没有选择时显示；筛选器写「全部 xx」 */
+   placeholder?: string;
+@@ -190,7 +192,10 @@ function Listbox({
+     else if (e.key === 'Home') setActive(0);
+     else if (e.key === 'End') setActive(enabled.length - 1);
+     else if (e.key === 'Enter' && enabled[active]) onPick(enabled[active].value);
+-    else if (e.key === 'Escape' || e.key === 'Tab') onClose();
++    else if (e.key === 'Escape' || e.key === 'Tab') {
++      e.stopPropagation();
++      onClose();
++    }
+     else return;
+     e.preventDefault();
+   };
+@@ -273,6 +278,9 @@ function SelectShell({
+       <button
+         ref={anchor as React.RefObject<HTMLButtonElement>}
+         type="button"
++        aria-describedby={base.describedBy}
++        id={base.id}
++        role="combobox"
+         className="ly-select"
+         data-variant={base.variant === 'field' ? 'field' : undefined}
+         data-active={isActive || undefined}
+@@ -357,7 +365,7 @@ export function MultiSelect(props: MultiSelectProps) {
+ }
+ 
+ /* ---------------------------------------------------------------- 时间 */
+-type ShellBase = Pick<SelectBase, 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
++type ShellBase = Pick<SelectBase, 'describedBy' | 'id' | 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
+ const p2 = (n: number) => String(n).padStart(2, '0');
+ 
+ export interface TimePickerProps extends ShellBase {
+@@ -1083,7 +1091,7 @@ export function Calendar({ value, range, onSelect, month, onMonthChange, today,
+               </span>
+             ))}
+           </div>
+-          <div className="ly-cal__grid" role="grid" ref={grid} onKeyDown={key} onMouseLeave={() => onHover?.(null)}>
++          <div className="ly-cal__grid" role="group" aria-label="选择日期" ref={grid} onKeyDown={key} onMouseLeave={() => onHover?.(null)}>
+             {cells.map((c) => {
+               const n = toNum(c);
+               const s = fmtYMD(c);
+@@ -1103,7 +1111,11 @@ export function Calendar({ value, range, onSelect, month, onMonthChange, today,
+                     type="button"
+                     className="ly-cal__day"
+                     tabIndex={n === toNum(focus) ? 0 : -1}
++                    onFocus={() => {
++                      if (n !== toNum(focus)) setFocus(c);
++                    }}
+                     aria-selected={(!outside && !!isSel) || undefined}
++                    aria-pressed={!outside && !!isSel}
+                     aria-current={n === toNum(t) ? 'date' : undefined}
+                     data-outside={outside || undefined}
+                     disabled={disabled}
+diff --git a/src/components/shell.tsx b/src/components/shell.tsx
+index 383a0c9..4125ede 100644
+--- a/src/components/shell.tsx
++++ b/src/components/shell.tsx
+@@ -99,6 +99,8 @@ export function TabBar({ tabs, activeKey, onSelect, onClose, after, onReorder, o
+           key={t.key}
+           className="ly-tab"
+           role="tab"
++          aria-label={t.label}
++          aria-keyshortcuts={t.pinned ? undefined : 'Delete'}
+           tabIndex={t.key === activeKey ? 0 : -1}
+           aria-selected={t.key === activeKey}
+           data-pinned={t.pinned || undefined}
+@@ -134,17 +136,17 @@ export function TabBar({ tabs, activeKey, onSelect, onClose, after, onReorder, o
+           {t.icon && <span className="ly-tab__icon">{t.icon}</span>}
+           <span className="ly-tab__label">{t.label}</span>
+           {!t.pinned && (
+-            <button
+-              type="button"
++            <span
+               className="ly-tab__close"
+-              aria-label={`关闭 ${t.label}`}
++              title={`关闭 ${t.label}`}
++              aria-hidden="true"
+               onClick={(e) => {
+                 e.stopPropagation();
+                 onClose?.(t.key);
+               }}
+             >
+               <IconClose />
+-            </button>
++            </span>
+           )}
+         </div>
+       ))}

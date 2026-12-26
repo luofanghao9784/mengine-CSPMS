@@ -1,0 +1,5 @@
+.ly-block .ly-picker {
+  text-align: left;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}

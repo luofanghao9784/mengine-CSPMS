@@ -1,0 +1,78 @@
+.title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.summary-row {
+  padding: 0 var(--ly-space-4) var(--ly-space-3);
+  gap: var(--ly-space-4);
+}
+/* 岚云 UI 2.1.0 WeekBars。 */
+.ly-week {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+  height: 46px;
+}
+.weekday {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  align-items: end;
+  justify-items: center;
+  gap: 4px;
+  color: var(--ly-ink-3);
+  font-size: 11px;
+  line-height: 12px;
+}
+.bar {
+  width: 100%;
+  max-width: 10px;
+  border-radius: 3px;
+  background: rgba(57, 121, 239, 0.22);
+}
+.current {
+  color: var(--ly-blue-text);
+  font-weight: 600;
+}
+.current .bar {
+  background: var(--ly-blue);
+}
+/* 岚云 UI 2.1.0 Progress，使用 iOS 尺度。 */
+.progress,
+.ly-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ly-space-3);
+}
+.ly-progress {
+  gap: 6px;
+}
+.ly-progress__label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ly-space-2);
+  color: var(--ly-ink-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+.value {
+  color: var(--ly-ink);
+  font-weight: 600;
+}
+.ly-progress__track {
+  height: 8px;
+  background: var(--ly-fill);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--ly-blue);
+}
+.fill.green { background: var(--ly-green-fill); }
+.fill.purple { background: var(--ly-purple); }
+.fill.amber { background: var(--ly-amber); }
+@media (prefers-reduced-motion: no-preference) {
+  .fill { transition: width 300ms var(--ly-ease); }
+}

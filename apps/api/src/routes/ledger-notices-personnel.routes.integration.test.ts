@@ -52,7 +52,6 @@ const BASE_ENV: ApiEnv = {
 
 const QUALITY_COLUMNS = [
   '序号',
-  '通知单编号',
   '事由',
   '签发日期',
   '发文对象',
@@ -68,7 +67,6 @@ const PERSONNEL_COLUMNS = [
   '岗位名称',
   '姓名',
   '电话号码',
-  '身份证号',
   '证书名称',
   '证书编号',
   '有效期至',
@@ -447,29 +445,27 @@ describe('F-62 通知单与人员台账', () => {
         expect(quality.rows).toEqual([
           [
             '1',
-            '202603051432',
             '演示-质量事由A（测试）',
             '2026.03.06',
             '测试-施工单位A（演示）',
             '测试-建设单位A（演示）',
             '',
             '',
-            '待接入',
+            '未选择归档',
           ],
         ]);
 
         const safety = await fetchTable(app, token, pid, 'safety_notice');
         expect(safety.total).toBe(1);
-        expect(safety.rows[0]?.slice(0, 9)).toEqual([
+        expect(safety.rows[0]).toEqual([
           '1',
-          '202603070905',
           '演示-安全事由B（测试）',
           '2026.03.08',
           '测试-施工单位B（演示）',
           '',
           '测试-总监（演示）',
           '演示-复查通过（测试）',
-          '待接入',
+          '未选择归档',
         ]);
 
         const cards = await fetchCards(app, token, pid);
@@ -496,13 +492,13 @@ describe('F-62 通知单与人员台账', () => {
           createdByUserId: chief.id,
         });
         const qualityAgain = await fetchTable(app, token, pid, 'quality_notice');
-        expect(qualityAgain.rows.map((row) => row[2])).toEqual([
+        expect(qualityAgain.rows.map((row) => row[1])).toEqual([
           '演示-质量事由A（测试）',
           '演示-质量安全双勾E（测试）',
         ]);
         expect(qualityAgain.rows.map((row) => row[0])).toEqual(['1', '2']);
         const safetyAgain = await fetchTable(app, token, pid, 'safety_notice');
-        expect(safetyAgain.rows.map((row) => row[2])).toEqual([
+        expect(safetyAgain.rows.map((row) => row[1])).toEqual([
           '演示-质量安全双勾E（测试）',
           '演示-安全事由B（测试）',
         ]);
@@ -514,7 +510,7 @@ describe('F-62 通知单与人员台账', () => {
           'quality_notice',
           '?from=2026-03-12&to=2026-03-12',
         );
-        expect(ranged.rows.map((row) => row[2])).toEqual(['演示-质量安全双勾E（测试）']);
+        expect(ranged.rows.map((row) => row[1])).toEqual(['演示-质量安全双勾E（测试）']);
 
         const secondPage = await fetchTable(
           app,
@@ -589,7 +585,6 @@ describe('F-62 通知单与人员台账', () => {
             '监理员',
             '测试-人员甲（演示）',
             '19900000001',
-            '110101199001011234',
             '演示-证书（测试）',
             '演示-ZS-001',
             '2027.01.01',
@@ -603,7 +598,6 @@ describe('F-62 通知单与人员台账', () => {
             '安全员',
             '测试-人员乙（演示）',
             '19900000002',
-            '110101199202022345',
             '演示-证书（测试）',
             '演示-ZS-001',
             '2027.01.01',
@@ -620,8 +614,11 @@ describe('F-62 通知单与人员台账', () => {
           false,
         );
         expect(masked.rows[0]?.[4]).toBe('199****0001');
-        expect(masked.rows[0]?.[5]).toBe('************011234');
-        expect(masked.rows[1]?.[5]).toBe('************022345');
+        expect(masked.rows[1]?.[4]).toBe('199****0002');
+        expect(masked.columns).toEqual(PERSONNEL_COLUMNS);
+        expect(masked.rows[0]?.[5]).toBe('演示-证书（测试）');
+        expect(masked.rows[1]?.[5]).toBe('演示-证书（测试）');
+        expect(masked.rows.map(row => row.length)).toEqual([11, 11]);
 
         const cards = await fetchCards(app, await loginToken(app, chief.phone), pid);
         expect(cardOf(cards, 'contractor_personnel')).toMatchObject({
@@ -648,8 +645,8 @@ describe('F-62 通知单与人员台账', () => {
           '测试-人员甲（演示）',
         ]);
         expect(afterDelete.rows[1]?.slice(1, 2)).toEqual(['']);
-        expect(afterDelete.rows[1]?.[9]).toBe('');
-        expect(afterDelete.rows[1]?.[11]).toBe('');
+        expect(afterDelete.rows[1]?.[8]).toBe('');
+        expect(afterDelete.rows[1]?.[10]).toBe('');
       });
     });
 

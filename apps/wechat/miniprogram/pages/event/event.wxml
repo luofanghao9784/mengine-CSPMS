@@ -1,0 +1,49 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page {{action ? 'has-foot' : ''}}">
+  <template is="siteBackdrop"/>
+  <template is="loadState" data="{{loading,error}}"/>
+  <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
+  <block wx:if="{{!loading && !error}}">
+    <view class="ly-cells ly-pad">
+      <view class="ly-heading">
+        <text class="grow" user-select="{{true}}">{{title}}</text>
+        <text class="detail-status {{tone}}">{{status}}</text>
+      </view>
+      <view class="ly-kv"><text>所属项目</text><text>{{project}}</text></view>
+      <view class="ly-kv" wx:for="{{fields}}" wx:key="label">
+        <text>{{item.label}}</text>
+        <text class="{{item.overdue ? 'red' : ''}}">{{item.value}}</text>
+      </view>
+    </view>
+    <view class="ly-cells ly-pad" wx:if="{{instruction}}">
+      <view class="ly-heading">整改要求</view>
+      <text class="detail-content" user-select="{{true}}">{{instruction}}</text>
+    </view>
+    <view class="ly-cells ly-pad" wx:for="{{rounds}}" wx:key="id">
+      <view class="ly-heading">
+        <text class="grow">{{item.title}}</text>
+        <text wx:if="{{item.decision}}" class="detail-status {{item.passed ? 'green' : 'red'}}">{{item.decision}}</text>
+        <text wx:else class="detail-status amber">待复查</text>
+      </view>
+      <view class="round-part">
+        <view class="part-label">施工单位回复</view>
+        <text class="detail-content" user-select="{{true}}">{{item.content}}</text>
+        <view class="ly-kv"><text>回复人</text><text>{{item.author}}</text></view>
+        <view class="ly-kv"><text>回复时间</text><text>{{item.repliedAt}}</text></view>
+      </view>
+      <view wx:if="{{item.decision}}" class="round-part">
+        <view class="part-label">监理复查意见</view>
+        <text class="detail-content" user-select="{{true}}">{{item.review}}</text>
+        <view class="ly-kv" wx:if="{{item.reviewer}}"><text>复查人</text><text>{{item.reviewer}}</text></view>
+        <view class="ly-kv" wx:if="{{item.reviewedAt}}"><text>复查时间</text><text>{{item.reviewedAt}}</text></view>
+      </view>
+    </view>
+    <view wx:if="{{canOpenRecord && !stale}}" class="ly-group">
+      <view class="ly-row" role="button" hover-class="pressed" hover-stay-time="80" bindtap="record"><text class="grow">查看每日记录和通知单</text><view class="ly-chev"/></view>
+    </view>
+    <view wx:if="{{action && !stale}}" class="ly-foot">
+      <button class="ly-btn" bindtap="handle">{{action}}</button>
+    </view>
+  </block>
+</view>
+<ly-feedback id="feedback"/>

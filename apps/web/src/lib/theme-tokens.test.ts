@@ -16,9 +16,9 @@ const css = readFileSync(cssPath, "utf8")
 const STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const
 const TONES = ["amber", "violet", "emerald", "sky", "gray", "rose"] as const
 
-function block(selector: string): string {
-  const pattern = new RegExp(`${selector.replace(/[.]/g, "\\.")}\\s*\\{([\\s\\S]*?)\\n\\}`, "u")
-  const match = pattern.exec(css)
+function block(selector: string, source = css): string {
+  const pattern = new RegExp(`${selector.replace(/[.[\]]/g, "\\$&")}\\s*\\{([\\s\\S]*?)\\n\\}`, "u")
+  const match = pattern.exec(source)
   const body = match?.[1]
   if (body === undefined) throw new Error(`index.css 里找不到 ${selector} 块`)
   return body
@@ -33,16 +33,14 @@ function variables(text: string): Map<string, string> {
   return map
 }
 
-const light = variables(block(":root"))
-// .dark 只覆盖会被深色模式改写的变量，色阶等仍继承 :root。
-const dark = new Map([...light, ...variables(block(".dark"))])
-
-function hex(value: string | undefined, name: string): string {
-  if (!value || !/^#[0-9a-f]{6}$/iu.test(value)) {
-    throw new Error(`变量 ${name} 不是 6 位十六进制色值：${String(value)}`)
-  }
-  return value
-}
+// 与浏览器导入顺序一致，先加载组件库再应用项目的主题别名。
+const tokens = readFileSync(resolve(import.meta.dirname, "../../node_modules/@lanyun/ui/dist/tokens.css"), "utf8")
+const light = new Map([...variables(block(":root", tokens)), ...variables(block(":root"))])
+const dark = new Map([
+  ...light,
+  ...variables(block("[data-ly-mode='dark']", tokens)),
+  ...variables(block(".dark")),
+])
 
 /** 逐层解析 var(--x) 引用，取到最终的十六进制色值。 */
 function resolveColor(name: string, scope: Map<string, string>, depth = 0): string {
@@ -50,6 +48,20 @@ function resolveColor(name: string, scope: Map<string, string>, depth = 0): stri
 
   const raw = scope.get(name)
   if (/^#[0-9a-f]{6}$/iu.test(raw ?? "")) return raw as string
+
+  // 仅处理项目使用的两种不透明色按 sRGB 百分比混合的写法。
+  const mix = /^color-mix\(in srgb, var\((--[a-z0-9-]+)\) (\d+)%, var\((--[a-z0-9-]+)\)\)$/u.exec(raw ?? "")
+  if (mix) {
+    const first = resolveColor(mix[1] ?? "", scope, depth + 1)
+    const second = resolveColor(mix[3] ?? "", scope, depth + 1)
+    const weight = Number(mix[2]) / 100
+    const channels = [1, 3, 5].map((offset) => {
+      const a = Number.parseInt(first.slice(offset, offset + 2), 16)
+      const b = Number.parseInt(second.slice(offset, offset + 2), 16)
+      return Math.round(a * weight + b * (1 - weight)).toString(16).padStart(2, "0")
+    })
+    return "#" + channels.join("")
+  }
 
   const reference = /^var\((--[a-z0-9-]+)\)$/u.exec(raw ?? "")
   if (!reference) throw new Error(`变量 ${name} 无法解析为色值：${String(raw)}`)
@@ -74,10 +86,10 @@ function contrast(foreground: string, background: string): number {
 }
 
 describe("主题令牌", () => {
-  it("工地橙色阶与石板灰色阶各 11 档齐全", () => {
+  it("岚云蓝色阶与墨色色阶各 11 档齐全", () => {
     for (const step of STEPS) {
-      expect(hex(light.get(`--brand-${step}`), `--brand-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)
-      expect(hex(light.get(`--ink-${step}`), `--ink-${step}`)).toMatch(/^#[0-9a-f]{6}$/u)
+      expect(resolveColor(`--brand-${step}`, light)).toMatch(/^#[0-9a-f]{6}$/u)
+      expect(resolveColor(`--ink-${step}`, light)).toMatch(/^#[0-9a-f]{6}$/u)
     }
   })
 
@@ -86,8 +98,8 @@ describe("主题令牌", () => {
     // 色阶从 50 到 950 单调变暗
     for (const [index, step] of STEPS.slice(0, -1).entries()) {
       const nextStep = STEPS[index + 1] ?? step
-      const current = relativeLuminance(hex(light.get(`--brand-${step}`), `--brand-${step}`))
-      const next = relativeLuminance(hex(light.get(`--brand-${nextStep}`), `--brand-${nextStep}`))
+      const current = relativeLuminance(resolveColor(`--brand-${step}`, light))
+      const next = relativeLuminance(resolveColor(`--brand-${nextStep}`, light))
       expect(current).toBeGreaterThan(next)
     }
   })
@@ -96,16 +108,16 @@ describe("主题令牌", () => {
     for (const tone of TONES) {
       for (const part of ["bg", "fg", "dot"]) {
         const name = `--tone-${tone}-${part}`
-        expect(hex(light.get(name), name)).toMatch(/^#[0-9a-f]{6}$/u)
-        expect(hex(dark.get(name), name)).toMatch(/^#[0-9a-f]{6}$/u)
+        expect(resolveColor(name, light)).toMatch(/^#[0-9a-f]{6}$/u)
+        expect(resolveColor(name, dark)).toMatch(/^#[0-9a-f]{6}$/u)
       }
     }
   })
 
   it("六组状态标签的前置圆点与自身底色可区分（装饰元素，按 ≥2:1 校验）", () => {
     for (const tone of TONES) {
-      const bg = hex(light.get(`--tone-${tone}-bg`), "")
-      const dot = hex(light.get(`--tone-${tone}-dot`), "")
+      const bg = resolveColor(`--tone-${tone}-bg`, light)
+      const dot = resolveColor(`--tone-${tone}-dot`, light)
       expect(contrast(dot, bg)).toBeGreaterThanOrEqual(2)
     }
   })
@@ -125,7 +137,7 @@ describe("WCAG AA 对比度", () => {
   it("主色按钮：白字压在主色 600 档上不低于 4.5:1", () => {
     const primary = resolveColor("--primary", light)
     expect(contrast("#ffffff", primary)).toBeGreaterThanOrEqual(4.5)
-    expect(light.get("--primary-foreground")).toBe("#ffffff")
+    expect(resolveColor("--primary-foreground", light)).toBe("#ffffff")
   })
 
   it("主色按钮的 hover 态同样达标", () => {
@@ -134,9 +146,9 @@ describe("WCAG AA 对比度", () => {
   })
 
   it("正文与次要文字在背景、卡片上都达标", () => {
-    const background = hex(light.get("--ink-50"), "--ink-50")
-    const foreground = hex(light.get("--ink-900"), "--ink-900")
-    const muted = hex(light.get("--ink-600"), "--ink-600")
+    const background = resolveColor("--ink-50", light)
+    const foreground = resolveColor("--ink-900", light)
+    const muted = resolveColor("--ink-600", light)
 
     expect(contrast(foreground, background)).toBeGreaterThanOrEqual(7)
     expect(contrast(foreground, "#ffffff")).toBeGreaterThanOrEqual(7)
@@ -158,20 +170,20 @@ describe("WCAG AA 对比度", () => {
   })
 
   it.each(TONES)("%s 状态标签：字色与自身底色不低于 4.5:1", (tone) => {
-    const bg = hex(light.get(`--tone-${tone}-bg`), "")
-    const fg = hex(light.get(`--tone-${tone}-fg`), "")
+    const bg = resolveColor(`--tone-${tone}-bg`, light)
+    const fg = resolveColor(`--tone-${tone}-fg`, light)
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5)
   })
 
   it.each(TONES)("深色模式 %s 状态标签：字色与自身底色不低于 4.5:1", (tone) => {
-    const bg = hex(dark.get(`--tone-${tone}-bg`), "")
-    const fg = hex(dark.get(`--tone-${tone}-fg`), "")
+    const bg = resolveColor(`--tone-${tone}-bg`, dark)
+    const fg = resolveColor(`--tone-${tone}-fg`, dark)
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5)
   })
 
   it("深色模式正文与主色按钮文字达标", () => {
     expect(
-      contrast(hex(dark.get("--ink-50"), ""), hex(dark.get("--ink-950"), ""))
+      contrast(resolveColor("--ink-50", dark), resolveColor("--ink-950", dark))
     ).toBeGreaterThanOrEqual(7)
     expect(
       contrast(resolveColor("--primary-foreground", dark), resolveColor("--primary", dark))

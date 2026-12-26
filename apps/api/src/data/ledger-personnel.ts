@@ -4,10 +4,10 @@
  * 人员 = 本项目 `qualification_personnel` 全部行；所属单位与报审时间取来源
  * 「人员资格审查」每日记录，来源记录删除后两列为空。累计在场时间为
  * 我方口径（立达该台账当前 0 行，算法未获取），见 `inclusiveDays`。
- * 电话与身份证号内部成员看完整值、外部成员看打码值，导出沿用同一口径。
+ * 电话号码内部成员看完整值、外部成员看打码值，导出沿用同一口径。
  */
 
-import { redactIdCard, redactPhone } from '@mengine/shared';
+import { redactPhone } from '@mengine/shared';
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
@@ -26,7 +26,6 @@ export const PERSONNEL_LEDGER_COLUMNS = [
   '岗位名称',
   '姓名',
   '电话号码',
-  '身份证号',
   '证书名称',
   '证书编号',
   '有效期至',
@@ -41,11 +40,12 @@ export interface PersonnelLedgerAggregate {
 }
 
 interface PersonnelLedgerRow {
+  author: string | null;
+  change_id: string | null;
   id: string;
   name: string;
   position: string | null;
   phone: string | null;
-  id_card: string | null;
   cert_name: string | null;
   cert_no: string | null;
   valid_until: string | null;
@@ -63,7 +63,7 @@ export async function aggregatePersonnelLedger(
   const result = await db.query<{ count: number; latest: Date | null }>(
     `SELECT count(*)::int AS count, max(updated_at) AS latest
      FROM qualification_personnel
-     WHERE tenant_id = $1 AND project_id = $2`,
+     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2`,
     [scope.tenantId, scope.projectId],
   );
   return {
@@ -80,7 +80,7 @@ export async function listPersonnelLedgerRows(
   canSeeInternal: boolean,
 ): Promise<LedgerTableResult> {
   const params: unknown[] = [scope.tenantId, scope.projectId];
-  const conditions = ['p.tenant_id = $1', 'p.project_id = $2'];
+  const conditions = ['NOT p.ledger_void', 'p.tenant_id = $1', 'p.project_id = $2'];
   if (filter.from !== undefined) {
     params.push(filter.from);
     conditions.push(`d.record_date >= $${params.length}::date`);
@@ -104,7 +104,8 @@ export async function listPersonnelLedgerRows(
   const offset = (filter.page - 1) * filter.pageSize;
   const listParams = [...params, filter.pageSize, offset];
   const result = await db.query<PersonnelLedgerRow>(
-    `SELECT p.id, p.name, p.position, p.phone, p.id_card, p.cert_name, p.cert_no,
+    `SELECT CASE WHEN d.id IS NULL OR d.status='approved' THEN p.id END AS change_id,
+            d.created_by_user_id AS author, p.id, p.name, p.position, p.phone, p.cert_name, p.cert_no,
             p.valid_until, p.leave_time, d.record_date, d.content->>'unit' AS unit,
             pr.name AS project_name
      FROM qualification_personnel p
@@ -122,8 +123,6 @@ export async function listPersonnelLedgerRows(
   const rows = result.rows.map((row, index) => {
     const phone =
       row.phone === null ? '' : canSeeInternal ? row.phone : redactPhone(row.phone) ?? '';
-    const idCard =
-      row.id_card === null ? '' : canSeeInternal ? row.id_card : redactIdCard(row.id_card) ?? '';
     const reportDate = row.record_date;
     const presentDays =
       reportDate === null ? '' : String(inclusiveDays(reportDate, row.leave_time ?? today));
@@ -133,7 +132,6 @@ export async function listPersonnelLedgerRows(
       row.position ?? '',
       row.name,
       phone,
-      idCard,
       row.cert_name ?? '',
       row.cert_no ?? '',
       formatDotDate(row.valid_until),
@@ -145,6 +143,7 @@ export async function listPersonnelLedgerRows(
 
   return {
     columns: [...PERSONNEL_LEDGER_COLUMNS],
+    changeTargets: result.rows.map(row => ({ id: row.change_id, author: row.author })),
     rows,
     total: counted.rows[0]?.total ?? 0,
     projectName: result.rows[0]?.project_name ?? (await findLedgerProjectName(db, scope)),

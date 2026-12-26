@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -136,7 +137,7 @@ async function openAdd(user: ReturnType<typeof userEvent.setup>) {
 
 async function enableContactForm(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
   const contact = screen.getByRole("region", { name: "工作联系单" })
-  await user.click(within(contact).getByRole("radio", { name: "是" }))
+  await user.click(within(contact).getByRole("switch", { name: "是否生成工作联系单:" }))
   fireEvent.change(within(contact).getByLabelText("处理时间"), { target: { value: "2026-03-05" } })
   fireEvent.change(within(contact).getByLabelText("事由"), { target: { value: "演示联系事由（测试）" } })
   return contact
@@ -170,7 +171,7 @@ describe("F-64 单据图片卡片墙", () => {
     })
     expect(await within(contact).findByText("演示新增图片（测试）.png")).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -225,7 +226,7 @@ describe("F-64 单据图片卡片墙", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     await screen.findByRole("dialog", { name: "编辑记录" })
     const contact = screen.getByRole("region", { name: "工作联系单" })
     await within(contact).findByText("演示已保存图片（测试）.png")
@@ -259,14 +260,14 @@ describe("F-64 单据图片卡片墙", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const contact = await screen.findByRole("region", { name: "工作联系单" })
     expect(await within(contact).findByText("演示已保存图片（测试）.png")).toBeInTheDocument()
     expect(within(contact).queryByRole("button", { name: "添加图片" })).not.toBeInTheDocument()
     expect(within(contact).queryByRole("button", { name: /移除/u })).not.toBeInTheDocument()
   })
 
-  it("达到 9 张时「添加图片」禁用并提示最多 9 张", async () => {
+  it("达到 9 张后仍可添加联系单图片", async () => {
     installObjectUrlStubs()
     const user = userEvent.setup()
     const images = Array.from({ length: 9 }, (_, index) => image(`img-${index + 1}`))
@@ -285,10 +286,10 @@ describe("F-64 单据图片卡片墙", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     await screen.findByRole("dialog", { name: "编辑记录" })
     const contact = screen.getByRole("region", { name: "工作联系单" })
-    expect(within(contact).getByRole("button", { name: "添加图片" })).toBeDisabled()
-    expect(within(contact).getByText("最多 9 张")).toBeInTheDocument()
+    expect(within(contact).getByRole("button", { name: "添加图片" })).toBeEnabled()
+    expect(within(contact).queryByText("最多 9 张")).not.toBeInTheDocument()
   })
 })

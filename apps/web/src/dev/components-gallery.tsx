@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { CalendarDays, Search, Trash2 } from "lucide-react"
+import { AffixField, SearchField } from "@lanyun/ui"
+import { CalendarDays, Trash2 } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -91,12 +92,12 @@ const inkSwatches = [
 function Swatches({ label, items }: { label: string; items: readonly (readonly [string, string])[] }) {
   return (
     <div>
-      <div className="mb-1.5 text-xs font-medium text-muted-foreground">{label}</div>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="mb-1 ly-footnote font-medium text-muted-foreground">{label}</div>
+      <div className="flex flex-wrap gap-1">
         {items.map(([step, className]) => (
           <div key={step} className="text-center">
             <div className={`size-12 rounded-md ring-1 ring-foreground/10 ${className}`} />
-            <span className="tnum mt-1 block text-[11px] text-muted-foreground">{step}</span>
+            <span className="tnum mt-1 block ly-caption text-muted-foreground">{step}</span>
           </div>
         ))}
       </div>
@@ -107,15 +108,15 @@ function Swatches({ label, items }: { label: string; items: readonly (readonly [
 /** 全部为编造的演示数据。 */
 const demoRows = [
   { id: "P-0001", name: "测试项目A（演示）", owner: "张三（演示）", status: "进行中" },
-  { id: "P-0002", name: "测试项目B（演示）", owner: "李四（演示）", status: "待审批" },
+  { id: "P-0002", name: "测试项目B（演示）", owner: "李四（演示）", status: "进行中" },
   { id: "P-0003", name: "测试项目C（演示）", owner: "王五（演示）", status: "已结束" },
 ]
 
 function Section({ title, hint, children }: { title: string; hint: string; children: React.ReactNode }) {
   return (
     <section className="rounded-xl bg-card p-6 ring-1 ring-foreground/10">
-      <h2 className="text-base font-semibold text-foreground">{title}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      <h2 className="ly-headline font-semibold text-foreground">{title}</h2>
+      <p className="mt-1 ly-footnote text-muted-foreground">{hint}</p>
       <div className="mt-5">{children}</div>
     </section>
   )
@@ -129,13 +130,13 @@ export function ComponentsGallery() {
   return (
     <div className="min-h-dvh bg-background">
       <header className="border-b bg-card px-6 py-4">
-        <h1 className="text-lg font-semibold text-foreground">组件示例（开发用，演示）</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">
+        <h1 className="ly-title font-semibold text-foreground">组件示例（开发用，演示）</h1> {/* lanyun-ui-check-ignore 仅开发环境的独立示例页，无标签栏 */}
+        <p className="mt-1 ly-footnote text-muted-foreground">
           F-06 基础组件与主题色 · 仅开发环境可访问，生产构建不含本页
         </p>
       </header>
 
-      <main className="mx-auto grid max-w-[1080px] gap-5 px-6 py-6">
+      <main className="mx-auto grid max-w-[1080px] grid-cols-1 gap-5 px-6 py-6">
         <Section title="主题色阶" hint="工地橙 brand-50…950（600 档为主色）；石板灰 ink-50…950。">
           <div className="grid gap-3">
             <Swatches label="工地橙 brand" items={brandSwatches} />
@@ -172,7 +173,7 @@ export function ComponentsGallery() {
             <Badge variant="secondary">次要</Badge>
             <Badge variant="outline">描边</Badge>
             <Badge variant="destructive">超期</Badge>
-            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1 ly-footnote text-muted-foreground">
               快捷键 <Kbd>Ctrl</Kbd> <Kbd>K</Kbd>
             </span>
           </div>
@@ -180,27 +181,25 @@ export function ComponentsGallery() {
 
         <Section title="表单控件" hint="每个控件都用 label 关联（label 的 for 指向控件 id，控件再用 aria-labelledby 指回 label）。">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-name-label" htmlFor="demo-name">
                 项目名称
               </Label>
               <Input id="demo-name" aria-labelledby="demo-name-label" placeholder="测试项目A（演示）" />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-date-label" htmlFor="demo-date">
                 开始时间
               </Label>
-              <div className="relative">
-                <CalendarDays aria-hidden="true" className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="demo-date"
-                  aria-labelledby="demo-date-label"
-                  className="tnum pr-8"
-                  defaultValue="2026-03-02"
-                />
-              </div>
+              <AffixField
+                id="demo-date"
+                aria-labelledby="demo-date-label"
+                className="tnum"
+                defaultValue="2026-03-02"
+                suffix={<CalendarDays aria-hidden="true" size={14} strokeWidth={1.6} />}
+              />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-status-label" htmlFor="demo-status">
                 项目状态
               </Label>
@@ -217,21 +216,17 @@ export function ComponentsGallery() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-search-label" htmlFor="demo-search">
                 搜索
               </Label>
-              <div className="relative">
-                <Search aria-hidden="true" className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="demo-search"
-                  aria-labelledby="demo-search-label"
-                  className="pl-8"
-                  placeholder="项目名称或编号"
-                />
-              </div>
+              <SearchField
+                id="demo-search"
+                aria-labelledby="demo-search-label"
+                placeholder="项目名称或编号"
+              />
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
+            <div className="space-y-1 sm:col-span-2">
               <Label id="demo-note-label" htmlFor="demo-note">
                 巡查内容
               </Label>
@@ -242,16 +237,16 @@ export function ComponentsGallery() {
                 placeholder="填写现场发现的问题（演示）"
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-remember-label" htmlFor="demo-remember">
                 记住登录
               </Label>
               <div className="flex items-center gap-2">
                 <Checkbox id="demo-remember" aria-labelledby="demo-remember-label" defaultChecked />
-                <span className="text-xs text-muted-foreground">下次自动填充（演示）</span>
+                <span className="ly-footnote text-muted-foreground">下次自动填充（演示）</span>
               </div>
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <Label id="demo-notify-label" htmlFor="demo-notify">
                 事件提醒
               </Label>
@@ -262,10 +257,10 @@ export function ComponentsGallery() {
                   checked={agree}
                   onCheckedChange={setAgree}
                 />
-                <span className="text-xs text-muted-foreground">{agree ? "已开启" : "已关闭"}</span>
+                <span className="ly-footnote text-muted-foreground">{agree ? "已开启" : "已关闭"}</span>
               </div>
             </div>
-            <div className="space-y-1.5 sm:col-span-2">
+            <div className="space-y-1 sm:col-span-2">
               <Label id="demo-level-label">报告等级</Label>
               <RadioGroup defaultValue="一般" aria-labelledby="demo-level-label" className="flex gap-5">
                 {["一般", "较重", "严重"].map((level) => (
@@ -278,7 +273,7 @@ export function ComponentsGallery() {
                     <Label
                       id={`demo-level-${level}-label`}
                       htmlFor={`demo-level-${level}`}
-                      className="text-[13px] font-normal"
+                      className="ly-body font-normal"
                     >
                       {level}
                     </Label>
@@ -309,7 +304,7 @@ export function ComponentsGallery() {
                 <TableBody>
                   {demoRows.map((row) => (
                     <TableRow key={row.id}>
-                      <TableCell className="font-mono text-xs text-muted-foreground">{row.id}</TableCell>
+                      <TableCell className="ly-code text-muted-foreground">{row.id}</TableCell>
                       <TableCell className="font-medium">{row.name}</TableCell>
                       <TableCell>
                         <span className="flex items-center gap-2">
@@ -328,10 +323,10 @@ export function ComponentsGallery() {
               </Table>
             </TabsContent>
             <TabsContent value="safety">
-              <p className="text-xs text-muted-foreground">安全记录占位（演示）。</p>
+              <p className="ly-footnote text-muted-foreground">安全记录占位（演示）。</p>
             </TabsContent>
             <TabsContent value="danger">
-              <p className="text-xs text-muted-foreground">危大工程记录占位（演示）。</p>
+              <p className="ly-footnote text-muted-foreground">危大工程记录占位（演示）。</p>
             </TabsContent>
           </Tabs>
           <Separator className="my-4" />
@@ -351,7 +346,7 @@ export function ComponentsGallery() {
                   <ProgressValue />
                 </Progress>
               </CardContent>
-              <CardFooter className="justify-between text-xs text-muted-foreground">
+              <CardFooter className="justify-between ly-footnote text-muted-foreground">
                 <span>现场 3 人</span>
                 <StatusTag status="进行中" />
               </CardFooter>
@@ -360,7 +355,7 @@ export function ComponentsGallery() {
               <CardHeader>
                 <CardTitle>本日概况（演示）</CardTitle>
               </CardHeader>
-              <CardContent className="space-y-2 text-xs text-muted-foreground">
+              <CardContent className="space-y-2 ly-footnote text-muted-foreground">
                 <p>巡视 6 次 · 旁站 2 次 · 事件 1 条</p>
                 <Progress value={72}>
                   <ProgressLabel>填报率</ProgressLabel>
@@ -385,7 +380,7 @@ export function ComponentsGallery() {
               <TableSkeleton rows={5} columnWidths={[40, 64, 140, 220, 96]} />
             </div>
           </div>
-          <div className="mt-4 flex items-center gap-3 text-xs text-muted-foreground">
+          <div className="mt-4 flex items-center gap-3 ly-footnote text-muted-foreground">
             <Skeleton className="size-8 rounded-full" />
             <Skeleton className="h-3 w-40" />
           </div>
@@ -399,7 +394,7 @@ export function ComponentsGallery() {
                 <DialogTitle>添加记录（演示）</DialogTitle>
                 <DialogDescription>确认后进入总监审批（演示数据）。</DialogDescription>
               </DialogHeader>
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <Label id="demo-dialog-note-label" htmlFor="demo-dialog-note">
                   备注
                 </Label>

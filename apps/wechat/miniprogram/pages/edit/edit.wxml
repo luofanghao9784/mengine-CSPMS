@@ -1,0 +1,192 @@
+<import src="../../ui/base.wxml"/>
+<template name="photoTiles">
+  <view wx:for="{{group.photos}}" wx:key="id" class="ly-photo">
+    <view class="ly-photo__img" role="button" data-code="{{group.code}}" data-id="{{item.id}}" hover-class="pressed" hover-stay-time="80" bindtap="preview"
+      aria-label="{{previews[item.id] === 'failed' ? '重新加载' : '预览'}}第 {{index + 1}} 张{{group.label}}">
+      <image class="ly-fade" wx:if="{{previews[item.id] !== 'failed' && (item.local || previews[item.id])}}"
+        src="{{item.local || previews[item.id]}}" mode="aspectFill" lazy-load data-id="{{item.id}}" binderror="photoFailed"/>
+      <text wx:elif="{{previews[item.id] === 'failed'}}">重试</text>
+      <template wx:else is="loading" data="{{compact:true,label:'正在读取照片'}}"/>
+    </view>
+    <view wx:if="{{item.path && !locked}}" class="ly-photo__del" role="button" aria-label="移除第 {{index + 1}} 张{{group.label}}"
+      data-path="{{item.path}}" hover-class="pressed" hover-stay-time="80" bindtap="removeUpload">
+      <image src="/assets/photo-close.png" aria-hidden="true"/>
+    </view>
+  </view>
+</template>
+<template name="recordPhotos">
+  <view class="ly-group record-photos" wx:if="{{group.count || (group.camera && group.remaining > 0 && !locked)}}">
+    <view class="ly-heading">
+      <text>{{group.label}}</text>
+      <text wx:if="{{group.count}}" class="ly-sub">{{group.count}} 张</text>
+    </view>
+    <view class="ly-photos">
+      <template is="photoTiles" data="{{group,previews,locked}}"/>
+      <view wx:if="{{group.camera && group.remaining > 0 && !locked}}" class="ly-photo camera-slot {{group.count ? '' : 'camera-empty'}}"
+        role="button" aria-label="打开相机" hover-class="pressed" data-code="images" hover-stay-time="80" bindtap="camera">
+        <image src="/assets/{{theme}}/camera.png" aria-hidden="true"/>
+        <text>相机</text>
+      </view>
+    </view>
+  </view>
+</template>
+<template name="uploads">
+  <view class="ly-cells record-photos">
+    <view class="ly-row">
+      <view class="grow">
+        <text>{{group.label}}</text>
+        <text class="ly-meta">{{group.count}}{{group.limit ? ' / ' + group.limit : ''}} {{group.image ? '张' : '个'}}</text>
+      </view>
+      <view wx:if="{{group.camera && group.remaining > 0 && !locked}}" class="ly-link" role="button" data-code="{{group.code}}" hover-class="pressed" hover-stay-time="80" bindtap="camera">相机</view>
+      <view wx:if="{{!group.image && group.remaining > 0 && !locked}}" class="ly-link" role="button" data-code="{{group.code}}" hover-class="pressed" hover-stay-time="80" bindtap="chooseUpload">选文件</view>
+    </view>
+    <view wx:if="{{group.photos.length || (group.image && group.remaining > 0 && !locked)}}" class="ly-photos">
+      <template is="photoTiles" data="{{group,previews,locked}}"/>
+      <view wx:if="{{group.image && group.remaining > 0 && !locked}}" class="ly-photo ly-add" data-code="{{group.code}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="chooseUpload">添加照片</view>
+    </view>
+    <view wx:for="{{group.documents}}" wx:key="id" class="ly-row">
+      <text class="grow">{{item.fileName}}</text>
+      <view wx:if="{{item.previewable}}" class="ly-link" role="button" data-id="{{item.id}}" data-name="{{item.fileName}}" hover-class="pressed" hover-stay-time="80" bindtap="preview">预览</view>
+      <view wx:if="{{item.path && !locked}}" class="ly-link red" role="button" data-path="{{item.path}}" hover-class="pressed" hover-stay-time="80" bindtap="removeUpload">移除</view>
+    </view>
+  </view>
+</template>
+<view class="ly-page has-foot editor">
+  <template is="siteBackdrop"/>
+  <template wx:if="{{loading || !kind}}" is="loadState" data="{{loading,error}}"/>
+  <block wx:else>
+    <view class="ly-sub">{{groupLabel}} · {{project}}</view>
+    <template wx:if="{{reason}}" is="notice" data="{{tone:'amber',title:'退回意见',detail:reason}}"/>
+    <template wx:if="{{pending && !error}}" is="notice" data="{{tone:'amber',title:'上次保存结果待确认',detail:'请先核对保存结果，避免重复提交。'}}"/>
+    <template wx:if="{{conflict && !error}}" is="notice" data="{{tone:'amber',title:'项目原单已变更',detail:'本机修改已保留，请核对最新记录。'}}"/>
+    <template wx:if="{{referenceError}}" is="notice" data="{{tone:referenceEmpty ? 'amber' : 'red',title:referenceError,action:'loadOptions',actionText:referenceEmpty ? '刷新' : '重试'}}"/>
+    <view class="ly-group">
+      <view class="ly-row">
+        <view>记录日期<text class="red"> *</text></view>
+        <ly-date disabled="{{busy || pending || comparing}}" mode="date" value="{{date}}" bind:change="changeDate" label="记录日期" placeholder="请选择日期"/>
+      </view>
+    </view>
+    <block wx:for="{{blocks}}" wx:key="id" wx:for-item="part">
+      <view class="ly-group {{part.table ? 'ly-reveal' : ''}}" id="{{part.type === 'table' || part.table ? 'field-' + part.id : 'section-' + part.id}}">
+        <view wx:if="{{part.label}}" class="ly-heading">
+          <view class="grow">
+            {{part.label}}<text wx:if="{{part.required}}" class="red"> *</text>
+            <text wx:if="{{part.type === 'checklist'}}" class="ly-meta">已选 {{part.answered}} / {{part.count}}</text>
+            <text wx:if="{{part.type === 'table'}}" class="ly-meta">{{part.count}} 行</text>
+          </view>
+          <view wx:if="{{part.canAdd && !pending && !comparing}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="addRow" data-id="{{part.id}}">{{part.add}}</view>
+          <view wx:if="{{part.answered && !pending && !comparing}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="clearChecks" data-id="{{part.id}}">清空</view>
+          <view wx:if="{{part.table && !pending && !comparing}}" class="ly-link red" role="button" hover-class="pressed" hover-stay-time="80" bindtap="removeRow" data-id="{{part.table}}" data-index="{{part.index}}">移除此行</view>
+        </view>
+        <view wx:if="{{part.type === 'table' && problem && problem.key === part.id}}" class="field-error" role="alert">{{problem.message}}</view>
+        <block wx:for="{{part.fields}}" wx:for-item="field" wx:key="key">
+          <view wx:if="{{field.id === 'reminderTime'}}" class="ly-row">
+            <view>{{field.label}}</view>
+            <ly-switch disabled="{{busy || pending || comparing}}" checked="{{!!field.value}}" bind:change="update" data-key="{{field.key}}" data-mode="switch" label="{{field.label}}"/>
+          </view>
+          <view wx:if="{{field.id !== 'reminderTime' || field.value}}" id="field-{{field.key}}"
+            class="ly-row {{field.stacked ? 'ly-block' : ''}} {{problem && problem.key === field.key ? 'invalid' : ''}}">
+            <view class="ly-row__label {{field.unitPicker ? 'flex between' : ''}}">
+              <text>{{field.id === 'reminderTime' ? '提醒日期与时间' : field.label}}<text wx:if="{{field.required && field.type !== 'check'}}" class="red"> *</text></text>
+              <ly-select wx:if="{{field.unitPicker && contractors.length}}" items="{{contractors}}" data-key="{{field.key}}" data-mode="contractor"
+                variant="link" display="选择单位" label="选择施工单位" bind:change="update" disabled="{{busy || pending || comparing}}"/>
+            </view>
+            <block wx:if="{{field.reference || field.options.length}}">
+              <view wx:if="{{field.type === 'check'}}" class="ly-check__opts" role="group" aria-label="{{field.label}}">
+                <view wx:for="{{field.options}}" wx:for-item="option" wx:key="value"
+                  class="ly-check__option {{field.value === option.value ? 'selected ' + option.tone : ''}}"
+                  role="button" aria-pressed="{{field.value === option.value}}" aria-disabled="{{busy || pending || comparing}}"
+                  aria-label="{{field.label + '，' + option.label}}" data-mode="option" data-key="{{field.key}}" data-choice="{{index}}"
+                  hover-class="pressed" hover-stay-time="80" bindtap="update">{{option.label}}</view>
+              </view>
+              <view wx:elif="{{field.short}}" class="ly-seg" role="radiogroup" aria-label="{{field.label}}">
+                <view wx:for="{{field.options}}" wx:for-item="option" wx:key="value" class="ly-option {{field.value === option.value ? 'selected' : ''}}"
+                  role="radio" aria-checked="{{field.value === option.value}}" aria-disabled="{{busy || pending || comparing}}"
+                  aria-label="{{field.label + '，' + option.label}}" data-mode="option" data-key="{{field.key}}" data-choice="{{index}}" hover-class="pressed" hover-stay-time="80" bindtap="update">{{option.label}}</view>
+              </view>
+              <ly-select wx:else class="field-select" variant="field" label="{{field.label}}" items="{{field.options}}" range-key="label"
+                selected="{{field.value ? field.selected : -1}}" data-key="{{field.key}}" data-mode="picker" bind:change="update"
+                disabled="{{busy || pending || comparing || !field.options.length || (field.reference && loadingOptions)}}"
+                display="{{field.reference && !field.options.length ? (loadingOptions ? '正在加载' : '暂无可选项') : field.display === '—' ? '请选择' : field.display}}"/>
+              <view wx:if="{{field.id === 'contractFileId' && contractPhoto}}" class="record-photos">
+                <view class="ly-photos">
+                  <template is="photoTiles" data="{{group:contractPhoto,previews,locked:true}}"/>
+                </view>
+              </view>
+            </block>
+            <view wx:elif="{{field.type === 'date' || field.type === 'datetime'}}" class="flex date-pickers">
+              <ly-date disabled="{{busy || pending || comparing}}" mode="date" start="{{field.startDate}}" value="{{field.date}}" initial="{{field.startDate || date}}" bind:change="update"
+                data-key="{{field.key}}" data-mode="date" label="{{field.label}}" placeholder="请选择日期"/>
+              <ly-date wx:if="{{field.type === 'datetime' && field.date}}" mode="time" disabled="{{busy || pending || comparing}}" start="{{field.startTime || '00:00'}}"
+                value="{{field.time}}" initial="{{field.startTime || '09:00'}}" bind:change="update" data-key="{{field.key}}" data-mode="time" label="{{field.label}}时分" placeholder="选时间"/>
+              <view wx:if="{{field.date && !field.required && field.id !== 'reminderTime' && !pending && !comparing}}" role="button" class="ly-link" hover-class="pressed" hover-stay-time="80" bindtap="update" data-mode="clear" data-key="{{field.key}}">清除</view>
+            </view>
+            <textarea disabled="{{busy || pending || comparing}}" wx:elif="{{field.type === 'textarea'}}" class="ly-area" value="{{field.value}}" placeholder="{{field.hint}}"
+              aria-label="{{field.label}}" auto-height maxlength="{{field.limit}}" cursor-spacing="108" data-key="{{field.key}}" bindinput="update"/>
+            <input disabled="{{busy || pending || comparing}}" wx:else class="ly-field" value="{{field.value}}" type="{{field.inputType}}" placeholder="{{field.hint}}"
+              aria-label="{{field.label}}" maxlength="{{field.limit}}" cursor-spacing="108" data-key="{{field.key}}" bindinput="update"/>
+            <view wx:if="{{problem && problem.key === field.key}}" class="field-error" role="alert">{{problem.message}}</view>
+          </view>
+        </block>
+        <view wx:if="{{part.more && !pending && !comparing}}" class="ly-row" role="button" hover-class="pressed" hover-stay-time="80" bindtap="addRow" data-id="{{part.table}}"><text class="ly-link">{{part.more}}</text></view>
+      </view>
+    </block>
+    <block wx:for="{{groups}}" wx:key="code" wx:for-item="group">
+      <template wx:if="{{group.code === 'images'}}" is="recordPhotos" data="{{group,theme,previews,locked:busy || pending || comparing}}"/>
+      <template wx:elif="{{group.code !== 'notice'}}" is="uploads" data="{{group,previews,locked:busy || pending || comparing}}"/>
+    </block>
+    <view class="ly-group" wx:if="{{allowNotice}}">
+      <view class="ly-row">
+        <text>拟监理通知单</text>
+        <text class="ly-sub" wx:if="{{noticeLocked}}">{{notice.approvalStatus === 'approved' ? '已通过' : '未通过'}}</text>
+        <ly-switch wx:else disabled="{{busy || pending || comparing}}" checked="{{!!notice}}" bind:change="toggleNotice" label="拟监理通知单"/>
+      </view>
+      <block wx:if="{{notice}}">
+        <view wx:for="{{noticeFields}}" wx:key="id" id="field-notice-{{item.id}}"
+          class="ly-row {{item.area || item.unit ? 'ly-block' : ''}} {{problem && problem.key === 'notice-' + item.id ? 'invalid' : ''}}">
+          <view class="ly-row__label {{item.unit ? 'flex between' : ''}}">
+            <text>{{item.label}}<text wx:if="{{item.required}}" class="red"> *</text></text>
+            <ly-select wx:if="{{item.unit && units.length && !noticeLocked}}" variant="link" display="选择单位" label="选择{{item.label}}"
+              items="{{units}}" data-unit="{{true}}" data-key="{{item.id}}" disabled="{{busy || pending || comparing}}" bind:change="noticeInput"/>
+          </view>
+          <ly-switch wx:if="{{item.flag}}" checked="{{notice[item.id]}}" disabled="{{noticeLocked || busy || pending || comparing}}" bind:change="noticeInput" data-key="{{item.id}}" label="{{item.label}}"/>
+          <ly-date wx:elif="{{item.date}}" mode="date" value="{{notice.processingTime || date}}" disabled="{{noticeLocked || busy || pending || comparing}}" bind:change="noticeInput" data-key="{{item.id}}" label="{{item.label}}" placeholder="请选择日期"/>
+          <textarea wx:elif="{{item.area}}" class="ly-area" value="{{notice[item.id]}}" placeholder="填写{{item.label}}" auto-height maxlength="2000" cursor-spacing="108" disabled="{{noticeLocked || busy || pending || comparing}}" bindinput="noticeInput" data-key="{{item.id}}" aria-label="{{item.label}}"/>
+          <input wx:else class="ly-field" placeholder="填写{{item.label}}" value="{{notice[item.id]}}" maxlength="500" cursor-spacing="108" disabled="{{noticeLocked || busy || pending || comparing}}" bindinput="noticeInput" data-key="{{item.id}}" aria-label="{{item.label}}"/>
+          <view wx:if="{{problem && problem.key === 'notice-' + item.id}}" class="field-error" role="alert">{{problem.message}}</view>
+        </view>
+      </block>
+    </view>
+    <block wx:for="{{groups}}" wx:key="code" wx:for-item="group">
+      <template wx:if="{{group.code === 'notice'}}" is="uploads" data="{{group,previews,locked:busy || pending || comparing || noticeLocked}}"/>
+    </block>
+    <view wx:if="{{comparing}}" id="compare-record" class="ly-cells">
+      <view class="ly-heading">核对不同的内容</view>
+      <view wx:if="{{!changes.length}}" class="ly-pad">填写内容相同，请核对项目最新附件。</view>
+      <block wx:for="{{changes}}" wx:key="id">
+        <view class="ly-heading">{{item.label}}</view>
+        <view class="ly-kv"><text>项目</text><text>{{item.remote || '—'}}</text></view>
+        <view class="ly-kv"><text>本机</text><text>{{item.local || '—'}}</text></view>
+      </block>
+      <view class="ly-row"><view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="useVersion" data-local="{{false}}">读取项目原单</view><view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="useVersion" data-local="{{true}}">保留本机内容</view></view>
+    </view>
+    <view wx:if="{{local && !pending && !comparing}}" class="ly-row">
+      <text class="ly-sub">{{dirty ? '有未保存的修改' : '已存本机'}}</text>
+      <view class="ly-link red" role="button" hover-class="pressed" hover-stay-time="80" bindtap="discard">删除本机暂存</view>
+    </view>
+    <view id="save-feedback" wx:if="{{error || note}}">
+      <template is="notice" data="{{tone:note || pending || conflict ? 'amber' : 'red',title:error || note}}"/>
+    </view>
+    <view class="ly-foot" wx:if="{{!comparing}}">
+      <button wx:if="{{progress}}" class="ly-btn" disabled loading aria-busy="true">{{progress}}</button>
+      <button wx:elif="{{pending}}" class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="check">核对保存结果</button>
+      <block wx:else>
+        <button class="ly-btn outline" disabled="{{busy}}" bindtap="save" data-action="draft">{{returned || conflict || missing ? '存本机' : '暂存'}}</button>
+        <button wx:if="{{conflict}}" class="ly-btn" disabled="{{busy}}" loading="{{busy}}" bindtap="compare">{{busy ? '正在核对' : '核对最新记录'}}</button>
+        <button wx:elif="{{missing}}" class="ly-btn" disabled="{{busy}}" bindtap="nextMissing">去补填 {{missing}} 项</button>
+        <button wx:else class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="submit">{{returned ? '重新提交' : '提交审批'}}</button>
+      </block>
+    </view>
+  </block>
+</view>
+<ly-feedback id="feedback"/>

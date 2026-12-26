@@ -241,8 +241,8 @@ describe("F-40 前端每日记录分组注册表", () => {
         { code: "schedule_plan_review", label: "施工进度计划报审表及报审资料", kind: "file", max: 3 },
       ],
       "check.external": [
-        { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: 9 },
-        { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: 9 },
+        { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: Number.POSITIVE_INFINITY },
+        { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: Number.POSITIVE_INFINITY },
       ],
       "check.migrant_worker": [
         { code: "real_name_roster", label: "上传农民工实名制花名册", kind: "file", max: 3 },

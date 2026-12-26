@@ -56,7 +56,7 @@ describe("验收 1：AppShell sidebarHeader 与往返按钮", () => {
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(screen.getByRole("button", { name: "折叠侧栏" }))
-    expect(within(rail()).getByRole("button", { name: "打开工作区切换器" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("button", { name: "当前公司：测试-监理公司（演示），切换公司" })).toBeInTheDocument()
   })
 
   it("反向：外部联系人项目视角无返回公司按钮", () => {
@@ -77,12 +77,21 @@ describe("验收 1：AppShell sidebarHeader 与往返按钮", () => {
 describe("验收 2：切换器只列可进入项目", () => {
   it("正向：公司管理员可见只读进入标记的非成员项目", async () => {
     const user = userEvent.setup()
-    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    const source = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      companyPermissions: [...DEMO_COMPANY_ADMIN.companyPermissions, "company.project.manage"],
+    })
+    const refreshProjects = vi.fn(async () => {})
+    const access = { ...source, workspace: { ...source.workspace!, refreshProjects } }
     window.history.pushState({}, "", "/company/overview")
-    render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
+    render(<AppRouter accessSource={access} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    expect(refreshProjects).toHaveBeenCalledTimes(1)
+    expect(screen.getByText("共 3 个项目 · 1 个已结束")).toBeInTheDocument()
+    expect(screen.getAllByRole("option")).toHaveLength(2)
     expect(await screen.findByRole("option", { name: /测试-监理项目乙/u })).toBeInTheDocument()
-    expect(screen.getByText("只读进入")).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /测试-监理项目乙/u })).toHaveTextContent("只读进入")
+    expect(screen.getByRole("button", { name: "新建项目" })).toBeEnabled()
   })
 
   it("反向：普通用户切换器不出现未授权项目", async () => {
@@ -91,6 +100,7 @@ describe("验收 2：切换器只列可进入项目", () => {
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
+    expect(screen.queryByRole("button", { name: "新建项目" })).not.toBeInTheDocument()
     expect(screen.queryByRole("option", { name: /测试-监理项目乙/u })).not.toBeInTheDocument()
   })
 })
@@ -193,7 +203,7 @@ describe("验收 N-P2：窄屏抽屉与返回公司租户", () => {
     const dialog = screen.getByRole("dialog", { name: "侧边导航" })
     await user.click(within(dialog).getByRole("button", { name: "进入项目" }))
 
-    expect(screen.getAllByRole("listbox", { name: "工作区切换" })).toHaveLength(1)
+    expect(screen.getAllByRole("listbox", { name: "项目" })).toHaveLength(1)
   })
 
   it("正向：双员工公司账号在乙公司项目点返回公司设为乙公司租户", async () => {
@@ -220,12 +230,12 @@ describe("验收 P2：切换后面板关闭", () => {
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
-    expect(screen.getByRole("listbox", { name: "工作区切换" })).toBeInTheDocument()
+    expect(screen.getByRole("listbox", { name: "项目" })).toBeInTheDocument()
     await user.click(await screen.findByRole("option", { name: /测试-监理项目甲/u }))
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
     })
-    expect(screen.queryByRole("listbox", { name: "工作区切换" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("listbox", { name: "项目" })).not.toBeInTheDocument()
   })
 })
 
@@ -257,6 +267,13 @@ describe("判别力：过滤与搜索变异", () => {
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
     expect(screen.queryByRole("option", { name: /已结束项目/u })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("switch", { name: "显示已结束项目" }))
+    expect(screen.getByRole("option", { name: /已结束项目/u })).toBeInTheDocument()
+    expect(screen.getByText("共 3 个项目 · 1 个已结束")).toBeInTheDocument()
+    expect(screen.getAllByRole("option")).toHaveLength(3)
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog", { name: "切换项目" })).not.toBeInTheDocument()
+    expect(within(rail()).getByRole("button", { name: /当前公司/u })).toHaveFocus()
   })
 
   it("反向：⌘K 默认不含已结束项目", async () => {
@@ -280,14 +297,23 @@ describe("判别力：过滤与搜索变异", () => {
 
   it("反向：无效搜索词无匹配项目选项", async () => {
     const user = userEvent.setup()
-    const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
+    // 原生切换器在可见项目超过六个时展示搜索框。
+    const extraProjects = Array.from({ length: 5 }, (_, index) => ({
+      ...DEMO_COMPANY_ADMIN.projectSummaries[0]!,
+      projectId: `test-extra-${index}`,
+      name: `测试-监理项目补充${index}`,
+    }))
+    const source = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      projectSummaries: [...DEMO_COMPANY_ADMIN.projectSummaries, ...extraProjects],
+    })
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
     await user.click(within(rail()).getByRole("button", { name: "进入项目" }))
-    const search = screen.getByRole("textbox", { name: "搜索工作区" })
+    const search = screen.getByRole("textbox", { name: "搜索项目" })
     await user.type(search, "zzzz-无匹配")
     expect(screen.queryByRole("option", { name: /测试-监理项目/u })).not.toBeInTheDocument()
-    expect(screen.getByText("无匹配项目")).toBeInTheDocument()
+    expect(screen.getByText("没有名称含「zzzz-无匹配」的项目")).toBeInTheDocument()
   })
 })
 

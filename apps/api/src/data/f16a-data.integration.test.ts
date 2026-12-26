@@ -98,7 +98,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
   registerDatabaseSuite('项目仓储与约束', (database: DatabaseSuite) => {
     const { config } = database;
 
-    it('新建项目状态为 pending_approval；日期以 YYYY-MM-DD 字符串返回', async () => {
+    it('新建项目状态为 in_progress；日期以 YYYY-MM-DD 字符串返回', async () => {
       const schema = `${config.schema}_project_status`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const db = createDb(url);
@@ -112,7 +112,7 @@ describe('需要真实数据库：F-16a 项目与成员', () => {
           startDate: '2026-01-01',
           endDate: '2026-12-31',
         });
-        expect(project.status).toBe('pending_approval');
+        expect(project.status).toBe('in_progress');
         expect(project.startDate).toBe('2026-01-01');
         expect(project.endDate).toBe('2026-12-31');
         expect(typeof project.startDate).toBe('string');

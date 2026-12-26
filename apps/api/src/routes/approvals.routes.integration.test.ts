@@ -197,8 +197,6 @@ async function advanceTo(
   target: ProjectStatus,
 ): Promise<void> {
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -422,7 +420,7 @@ async function approveViaApi(
   projectId: string,
   targetType: 'daily_record' | 'weekly_report',
   ids: readonly string[],
-): Promise<{ statusCode: number; body: { approvedCount?: number; batchId?: string; code?: string } }> {
+): Promise<{ statusCode: number; body: { approvedCount?: number; archiveCount?: number; batchId?: string; code?: string } }> {
   const response = await handle.app.inject({
     method: 'POST',
     url: approvePath(projectId),
@@ -635,6 +633,18 @@ describe('F-39 总监审批', () => {
         );
         expect(approved.statusCode).toBe(200);
         expect(approved.body.approvedCount).toBe(3);
+        // 同日三条质量记录只生成一份日志，每个审批条目均指向这份归档。
+        expect(approved.body.archiveCount).toBe(1);
+        const archived = await ctx.db.query<{ folder_code: string; links: number; publication: string }>(
+          `SELECT df.folder_code, df.publication, count(*)::int AS links
+           FROM approval_logs al
+           JOIN document_files df ON df.tenant_id = al.tenant_id AND df.project_id = al.project_id
+             AND df.id = ANY(al.archive_ids)
+           WHERE al.tenant_id = $1 AND al.project_id = $2 AND al.batch_id = $3
+           GROUP BY df.id, df.folder_code, df.publication`,
+          [ctx.fixture.tenantA.tenantId, projectId, approved.body.batchId],
+        );
+        expect(archived.rows).toEqual([{ folder_code: 'f88', links: 3, publication: 'internal' }]);
         expect(approved.body.batchId).toMatch(/^[0-9a-f-]{36}$/u);
 
         for (const id of ids) {
@@ -662,6 +672,7 @@ describe('F-39 总监审批', () => {
         );
         expect(weeklyApproved.statusCode).toBe(200);
         expect(weeklyApproved.body.approvedCount).toBe(2);
+        expect(weeklyApproved.body.archiveCount).toBe(2);
         expect(weeklyApproved.body.batchId).not.toBe(approved.body.batchId);
 
         for (const id of [weeklyA.id, weeklyB.id]) {
@@ -1388,6 +1399,22 @@ describe('F-39 总监审批', () => {
           targetDeleted: false,
         });
         expect(approveLog?.targetSummary).toContain('（测试）');
+        await ctx.db.query(
+          `UPDATE weekly_reports SET period_start = '2026-03-09', period_end = '2026-03-15'
+           WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+          [tenantAId, projectA, weekly.id],
+        );
+        const afterEdit = await logsViaApi(ctx.handle, ctx.tokens.chief, projectA);
+        expect(afterEdit.items.find((item) => item.targetType === 'weekly_report')).toMatchObject({
+          targetSummary: '2026-03-02 至 2026-03-08',
+          hasSummarySnapshot: true,
+          snapshot: {
+            periodStart: '2026-03-02',
+            periodEnd: '2026-03-08',
+            weeklyReport: WEEKLY_TEXT,
+          },
+          documents: [],
+        });
 
         const secondPage = await logsViaApi(ctx.handle, ctx.tokens.chief, projectA, 'page=2&pageSize=1');
         expect(secondPage.total).toBe(2);
@@ -1497,21 +1524,12 @@ describe('F-39 总监审批', () => {
           });
           return project.id;
         };
-        const negotiating = await createWithChief('商议');
-        await advanceTo(ctx.db, tenantAId, negotiating, ctx.fixture.adminAMemberId, 'negotiating');
         const closing = await createWithChief('结束申请');
         await advanceTo(ctx.db, tenantAId, closing, ctx.fixture.adminAMemberId, 'closing');
         const closed = await createWithChief('已结束');
         await advanceTo(ctx.db, tenantAId, closed, ctx.fixture.adminAMemberId, 'closed');
-        const pendingApprovalProject = await createWithChief('立项待审批');
 
         const ids = {
-          negotiating: await insertSubmittedDaily(
-            ctx.db,
-            tenantAId,
-            negotiating,
-            ctx.fixture.users.chief.id,
-          ),
           closing: await insertSubmittedDaily(
             ctx.db,
             tenantAId,
@@ -1519,15 +1537,9 @@ describe('F-39 总监审批', () => {
             ctx.fixture.users.chief.id,
           ),
           closed: await insertSubmittedDaily(ctx.db, tenantAId, closed, ctx.fixture.users.chief.id),
-          pendingApproval: await insertSubmittedDaily(
-            ctx.db,
-            tenantAId,
-            pendingApprovalProject,
-            ctx.fixture.users.chief.id,
-          ),
         };
 
-        for (const projectId of [negotiating, closing, closed, pendingApprovalProject]) {
+        for (const projectId of [closing, closed]) {
           const pending = await pendingViaApi(
             ctx.handle,
             ctx.tokens.chief,
@@ -1537,23 +1549,16 @@ describe('F-39 总监审批', () => {
           expect(pending.total).toBe(1);
         }
 
-        for (const projectId of [negotiating, closed, pendingApprovalProject]) {
-          const id = projectId === negotiating
-            ? ids.negotiating
-            : projectId === closed
-              ? ids.closed
-              : ids.pendingApproval;
-          const response = await approveViaApi(
-            ctx.handle,
-            ctx.tokens.chief,
-            projectId,
-            'daily_record',
-            [id],
-          );
-          expect(response.statusCode).toBe(409);
-          expect(response.body.code).toBe('PROJECT_NOT_WRITABLE');
-          expect((await readDailyRow(ctx.db, tenantAId, projectId, id)).status).toBe('submitted');
-        }
+        const response = await approveViaApi(
+          ctx.handle,
+          ctx.tokens.chief,
+          closed,
+          'daily_record',
+          [ids.closed],
+        );
+        expect(response.statusCode).toBe(409);
+        expect(response.body.code).toBe('PROJECT_NOT_WRITABLE');
+        expect((await readDailyRow(ctx.db, tenantAId, closed, ids.closed)).status).toBe('submitted');
 
         const closingApproved = await approveViaApi(
           ctx.handle,

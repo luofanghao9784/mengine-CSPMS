@@ -60,7 +60,7 @@ export function OneTimePasswordDialog({
         if (!next) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent kind="message">
         <DialogHeader>
           <DialogTitle>临时口令（仅显示一次）</DialogTitle>
           <DialogDescription>
@@ -68,13 +68,13 @@ export function OneTimePasswordDialog({
           </DialogDescription>
         </DialogHeader>
         {affectsOtherCompanies ? (
-          <p role="note" className="text-xs text-destructive">
+          <p role="note" className="ly-footnote text-destructive">
             该账号属于多个公司，其他公司也会受影响。
           </p>
         ) : null}
         <code
           data-testid="one-time-password"
-          className="break-all rounded-md bg-muted px-3 py-2 font-mono text-sm"
+          className="break-all rounded-md bg-muted px-3 py-2 font-mono ly-body"
         >
           {temporaryPassword ?? ""}
         </code>
@@ -84,12 +84,12 @@ export function OneTimePasswordDialog({
             复制临时口令
           </Button>
           {copyState === "copied" ? (
-            <span role="status" className="text-xs text-muted-foreground">
+            <span role="status" className="ly-footnote text-muted-foreground">
               已复制
             </span>
           ) : null}
           {copyState === "failed" ? (
-            <span role="alert" className="text-xs text-destructive">
+            <span role="alert" className="ly-footnote text-destructive">
               复制失败，请手动选择口令复制。
             </span>
           ) : null}
@@ -127,7 +127,7 @@ export function DeleteUserDialog({
         if (!next && !busy) onCancel()
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent kind="alert">
         <DialogHeader>
           <DialogTitle>删除用户</DialogTitle>
           <DialogDescription>
@@ -135,16 +135,16 @@ export function DeleteUserDialog({
           </DialogDescription>
         </DialogHeader>
         {error ? (
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="ly-footnote text-destructive">
             {error}
           </p>
         ) : null}
         <DialogFooter>
-          <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          <Button variant="outline" disabled={busy} onClick={onCancel}>
             取消
           </Button>
-          <Button variant="destructive" disabled={busy} onClick={onConfirm}>
-            {busy ? "删除中…" : "确认删除"}
+          <Button loading={busy} variant="default" onClick={onConfirm}>
+            确认删除
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -198,7 +198,7 @@ export function BatchDeleteUsersDialog({
         if (!next && !busy) onCancel()
       }}
     >
-      <DialogContent className="sm:max-w-md" data-testid="batch-delete-dialog">
+      <DialogContent kind="alert" data-testid="batch-delete-dialog">
         <DialogHeader>
           <DialogTitle>删除选中用户</DialogTitle>
           <DialogDescription>
@@ -209,20 +209,20 @@ export function BatchDeleteUsersDialog({
         </DialogHeader>
 
         {overallError ? (
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="ly-footnote text-destructive">
             {overallError}
           </p>
         ) : null}
 
         {result !== null ? (
-          <div className="space-y-2 text-sm" data-slot="batch-delete-results">
+          <div className="space-y-2 ly-body" data-slot="batch-delete-results">
             <p className="font-medium">
               {`批量删除结果：成功 ${result.successCount} 项，失败 ${result.failures.length} 项。`}
             </p>
             {result.failures.length === 0 ? (
-              <p className="text-xs text-muted-foreground">全部可删除项已成功删除。</p>
+              <p className="ly-footnote text-muted-foreground">全部可删除项已成功删除。</p>
             ) : (
-              <ul className="space-y-1 text-xs">
+              <ul className="space-y-1 ly-footnote">
                 {result.failures.map((failure) => (
                   <li key={failure.memberId} data-slot="batch-delete-failure">
                     <span className="font-medium">{failure.name}</span>
@@ -237,26 +237,26 @@ export function BatchDeleteUsersDialog({
         <DialogFooter>
           {result === null ? (
             <>
-              <Button variant="ghost" disabled={busy} onClick={onCancel}>
+              <Button variant="outline" disabled={busy} onClick={onCancel}>
                 取消
               </Button>
-              <Button
-                variant="destructive"
+              <Button loading={busy}
+                variant="default"
                 disabled={busy || deletableCount === 0}
                 onClick={onConfirm}
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
-                {busy ? "删除中…" : `删除 ${deletableCount} 项`}
+                {`删除 ${deletableCount} 项`}
               </Button>
             </>
           ) : (
             <>
-              <Button variant="ghost" disabled={busy} onClick={onCancel}>
+              <Button variant="outline" disabled={busy} onClick={onCancel}>
                 关闭
               </Button>
               {hasFailures ? (
-                <Button variant="outline" disabled={busy} onClick={onRetryFailures}>
-                  {busy ? "删除中…" : "重试失败项"}
+                <Button loading={busy} variant="outline" onClick={onRetryFailures}>
+                  重试失败项
                 </Button>
               ) : null}
             </>

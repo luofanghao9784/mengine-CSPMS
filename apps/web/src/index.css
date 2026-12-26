@@ -1,28 +1,40 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
+@import "@lanyun/ui/lanyun.css";
+@import "./lanyun.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * 主题令牌（F-06）
- * - 工地橙色阶 brand-50…950，600 档为主色（白字压其上 4.88:1，
- *   在浅底上作链接/强调文字 4.67:1）；悬停与强调文字用 700 档（白字 6.38:1）。
- * - 石板灰中性色阶 ink-50…950，用作背景、边框与次要文字。
- * - 状态语义色六组：amber / violet / emerald / sky / gray / rose，每组 bg / fg / dot 三档。
- * 色值经 OKLCH 等间距生成后用 WCAG 公式复核，复核逻辑见 src/lib/theme-tokens.test.ts。
- * 动效的时长与缓动不在这里定义：唯一出处是 src/components/motion/tokens.ts，
- * 由 src/components/motion/tokens.test.ts 校验本文件里没有第二份字面量。
- */
-
+/* 岚云 v2.1.0 为主样式来源，保留项目的 Tailwind 语义类与可独立验证的对比色阶。 */
 @theme inline {
-  --font-sans: "Geist Variable", "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC",
-    "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --font-heading: var(--font-sans);
+  --spacing: var(--ly-space-1);
+  --radius: var(--ly-radius-sm);
+  --radius-xs: var(--ly-radius-xs);
+  --shadow-xs: var(--ly-shadow-control);
+  --shadow-sm: var(--ly-shadow-card);
+  --shadow-md: var(--ly-shadow-raise);
+  --shadow-lg: var(--ly-shadow-pop);
+  --shadow-xl: var(--ly-shadow-sheet);
+  --shadow-2xl: var(--ly-shadow-sheet);
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 15px;
+  --text-base--line-height: 20px;
+  --text-lg: 17px;
+  --text-lg--line-height: 22px;
+  --text-xl: 22px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 22px;
+  --text-2xl--line-height: 28px;
+  --text-3xl: 28px;
+  --text-3xl--line-height: 34px;
 
-  /* 工地橙色阶 */
+  --color-white: var(--ly-on-dark);
+  --color-black: var(--ly-night);
   --color-brand-50: var(--brand-50);
   --color-brand-100: var(--brand-100);
   --color-brand-200: var(--brand-200);
@@ -35,7 +47,7 @@
   --color-brand-900: var(--brand-900);
   --color-brand-950: var(--brand-950);
 
-  /* 石板灰中性色阶 */
+  /* 岚云墨色中性色阶 */
   --color-ink-50: var(--ink-50);
   --color-ink-100: var(--ink-100);
   --color-ink-200: var(--ink-200);
@@ -103,151 +115,116 @@
   --color-foreground: var(--foreground);
   --color-background: var(--background);
 
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-sm: var(--ly-radius-xs);
+  --radius-md: var(--ly-radius-sm);
+  --radius-lg: var(--ly-radius-md);
+  --radius-xl: var(--ly-radius-group);
+  --radius-2xl: var(--ly-radius-lg);
+  --radius-3xl: var(--ly-radius-alert);
+  --radius-4xl: var(--ly-radius-xl);
 }
 
 :root {
-  /* 让浏览器按主题绘制原生控件（日期图标、下拉、滚动条），不依赖单个 input 打补丁 */
   color-scheme: light;
+  --radius: var(--ly-radius-sm);
 
-  /* 工地橙色阶：50 最浅、950 最深，600 为主色 */
-  --brand-50: #fff3ed;
-  --brand-100: #ffe6d8;
-  --brand-200: #ffceb5;
-  --brand-300: #ffae86;
-  --brand-400: #f98a53;
-  --brand-500: #e5671a;
-  --brand-600: #bf4e00;
-  --brand-700: #a24100;
-  --brand-800: #843602;
-  --brand-900: #652b09;
-  --brand-950: #401c0a;
+  /* 旧页面的色阶从岚云主题派生，切换时跟随同一套基础色。 */
+  --brand-50: color-mix(in srgb, var(--ly-blue) 6%, var(--ly-on-dark));
+  --brand-100: color-mix(in srgb, var(--ly-blue) 14%, var(--ly-on-dark));
+  --brand-200: color-mix(in srgb, var(--ly-blue) 28%, var(--ly-on-dark));
+  --brand-300: color-mix(in srgb, var(--ly-blue) 48%, var(--ly-on-dark));
+  --brand-400: var(--ly-blue-sky);
+  --brand-500: var(--ly-blue);
+  --brand-600: var(--ly-theme-accent);
+  --brand-700: var(--ly-blue-text);
+  --brand-800: color-mix(in srgb, var(--ly-blue-text) 80%, var(--ly-navy));
+  --brand-900: color-mix(in srgb, var(--ly-blue-text) 50%, var(--ly-navy));
+  --brand-950: var(--ly-navy);
+  --ink-50: var(--ly-paper);
+  --ink-100: var(--ly-canvas);
+  --ink-200: color-mix(in srgb, var(--ly-ink-4) 30%, var(--ly-paper));
+  --ink-300: color-mix(in srgb, var(--ly-ink-4) 55%, var(--ly-paper));
+  --ink-400: var(--ly-ink-4);
+  --ink-500: color-mix(in srgb, var(--ly-ink-3) 50%, var(--ly-ink-4));
+  --ink-600: var(--ly-ink-3);
+  --ink-700: color-mix(in srgb, var(--ly-ink-2) 60%, var(--ly-ink-3));
+  --ink-800: var(--ly-ink-2);
+  --ink-900: var(--ly-ink);
+  --ink-950: var(--ly-night);
 
-  /* 石板灰中性色阶 */
-  --ink-50: #f8fafd;
-  --ink-100: #f0f3f7;
-  --ink-200: #e1e6ee;
-  --ink-300: #ccd3de;
-  --ink-400: #b2bbc8;
-  --ink-500: #919ba8;
-  --ink-600: #6a7483;
-  --ink-700: #4d5767;
-  --ink-800: #353f4d;
-  --ink-900: #232b36;
-  --ink-950: #13171f;
+  /* 状态底色与表面混合为实色，避免斑马行透过标签影响阅读。 */
+  --tone-amber-bg: color-mix(in srgb, var(--ly-amber) 12%, var(--ly-surface));
+  --tone-amber-fg: var(--ly-amber-text);
+  --tone-amber-dot: var(--ly-amber-text);
+  --tone-violet-bg: color-mix(in srgb, var(--ly-purple) 10%, var(--ly-surface));
+  --tone-violet-fg: var(--ly-purple);
+  --tone-violet-dot: var(--ly-purple);
+  --tone-emerald-bg: color-mix(in srgb, var(--ly-green-fill) 10%, var(--ly-surface));
+  --tone-emerald-fg: var(--ly-green);
+  --tone-emerald-dot: var(--ly-green-fill);
+  --tone-sky-bg: color-mix(in srgb, var(--ly-blue) 10%, var(--ly-surface));
+  --tone-sky-fg: var(--ly-blue-text);
+  --tone-sky-dot: var(--ly-blue);
+  --tone-gray-bg: color-mix(in srgb, var(--ly-ink) 6%, var(--ly-surface));
+  --tone-gray-fg: var(--ly-ink-2);
+  --tone-gray-dot: var(--ly-ink-3);
+  --tone-rose-bg: color-mix(in srgb, var(--ly-red-fill) 9%, var(--ly-surface));
+  --tone-rose-fg: var(--ly-red);
+  --tone-rose-dot: var(--ly-red-fill);
 
-  /* 状态语义色（浅色）：浅底 + 深字 + 同色系圆点 */
-  --tone-amber-bg: #fffbeb;
-  --tone-amber-fg: #b45309;
-  --tone-amber-dot: #f59e0b;
-  --tone-violet-bg: #f5f3ff;
-  --tone-violet-fg: #6d28d9;
-  --tone-violet-dot: #8b5cf6;
-  --tone-emerald-bg: #ecfdf5;
-  --tone-emerald-fg: #047857;
-  --tone-emerald-dot: #10b981;
-  --tone-sky-bg: #f0f9ff;
-  --tone-sky-fg: #0369a1;
-  --tone-sky-dot: #0ea5e9;
-  --tone-gray-bg: #f8fafc;
-  --tone-gray-fg: #475569;
-  --tone-gray-dot: #94a3b8;
-  --tone-rose-bg: #fff1f2;
-  --tone-rose-fg: #be123c;
-  --tone-rose-dot: #f43f5e;
-
-  --background: var(--ink-50);
-  --foreground: var(--ink-900);
-  --card: #ffffff;
-  --card-foreground: var(--ink-900);
-  --popover: #ffffff;
-  --popover-foreground: var(--ink-900);
+  --background: var(--ly-surface);
+  --foreground: var(--ly-ink);
+  --card: var(--ly-surface);
+  --card-foreground: var(--ly-ink);
+  --popover: var(--ly-surface);
+  --popover-foreground: var(--ly-ink);
   --primary: var(--brand-600);
-  --primary-foreground: #ffffff;
-  --primary-hover: var(--brand-700);
-  --secondary: var(--ink-100);
-  --secondary-foreground: var(--ink-800);
-  --muted: var(--ink-100);
-  --muted-foreground: var(--ink-600);
-  --accent: var(--ink-100);
-  --accent-foreground: var(--ink-900);
-  --destructive: #b91c1c;
-  --destructive-foreground: #ffffff;
-  --border: var(--ink-200);
-  --input: var(--ink-200);
-  --ring: var(--brand-500);
-  --chart-1: var(--brand-600);
-  --chart-2: var(--brand-400);
-  --chart-3: var(--ink-600);
-  --chart-4: var(--ink-400);
-  --chart-5: var(--ink-800);
-  --radius: 0.5rem;
-  --sidebar: var(--ink-900);
-  --sidebar-foreground: var(--ink-50);
-  --sidebar-primary: var(--brand-400);
-  --sidebar-primary-foreground: var(--ink-950);
-  --sidebar-accent: var(--ink-800);
-  --sidebar-accent-foreground: var(--ink-50);
-  --sidebar-border: var(--ink-800);
-  --sidebar-ring: var(--brand-400);
+  --primary-foreground: var(--ly-on-dark);
+  --primary-hover: var(--ly-blue-hover);
+  --secondary: var(--ly-fill);
+  --secondary-foreground: var(--ly-ink-2);
+  --muted: var(--ly-paper);
+  /* 浅灰画布和斑马行上，副文字也保持 4.5:1 的对比度。 */
+  --muted-foreground: color-mix(in srgb, var(--ly-ink-3) 80%, var(--ly-ink-2));
+  --accent: var(--ly-blue-soft);
+  --accent-foreground: var(--ly-blue-text);
+  --destructive: var(--ly-red);
+  --destructive-foreground: var(--ly-on-dark);
+  --border: var(--ly-sep);
+  --input: var(--ly-border);
+  --ring: var(--ly-blue);
+  --chart-1: var(--ly-blue);
+  --chart-2: var(--ly-amber);
+  --chart-3: var(--ly-green);
+  --chart-4: var(--ly-purple);
+  --chart-5: var(--ly-ink-2);
+  --sidebar: var(--ly-surface);
+  --sidebar-foreground: var(--ly-ink);
+  --sidebar-primary: var(--ly-blue-text);
+  --sidebar-primary-foreground: var(--ly-surface);
+  --sidebar-accent: var(--ly-blue-soft);
+  --sidebar-accent-foreground: var(--ly-blue-text);
+  --sidebar-border: var(--ly-sep);
+  --sidebar-ring: var(--ly-blue);
 }
 
 .dark {
   color-scheme: dark;
-
-  /* 状态语义色（深色）：深底 + 浅字，保持同一套色相 */
-  --tone-amber-bg: #2a1f06;
-  --tone-amber-fg: #fcd34d;
-  --tone-violet-bg: #1e1b3a;
-  --tone-violet-fg: #c4b5fd;
-  --tone-emerald-bg: #06281f;
-  --tone-emerald-fg: #6ee7b7;
-  --tone-sky-bg: #082334;
-  --tone-sky-fg: #7dd3fc;
-  --tone-gray-bg: #1a1f27;
-  --tone-gray-fg: #cbd5e1;
-  --tone-rose-bg: #2c0b14;
-  --tone-rose-fg: #fda4af;
-
-  --background: var(--ink-950);
-  --foreground: var(--ink-50);
-  --card: var(--ink-900);
-  --card-foreground: var(--ink-50);
-  --popover: var(--ink-900);
-  --popover-foreground: var(--ink-50);
-  --primary: var(--brand-400);
-  --primary-foreground: var(--ink-950);
-  --primary-hover: var(--brand-300);
-  --secondary: var(--ink-800);
-  --secondary-foreground: var(--ink-50);
-  --muted: var(--ink-800);
-  --muted-foreground: var(--ink-400);
-  --accent: var(--ink-800);
-  --accent-foreground: var(--ink-50);
-  --destructive: #f87171;
-  --destructive-foreground: var(--ink-950);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: var(--brand-400);
-  --chart-1: var(--brand-400);
-  --chart-2: var(--brand-600);
-  --chart-3: var(--ink-300);
-  --chart-4: var(--ink-500);
-  --chart-5: var(--ink-100);
-  --sidebar: var(--ink-900);
-  --sidebar-foreground: var(--ink-50);
-  --sidebar-primary: var(--brand-400);
-  --sidebar-primary-foreground: var(--ink-950);
-  --sidebar-accent: var(--ink-800);
-  --sidebar-accent-foreground: var(--ink-50);
-  --sidebar-border: var(--ink-800);
-  --sidebar-ring: var(--brand-400);
+  --background: var(--ly-paper);
+  --muted: var(--ly-control);
+  /* 暖石墨背景下加深实色按钮，保留白字对比度。 */
+  --ly-theme-accent: color-mix(in srgb, var(--ly-blue-action) 90%, var(--ly-navy));
+  --primary-hover: color-mix(in srgb, var(--ly-blue-action) 80%, var(--ly-navy));
+  --ink-50: var(--ly-ink);
+  --ink-100: color-mix(in srgb, var(--ly-ink) 50%, var(--ly-ink-2));
+  --ink-200: var(--ly-ink-2);
+  --ink-300: color-mix(in srgb, var(--ly-ink-2) 50%, var(--ly-ink-3));
+  --ink-400: var(--ly-ink-3);
+  --ink-600: var(--ly-ink-4);
+  --ink-700: color-mix(in srgb, var(--ly-ink-4) 50%, var(--ly-control));
+  --ink-800: var(--ly-control);
+  --ink-900: var(--ly-surface);
+  --ink-950: var(--ly-canvas);
 }
 
 @layer base {
@@ -264,13 +241,8 @@
   body {
     @apply bg-background text-foreground;
     margin: 0;
-    font-size: 14px;
-    line-height: 1.5;
-  }
-
-  /* Lucide 统一线宽 1.75 */
-  svg.lucide {
-    stroke-width: 1.75;
+    font-size: 13px;
+    line-height: 18px;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -279,6 +251,8 @@
     *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
+      animation-delay: 0s !important;
+      transition-delay: 0s !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }

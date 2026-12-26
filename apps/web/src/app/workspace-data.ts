@@ -9,12 +9,22 @@ export interface WorkspaceSwitchData {
   readonly primaryStaffTenantId: string | null
   readonly hasCompanyRole: boolean
   readonly setCurrentTenantId?: (tenantId: string) => void
+  readonly refreshProjects?: () => Promise<void>
   /** 切换项目时按有效权限选可读入口；演示数据未注入时保留历史 `/home` 行为。 */
   readonly readProjectPermissions?: (projectId: string) => ProjectPermissionState
 }
 
 export function isStaffTenant(tenant: TenantSummary): boolean {
   return tenant.role !== null && tenant.role !== undefined
+}
+
+export function canCreateCompanyProject(
+  workspace: WorkspaceSwitchData | null | undefined,
+  permissions: ReadonlySet<string>,
+): boolean {
+  const company = workspace?.tenants.find((tenant) => tenant.tenantId === workspace.currentTenantId)
+  return company?.kind === "staff" && company.role === "company_admin" &&
+    permissions.has("company.project.view") && permissions.has("company.project.manage")
 }
 
 export function staffTenants(tenants: readonly TenantSummary[]): readonly TenantSummary[] {

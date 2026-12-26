@@ -1,0 +1,32 @@
+<view wx:if="{{segments.length}}" class="ly-seg" role="group" aria-label="{{label}}">
+  <view wx:for="{{segments}}" wx:key="*this" class="ly-option {{selected === index ? 'selected' : ''}}"
+    role="button" aria-disabled="{{disabled}}" aria-pressed="{{selected === index}}" data-index="{{index}}"
+    hover-class="{{disabled ? 'none' : 'pressed'}}" hover-stay-time="80" bindtap="choose">{{item}}</view>
+</view>
+<view wx:else class="select-anchor">
+  <view class="ly-select {{variant}} {{variant === 'pill' && selected > 0 ? 'active' : ''}} {{open ? 'expanded' : ''}} {{disabled || !items.length ? 'disabled' : ''}}"
+    role="button" aria-expanded="{{open}}" aria-disabled="{{disabled || !items.length}}" aria-label="{{label}}，{{display}}" bindtap="show">
+    <text class="ly-select__value {{variant === 'field' && selected < 0 ? 'placeholder' : ''}}">{{display}}</text>
+    <view wx:if="{{variant !== 'link'}}" class="ly-select__icon" aria-hidden="true"/>
+  </view>
+</view>
+<root-portal wx:if="{{open}}">
+  <view class="ly-portal">
+    <view class="select-outside" catchtap="close" catchtouchmove="preventScroll" aria-label="关闭选择" role="button"/>
+    <view class="ly-listbox" style="{{position}}" role="listbox" aria-label="{{label}}">
+      <view wx:if="{{searchable}}" class="ly-listbox__search">
+        <image class="search-icon" src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+        <input class="search-field" placeholder="搜索" aria-label="搜索{{label}}" value="{{query}}" bindinput="search" confirm-type="search"/>
+      </view>
+      <scroll-view scroll-y enhanced show-scrollbar="{{false}}" scroll-into-view="{{anchor}}" style="max-height:{{maxHeight}}px">
+        <view class="ly-listbox__scroll">
+          <view wx:for="{{rows}}" wx:key="index" id="choice-{{item.index}}" class="choice {{selected === item.index ? 'chosen' : ''}}"
+            role="option" aria-selected="{{selected === item.index}}" hover-class="highlight" hover-stay-time="80" bindtap="choose" data-index="{{item.index}}">
+            <text class="choice-label">{{item.text}}</text><view wx:if="{{selected === item.index}}" class="check" aria-hidden="true"/>
+          </view>
+          <view wx:if="{{!rows.length}}" class="ly-listbox__empty">没有匹配的选项</view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+</root-portal>

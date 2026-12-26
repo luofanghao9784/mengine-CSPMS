@@ -209,6 +209,10 @@ function handleKnownError(error: unknown, reply: FastifyReply, requestId: string
     personnelNotFound(reply, requestId);
     return true;
   }
+  if (error.code === DATA_ERROR_CODES.projectNotWritable) {
+    sendError(reply, requestId, 409, ERROR_CODES.projectNotWritable, error.message);
+    return true;
+  }
   if (error.code === DATA_ERROR_CODES.permissionDenied) {
     sendError(reply, requestId, 403, ERROR_CODES.forbidden, '无权操作该人员');
     return true;

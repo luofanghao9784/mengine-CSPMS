@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react"
  * 听 popstate 与外壳自己的导航事件。不引入路由库，也不定义整站路由结构。
  */
 
-const NAVIGATE_EVENT = "mengine:shell-navigate"
+export const NAVIGATE_EVENT = "mengine:shell-navigate"
 
 /** 折叠状态在 localStorage 里的键；值只有 "1"（折叠）与 "0"（展开）。 */
 export const SIDEBAR_COLLAPSED_KEY = "mengine.shell.sidebar-collapsed"

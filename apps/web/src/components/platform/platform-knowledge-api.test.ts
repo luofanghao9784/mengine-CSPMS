@@ -126,7 +126,7 @@ describe("platform-knowledge-api", () => {
     })
     await expect(api.download(FILE_ID)).resolves.toEqual({
       ok: false,
-      error: { message: "下载失败！" },
+      error: { message: "下载失败" },
     })
 
     const request = vi.fn().mockResolvedValue({ ok: false, error: { message: "请求失败" } })

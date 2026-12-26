@@ -5,6 +5,7 @@ import { createDb } from './data/db.ts';
 import { EnvError, loadEnv } from './env.ts';
 import { createLogger } from './logging.ts';
 import { startCleanupFromEnv } from './maintenance/cleanup-scheduler.ts';
+import { startWeatherScheduler } from './maintenance/weather-scheduler.ts';
 import { installUnhandledRejectionHandler } from './startup.ts';
 
 function describeThrown(error: unknown): string {
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
 
   // F-67 服务内定时清理：拿不到数据库、测试环境或间隔为 0 时不启动，不碰系统 cron。
   const cleanupScheduler = startCleanupFromEnv({ env, db: injectedDb, logger });
+  let stopWeather: (() => Promise<void>) | undefined;
 
   // 复用应用自己的 logger 记录未处理的拒绝；进程随后以非 0 退出码结束，不带着未知状态继续服务。
   installUnhandledRejectionHandler({ logger });
@@ -45,7 +47,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     // 先停定时清理并等进行中的一轮结束，再关应用、释放数据库连接池；
     // 任一步失败都以非 0 退出码结束。
-    (cleanupScheduler === null ? Promise.resolve() : cleanupScheduler.stop())
+    Promise.all([cleanupScheduler?.stop(), stopWeather?.()])
       .then(() => app.close())
       .then(() => database.close())
       .then(() => injectedDb?.close())
@@ -67,6 +69,7 @@ async function main(): Promise<void> {
   });
 
   await app.listen({ port: env.PORT, host: env.HOST });
+  if (injectedDb && env.APP_ENV !== 'test') stopWeather = startWeatherScheduler(injectedDb, logger);
   logger.info({ port: env.PORT, host: env.HOST, appEnv: env.APP_ENV }, 'api started');
 }
 

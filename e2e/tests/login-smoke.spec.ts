@@ -12,7 +12,7 @@ function companyNav(page: import("@playwright/test").Page) {
 }
 
 test.describe("登录通路冒烟", () => {
-  test("公司管理员 a_owner 登录后落到公司总览且侧栏 6 项", async ({ page }) => {
+  test("公司管理员 a_owner 登录后落到公司总览且侧栏 8 项", async ({ page }) => {
     const owner = accountByKey("a_owner", credentials)
     await submitLogin(page, owner.phone, owner.password)
 
@@ -20,11 +20,11 @@ test.describe("登录通路冒烟", () => {
     await expect(page.getByRole("heading", { level: 2, name: "项目总览" })).toBeVisible()
     const countCards = page.getByRole("region", { name: "项目状态计数" })
     await expect(countCards).toBeVisible()
-    for (const label of ["三态项目合计", "商议中", "进行中", "结束申请中"]) {
+    for (const label of ["未结束项目合计", "进行中", "结束申请中"]) {
       await expect(countCards.getByText(label, { exact: true })).toBeVisible()
     }
     const nav = companyNav(page)
-    await expect(nav.getByRole("link")).toHaveCount(6)
+    await expect(nav.getByRole("link")).toHaveCount(8)
     for (const label of COMPANY_NAV_LINK_LABELS) {
       await expect(nav.getByRole("link", { name: label })).toBeVisible()
     }
@@ -35,7 +35,7 @@ test.describe("登录通路冒烟", () => {
     await submitLogin(page, ext.phone, ext.password)
 
     await expect(page).toHaveURL(/\/projects\/[^/]+\/home$/)
-    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1, name: "项目首页", exact: true })).toBeVisible()
     const nav = companyNav(page)
     await expect(nav.getByRole("link")).toHaveCount(1)
     for (const label of EXTERNAL_PROJECT_NAV_LINK_LABELS) {

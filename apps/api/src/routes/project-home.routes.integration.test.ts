@@ -13,7 +13,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { redactPhone } from '@mengine/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+import * as qweather from '../data/qweather.ts';
+import { startWeatherScheduler } from '../maintenance/weather-scheduler.ts';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
@@ -97,6 +100,8 @@ interface HomeBody {
     ratio: string | null;
     payableAmount: string;
     actualPaidAmount: string;
+    paymentGap: string;
+    paidRatio: string | null;
   };
   readonly constructionProgress: {
     constructedDays: number;
@@ -311,23 +316,28 @@ async function insertFile(
 }
 
 describe('F-54 建设进度与投资比例（纯函数，可注入今天）', () => {
-  it('已施工天数含当天；total 与两位小数比例；结束日为空只有天数', () => {
+  it('已施工天数按自然日差；total 与两位小数比例；结束日为空只有天数', () => {
     expect(computeConstructionProgress('2026-01-01', '2026-01-11', '2026-01-05')).toEqual({
-      constructedDays: 5,
-      totalDays: 11,
-      ratio: '45.45',
+      constructedDays: 4,
+      totalDays: 10,
+      ratio: '40.00',
     });
     expect(computeConstructionProgress('2026-02-01', '2026-02-11', '2026-01-31')).toEqual({
       constructedDays: 0,
-      totalDays: 11,
+      totalDays: 10,
       ratio: '0.00',
     });
     expect(computeConstructionProgress('2026-01-01', null, '2026-01-05')).toEqual({
-      constructedDays: 5,
+      constructedDays: 4,
       totalDays: null,
       ratio: null,
     });
     expect(computeConstructionProgress('2026-01-05', '2026-01-05', '2026-01-05')).toEqual({
+      constructedDays: 0,
+      totalDays: null,
+      ratio: null,
+    });
+    expect(computeConstructionProgress('2026-01-01', '2026-01-02', '2026-01-02')).toEqual({
       constructedDays: 1,
       totalDays: 1,
       ratio: '100.00',
@@ -394,10 +404,11 @@ describe('F-54 项目首页接口', () => {
         expect(body.profile.subpartProjects).toEqual([]);
         expect(body.dailyWork.title).toBe('监理日常工作');
         expect(body.dailyWork.items.map((item) => [item.label, item.value, item.pending])).toEqual([
-          ['监理日志', '待接入', true],
-          ['安全日志', '待接入', true],
+          ['监理日志', `0/${body.constructionProgress.constructedDays}天`, false],
+          ['安全日志', `0/${body.constructionProgress.constructedDays}天`, false],
           ['周报', '0份', false],
           ['月报', '0份', false],
+          ['期报', '0份', false],
           ['质量监理通知单', '0/0份', false],
           ['安全监理通知单', '0/0份', false],
           ['专项检查', '0次', false],
@@ -409,6 +420,8 @@ describe('F-54 项目首页接口', () => {
           ratio: null,
           payableAmount: '0.00',
           actualPaidAmount: '0.00',
+          paymentGap: '0.00',
+          paidRatio: null,
         });
         expect(body.weather).toEqual({ latest: null, today: null, canModifyToday: false });
         expect(body.hazards.title).toBe('危大工程管理');
@@ -630,6 +643,8 @@ describe('F-54 项目首页接口', () => {
           ratio: '20.00',
           payableAmount: '150000.00',
           actualPaidAmount: '130000.00',
+          paymentGap: '20000.00',
+          paidRatio: '86.67',
         });
 
         await app.inject({
@@ -660,6 +675,67 @@ describe('F-54 项目首页接口', () => {
           payload: { ratio: '54.045' },
         });
         expect(tooPrecise.statusCode).toBe(400);
+      });
+    });
+
+    it('首页分析按业务权限分别授权，同组内不能读取未授权的危大工程', async () => {
+      await withHarness('analysis', async ({ app, fixture }) => {
+        const chief = await loginToken(app, fixture.users.chief.phone);
+        const owner = await loginToken(app, fixture.users.extOwner.phone);
+        const contractor = await loginToken(app, fixture.users.extContractor.phone);
+        const read = (token: string, group: string) => app.inject({
+          method: 'GET',
+          url: `/projects/${fixture.tenantA.projectAId}/home/analysis?group=${group}`,
+          headers: auth(token),
+        });
+        for (const group of ['quality', 'staff', 'expiry', 'records']) {
+          const allowed = await read(chief, group);
+          expect(allowed.statusCode).toBe(200);
+          expect(allowed.headers['cache-control']).toBe('private, no-store');
+          expect((await read(contractor, group)).statusCode).toBe(403);
+        }
+        const limited = await read(owner, 'quality');
+        expect(limited.statusCode).toBe(200);
+        expect(limited.json().risks).toHaveLength(3);
+        expect(limited.json()).not.toHaveProperty('hazards');
+        expect((await read(owner, 'staff')).statusCode).toBe(403);
+        expect((await read(owner, 'expiry')).statusCode).toBe(403);
+        expect((await read(owner, 'records')).statusCode).toBe(403);
+      });
+    });
+
+    it('首页记录分析区分审批和验收结果，按部位与工作去重，人员与机械数量不交叉相乘', async () => {
+      await withHarness('recordstats', async ({ app, db, fixture }) => {
+        const projectId = fixture.tenantA.projectAId;
+        const chief = await loginToken(app, fixture.users.chief.phone);
+        const common = {
+          tenantId: fixture.tenantA.tenantId, projectId, userId: fixture.users.chief.id, recordDate: localDateInUtc8(),
+        };
+        for (const [subType, result, status] of [
+          ['unit', 'pass', 'approved'], ['division', 'fail', 'approved'], ['inspection_lot', 'pass', 'submitted'],
+          ['safety', 'pass', 'approved'], ['unit', 'fail', 'returned'], ['division', 'pass', 'draft'], ['unit', 'fail', 'voided'],
+        ] as const) {
+          await insertDailyRecord(db, { ...common, groupCode: 'acceptance', subType, status, content: { result } });
+        }
+        for (const [part, count] of [['测试甲', 90], ['测试甲', 3], ['测试乙', 4]] as const) {
+          await insertDailyRecord(db, {
+            ...common, groupCode: 'construction', subType: 'progress', status: 'approved',
+            content: {
+              constructionPart: part, workName: '测试作业',
+              labor: [{ type: '管理人员', count: 1 }, { type: '测试工种', count }],
+              machines: [{ type: '测试机械甲', count: 1 }, { type: '测试机械乙', count: 2 }],
+            },
+          });
+        }
+        const response = await app.inject({
+          method: 'GET', url: `/projects/${projectId}/home/analysis?group=records`, headers: auth(chief),
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().days).toEqual([{
+          day: common.recordDate, groups: { acceptance: 5, construction: 3 },
+          approved: 6, submitted: 1, returned: 1, passed: 1, failed: 1,
+          parts: 2, people: 9, managers: 2, machines: 6,
+        }]);
       });
     });
 
@@ -722,14 +798,47 @@ describe('F-54 项目首页接口', () => {
           });
         }
 
+        const taskPath = `/projects/${pid}/home/tasks`;
+        const tasks = await app.inject({ method: 'GET', url: taskPath, headers: auth(chief) });
+        expect(tasks.statusCode).toBe(200);
+        expect(tasks.json().records).toEqual([
+          { kind: 'daily', groupCode: null, subType: null, total: 1 },
+          { kind: 'monthly', groupCode: null, subType: null, total: 1 },
+          { kind: 'returnedDaily', groupCode: 'check', subType: 'external', total: 1 },
+          { kind: 'weekly', groupCode: null, subType: null, total: 1 },
+        ]);
+        const inspector = await loginToken(app, fixture.users.inspectorStaff.phone);
+        const external = await loginToken(app, fixture.users.extContractor.phone);
+        for (const token of [inspector, external]) {
+          const other = await app.inject({ method: 'GET', url: taskPath, headers: auth(token) });
+          expect(other.statusCode).toBe(200);
+          expect(other.json().records).toEqual([]);
+        }
+        const list = `/projects/${pid}/records?groupCode=check&subType=external&view=mineReturned`;
+        for (const [token, total] of [[chief, 1], [inspector, 0]] as const) {
+          const returned = await app.inject({ method: 'GET', url: list, headers: auth(token) });
+          expect(returned.statusCode).toBe(200);
+          expect(returned.json().total).toBe(total);
+          expect(returned.json().items).toHaveLength(total);
+        }
+        for (const kind of ['weekly', 'monthly']) {
+          const reported = await app.inject({
+            method: 'GET', url: `/projects/${pid}/${kind}-reports?view=reported`, headers: auth(chief),
+          });
+          expect(reported.statusCode).toBe(200);
+          expect(reported.json().total).toBe(1);
+          expect(reported.json().items[0].status).toBe('submitted');
+        }
+
         const home = await app.inject({ method: 'GET', url: `/projects/${pid}/home`, headers: auth(chief) });
         expect(home.statusCode).toBe(200);
         const body = json<HomeBody>(home);
         expect(body.dailyWork.items.map((item) => item.value)).toEqual([
-          '待接入',
-          '待接入',
+          `0/${body.constructionProgress.constructedDays}天`,
+          `0/${body.constructionProgress.constructedDays}天`,
           '1份',
           '1份',
+          '0份',
           '0/0份',
           '0/0份',
           '1次',
@@ -737,11 +846,147 @@ describe('F-54 项目首页接口', () => {
         ]);
         // 项目开始于 2026-01-01，已施工天数按当前 UTC+8 自然日计算；断言至少 > 0 且比例非空。
         expect(body.constructionProgress.constructedDays).toBeGreaterThan(0);
-        expect(body.constructionProgress.totalDays).toBe(11);
+        expect(body.constructionProgress.totalDays).toBe(10);
         expect(body.constructionProgress.ratio).toMatch(/^\d+\.\d{2}$/u);
         expect(body.project.startDate).toBe('2026-01-01');
         expect(body.project.endDate).toBe('2026-01-11');
       });
+    });
+
+    it('结束申请中可编辑，已结束时首页只读，重新启动后恢复填写', async () => {
+      await withHarness('closed_home', async ({ app, db, fixture }) => {
+        const pid = fixture.tenantA.projectAId;
+        const headers = auth(await loginToken(app, fixture.users.chief.phone));
+        const path = `/projects/${pid}`;
+        const setStatus = (status: string) => db.query('UPDATE projects SET status=$2 WHERE id=$1', [pid, status]);
+        const weather = { weather: '晴', windPower: 2, maximumTemperature: 20, minimumTemperature: 14 };
+        const readTasks = async () => {
+          const response = await app.inject({ method: 'GET', url: path + '/home/tasks', headers });
+          expect(response.statusCode).toBe(200);
+          return response.json();
+        };
+        await setStatus('closing');
+        expect((await readTasks()).projectStatus).toBe('closing');
+        const created = await app.inject({ method: 'POST', url: path + '/weather', headers, payload: weather });
+        expect(created.statusCode).toBe(201);
+        const weatherUrl = path + '/weather/' + created.json<{ id: string }>().id;
+        await setStatus('closed');
+        expect(await readTasks()).toEqual({ projectStatus: 'closed', records: [] });
+        const responses = await Promise.all([
+          app.inject({ method: 'PUT', url: path + '/home/profile', headers, payload: profileBody() }),
+          app.inject({ method: 'PUT', url: path + '/home/progress-ratio', headers, payload: { ratio: 77 } }),
+          app.inject({ method: 'POST', url: path + '/weather', headers, payload: weather }),
+          app.inject({ method: 'PUT', url: weatherUrl, headers, payload: { ...weather, weather: '阴' } }),
+          app.inject({ method: 'POST', url: path + '/weather/refresh', headers,
+            payload: { date: localDateInUtc8(), manual: true } }),
+        ]);
+        for (const response of responses) {
+          expect(response.statusCode).toBe(409);
+          expect(response.json().code).toBe('PROJECT_NOT_WRITABLE');
+        }
+        const home = await app.inject({ method: 'GET', url: path + '/home', headers });
+        expect(home.statusCode).toBe(200);
+        expect(json<HomeBody>(home).weather.canModifyToday).toBe(false);
+        expect(json<HomeBody>(home).weather.today?.weather).toBe('晴');
+        expect(json<HomeBody>(home).profile.physicalProgressRatio).toBeNull();
+        await setStatus('in_progress');
+        expect((await readTasks()).projectStatus).toBe('in_progress');
+        const changed = await app.inject({ method: 'PUT', url: weatherUrl, headers, payload: { ...weather, weather: '阴' } });
+        expect(changed.statusCode).toBe(200);
+        expect(changed.json().weather).toBe('阴');
+      });
+    });
+
+    it('两端共用当天首个定位，六点只取一次，手动更新不换位置、不重复入账', async () => {
+      // 在创建应用前安装时钟，保证会话签发、过期判断与天气取同一时间。
+      vi.useFakeTimers({ toFake: ['Date'] });
+      await withHarness('weather_sync', async ({ app, db, fixture }) => {
+        const pid = fixture.tenantA.projectAId;
+        const url = `/projects/${pid}/weather`;
+        const date = localDateInUtc8();
+        const point = { latitude: 26.5828, longitude: 106.7136 };
+        const elsewhere = { latitude: 30, longitude: 110 };
+        const forecast = { weather: '多云' as const, windPower: 2, maximumTemperature: '24.0',
+          minimumTemperature: '14.0', attributions: ['测试-预报来源'] };
+        const service = vi.spyOn(qweather, 'dailyForecast').mockResolvedValue(forecast);
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        let stop: (() => Promise<void>) | undefined;
+        try {
+          vi.setSystemTime(new Date(date + 'T05:59:59+08:00'));
+          const first = await loginToken(app, fixture.users.inspectorStaff.phone);
+          const second = await loginToken(app, fixture.users.chief.phone);
+          const read = (token: string) => app.inject({ method: 'GET', url: url + '/today', headers: auth(token) });
+          const submit = (token: string, manual: boolean, location?: typeof point) => app.inject({
+            method: 'POST', url: url + '/refresh', headers: auth(token), payload: { date, manual, location },
+          });
+          for (const user of [fixture.users.extContractor, fixture.users.specialUser, fixture.users.otherTenantAdmin]) {
+            expect((await submit(await loginToken(app, user.phone), true, elsewhere)).statusCode).toBe(403);
+          }
+          expect((await read(first)).json()).toEqual({ filled: false, record: null, date, needsLocation: true });
+          expect((await submit(first, false, point)).json()).toEqual({ record: null });
+          expect((await submit(second, false, elsewhere)).json()).toEqual({ record: null });
+          expect((await read(second)).json()).toEqual({ filled: false, record: null, date, needsLocation: false });
+          expect(service).not.toHaveBeenCalled();
+
+          vi.setSystemTime(new Date(date + 'T06:00:00+08:00'));
+          stop = startWeatherScheduler(db, logger);
+          await vi.waitFor(async () => {
+            const record = (await read(second)).json().record;
+            expect(record?.weather).toBe('多云');
+          });
+          await stop();
+          stop = undefined;
+          expect(logger.error).not.toHaveBeenCalled();
+          expect(service).toHaveBeenCalledExactlyOnceWith({ latitude: 26.58, longitude: 106.71 });
+          const initial = (await read(second)).json().record;
+          expect(initial.recordDate).toBe(date);
+          expect(initial.attributions).toEqual(forecast.attributions);
+          expect((await submit(second, false, elsewhere)).json().record.id).toBe(initial.id);
+          expect(service).toHaveBeenCalledTimes(1);
+          service.mockResolvedValueOnce({ ...forecast, weather: '晴' });
+          const changed = (await submit(second, true, elsewhere)).json().record;
+          expect(changed.id).toBe(initial.id);
+          expect(changed.weather).toBe('晴');
+          expect(service).toHaveBeenLastCalledWith({ latitude: 26.58, longitude: 106.71 });
+          service.mockResolvedValueOnce({ message: '测试-天气服务暂不可用' });
+          const failed = (await submit(first, true)).json();
+          expect(failed.message).toBe('测试-天气服务暂不可用');
+          expect(failed.record.weather).toBe('晴');
+          const rows = await db.query('SELECT created_by_user_id FROM project_weather WHERE project_id=$1', [pid]);
+          expect(rows.rows).toEqual([{ created_by_user_id: null }]);
+
+          vi.setSystemTime(Date.now() + 86400000);
+          const next = await loginToken(app, fixture.users.chief.phone);
+          expect((await read(next)).json().needsLocation).toBe(true);
+          expect((await submit(next, false, point)).json().message).toBe('日期已变更，请重新更新天气');
+          // 模拟已收到当天首个定位、预报尚未返回时，另一端进入同一项目。
+          const concurrentRead = new Promise<ReturnType<typeof read>>((resolve) => {
+            service.mockImplementationOnce(async () => {
+              resolve(read(next));
+              await new Promise((done) => setTimeout(done, 100));
+              return forecast;
+            });
+          });
+          const requests = [1, 2].map(() => app.inject({
+            method: 'POST', url: url + '/refresh', headers: auth(next),
+            payload: { date: localDateInUtc8(), manual: false, location: elsewhere },
+          }));
+          const responses = await Promise.all(requests);
+          expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+          expect(service).toHaveBeenCalledTimes(4);
+          expect(service).toHaveBeenLastCalledWith(elsewhere);
+          const saved = (await read(next)).json().record;
+          expect(saved.recordDate).toBe(localDateInUtc8());
+          expect(responses.map((response) => response.json().record.id)).toEqual([saved.id, saved.id]);
+          const duringRefresh = await concurrentRead;
+          expect(duringRefresh.statusCode).toBe(200);
+          expect(duringRefresh.json().needsLocation).toBe(false);
+          expect(duringRefresh.json().record.id).toBe(saved.id);
+        } finally {
+          await stop?.();
+          service.mockRestore();
+        }
+      }).finally(() => vi.useRealTimers());
     });
 
     it('验收 5/9：天气本日填写、重复 409、改昨日 400、非法天气 400、跨项目/跨公司 403', async () => {

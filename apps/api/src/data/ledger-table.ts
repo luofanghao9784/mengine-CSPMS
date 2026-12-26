@@ -1,8 +1,7 @@
 /**
  * F-62 表格型台账（质量/安全通知单、施工单位人员）共用的表头、日期与分页口径。
  *
- * 日期一律按立达口径用 Asia/Shanghai 取日历日；通知单编号取创建时间的
- * `yyyyMMddHHmm`，其余日期显示为 `yyyy.MM.dd`。
+ * 日期按 Asia/Shanghai 取日历日，显示为 yyyy.MM.dd。
  */
 
 import type { ProjectScope } from '../permissions/scope.ts';
@@ -21,6 +20,8 @@ export interface LedgerTableFilter {
 }
 
 export interface LedgerTableResult {
+  /** 与明细逐行对应，仅用于服务端判断申请权限，不写入导出表格。 */
+  readonly changeTargets: readonly { id: string | null; author: string | null }[];
   readonly columns: readonly string[];
   readonly rows: readonly (readonly string[])[];
   readonly total: number;
@@ -42,14 +43,6 @@ export function shanghaiToday(now: Date = new Date()): string {
 export function formatDotDate(value: string | null): string {
   if (value === null || value.length < 10) return '';
   return value.slice(0, 10).replace(/-/gu, '.');
-}
-
-/** 通知单编号：单据创建时间（Asia/Shanghai）的 `yyyyMMddHHmm`。 */
-export function formatNoticeNumber(createdAt: Date): string {
-  return new Date(createdAt.getTime() + SHANGHAI_OFFSET_MS)
-    .toISOString()
-    .slice(0, 16)
-    .replace(/[-:T]/gu, '');
 }
 
 /**

@@ -617,6 +617,35 @@ describe('F-51 施工人员花名册接口', () => {
       },
     );
 
+    it('转场保存原在场区间，拒绝过期指令和重叠日期，出场日从在场名单移除', async () => {
+      await withWorkersApp(database, 'transfer', async ({ handle, fixture, tokens, contractors }) => {
+        const { projectAId, projectBId, tenantId } = fixture.tenantA;
+        const partyId = contractors.tenantAId;
+        const worker = await createViaApi(handle, tokens.admin, tenantId, {
+          name: '测试-施工转场', projectId: projectAId, partyId, entryTime: '2024-01-05',
+        });
+        const update = (payload: Record<string, unknown>, token = tokens.admin) =>
+          handle.app.inject({
+            method: 'PATCH', url: `/company/workers/${worker.id}`, headers: headers(token, tenantId), payload,
+          });
+        const move = { projectId: projectBId, expectedProjectId: projectAId, entryTime: '2024-02-01' };
+        expect((await update(move, tokens.user)).statusCode).toBe(403);
+        const result = await update(move);
+        expect(result.statusCode).toBe(200);
+        expect(result.json()).toMatchObject({
+          projectId: projectBId, onSite: true, entryTime: '2024-02-01',
+          previousProjects: [{ projectName: worker.projectName, enteredOn: '2024-01-05', leftOn: '2024-02-01' }],
+        });
+        expect((await update(move)).statusCode).toBe(409);
+        expect((await update({ entryTime: '2024-01-31' })).statusCode).toBe(400);
+        const filter = `partyId=${partyId}&projectId=${projectBId}&onSite=`;
+        expect((await listViaApi(handle, tokens.admin, tenantId, filter + 'true')).total).toBe(1);
+        expect((await update({ screenTime: '2024-02-01' })).statusCode).toBe(200);
+        expect((await listViaApi(handle, tokens.admin, tenantId, filter + 'true')).total).toBe(0);
+        expect((await listViaApi(handle, tokens.admin, tenantId, filter + 'false')).items[0]?.id).toBe(worker.id);
+      });
+    });
+
     it('验收 6：编辑保留未传手机号、可清空字段；跨公司编辑 404 且乙数据未变', async () => {
       await withWorkersApp(database, 'cross_tenant', async ({ handle, fixture, tokens, contractors }) => {
         const { tenantA, tenantB } = fixture;

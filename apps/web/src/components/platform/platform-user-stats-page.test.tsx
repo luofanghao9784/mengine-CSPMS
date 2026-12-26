@@ -78,13 +78,13 @@ describe("平台用户信息统计页", () => {
 
     const accounts = document.querySelector('[data-slot="platform-user-accounts"]')
     expect(accounts).not.toBeNull()
-    expect(within(accounts as HTMLElement).getByText("总平台账号")).toBeInTheDocument()
+    expect(within(accounts as HTMLElement).getByText("单位总数")).toBeInTheDocument()
     expect(within(accounts as HTMLElement).getByText("6")).toBeInTheDocument()
     for (const label of [
-      "监理公司账号",
-      "建设单位账号",
-      "施工单位账号",
-      "主管部门账号",
+      "监理公司",
+      "建设单位",
+      "施工单位",
+      "主管部门",
     ]) {
       expect(within(accounts as HTMLElement).getByText(label)).toBeInTheDocument()
     }
@@ -100,7 +100,8 @@ describe("平台用户信息统计页", () => {
     const customerTop = document.querySelector('[data-slot="platform-user-customer-top"]')
     expect(customerTop).not.toBeNull()
     expect(within(customerTop as HTMLElement).getAllByRole("listitem")).toHaveLength(2)
-    expect(within(customerTop as HTMLElement).getByText(/PC-19/)).toBeInTheDocument()
+    expect(within(customerTop as HTMLElement).getByText("同一用户在不同公司分别计入成员数。")).toBeInTheDocument()
+    expect(customerTop).not.toHaveTextContent("PC-19")
   })
 
   it("无数据时各统计块显示「暂无数据」空态并保留说明，不出现编造的 0 值卡片内容", async () => {
@@ -111,7 +112,7 @@ describe("平台用户信息统计页", () => {
     const accounts = document.querySelector('[data-slot="platform-user-accounts"]') as HTMLElement
     expect(within(accounts).getByText("暂无数据")).toBeInTheDocument()
     expect(
-      within(accounts).getByText("平台上还没有监理公司、建设、施工或主管单位账号。"),
+      within(accounts).getByText("暂无已登记单位。"),
     ).toBeInTheDocument()
 
     const usage = document.querySelector('[data-slot="platform-user-usage"]') as HTMLElement
@@ -123,10 +124,10 @@ describe("平台用户信息统计页", () => {
     ) as HTMLElement
     expect(within(customerTop).getByText("暂无数据")).toBeInTheDocument()
     expect(
-      within(customerTop).getByText("平台上还没有监理公司账号，无法生成客户分布 TOP 列表。"),
+      within(customerTop).getByText("暂无监理公司。"),
     ).toBeInTheDocument()
 
-    expect(screen.queryAllByText("总平台账号")).toHaveLength(0)
+    expect(screen.queryAllByText("单位总数")).toHaveLength(0)
   })
 
   it("加载失败显示错误态，点击重新加载后恢复", async () => {

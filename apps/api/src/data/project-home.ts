@@ -8,7 +8,7 @@
 
 import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
 import { tenantScopeOf } from '../permissions/scope.ts';
-import { listArchiveImageFiles, type ArchiveFileRecord } from './archive-files.ts';
+import { type ArchiveViewer, archiveVisibilitySql, listArchiveImageFiles, type ArchiveFileRecord } from './archive-files.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import { findHazardType } from './hazard-catalog.ts';
@@ -27,7 +27,18 @@ export const WEATHER_OPTIONS = [
   '凝冻',
 ] as const;
 
-export type WeatherOption = (typeof WEATHER_OPTIONS)[number];
+export const FORECAST_CONDITIONS = [
+  '多云', '少云', '晴间多云', '晴转多云', '阵雨', '强阵雨',
+  '雷阵雨', '强雷阵雨', '雷阵雨伴有冰雹', '极端降雨', '毛毛雨', '细雨',
+  '毛毛雨/细雨', '暴雨', '大暴雨', '特大暴雨', '冻雨', '小到中雨',
+  '中到大雨', '大到暴雨', '暴雨到大暴雨', '大暴雨到特大暴雨', '雨', '中雪',
+  '暴雪', '雨雪天气', '阵雨夹雪', '阵雪', '小到中雪', '中到大雪',
+  '大到暴雪', '雪', '薄雾', '雾', '霾', '扬沙',
+  '浮尘', '沙尘暴', '强沙尘暴', '浓雾', '强浓雾', '中度霾',
+  '重度霾', '严重霾', '大雾', '特强浓雾', '热', '冷',
+] as const;
+
+export type WeatherOption = (typeof WEATHER_OPTIONS)[number] | (typeof FORECAST_CONDITIONS)[number];
 
 /** 立达建设用途 0～3。 */
 export const CONSTRUCTION_PURPOSE_OPTIONS = [
@@ -60,8 +71,7 @@ export const SUBPART_PROJECT_NAME_OPTIONS = [
 
 /** 首页「现场进度照片」固定目录：立达目录 id=21。 */
 export const HOME_PHOTO_FOLDER_CODE = 'f21';
-/** 我方白名单只取 jpg；立达还允许 png/gif。 */
-export const HOME_PHOTO_EXTENSION = 'jpg';
+export const HOME_PHOTO_EXTENSIONS = ['jpg', 'png', 'gif'] as const;
 export const HOME_PHOTO_LIMIT = 10;
 
 /** 天气提交值；路由已把温度规范化成至多一位小数的字符串。 */
@@ -73,6 +83,7 @@ export interface WeatherInput {
 }
 
 export interface WeatherRecord extends WeatherInput {
+  readonly attributions?: readonly string[];
   readonly id: string;
   readonly recordDate: string;
   readonly createdAt: Date;
@@ -291,6 +302,30 @@ export async function findProjectProfile(
   };
 }
 
+export function canEditProjectHome(status: string): boolean {
+  return status === 'in_progress' || status === 'closing';
+}
+
+// 和办结、重新启动串行，避免旧页面在状态变化后改写看板。
+export function writeProjectHome<T>(
+  db: Db,
+  scope: Pick<ProjectScope, 'tenantId' | 'projectId'>,
+  save: (tx: Db) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    const project = await tx.query<{ status: string }>(
+      `SELECT status FROM projects WHERE tenant_id = $1 AND id = $2 FOR UPDATE`,
+      [scope.tenantId, scope.projectId],
+    );
+    const row = project.rows[0];
+    if (!row) throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
+    if (!canEditProjectHome(row.status)) {
+      throw new DataError(DATA_ERROR_CODES.projectNotWritable, '当前项目状态不允许修改工程概况、进度或天气');
+    }
+    return save(tx);
+  });
+}
+
 /** 保存工程概况（新增或更新同一行），分部项目顺序按传入数组保留。 */
 export async function saveProjectProfile(
   db: Db,
@@ -302,30 +337,32 @@ export async function saveProjectProfile(
   const textValues = PROFILE_TEXT_COLUMNS.map(([key]) => input[key]);
   const placeholders = columns.map((_, index) => `$${index + 6}`);
   const updates = columns.map((column) => `${column} = EXCLUDED.${column}`);
-  await db.query(
-    `INSERT INTO project_profiles (
-       tenant_id, project_id, construction_purpose, subpart_projects, updated_by_user_id,
-       ${columns.join(', ')}
-     ) VALUES ($1, $2, $3, $4::jsonb, $5, ${placeholders.join(', ')})
-     ON CONFLICT (tenant_id, project_id) DO UPDATE SET
-       construction_purpose = EXCLUDED.construction_purpose,
-       subpart_projects = EXCLUDED.subpart_projects,
-       updated_by_user_id = EXCLUDED.updated_by_user_id,
-       ${updates.join(', ')}`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      input.constructionPurpose,
-      JSON.stringify(input.subpartProjects.map(toStoredSubpart)),
-      actorUserId,
-      ...textValues,
-    ],
-  );
-  const profile = await findProjectProfile(db, scope);
-  if (profile === null) {
-    throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
-  }
-  return profile;
+  return writeProjectHome(db, scope, async (tx) => {
+    await tx.query(
+      `INSERT INTO project_profiles (
+         tenant_id, project_id, construction_purpose, subpart_projects, updated_by_user_id,
+         ${columns.join(', ')}
+       ) VALUES ($1, $2, $3, $4::jsonb, $5, ${placeholders.join(', ')})
+       ON CONFLICT (tenant_id, project_id) DO UPDATE SET
+         construction_purpose = EXCLUDED.construction_purpose,
+         subpart_projects = EXCLUDED.subpart_projects,
+         updated_by_user_id = EXCLUDED.updated_by_user_id,
+         ${updates.join(', ')}`,
+      [
+        scope.tenantId,
+        scope.projectId,
+        input.constructionPurpose,
+        JSON.stringify(input.subpartProjects.map(toStoredSubpart)),
+        actorUserId,
+        ...textValues,
+      ],
+    );
+    const profile = await findProjectProfile(tx, scope);
+    if (profile === null) {
+      throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
+    }
+    return profile;
+  });
 }
 
 /** 形象进度完成比例；传 null 表示清空。不动工程概况其他字段。 */
@@ -335,17 +372,19 @@ export async function updatePhysicalProgressRatio(
   ratio: string | null,
   actorUserId: string,
 ): Promise<string | null> {
-  const result = await db.query<{ physical_progress_ratio: string | null }>(
-    `INSERT INTO project_profiles (
-       tenant_id, project_id, physical_progress_ratio, updated_by_user_id
-     ) VALUES ($1, $2, $3::numeric, $4)
-     ON CONFLICT (tenant_id, project_id) DO UPDATE SET
-       physical_progress_ratio = EXCLUDED.physical_progress_ratio,
-       updated_by_user_id = EXCLUDED.updated_by_user_id
-     RETURNING physical_progress_ratio`,
-    [scope.tenantId, scope.projectId, ratio, actorUserId],
-  );
-  return result.rows[0]?.physical_progress_ratio ?? null;
+  return writeProjectHome(db, scope, async (tx) => {
+    const result = await tx.query<{ physical_progress_ratio: string | null }>(
+      `INSERT INTO project_profiles (
+         tenant_id, project_id, physical_progress_ratio, updated_by_user_id
+       ) VALUES ($1, $2, $3::numeric, $4)
+       ON CONFLICT (tenant_id, project_id) DO UPDATE SET
+         physical_progress_ratio = EXCLUDED.physical_progress_ratio,
+         updated_by_user_id = EXCLUDED.updated_by_user_id
+       RETURNING physical_progress_ratio`,
+      [scope.tenantId, scope.projectId, ratio, actorUserId],
+    );
+    return result.rows[0]?.physical_progress_ratio ?? null;
+  });
 }
 
 /** UTC+8 自然日（YYYY-MM-DD），天气录入按 Asia/Shanghai 取当天。 */
@@ -357,6 +396,7 @@ interface WeatherRow {
   id: string;
   record_date: string;
   weather: WeatherOption;
+  forecast_attributions?: string[] | null;
   wind_power: number;
   maximum_temperature: string;
   minimum_temperature: string;
@@ -366,14 +406,15 @@ interface WeatherRow {
 
 const WEATHER_SELECT = `
   SELECT id, record_date, weather, wind_power, maximum_temperature, minimum_temperature,
-         created_at, updated_at
-  FROM project_weather`;
+         created_at, updated_at, forecast_attributions
+  FROM (SELECT * FROM project_weather WHERE NOT ledger_void) AS active_weather`;
 
 function toWeatherRecord(row: WeatherRow): WeatherRecord {
   return {
     id: row.id,
     recordDate: row.record_date,
     weather: row.weather,
+    ...(row.forecast_attributions ? { attributions: row.forecast_attributions } : {}),
     windPower: row.wind_power,
     maximumTemperature: row.maximum_temperature,
     minimumTemperature: row.minimum_temperature,
@@ -452,7 +493,7 @@ export async function listWeatherRecords(
 ): Promise<WeatherListResult> {
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total FROM project_weather
-     WHERE tenant_id = $1 AND project_id = $2`,
+     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2`,
     [scope.tenantId, scope.projectId],
   );
   const result = await db.query<WeatherRow>(
@@ -477,27 +518,29 @@ export async function createWeatherRecord(
   actorUserId: string,
 ): Promise<WeatherRecord> {
   try {
-    const result = await db.query<WeatherRow>(
-      `INSERT INTO project_weather (
-         tenant_id, project_id, record_date, weather, wind_power,
-         maximum_temperature, minimum_temperature, created_by_user_id
-       ) VALUES ($1, $2, $3::date, $4, $5, $6::numeric, $7::numeric, $8)
-       RETURNING id, record_date, weather, wind_power, maximum_temperature,
-                 minimum_temperature, created_at, updated_at`,
-      [
-        scope.tenantId,
-        scope.projectId,
-        recordDate,
-        input.weather,
-        input.windPower,
-        input.maximumTemperature,
-        input.minimumTemperature,
-        actorUserId,
-      ],
-    );
-    const row = result.rows[0];
-    if (row === undefined) throw new Error('新增天气失败：没有返回行');
-    return toWeatherRecord(row);
+    return await writeProjectHome(db, scope, async (tx) => {
+      const result = await tx.query<WeatherRow>(
+        `INSERT INTO project_weather (
+           tenant_id, project_id, record_date, weather, wind_power,
+           maximum_temperature, minimum_temperature, created_by_user_id
+         ) VALUES ($1, $2, $3::date, $4, $5, $6::numeric, $7::numeric, $8)
+         RETURNING id, record_date, weather, wind_power, maximum_temperature,
+                   minimum_temperature, created_at, updated_at`,
+        [
+          scope.tenantId,
+          scope.projectId,
+          recordDate,
+          input.weather,
+          input.windPower,
+          input.maximumTemperature,
+          input.minimumTemperature,
+          actorUserId,
+        ],
+      );
+      const row = result.rows[0];
+      if (row === undefined) throw new Error('新增天气失败：没有返回行');
+      return toWeatherRecord(row);
+    });
   } catch (error) {
     if (isUniqueViolation(error)) {
       throw new WeatherError(WEATHER_ERROR_CODES.alreadyExists, '本日天气已填写');
@@ -517,10 +560,10 @@ export async function updateWeatherRecord(
   today: string,
   input: WeatherInput,
 ): Promise<WeatherRecord> {
-  return db.transaction(async (tx) => {
+  return writeProjectHome(db, scope, async (tx) => {
     const loaded = await tx.query<{ record_date: string }>(
       `SELECT record_date FROM project_weather
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+       WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3
        FOR UPDATE`,
       [scope.tenantId, scope.projectId, id],
     );
@@ -534,7 +577,7 @@ export async function updateWeatherRecord(
     const result = await tx.query<WeatherRow>(
       `UPDATE project_weather
        SET weather = $4, wind_power = $5, maximum_temperature = $6::numeric,
-           minimum_temperature = $7::numeric
+           minimum_temperature = $7::numeric, forecast_attributions = NULL
        WHERE tenant_id = $1 AND project_id = $2 AND id = $3
        RETURNING id, record_date, weather, wind_power, maximum_temperature,
                  minimum_temperature, created_at, updated_at`,
@@ -558,6 +601,7 @@ interface PaymentTotalsRow {
   approved_value: string;
   payable_amount: string;
   actual_paid_amount: string;
+  payment_gap: string;
 }
 
 interface ProjectApprovedValueRow {
@@ -583,7 +627,7 @@ export async function getProjectApprovedValues(
      WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
        AND group_code = 'payment_claim'
        AND sub_type = 'construction_payment'
-       AND status <> 'draft'
+       AND status NOT IN ('draft','voided')
      GROUP BY project_id`,
     [scope.tenantId, projectIds],
   );
@@ -599,20 +643,19 @@ export async function getProjectApprovedValues(
 export async function getProjectPaymentTotals(
   db: Db,
   scope: ProjectScope,
-): Promise<{ approvedValue: string; payableAmount: string; actualPaidAmount: string }> {
+): Promise<{ approvedValue: string; payableAmount: string; actualPaidAmount: string; paymentGap: string }> {
   const result = await db.query<PaymentTotalsRow>(
-    `SELECT
-       COALESCE(SUM(NULLIF(content->>'supervisorApprovedValue', '')::numeric), 0)
-         ::numeric(20, 2)::text AS approved_value,
-       COALESCE(SUM(NULLIF(content->>'payableAmount', '')::numeric), 0)
-         ::numeric(20, 2)::text AS payable_amount,
-       COALESCE(SUM(NULLIF(content->>'actualPaidAmount', '')::numeric), 0)
-         ::numeric(20, 2)::text AS actual_paid_amount
-     FROM daily_records
-     WHERE tenant_id = $1 AND project_id = $2
-       AND group_code = 'payment_claim'
-       AND sub_type = 'construction_payment'
-       AND status <> 'draft'`,
+    `WITH totals AS (
+       SELECT COALESCE(SUM(NULLIF(content->>'supervisorApprovedValue', '')::numeric), 0)::numeric(20, 2) AS approved,
+              COALESCE(SUM(NULLIF(content->>'payableAmount', '')::numeric), 0)::numeric(20, 2) AS payable,
+              COALESCE(SUM(NULLIF(content->>'actualPaidAmount', '')::numeric), 0)::numeric(20, 2) AS paid
+       FROM daily_records
+       WHERE tenant_id = $1 AND project_id = $2
+         AND group_code = 'payment_claim' AND sub_type = 'construction_payment'
+         AND status NOT IN ('draft','voided')
+     )
+     SELECT approved::text AS approved_value, payable::text AS payable_amount, paid::text AS actual_paid_amount,
+            (payable - paid)::text AS payment_gap FROM totals`,
     [scope.tenantId, scope.projectId],
   );
   const row = result.rows[0];
@@ -620,6 +663,7 @@ export async function getProjectPaymentTotals(
     approvedValue: row?.approved_value ?? '0.00',
     payableAmount: row?.payable_amount ?? '0.00',
     actualPaidAmount: row?.actual_paid_amount ?? '0.00',
+    paymentGap: row?.payment_gap ?? '0.00',
   };
 }
 
@@ -676,21 +720,36 @@ function calendarDayDiff(from: string, to: string): number {
   return Math.round((end - start) / DAY_MS);
 }
 
-/**
- * 建设进度：已施工天数从开工日到今天（含当天），未开工为 0；
- * 总天数从开工日到计划竣工日（含当天）；比例保留两位小数，结束日为空时为 null。
- */
+/** 工程概况的计划日期优先，未填写时使用项目建档日期。 */
+export function constructionDates(
+  startDate: string,
+  endDate: string | null,
+  plannedStart: string | null,
+  plannedEnd: string | null,
+) {
+  function validDate(value: string | null): value is string {
+    if (!value || !/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false;
+    const day = Date.parse(value);
+    return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value;
+  }
+  return {
+    startDate: validDate(plannedStart) ? plannedStart : startDate,
+    endDate: validDate(plannedEnd) ? plannedEnd : endDate,
+  };
+}
+
+/** 按自然日差计算，开工日为 0 天。没有正工期时不计算百分比。 */
 export function computeConstructionProgress(
   startDate: string,
   endDate: string | null,
   today: string,
 ): ConstructionProgress {
   const elapsed = calendarDayDiff(startDate, today);
-  const constructedDays = elapsed < 0 ? 0 : elapsed + 1;
+  const constructedDays = Math.max(0, elapsed);
   if (endDate === null) {
     return { constructedDays, totalDays: null, ratio: null };
   }
-  const totalDays = calendarDayDiff(startDate, endDate) + 1;
+  const totalDays = calendarDayDiff(startDate, endDate);
   if (totalDays <= 0) {
     return { constructedDays, totalDays: null, ratio: null };
   }
@@ -702,15 +761,105 @@ export function computeConstructionProgress(
   };
 }
 
-export interface DailyWorkCounts {
+export interface SupervisionLogCounts {
+  readonly supervisionLog: number;
+  readonly safetyLog: number;
+}
+
+/** 记录类的监理日志（质量）与监理日志（安全），只统计当前用户能看到的归档。 */
+export async function getSupervisionLogCounts(
+  db: Db,
+  scope: TenantScope,
+  projectIds: readonly string[],
+  canSeeInternal: ArchiveViewer,
+): Promise<Map<string, SupervisionLogCounts>> {
+  if (projectIds.length === 0) return new Map();
+  const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+  const result = await db.query<{ project_id: string; quality: number; safety: number }>(
+    `SELECT project_id,
+            COUNT(*) FILTER (WHERE folder_code = 'f88')::int AS quality,
+            COUNT(*) FILTER (WHERE folder_code = 'f89')::int AS safety
+     FROM document_files df
+     WHERE tenant_id = $1 AND project_id = ANY($2::uuid[]) AND scope_kind = 'project'
+       AND folder_code IN ('f88', 'f89') AND ${visibility.sql}
+     GROUP BY project_id`,
+    [scope.tenantId, projectIds, visibility.value],
+  );
+  return new Map(result.rows.map((row) => [
+    row.project_id,
+    { supervisionLog: row.quality, safetyLog: row.safety },
+  ]));
+}
+
+/** 只读数量。退回项按当前填写人分组，跳转时沿用同一项目、类型和状态。 */
+export async function projectRecordTasks(
+  db: Db,
+  scope: ProjectScope,
+  userId: string,
+  permissions: readonly string[],
+) {
+  const canApprove = permissions.includes('project.approval.view') && permissions.includes('project.approval.decide');
+  const canReviewLedger = canApprove && permissions.includes('project.record.view');
+  const canRevise = permissions.includes('project.record.view') && permissions.includes('project.record.update_own');
+  if (!canApprove && !canRevise) return [];
+
+  const result = await db.query<{
+    kind: string;
+    groupCode: string | null;
+    subType: string | null;
+    total: number;
+  }>(
+    `WITH tasks AS (
+       SELECT CASE WHEN status = 'submitted' THEN 'daily' ELSE 'returnedDaily' END AS kind,
+              CASE WHEN status = 'returned' THEN group_code END AS "groupCode",
+              CASE WHEN status = 'returned' THEN sub_type END AS "subType"
+       FROM daily_records
+       WHERE tenant_id = $1 AND project_id = $2
+         AND (($4 AND status = 'submitted') OR ($5 AND status = 'returned' AND created_by_user_id = $3))
+       UNION ALL
+       SELECT CASE WHEN status = 'submitted' THEN 'weekly' ELSE 'returnedWeekly' END, NULL, NULL
+       FROM weekly_reports
+       WHERE tenant_id = $1 AND project_id = $2
+         AND (($4 AND status = 'submitted') OR ($5 AND status = 'returned' AND created_by_user_id = $3))
+       UNION ALL
+       SELECT CASE
+                WHEN periodic_fields IS NOT NULL AND status = 'submitted' THEN 'periodic'
+                WHEN periodic_fields IS NOT NULL THEN 'returnedPeriodic'
+                WHEN status = 'submitted' THEN 'monthly'
+                ELSE 'returnedMonthly'
+              END, NULL, NULL
+       FROM monthly_reports
+       WHERE tenant_id = $1 AND project_id = $2
+         AND (($4 AND status = 'submitted') OR ($5 AND status = 'returned' AND created_by_user_id = $3))
+       UNION ALL
+       SELECT 'notice', NULL, NULL
+       FROM notice_contact_forms f
+       JOIN daily_records d ON d.tenant_id = f.tenant_id AND d.project_id = f.project_id AND d.id = f.daily_record_id
+       WHERE f.tenant_id = $1 AND f.project_id = $2 AND $4 AND f.approval_status = 'pending' AND d.status NOT IN ('draft','voided')
+       UNION ALL
+       SELECT 'ledger', NULL, NULL
+       FROM payment_changes
+       WHERE tenant_id = $1 AND project_id = $2 AND $6 AND status = 'pending'
+     )
+     SELECT kind, "groupCode", "subType", count(*)::int AS total FROM tasks
+     GROUP BY kind, "groupCode", "subType" ORDER BY kind, "groupCode", "subType"`,
+    [scope.tenantId, scope.projectId, userId, canApprove, canRevise, canReviewLedger],
+  );
+  return result.rows;
+}
+
+export interface DailyWorkCounts extends SupervisionLogCounts {
   readonly weeklyReports: number;
   readonly monthlyReports: number;
+  readonly periodicReports: number;
   readonly specialChecks: number;
   readonly externalChecks: number;
   /** 质量/安全监理通知单：总数（y）与事件已完成数（x），首页显示「x/y份」。 */
   readonly qualityNoticeTotal: number;
+  readonly qualityNoticePending: number;
   readonly qualityNoticeCompleted: number;
   readonly safetyNoticeTotal: number;
+  readonly safetyNoticePending: number;
   readonly safetyNoticeCompleted: number;
 }
 
@@ -722,15 +871,19 @@ export interface DailyWorkCounts {
 export async function getDailyWorkCounts(
   db: Db,
   scope: ProjectScope,
+  canSeeInternal: ArchiveViewer,
 ): Promise<DailyWorkCounts> {
-  const [weekly, monthly, checks, notices] = await Promise.all([
+  const [logs, weekly, monthly, checks, notices] = await Promise.all([
+    getSupervisionLogCounts(db, tenantScopeOf(scope), [scope.projectId], canSeeInternal),
     db.query<{ total: number }>(
       `SELECT count(*)::int AS total FROM weekly_reports
        WHERE tenant_id = $1 AND project_id = $2 AND status <> 'draft'`,
       [scope.tenantId, scope.projectId],
     ),
-    db.query<{ total: number }>(
-      `SELECT count(*)::int AS total FROM monthly_reports
+    db.query<{ total: number; periodic: number }>(
+      `SELECT count(*) FILTER (WHERE periodic_fields IS NULL)::int AS total,
+              count(*) FILTER (WHERE periodic_fields IS NOT NULL)::int AS periodic
+       FROM monthly_reports
        WHERE tenant_id = $1 AND project_id = $2 AND status <> 'draft'`,
       [scope.tenantId, scope.projectId],
     ),
@@ -738,20 +891,24 @@ export async function getDailyWorkCounts(
       `SELECT sub_type, count(*)::int AS total FROM daily_records
        WHERE tenant_id = $1 AND project_id = $2
          AND group_code = 'check' AND sub_type IN ('special', 'external')
-         AND status <> 'draft'
+         AND status NOT IN ('draft','voided')
        GROUP BY sub_type`,
       [scope.tenantId, scope.projectId],
     ),
     db.query<{
       quality_total: number;
+      quality_pending: number;
       quality_completed: number;
       safety_total: number;
+      safety_pending: number;
       safety_completed: number;
     }>(
       `SELECT
          count(*) FILTER (WHERE f.is_quality)::int AS quality_total,
+         count(*) FILTER (WHERE f.is_quality AND f.approval_status = 'pending')::int AS quality_pending,
          count(*) FILTER (WHERE f.is_quality AND e.status = 1)::int AS quality_completed,
          count(*) FILTER (WHERE f.is_safety)::int AS safety_total,
+         count(*) FILTER (WHERE f.is_safety AND f.approval_status = 'pending')::int AS safety_pending,
          count(*) FILTER (WHERE f.is_safety AND e.status = 1)::int AS safety_completed
        FROM notice_contact_forms f
        INNER JOIN daily_records d
@@ -761,23 +918,27 @@ export async function getDailyWorkCounts(
          ON e.tenant_id = f.tenant_id AND e.project_id = f.project_id
         AND e.source_id = f.id
         AND e.source_type = 'notice'
-       WHERE f.tenant_id = $1 AND f.project_id = $2
+       WHERE NOT f.ledger_void AND f.tenant_id = $1 AND f.project_id = $2
          AND f.kind = 'notice'
          AND f.approval_status <> 'rejected'
-         AND d.status <> 'draft'`,
+         AND d.status NOT IN ('draft','voided')`,
       [scope.tenantId, scope.projectId],
     ),
   ]);
   const counts = new Map(checks.rows.map((row) => [row.sub_type, row.total] as const));
   const noticeRow = notices.rows[0];
   return {
+    ...(logs.get(scope.projectId) ?? { supervisionLog: 0, safetyLog: 0 }),
     weeklyReports: weekly.rows[0]?.total ?? 0,
     monthlyReports: monthly.rows[0]?.total ?? 0,
+    periodicReports: monthly.rows[0]?.periodic ?? 0,
     specialChecks: counts.get('special') ?? 0,
     externalChecks: counts.get('external') ?? 0,
     qualityNoticeTotal: noticeRow?.quality_total ?? 0,
+    qualityNoticePending: noticeRow?.quality_pending ?? 0,
     qualityNoticeCompleted: noticeRow?.quality_completed ?? 0,
     safetyNoticeTotal: noticeRow?.safety_total ?? 0,
+    safetyNoticePending: noticeRow?.safety_pending ?? 0,
     safetyNoticeCompleted: noticeRow?.safety_completed ?? 0,
   };
 }
@@ -869,6 +1030,8 @@ export interface ProjectHomeData {
     readonly ratio: string | null;
     readonly payableAmount: string;
     readonly actualPaidAmount: string;
+    readonly paymentGap: string;
+    readonly paidRatio: string | null;
   };
   readonly progress: ConstructionProgress;
   readonly dailyWork: DailyWorkCounts;
@@ -879,7 +1042,7 @@ export interface ProjectHomeData {
 export interface ProjectHomeOptions {
   readonly now?: Date;
   /** 当前用户是否能看 internal 资料；与资料域统一判断一致。 */
-  readonly canSeeInternal: boolean;
+  readonly canSeeInternal: ArchiveViewer;
 }
 
 /** 一次组装看板所需数据；全部查询都带租户与项目条件。 */
@@ -910,13 +1073,13 @@ export async function getProjectHomeData(
       findLatestWeather(db, scope),
       findWeatherByDate(db, scope, today),
       getProjectPaymentTotals(db, scope),
-      getDailyWorkCounts(db, scope),
+      getDailyWorkCounts(db, scope, options.canSeeInternal),
       listArchiveImageFiles(
         db,
         scope,
         {
           folderCode: HOME_PHOTO_FOLDER_CODE,
-          extension: HOME_PHOTO_EXTENSION,
+          extensions: HOME_PHOTO_EXTENSIONS,
           limit: HOME_PHOTO_LIMIT,
         },
         options.canSeeInternal,
@@ -928,13 +1091,13 @@ export async function getProjectHomeData(
   if (project === undefined) {
     throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
   }
+  const dates = constructionDates(project.start_date, project.end_date, profile.startTime, profile.endTime);
   return {
     project: {
       id: project.id,
       name: project.name,
       status: project.status,
-      startDate: project.start_date,
-      endDate: project.end_date,
+      ...dates,
     },
     companyName: profile.supervisionUnit,
     profile,
@@ -950,8 +1113,10 @@ export async function getProjectHomeData(
       ),
       payableAmount: paymentTotals.payableAmount,
       actualPaidAmount: paymentTotals.actualPaidAmount,
+      paymentGap: paymentTotals.paymentGap,
+      paidRatio: computeInvestmentCompletionRatio(paymentTotals.payableAmount, paymentTotals.actualPaidAmount),
     },
-    progress: computeConstructionProgress(project.start_date, project.end_date, today),
+    progress: computeConstructionProgress(dates.startDate, dates.endDate, today),
     dailyWork,
     photos,
     hazards,

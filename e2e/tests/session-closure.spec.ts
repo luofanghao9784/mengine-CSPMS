@@ -128,7 +128,7 @@ test.describe("M6 会话过期后书签深链项目页", () => {
 
     await page.goto("/projects")
     await page.getByRole("button", { name: /测试-项目进行中（演示）/ }).click()
-    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1, name: "项目首页", exact: true })).toBeVisible()
     const projectPath = new URL(page.url()).pathname
     expect(projectPath).toMatch(/^\/projects\/[^/]+\/home$/)
 
@@ -155,7 +155,7 @@ test.describe("M6 会话过期后书签深链项目页", () => {
     await submitLoginOnCurrentPage(page, owner.phone, owner.password, { remember: true })
 
     await expect(page).toHaveURL((url) => url.pathname === projectPath)
-    await expect(page.getByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1, name: "项目首页", exact: true })).toBeVisible()
     await expect(page.getByRole("heading", { level: 2, name: "没有访问权限" })).toHaveCount(0)
   })
 })
@@ -207,7 +207,7 @@ test.describe("M7 登出后浏览器后退不显示业务数据", () => {
     await page.goBack()
 
     await expect(page).toHaveURL(/\/login/)
-    await expect(page.getByRole("heading", { level: 2, name: "登录" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 2, name: "登录", exact: true })).toBeVisible()
     await expect(page.getByText("测试-项目进行中（演示）", { exact: true })).toHaveCount(0)
     await expect(page.getByRole("navigation", { name: COMPANY_NAV })).toHaveCount(0)
   })
@@ -285,7 +285,7 @@ test.describe("M7 主动退出时令牌已过期", () => {
     await openUserMenuAndLogout(page)
 
     await expect(page).toHaveURL(/\/login$/)
-    await expect(page.getByRole("heading", { level: 2, name: "登录" })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 2, name: "登录", exact: true })).toBeVisible()
     await expect(page.getByText("登录已过期，请重新登录", { exact: true })).toHaveCount(0)
   })
 })

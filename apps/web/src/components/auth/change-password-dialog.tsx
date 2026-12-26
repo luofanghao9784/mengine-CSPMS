@@ -170,9 +170,6 @@ export function ChangePasswordDialog({
         setSubmitError(undefined)
       }}
       onCancel={resetForm}
-      onDraft={() => {
-        /* 改密弹窗不使用暂存 */
-      }}
       onSave={(nextValues) => handleSave(nextValues)}
     />
   )

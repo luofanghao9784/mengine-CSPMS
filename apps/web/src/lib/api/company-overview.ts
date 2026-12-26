@@ -1,25 +1,19 @@
 import { apiRequest, type ApiResult } from "./client"
 
-/** 与后端 `OVERVIEW_PENDING_METRIC_KEYS` 对齐的仍待接入指标键。 */
-export const OVERVIEW_METRIC_KEYS = [
-  "supervisionLog",
-  "safetyLog",
-  "contractAmount",
-] as const
+export const OVERVIEW_METRIC_KEYS = [] as const
 
-export type OverviewMetricKey = (typeof OVERVIEW_METRIC_KEYS)[number]
-
-export const OVERVIEW_PROJECT_STATUSES = ["negotiating", "in_progress", "closing"] as const
+export const OVERVIEW_PROJECT_STATUSES = ["in_progress", "closing"] as const
 
 export type OverviewProjectStatus = (typeof OVERVIEW_PROJECT_STATUSES)[number]
 
 export const OVERVIEW_PROJECT_STATUS_LABELS: Record<OverviewProjectStatus, string> = {
-  negotiating: "商议中",
   in_progress: "进行中",
   closing: "结束申请中",
 }
 
 export type OverviewPosition = {
+  recordCount?: number
+  recordDays?: number
   position: string
   displayName: string
 }
@@ -46,7 +40,6 @@ export type OverviewProjectWorkers = {
 }
 
 export type OverviewCounts = {
-  negotiating: number
   inProgress: number
   closing: number
   total: number
@@ -73,6 +66,7 @@ export type CompanyOverviewProject = {
   partyCount: number
   /** 工程概况「建设地点」，空串按 null。 */
   siteLocation: string | null
+  contractAmount: string | null
   /** 建设进度比例，与项目首页同口径。 */
   constructionProgress: string | null
   /** 投资完成比例，与项目首页同口径。 */
@@ -86,10 +80,30 @@ export type CompanyOverviewProject = {
   /** 施工人数与近 12 周趋势（真实数据）。 */
   workers: OverviewProjectWorkers
   /** 前端按具体字段渲染尚未接入的指标，不再显示「N 项指标」占位。 */
-  pendingMetrics: OverviewMetricKey[]
-} & Record<OverviewMetricKey, null>
+  pendingMetrics: string[]
+  recordTotal: number
+  supervisionLog: number
+  safetyLog: number
+}
 
 export type CompanyOverview = {
+  summary?: {
+    pairedCount: number
+    pairedContract: string | null
+    pairedProgress: string | null
+    progressRate: string | null
+    overCount: number
+    contractTotal: string | null
+    contractCount: number
+    progressTotal: string | null
+    progressCount: number
+    staffCount: number
+    onSiteCount: number
+    supervisionLog: number
+    safetyLog: number
+    pendingEvents: number
+    activeHazards: number
+  }
   tenant: { id: string; name: string }
   counts: OverviewCounts
   /** 近 3 个月 12 个月度点（最后一点为今天）；接口失败/旧数据时可能没有。 */
@@ -105,9 +119,38 @@ export type CompanyOverviewQuery = {
   pageSize: number
   q?: string
   status?: OverviewProjectStatus
+  attention?: "contract_missing" | "progress_missing" | "over_contract"
 }
 
-function queryString(query: CompanyOverviewQuery): string {
+export type CompanyStaffQuery = CompanyOverviewQuery & {
+  member?: string
+  from?: string
+  to?: string
+}
+
+export type StaffProject = {
+  projectId: string
+  name: string
+  position: string
+  daily: number
+  weekly: number
+  monthly: number
+  periodic: number
+  submitted: number
+  returned: number
+}
+
+export type StaffPerformance = {
+  total: number
+  items: { memberId: string; displayName: string; projects: StaffProject[] }[]
+}
+
+export type CompanyTasks = {
+  total: number
+  items: { id: string; code: string; name: string; status: "closing" }[]
+}
+
+function queryString(query: CompanyStaffQuery): string {
   const params = new URLSearchParams({
     page: String(query.page),
     pageSize: String(query.pageSize),
@@ -118,6 +161,10 @@ function queryString(query: CompanyOverviewQuery): string {
   if (query.status !== undefined) {
     params.set("status", query.status)
   }
+  if (query.attention) params.set("attention", query.attention)
+  if (query.member) params.set("member", query.member)
+  if (query.from) params.set("from", query.from)
+  if (query.to) params.set("to", query.to)
   return params.toString()
 }
 
@@ -125,4 +172,12 @@ export function listCompanyOverview(
   query: CompanyOverviewQuery,
 ): Promise<ApiResult<CompanyOverview>> {
   return apiRequest<CompanyOverview>(`/company/overview?${queryString(query)}`)
+}
+
+export function listCompanyStaffPerformance(query: CompanyStaffQuery) {
+  return apiRequest<StaffPerformance>(`/company/overview/staff?${queryString(query)}`)
+}
+
+export function listCompanyTasks(page: number, pageSize: number) {
+  return apiRequest<CompanyTasks>(`/company/overview/tasks?${queryString({ page, pageSize })}`)
 }

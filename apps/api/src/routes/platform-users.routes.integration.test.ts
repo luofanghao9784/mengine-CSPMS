@@ -337,9 +337,10 @@ describe('F-91-1 平台用户名册与详情（只读）', () => {
     async function listPage(
       h: Harness,
       token: string,
-      query: { readonly name?: string; readonly page?: number; readonly pageSize?: number } = {},
+      query: { readonly tenantId?: string; readonly name?: string; readonly page?: number; readonly pageSize?: number } = {},
     ) {
       const params = new URLSearchParams();
+      if (query.tenantId) params.set('tenantId', query.tenantId);
       if (query.name !== undefined) params.set('name', query.name);
       if (query.page !== undefined) params.set('page', String(query.page));
       if (query.pageSize !== undefined) params.set('pageSize', String(query.pageSize));
@@ -431,6 +432,14 @@ describe('F-91-1 平台用户名册与详情（只读）', () => {
           expect(new Set(multiBody.items.map((item) => item.tenantId))).toStrictEqual(
             new Set([h.fixture.tenantA.tenantId, h.fixture.tenantC.tenantId]),
           );
+
+          const scoped = await listPage(h, token, {
+            name: '测试-多公司（演示）', tenantId: h.fixture.tenantA.tenantId, pageSize: 1,
+          });
+          expect(scoped.statusCode).toBe(200);
+          expect(scoped.json<ListBody>()).toMatchObject({
+            total: 1, items: [{ tenantId: h.fixture.tenantA.tenantId, name: '测试-多公司（演示）' }],
+          });
 
           for (const literal of [extra.literalPercent, extra.literalUnderscore]) {
             const response = await listPage(h, token, { name: literal.name, pageSize: 100 });

@@ -67,6 +67,12 @@ export const documentGroup: RecordGroupDef = {
         },
         notesField,
         {
+          id: "replyRequired",
+          label: "是否需要回复",
+          type: "boolean",
+          required: false,
+        },
+        {
           id: "replied",
           label: "检查记录是否回复",
           type: "boolean",
@@ -105,6 +111,7 @@ export const documentGroup: RecordGroupDef = {
           maxLength: LONG_TEXT_LIMIT,
           placeholder: "填写设计变更内容",
         },
+        { id: "amount", label: "涉及金额（元）", type: "decimal", required: false, currency: true },
         notesField,
       ],
     },

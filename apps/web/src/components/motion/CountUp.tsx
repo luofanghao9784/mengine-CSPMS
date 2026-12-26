@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type HTMLAttributes } from "react"
 
+import { easeStandard } from "./easing"
 import { durationMs, type MotionDuration } from "./tokens"
 import { useReducedMotion } from "./useReducedMotion"
 
@@ -57,13 +58,14 @@ const CountUp = ({
   const reduced = useReducedMotion()
   const rootRef = useRef<HTMLSpanElement>(null)
   const textRef = useRef<HTMLSpanElement>(null)
+  const hasPlayed = useRef(false)
   const places = decimals ?? Math.max(decimalsOf(from), decimalsOf(to))
   const finalText = `${prefix}${formatValue(to, places, separator)}${suffix}`
   const initialText = `${prefix}${formatValue(from, places, separator)}${suffix}`
   const [started, setStarted] = useState(() => !startOnView)
 
   useEffect(() => {
-    if (started) return undefined
+    if (started || reduced) return undefined
     const element = rootRef.current
     if (!element || typeof IntersectionObserver !== "function") {
       setStarted(true)
@@ -76,19 +78,23 @@ const CountUp = ({
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [started])
+  }, [started, reduced])
 
   useEffect(() => {
     const node = textRef.current
     if (!node) return undefined
 
     const paint = (value: number) => {
-      node.textContent = `${prefix}${formatValue(value, places, separator)}${suffix}`
+      const text = `${prefix}${formatValue(value, places, separator)}${suffix}`
+      if (node.textContent !== text) node.textContent = text
     }
 
-    if (!started || reduced) {
+    if (!started && !reduced) return
+    // 首次可见时才入场，接口刷新直接显示最新数值，避免反复归零。
+    if (reduced || hasPlayed.current || from === to || document.hidden) {
+      hasPlayed.current = true
       paint(to)
-      return undefined
+      return
     }
 
     const total = durationMs(duration)
@@ -98,9 +104,10 @@ const CountUp = ({
 
     const step = (now: number) => {
       frameId = 0
+      hasPlayed.current = true
       if (startedAt === null) startedAt = now
       const progress = clamp((now - startedAt) / total, 0, 1)
-      paint(from + span * progress)
+      paint(progress === 1 ? to : from + span * easeStandard(progress))
       if (progress < 1) frameId = requestAnimationFrame(step)
     }
 
@@ -115,7 +122,7 @@ const CountUp = ({
 
   return (
     <span ref={rootRef} className={`tabular-nums ${className}`.trim()} {...rest}>
-      <span ref={textRef}>{initialText}</span>
+      <span ref={textRef} aria-hidden="true">{reduced ? finalText : initialText}</span>
       <span className="sr-only">{finalText}</span>
     </span>
   )

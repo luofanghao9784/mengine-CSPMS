@@ -1,0 +1,28 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page">
+  <template is="siteBackdrop"/>
+  <view class="ly-cells">
+    <view class="ly-pad">
+      <view class="flex between">
+        <view class="ly-link" data-step="-1" role="button" hover-class="pressed" hover-stay-time="80" bindtap="switchMonth">上月</view>
+        <ly-date mode="month" label="选择月份" value="{{month || ''}}" bind:change="pickMonth" placeholder="请选择日期"/>
+        <view class="ly-link" data-step="1" role="button" hover-class="pressed" hover-stay-time="80" bindtap="switchMonth">下月</view>
+      </view>
+      <view class="week ly-fade" wx:if="{{cells.length}}">
+        <text class="ly-sub" wx:for="{{weekdays}}" wx:key="*this">{{item}}</text>
+        <block wx:for="{{cells}}" wx:key="date">
+          <view wx:if="{{item.n > 0}}" class="day {{date === item.date ? 'chosen' : item.date === today ? 'link' : ''}}" aria-label="{{monthLoading || monthError ? item.date : item.date + '，' + (item.count || 0) + ' 份'}}" aria-pressed="{{date === item.date}}" data-date="{{item.date}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="choose">{{item.n}}<view wx:if="{{item.count}}" class="dot"/></view>
+          <view wx:else/>
+        </block>
+      </view>
+    </view>
+    <view class="ly-link separator" data-date="{{today}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="choose">今天</view>
+  </view>
+  <template wx:if="{{monthError && !error}}" is="loadState" data="{{error:monthError}}"/>
+  <block wx:if="{{date}}">
+    <template is="rows" data="{{title:date === today ? '今日记录' : '当日记录',rows,theme,more,shown:rows.length,total,loading,failed}}"/>
+    <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
+    <template wx:if="{{!rows.length && !loading && !error}}" is="empty" data="{{title:'当日暂无记录'}}"/>
+  </block>
+</view>
+<ly-feedback id="feedback"/>

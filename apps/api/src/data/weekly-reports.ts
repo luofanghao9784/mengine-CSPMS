@@ -1,3 +1,5 @@
+import { documentFormatting, type Formatting } from './formatting.ts';
+import { reportFilesSql, syncReportFiles, type RecordAttachmentSummary } from './record-attachments.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 
@@ -45,6 +47,8 @@ export const WEEKLY_REPORT_REQUIRED_TEXT_KEYS = [
 ] as const satisfies readonly (keyof WeeklyReportTextFields)[];
 
 export interface WeeklyReportRecord extends WeeklyReportTextFields {
+  readonly formatting?: Formatting;
+  readonly files: readonly RecordAttachmentSummary[];
   readonly id: string;
   readonly tenantId: string;
   readonly projectId: string;
@@ -62,6 +66,7 @@ export interface WeeklyReportRecord extends WeeklyReportTextFields {
 }
 
 export interface WeeklyReportListItem {
+  readonly files: readonly RecordAttachmentSummary[];
   readonly id: string;
   readonly periodStart: string;
   readonly periodEnd: string;
@@ -184,6 +189,8 @@ export class WeeklyReportError extends Error {
 }
 
 interface WeeklyReportRow {
+  readonly formatting?: Formatting;
+  readonly files: readonly RecordAttachmentSummary[];
   id: string;
   tenant_id: string;
   project_id: string;
@@ -214,6 +221,7 @@ interface WeeklyReportRow {
 }
 
 interface WeeklyReportListRow {
+  readonly files: readonly RecordAttachmentSummary[];
   id: string;
   period_start: string;
   period_end: string;
@@ -228,7 +236,7 @@ interface WeeklyReportListRow {
 }
 
 const REPORT_SELECT = `
-  SELECT wr.id, wr.tenant_id, wr.project_id, wr.period_start, wr.period_end,
+  SELECT ${reportFilesSql('weekly_report_id', 'wr')}, wr.id, wr.formatting, wr.tenant_id, wr.project_id, wr.period_start, wr.period_end,
          wr.progress_completed, wr.progress_next_week, wr.progress_comparison,
          wr.construction_safety_review, wr.progress_quality_control, wr.safety_supervision,
          wr.issue_progress, wr.issue_quality, wr.issue_safety, wr.issue_payment, wr.issue_contract,
@@ -240,7 +248,7 @@ const REPORT_SELECT = `
   INNER JOIN users u ON u.id = wr.created_by_user_id`;
 
 const REPORT_LIST_SELECT = `
-  SELECT wr.id, wr.period_start, wr.period_end, wr.status,
+  SELECT ${reportFilesSql('weekly_report_id', 'wr')}, wr.id, wr.period_start, wr.period_end, wr.status,
          wr.created_by_user_id, u.display_name AS created_by_display_name,
          wr.created_at, wr.updated_at, wr.submitted_at, wr.decided_at, wr.return_reason
   FROM weekly_reports wr
@@ -265,6 +273,7 @@ function mergeText(value: string | null | undefined, existing: string | null): s
 function toWeeklyReportRecord(row: WeeklyReportRow): WeeklyReportRecord {
   return {
     id: row.id,
+    ...(row.formatting ? { formatting: row.formatting } : {}),
     tenantId: row.tenant_id,
     projectId: row.project_id,
     periodStart: row.period_start,
@@ -283,6 +292,7 @@ function toWeeklyReportRecord(row: WeeklyReportRow): WeeklyReportRecord {
     supervisionFocus: row.supervision_focus,
     internalManagement: row.internal_management,
     status: row.status,
+    files: row.files,
     createdByUserId: row.created_by_user_id,
     createdByDisplayName: row.created_by_display_name,
     createdAt: row.created_at,
@@ -300,6 +310,7 @@ function toWeeklyReportListItem(row: WeeklyReportListRow): WeeklyReportListItem 
     periodStart: row.period_start,
     periodEnd: row.period_end,
     status: row.status,
+    files: row.files,
     createdByUserId: row.created_by_user_id,
     createdByDisplayName: row.created_by_display_name,
     createdAt: row.created_at,
@@ -369,6 +380,8 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 export interface CreateWeeklyReportInput extends WeeklyReportTextFields {
+  readonly formatting?: Formatting;
+  readonly fileIds?: readonly string[];
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly status: 'draft' | 'submitted';
@@ -393,9 +406,9 @@ export async function createWeeklyReport(
             progress_completed, progress_next_week, progress_comparison,
             construction_safety_review, progress_quality_control, safety_supervision,
             issue_progress, issue_quality, issue_safety, issue_payment, issue_contract,
-            supervision_focus, internal_management, status, created_by_user_id, submitted_at)
+            supervision_focus, internal_management, status, created_by_user_id, submitted_at, formatting)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-                 $16, $17, $18, $19, CASE WHEN $18 = 'submitted' THEN NOW() ELSE NULL END)
+                 $16, $17, $18, $19, CASE WHEN $18 = 'submitted' THEN NOW() ELSE NULL END, $20::jsonb)
          RETURNING id`,
         [
           scope.tenantId,
@@ -417,12 +430,14 @@ export async function createWeeklyReport(
           textOrNull(input.internalManagement),
           input.status,
           input.createdByUserId,
+          documentFormatting(input.formatting, input),
         ],
       );
       const id = result.rows[0]?.id;
       if (id === undefined) {
         throw new Error('创建周报失败：没有返回 id');
       }
+      await syncReportFiles(tx, scope, 'weekly_report_id', id, input.createdByUserId, input.fileIds);
       const created = await findWeeklyReportById(tx, scope, id);
       if (created === null) {
         throw new Error('创建周报后未能读回');
@@ -443,6 +458,8 @@ export interface ListWeeklyReportsFilter {
   readonly from?: string;
   readonly to?: string;
   readonly status?: WeeklyReportStatus;
+  readonly reported?: boolean;
+  readonly returnedTo?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -459,39 +476,24 @@ export async function listWeeklyReports(
   filter: ListWeeklyReportsFilter,
 ): Promise<ListWeeklyReportsResult> {
   const offset = (filter.page - 1) * filter.pageSize;
-  const countResult = await db.query<{ total: number }>(
-    `SELECT count(*)::int AS total
-     FROM weekly_reports
-     WHERE tenant_id = $1 AND project_id = $2
-       AND ($3::date IS NULL OR period_end >= $3::date)
-       AND ($4::date IS NULL OR period_start <= $4::date)
-       AND ($5::text IS NULL OR status = $5)`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      filter.from ?? null,
-      filter.to ?? null,
-      filter.status ?? null,
-    ],
-  );
-
-  const result = await db.query<WeeklyReportListRow>(
-    `${REPORT_LIST_SELECT}
-     WHERE wr.tenant_id = $1 AND wr.project_id = $2
+  const where = `WHERE wr.tenant_id = $1 AND wr.project_id = $2
        AND ($3::date IS NULL OR wr.period_end >= $3::date)
        AND ($4::date IS NULL OR wr.period_start <= $4::date)
        AND ($5::text IS NULL OR wr.status = $5)
+       AND (NOT $6::boolean OR wr.status <> 'draft')
+       AND ($7::uuid IS NULL OR (wr.status = 'returned' AND wr.created_by_user_id = $7))`;
+  const params = [
+    scope.tenantId, scope.projectId, filter.from ?? null, filter.to ?? null,
+    filter.status ?? null, filter.reported ?? false, filter.returnedTo ?? null,
+  ];
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM weekly_reports wr ${where}`, params,
+  );
+  const result = await db.query<WeeklyReportListRow>(
+    `${REPORT_LIST_SELECT} ${where}
      ORDER BY wr.period_start DESC, wr.id
-     LIMIT $6 OFFSET $7`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      filter.from ?? null,
-      filter.to ?? null,
-      filter.status ?? null,
-      filter.pageSize,
-      offset,
-    ],
+     LIMIT $8 OFFSET $9`,
+    [...params, filter.pageSize, offset],
   );
 
   return {
@@ -516,6 +518,8 @@ export async function findWeeklyReportById(
 }
 
 export interface UpdateWeeklyReportInput {
+  readonly formatting?: Formatting;
+  readonly fileIds?: readonly string[];
   readonly periodStart?: string;
   readonly periodEnd?: string;
   readonly action?: 'draft' | 'submit';
@@ -613,6 +617,7 @@ export async function updateWeeklyReport(
              issue_safety = $14, issue_payment = $15, issue_contract = $16,
              supervision_focus = $17, internal_management = $18,
              status = $19,
+             formatting = $22::jsonb,
              submitted_at = CASE
                WHEN $20::text = 'submit' AND $21::text <> 'submitted' THEN NOW()
                ELSE submitted_at
@@ -642,6 +647,9 @@ export async function updateWeeklyReport(
           nextStatus,
           input.action ?? null,
           record.status,
+          documentFormatting(input.formatting ?? Object.fromEntries(
+            Object.entries(record.formatting ?? {}).filter(([key]) => !Object.hasOwn(input.textPatch, key)),
+          ), merged),
         ],
       );
       const updatedId = updated.rows[0]?.id;
@@ -651,6 +659,7 @@ export async function updateWeeklyReport(
           '周报状态已变更，请刷新后重试',
         );
       }
+      await syncReportFiles(tx, scope, 'weekly_report_id', updatedId, input.actor.userId, input.fileIds);
       const saved = await findWeeklyReportById(tx, scope, updatedId);
       if (saved === null) {
         throw new Error('更新周报后未能读回');

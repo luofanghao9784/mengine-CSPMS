@@ -1,10 +1,5 @@
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { ChoiceSegments } from "@/components/ui/radio-group"
+import { Switch } from "@lanyun/ui"
 
 export interface BooleanFieldProps {
   readonly id: string
@@ -30,29 +25,28 @@ export function BooleanField({
   invalid,
   onChange,
 }: BooleanFieldProps) {
-  const selected = BOOLEAN_OPTIONS.find((option) => option.value === value)
-  return (
-    <Select<string>
-      value={value}
-      items={BOOLEAN_OPTIONS.map((option) => ({ value: option.value, label: option.label }))}
-      onValueChange={(next) => onChange(next ?? "")}
-    >
-      <SelectTrigger
+  // 可选字段需要保留「未填写」，不能将空值提交为否。
+  if (!required) {
+    return (
+      <ChoiceSegments
         id={id}
-        aria-label={label}
-        className="w-full"
-        disabled={readOnly}
-        aria-invalid={invalid}
-      >
-        <SelectValue>{selected?.label ?? (required ? "请选择" : "未填写")}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {BOOLEAN_OPTIONS.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+        label={label}
+        options={[{ value: "", label: "未填写" }, ...BOOLEAN_OPTIONS]}
+        value={value}
+        readOnly={readOnly}
+        invalid={invalid}
+        onChange={onChange}
+      />
+    )
+  }
+  return (
+    <Switch
+      id={id}
+      label={label}
+      aria-invalid={invalid}
+      checked={value === "true"}
+      disabled={readOnly}
+      onChange={(next) => onChange(String(next))}
+    />
   )
 }

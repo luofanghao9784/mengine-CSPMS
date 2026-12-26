@@ -33,6 +33,7 @@ const PROJECT_A: CompanyOverviewProject = {
   ],
   partyCount: 2,
   pendingMetrics: [...OVERVIEW_METRIC_KEYS],
+  recordTotal: 1234,
   siteLocation: "演示建设地点-甲（测试）",
   constructionProgress: "53.70",
   investmentProgress: null,
@@ -42,8 +43,8 @@ const PROJECT_A: CompanyOverviewProject = {
     count: 12,
     trend: Array.from({ length: 12 }, (_, index) => index),
   },
-  supervisionLog: null,
-  safetyLog: null,
+  supervisionLog: 0,
+  safetyLog: 0,
   contractAmount: null,
   supervisionFeeProgress: "1234567.5",
 }
@@ -53,7 +54,7 @@ const PROJECT_B: CompanyOverviewProject = {
   id: "33333333-3333-4333-8333-333333333333",
   code: "DEMO-A-02",
   name: "演示项目-乙（测试）",
-  status: "negotiating",
+  status: "closing",
   startDate: "2026-05-01",
   daysSinceStart: 0,
   memberCount: 1,
@@ -71,22 +72,21 @@ const PROJECT_B: CompanyOverviewProject = {
 function trendPoints(): CompanyOverviewTrend["points"] {
   return Array.from({ length: 12 }, (_, index) => ({
     date: `2026-07-${String(index + 1).padStart(2, "0")}`,
-    negotiating: index,
     inProgress: index + 1,
-    closing: 0,
+    closing: index,
     total: index * 2 + 1,
   }))
 }
 
 const TREND: CompanyOverviewTrend = {
   points: trendPoints(),
-  delta: { negotiating: -1, inProgress: 2, closing: 0, total: 1 },
+  delta: { inProgress: 2, closing: -1, total: 1 },
 }
 
 function overviewData(projects: CompanyOverviewProject[] = [PROJECT_A, PROJECT_B]): CompanyOverview {
   return {
     tenant: { id: "44444444-4444-4444-8444-444444444444", name: "测试-监理公司甲（演示）" },
-    counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+    counts: { inProgress: 1, closing: 1, total: 2 },
     trend: TREND,
     projects,
     total: projects.length,
@@ -136,28 +136,28 @@ afterEach(() => {
 })
 
 describe("公司首页项目总览：内容展示", () => {
-  it("显示公司名、三态计数与项目卡片字段", async () => {
+  it("显示未结束项目计数与项目卡片字段，不重复显示公司名", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
 
-    expect(await screen.findByText("测试-监理公司甲（演示）")).toBeInTheDocument()
+    expect(screen.queryByText("正在读取公司信息…")).not.toBeInTheDocument()
+    await screen.findByText("演示项目-甲（测试）")
+    expect(screen.queryByText("测试-监理公司甲（演示）")).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
     expect(screen.getByRole("region", { name: "项目状态计数" })).toBeInTheDocument()
     const countCards = document.querySelectorAll('[data-slot="overview-count"]')
-    expect(countCards).toHaveLength(4)
-    expect(countCards[0]?.textContent).toContain("三态项目合计")
+    expect(countCards).toHaveLength(3)
+    expect(countCards[0]?.textContent).toContain("未结束项目合计")
     expect(countCards[0]?.textContent).toContain("2")
-    expect(countCards[1]?.textContent).toContain("商议中")
+    expect(countCards[1]?.textContent).toContain("进行中")
     expect(countCards[1]?.textContent).toContain("1")
-    expect(countCards[2]?.textContent).toContain("进行中")
+    expect(countCards[2]?.textContent).toContain("结束申请中")
     expect(countCards[2]?.textContent).toContain("1")
-    expect(countCards[3]?.textContent).toContain("结束申请中")
-    expect(countCards[3]?.textContent).toContain("0")
 
     const projectCards = document.querySelectorAll('[data-slot="overview-project"]')
     expect(projectCards).toHaveLength(2)
     const first = projectCards[0] as HTMLElement
     expect(within(first).getByText("演示项目-甲（测试）")).toBeInTheDocument()
-    expect(within(first).getByText("DEMO-A-01")).toBeInTheDocument()
+    expect(within(first).queryByText("DEMO-A-01")).not.toBeInTheDocument()
     expect(within(first).getByText("进行中")).toBeInTheDocument()
     expect(within(first).getByText("2026-01-01 至 未定")).toBeInTheDocument()
     expect(within(first).getByText("已开工 12 天")).toBeInTheDocument()
@@ -169,7 +169,7 @@ describe("公司首页项目总览：内容展示", () => {
     expect(within(first).queryByText("未指定")).not.toBeInTheDocument()
   })
 
-  it("项目卡显示建设/投资圆环、建设地点与待接入日志；null 显示未填，0 显示 0%", async () => {
+  it("项目卡显示建设/投资圆环、建设地点与归档日志；null 显示未填，0 显示 0%", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
     await screen.findByText("演示项目-甲（测试）")
 
@@ -200,15 +200,17 @@ describe("公司首页项目总览：内容展示", () => {
     expect(secondConstruction).toHaveTextContent("0%")
 
     expect(within(first).getByText("演示建设地点-甲（测试）")).toBeInTheDocument()
-    expect(within(second).getByText("未填")).toBeInTheDocument()
+    expect(second.querySelector('[data-metric="siteLocation"]')).toHaveTextContent("未填")
+    expect(second.querySelector('[data-metric="contractAmount"]')).toHaveTextContent("未填")
+    expect(first.querySelector('[data-metric="recordTotal"]')).toHaveTextContent("填写记录总条数1,234")
 
     const logs = first.querySelectorAll(
       '[data-metric="supervisionLog"], [data-metric="safetyLog"]',
     )
     expect(logs).toHaveLength(2)
     for (const log of logs) {
-      expect(log.textContent).toContain("待接入")
-      expect(log.textContent).not.toMatch(/\d/u)
+      expect(log.textContent).not.toContain("待接入")
+      expect(log.textContent).toContain("0/12天")
     }
 
     const hazards = first.querySelector('[data-metric="hazards"]')
@@ -230,11 +232,11 @@ describe("公司首页项目总览：内容展示", () => {
     expect(within(first).getByText("监理费进度款")).toBeInTheDocument()
 
     const feeProgress = first.querySelector('[data-metric="feeProgress"]')
-    expect(feeProgress?.textContent).toContain("1,234,567.5")
-    expect(feeProgress?.textContent).toContain("元")
+    expect(feeProgress?.textContent).toContain("¥1,234,567.50")
+    expect(feeProgress?.textContent).toContain("¥")
     expect(feeProgress?.textContent).not.toContain("待接入")
     expect(feeProgress?.getAttribute("class")).toContain(
-      "dark:hover:bg-[rgba(229,103,26,0.08)]",
+      "dark:hover:bg-accent",
     )
 
     // 0 也是有效值：不能被当成空值显示成「—」。
@@ -312,22 +314,22 @@ describe("公司首页项目总览：内容展示", () => {
     expect(investment?.querySelector('[data-slot="overview-progress-value"]')).toBeNull()
   })
 
-  it("无项目时显示空状态，筛选后为空也有用例", async () => {
+  it("无项目且未筛选时只显示空状态标题", async () => {
     render(
       <CompanyOverviewPage
         api={createApi(() =>
           success({
             ...overviewData([]),
-            counts: { negotiating: 0, inProgress: 0, closing: 0, total: 0 },
+            counts: { inProgress: 0, closing: 0, total: 0 },
             total: 0,
           }),
         )}
       />,
     )
-    expect(await screen.findByText("暂无商议中/进行中/结束申请的项目")).toBeInTheDocument()
+    expect(await screen.findByText("暂无未结束的项目")).toBeInTheDocument()
     expect(
-      screen.getByText("当前筛选条件下没有可见的三态项目，可调整筛选后重试。"),
-    ).toBeInTheDocument()
+      screen.queryByText("当前筛选条件下没有可见的未结束项目，可调整筛选后重试。"),
+    ).not.toBeInTheDocument()
   })
 })
 
@@ -341,20 +343,20 @@ describe("公司首页项目总览：监理费进度款", () => {
     return metric as HTMLElement
   }
 
-  it("显示千分位金额、单位元，不再出现该指标的「待接入」", async () => {
+  it("显示人民币符号、千分位和两位小数，不再出现该指标的「待接入」", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData([PROJECT_A])))} />)
     await screen.findByText("演示项目-甲（测试）")
 
     const metric = feeMetric()
-    expect(within(metric).getByText("1,234,567.5")).toBeInTheDocument()
-    expect(metric.textContent).toContain("元")
+    expect(within(metric).getByText("¥1,234,567.50")).toBeInTheDocument()
+    expect(metric.textContent).toContain("¥")
     expect(metric.textContent).not.toContain("待接入")
     expect(metric.getAttribute("class")).toContain(
-      "dark:hover:bg-[rgba(229,103,26,0.08)]",
+      "dark:hover:bg-accent",
     )
   })
 
-  it("未填（null）显示 0；1234.50 显示 1,234.5", async () => {
+  it("未填（null）显示未填，1234.50 显示 ¥1,234.50", async () => {
     const { unmount } = render(
       <CompanyOverviewPage
         api={createApi(() =>
@@ -363,7 +365,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       />,
     )
     await screen.findByText("演示项目-甲（测试）")
-    expect(within(feeMetric()).getByText("0")).toBeInTheDocument()
+    expect(within(feeMetric()).getByText("未填")).toBeInTheDocument()
     expect(feeMetric().textContent).not.toContain("待接入")
     unmount()
 
@@ -375,7 +377,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       />,
     )
     await screen.findByText("演示项目-甲（测试）")
-    expect(within(feeMetric()).getByText("1,234.5")).toBeInTheDocument()
+    expect(within(feeMetric()).getByText("¥1,234.50")).toBeInTheDocument()
   })
 
   it("管理员点击修改后回车保存，PATCH 十进制字符串并立即回显", async () => {
@@ -407,7 +409,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       })
     })
     await waitFor(() => {
-      expect(within(metric).getByText("7,654,321.5")).toBeInTheDocument()
+      expect(within(metric).getByText("¥7,654,321.50")).toBeInTheDocument()
     })
     expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
     // 回车保存后输入框卸载会触发 blur，不能因此再发一次 PATCH。
@@ -440,7 +442,7 @@ describe("公司首页项目总览：监理费进度款", () => {
         permissions={MANAGE}
         api={{
           ...createApi(() =>
-            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: null }])),
+            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: "0.00" }])),
           ),
           updateSupervisionFeeProgress: update,
         }}
@@ -476,7 +478,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       expect(update).toHaveBeenCalledWith(PROJECT_A.id, { supervisionFeeProgress: "0.00" })
     })
     await waitFor(() => {
-      expect(within(feeMetric()).getByText("0")).toBeInTheDocument()
+      expect(within(feeMetric()).getByText("¥0.00")).toBeInTheDocument()
     })
     expect(within(feeMetric()).queryByRole("textbox")).not.toBeInTheDocument()
     // 空输入提交 0.00 同样会关闭输入框并触发 blur，也只应请求一次。
@@ -489,7 +491,7 @@ describe("公司首页项目总览：监理费进度款", () => {
         permissions={MANAGE}
         api={{
           ...createApi(() =>
-            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: null }])),
+            success(overviewData([{ ...PROJECT_A, supervisionFeeProgress: "0.00" }])),
           ),
           updateSupervisionFeeProgress: zeroUpdate,
         }}
@@ -528,7 +530,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       expect(update).not.toHaveBeenCalled()
       await user.keyboard("{Escape}")
       expect(within(feeMetric()).queryByRole("alert")).not.toBeInTheDocument()
-      expect(within(feeMetric()).getByText("1,234,567.5")).toBeInTheDocument()
+      expect(within(feeMetric()).getByText("¥1,234,567.50")).toBeInTheDocument()
     }
   })
 
@@ -554,7 +556,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       await waitFor(() => {
         expect(within(feeMetric()).getByRole("alert")).toHaveTextContent("保存失败（测试）")
       })
-      expect(within(feeMetric()).getByText("1,234,567.5")).toBeInTheDocument()
+      expect(within(feeMetric()).getByText("¥1,234,567.50")).toBeInTheDocument()
       expect(update).toHaveBeenCalledTimes(1)
       unmount()
     }
@@ -592,7 +594,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       await pending
     })
     await waitFor(() => {
-      expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
+      expect(within(feeMetric()).getByText("¥5.00")).toBeInTheDocument()
     })
   })
 
@@ -630,7 +632,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       await pending
     })
     await waitFor(() => {
-      expect(within(feeMetric()).getByText("5")).toBeInTheDocument()
+      expect(within(feeMetric()).getByText("¥5.00")).toBeInTheDocument()
     })
     expect(update).toHaveBeenCalledTimes(1)
   })
@@ -651,7 +653,7 @@ describe("公司首页项目总览：监理费进度款", () => {
       expect(metric.getAttribute("class")).not.toContain("cursor-pointer")
       await user.click(metric)
       expect(within(metric).queryByRole("textbox")).not.toBeInTheDocument()
-      expect(within(metric).getByText("1,234,567.5")).toBeInTheDocument()
+      expect(within(metric).getByText("¥1,234,567.50")).toBeInTheDocument()
       unmount()
     }
   })
@@ -677,16 +679,16 @@ describe("公司首页项目总览：切换公司（租户）", () => {
     )
 
     expect(await screen.findByText("演示项目-甲（测试）")).toBeInTheDocument()
-    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("¥1,234,567.50")).toBeInTheDocument()
     expect(screen.getByText("点击修改")).toBeInTheDocument()
 
     tenantId = "tenant-b"
     rerender(<CompanyOverviewPage api={api} permissions={READONLY} tenantId="tenant-b" />)
 
     expect(await screen.findByText("演示项目-乙（测试）")).toBeInTheDocument()
-    expect(screen.getByText("测试-监理公司乙（演示）")).toBeInTheDocument()
+    expect(screen.queryByText("测试-监理公司乙（演示）")).not.toBeInTheDocument()
     expect(screen.queryByText("演示项目-甲（测试）")).not.toBeInTheDocument()
-    expect(screen.getByText("7,654,321.5")).toBeInTheDocument()
+    expect(screen.getByText("¥7,654,321.50")).toBeInTheDocument()
     expect(screen.queryByText("点击修改")).not.toBeInTheDocument()
     expect(list).toHaveBeenCalledTimes(2)
   })
@@ -695,7 +697,7 @@ describe("公司首页项目总览：切换公司（租户）", () => {
 describe("公司首页项目总览：装饰层不拦截指针", () => {
   it("正向（回归）：点阵包裹层、光晕与渐变线全部 pointer-events-none 且 aria-hidden", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
-    await screen.findByText("测试-监理公司甲（演示）")
+    await screen.findByText("演示项目-甲（测试）")
 
     const decorative = Array.from(
       document.querySelectorAll(
@@ -723,7 +725,7 @@ describe("公司首页项目总览：装饰层不拦截指针", () => {
 describe("公司首页项目总览：浅色氛围层", () => {
   it("浅色层 aria-hidden 且不拦截指针，点阵遮罩与两团光晕和深色层同位置同尺寸", async () => {
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
-    await screen.findByText("测试-监理公司甲（演示）")
+    await screen.findByText("演示项目-甲（测试）")
 
     const light = document.querySelector('[data-slot="overview-backdrop-light"]')
     expect(light).not.toBeNull()
@@ -765,7 +767,7 @@ describe("公司首页项目总览：浅色氛围层", () => {
   it("减少动态效果：浅色与深色光晕都不挂呼吸动画类", async () => {
     stubMatchMedia(true)
     render(<CompanyOverviewPage api={createApi(() => success(overviewData()))} />)
-    await screen.findByText("测试-监理公司甲（演示）")
+    await screen.findByText("演示项目-甲（测试）")
 
     const right = document.querySelector(
       '[data-slot="overview-backdrop-light-glow"][data-glow="right"]',
@@ -789,13 +791,12 @@ describe("公司首页项目总览：统计与进度", () => {
     await screen.findByText("演示项目-甲（测试）")
 
     const statCards = document.querySelectorAll('[data-slot="overview-count"]')
-    expect(statCards).toHaveLength(4)
+    expect(statCards).toHaveLength(3)
     expect(statCards[0]?.textContent).toContain("近 3 月")
     expect(statCards[0]?.textContent).toContain("+1")
-    expect(statCards[1]?.textContent).toContain("−1")
-    expect(statCards[2]?.textContent).toContain("+2")
-    expect(statCards[3]?.textContent).toContain("+0")
-    expect(document.querySelectorAll('[data-slot="overview-sparkline"]')).toHaveLength(4)
+    expect(statCards[1]?.textContent).toContain("+2")
+    expect(statCards[2]?.textContent).toContain("−1")
+    expect(document.querySelectorAll('[data-slot="overview-sparkline"]')).toHaveLength(3)
     for (const line of document.querySelectorAll('[data-slot="overview-sparkline-line"]')) {
       expect(line.getAttribute("d")).toMatch(/^M/u)
     }
@@ -843,10 +844,10 @@ describe("公司首页项目总览：统计与进度", () => {
     await screen.findByText("演示项目-甲（测试）")
 
     const values = document.querySelectorAll('[data-slot="overview-count-value"]')
-    expect(values).toHaveLength(4)
+    expect(values).toHaveLength(3)
     expect(values[0]?.firstElementChild?.textContent).toBe("2")
     expect(values[1]?.firstElementChild?.textContent).toBe("1")
-    expect(values[3]?.firstElementChild?.textContent).toBe("0")
+    expect(values[2]?.firstElementChild?.textContent).toBe("1")
     expect(document.querySelector(".overview-enter")).toBeNull()
     expect(document.querySelector(".overview-grow")).toBeNull()
     expect(document.querySelector(".overview-shimmer")).toBeNull()
@@ -861,25 +862,25 @@ describe("公司首页项目总览：筛选与导航", () => {
     await screen.findByText("演示项目-甲（测试）")
 
     expect(screen.getByText("共 2 个项目 · 本页 2 个")).toBeInTheDocument()
-    const clear = screen.getByRole("button", { name: "清除筛选" })
+    const clear = screen.getByRole("button", { name: "重置" })
     expect(clear).toBeEnabled()
 
-    // 无筛选时「清除筛选」仍可点，但只是空操作：不重新请求、不改状态。
+    // 无筛选时「重置」仍可点，但只是空操作：不重新请求、不改状态。
     const callsBefore = (api.listCompanyOverview as ReturnType<typeof vi.fn>).mock.calls.length
     await user.click(clear)
     expect((api.listCompanyOverview as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
       callsBefore,
     )
 
-    const negotiating = screen.getByRole("button", { name: "商议中" })
-    expect(negotiating).toHaveAttribute("aria-pressed", "false")
-    await user.click(negotiating)
+    const inProgress = screen.getByRole("button", { name: "进行中" })
+    expect(inProgress).toHaveAttribute("aria-pressed", "false")
+    await user.click(inProgress)
     await waitFor(() => {
       expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ status: "negotiating", page: 1 }),
+        expect.objectContaining({ status: "in_progress", page: 1 }),
       )
     })
-    expect(negotiating).toHaveAttribute("aria-pressed", "true")
+    expect(inProgress).toHaveAttribute("aria-pressed", "true")
     expect(screen.getByText("筛选出 2 个项目")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "清除筛选" }))
@@ -888,52 +889,52 @@ describe("公司首页项目总览：筛选与导航", () => {
         expect.objectContaining({ status: undefined, q: undefined, page: 1 }),
       )
     })
-    expect(screen.getByRole("button", { name: "清除筛选" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "重置" })).toBeEnabled()
   })
 
-  it("点击头图「商议中」统计卡：按 negotiating 请求，分段与下拉同步，卡片选中", async () => {
+  it("点击头图「进行中」统计卡：按 in_progress 请求，分段与下拉同步，卡片选中", async () => {
     const user = userEvent.setup()
     const api = createApi(() => success(overviewData()))
     render(<CompanyOverviewPage api={api} />)
     await screen.findByText("演示项目-甲（测试）")
 
     const counts = screen.getByRole("region", { name: "项目状态计数" })
-    const negotiatingCard = within(counts).getByRole("button", { name: /商议中/u })
-    const totalCard = within(counts).getByRole("button", { name: /三态项目合计/u })
-    expect(negotiatingCard.tagName).toBe("BUTTON")
-    expect(negotiatingCard).toHaveAttribute("aria-pressed", "false")
+    const inProgressCard = within(counts).getByRole("button", { name: /进行中/u })
+    const totalCard = within(counts).getByRole("button", { name: /未结束项目合计/u })
+    expect(inProgressCard.tagName).toBe("BUTTON")
+    expect(inProgressCard).toHaveAttribute("aria-pressed", "false")
     expect(totalCard).toHaveAttribute("aria-pressed", "true")
 
-    await user.click(negotiatingCard)
+    await user.click(inProgressCard)
     await waitFor(() => {
       expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ status: "negotiating", page: 1 }),
+        expect.objectContaining({ status: "in_progress", page: 1 }),
       )
     })
 
     // 请求期间统计卡会切到骨架再重建，断言必须重新取当前节点。
     const countsAfter = screen.getByRole("region", { name: "项目状态计数" })
-    expect(within(countsAfter).getByRole("button", { name: /商议中/u })).toHaveAttribute(
+    expect(within(countsAfter).getByRole("button", { name: /进行中/u })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
-    expect(within(countsAfter).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+    expect(within(countsAfter).getByRole("button", { name: /未结束项目合计/u })).toHaveAttribute(
       "aria-pressed",
       "false",
     )
 
     const segments = screen.getByRole("group", { name: "项目状态快捷筛选" })
-    expect(within(segments).getByRole("button", { name: "商议中" })).toHaveAttribute(
+    expect(within(segments).getByRole("button", { name: "进行中" })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
-    expect(screen.getByRole("combobox", { name: "项目状态" })).toHaveTextContent("商议中")
+    expect(screen.getByRole("combobox", { name: "项目状态" })).toHaveTextContent("进行中")
     await waitFor(() => {
-      expect(new URLSearchParams(window.location.search).get("status")).toBe("negotiating")
+      expect(new URLSearchParams(window.location.search).get("status")).toBe("in_progress")
     })
   })
 
-  it("点击「三态项目合计」恢复全部：不再按单一状态请求，URL 去掉 status", async () => {
+  it("点击「未结束项目合计」恢复全部：不再按单一状态请求，URL 去掉 status", async () => {
     const user = userEvent.setup()
     const api = createApi(() => success(overviewData()))
     render(<CompanyOverviewPage api={api} />)
@@ -953,7 +954,7 @@ describe("公司首页项目总览：筛选与导航", () => {
     })
 
     const countsAfterClosing = screen.getByRole("region", { name: "项目状态计数" })
-    const totalCard = within(countsAfterClosing).getByRole("button", { name: /三态项目合计/u })
+    const totalCard = within(countsAfterClosing).getByRole("button", { name: /未结束项目合计/u })
     await user.click(totalCard)
     await waitFor(() => {
       expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
@@ -962,7 +963,7 @@ describe("公司首页项目总览：筛选与导航", () => {
     })
 
     const countsAfterAll = screen.getByRole("region", { name: "项目状态计数" })
-    expect(within(countsAfterAll).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+    expect(within(countsAfterAll).getByRole("button", { name: /未结束项目合计/u })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
@@ -1001,7 +1002,7 @@ describe("公司首页项目总览：筛选与导航", () => {
       within(countsAfterSegment).getByRole("button", { name: /进行中/u }),
     ).toHaveAttribute("aria-pressed", "true")
     expect(
-      within(countsAfterSegment).getByRole("button", { name: /三态项目合计/u }),
+      within(countsAfterSegment).getByRole("button", { name: /未结束项目合计/u }),
     ).toHaveAttribute("aria-pressed", "false")
     await waitFor(() => {
       expect(new URLSearchParams(window.location.search).get("status")).toBe("in_progress")
@@ -1037,28 +1038,28 @@ describe("公司首页项目总览：筛选与导航", () => {
 
     const counts = screen.getByRole("region", { name: "项目状态计数" })
     const cards = within(counts).getAllByRole("button")
-    expect(cards).toHaveLength(4)
+    expect(cards).toHaveLength(3)
     for (const card of cards) {
       expect(card.tagName).toBe("BUTTON")
       expect(card).toHaveAttribute("aria-pressed")
     }
 
-    const negotiatingCard = within(counts).getByRole("button", { name: /商议中/u })
-    negotiatingCard.focus()
-    expect(negotiatingCard).toHaveFocus()
+    const inProgressCard = within(counts).getByRole("button", { name: /进行中/u })
+    inProgressCard.focus()
+    expect(inProgressCard).toHaveFocus()
     await user.keyboard("{Enter}")
     await waitFor(() => {
       expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ status: "negotiating", page: 1 }),
+        expect.objectContaining({ status: "in_progress", page: 1 }),
       )
     })
     const countsAfterEnter = screen.getByRole("region", { name: "项目状态计数" })
-    expect(within(countsAfterEnter).getByRole("button", { name: /商议中/u })).toHaveAttribute(
+    expect(within(countsAfterEnter).getByRole("button", { name: /进行中/u })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
 
-    const totalCard = within(countsAfterEnter).getByRole("button", { name: /三态项目合计/u })
+    const totalCard = within(countsAfterEnter).getByRole("button", { name: /未结束项目合计/u })
     totalCard.focus()
     expect(totalCard).toHaveFocus()
     await user.keyboard(" ")
@@ -1068,7 +1069,7 @@ describe("公司首页项目总览：筛选与导航", () => {
       )
     })
     const countsAfterSpace = screen.getByRole("region", { name: "项目状态计数" })
-    expect(within(countsAfterSpace).getByRole("button", { name: /三态项目合计/u })).toHaveAttribute(
+    expect(within(countsAfterSpace).getByRole("button", { name: /未结束项目合计/u })).toHaveAttribute(
       "aria-pressed",
       "true",
     )
@@ -1120,7 +1121,7 @@ describe("公司首页项目总览：筛选与导航", () => {
     await user.keyboard("{Enter}")
     await waitFor(() => {
       expect(api.listCompanyOverview).toHaveBeenLastCalledWith(
-        expect.objectContaining({ status: "negotiating", page: 1 }),
+        expect.objectContaining({ status: "in_progress", page: 1 }),
       )
     })
   })
@@ -1138,7 +1139,7 @@ describe("公司首页项目总览：筛选与导航", () => {
 })
 
 describe("公司首页项目总览：分页与版式", () => {
-  it("每页 6 个：请求带 pageSize=6，分页器只显示居中页码并可切换", async () => {
+  it("每页 6 个：请求带 pageSize=6，分页器显示页码并可切换", async () => {
     const user = userEvent.setup()
     const api = createApi(() => success({ ...overviewData(), total: 13 }))
     render(<CompanyOverviewPage api={api} />)
@@ -1150,7 +1151,7 @@ describe("公司首页项目总览：分页与版式", () => {
 
     const pager = document.querySelector('[data-slot="overview-pager"]')
     expect(pager).not.toBeNull()
-    const pageButtons = Array.from(pager?.querySelectorAll("button") ?? [])
+    const pageButtons = Array.from(pager?.querySelectorAll('button[aria-label^="第 "]') ?? [])
     expect(pageButtons.map((button) => button.textContent)).toEqual(["1", "2", "3"])
     expect(pageButtons[0]).toHaveAttribute("aria-current", "page")
 
@@ -1167,13 +1168,13 @@ describe("公司首页项目总览：分页与版式", () => {
     await screen.findByText("演示项目-甲（测试）")
 
     const areas = document.querySelectorAll('[data-slot="overview-sparkline-area"]')
-    expect(areas).toHaveLength(4)
+    expect(areas).toHaveLength(3)
     for (const area of areas) {
       const fill = area.getAttribute("fill") ?? ""
       expect(fill).toMatch(/^url\(#overview-area-gradient-/u)
     }
     expect(areas[0]?.closest("svg")?.querySelectorAll("stop")).toHaveLength(2)
-    expect(document.querySelectorAll('[data-slot="overview-sparkline-line"]')).toHaveLength(4)
+    expect(document.querySelectorAll('[data-slot="overview-sparkline-line"]')).toHaveLength(3)
   })
 })
 

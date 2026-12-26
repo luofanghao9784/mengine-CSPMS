@@ -132,8 +132,6 @@ async function advanceProjectToStatus(
     throw new Error('项目不存在');
   }
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -338,7 +336,7 @@ async function seedDemoData(
     }
 
     const inProgressId = projectIds.get(DEMO_TENANT_A_PROJECTS[0]!.code)!;
-    const negotiatingId = projectIds.get(DEMO_TENANT_A_PROJECTS[1]!.code)!;
+    const secondProjectId = projectIds.get(DEMO_TENANT_A_PROJECTS[1]!.code)!;
     const closingId = projectIds.get(DEMO_TENANT_A_PROJECTS[3]!.code)!;
 
     const partyByType = new Map<'authority' | 'owner' | 'contractor', string>();
@@ -406,7 +404,7 @@ async function seedDemoData(
     for (const partyId of partyByType.values()) {
       await ensureProjectPartyLink(db, tenantA.id, inProgressId, partyId);
     }
-    await ensureProjectPartyLink(db, tenantA.id, negotiatingId, partyByType.get('owner')!);
+    await ensureProjectPartyLink(db, tenantA.id, secondProjectId, partyByType.get('owner')!);
 
     await provisionAccount('a_ext_authority', {
       tenantId: tenantA.id,
@@ -432,12 +430,12 @@ async function seedDemoData(
     await ensureProjectMember(db, tenantA.id, inProgressId, memberByKey.get('a_safety')!, 'safety_supervisor');
     await ensureProjectMember(db, tenantA.id, inProgressId, memberByKey.get('a_readonly')!, 'inspector');
     await ensureProjectMember(db, tenantA.id, closingId, memberByKey.get('a_chief')!, 'prof_supervisor');
-    await ensureProjectMember(db, tenantA.id, negotiatingId, memberByKey.get('a_inspector')!, 'inspector');
+    await ensureProjectMember(db, tenantA.id, secondProjectId, memberByKey.get('a_inspector')!, 'inspector');
 
     await ensureProjectMember(db, tenantA.id, inProgressId, memberByKey.get('a_ext_authority')!, 'external');
     await ensureProjectMember(db, tenantA.id, inProgressId, memberByKey.get('a_ext_owner')!, 'external');
     await ensureProjectMember(db, tenantA.id, inProgressId, memberByKey.get('a_ext_contractor')!, 'external');
-    await ensureProjectMember(db, tenantA.id, negotiatingId, memberByKey.get('a_ext_owner')!, 'external');
+    await ensureProjectMember(db, tenantA.id, secondProjectId, memberByKey.get('a_ext_owner')!, 'external');
 
     const tenantB = await db.transaction(async (tx) => {
       await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1::text))`, [DEMO_TENANT_B_NAME]);

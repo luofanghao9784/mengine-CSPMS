@@ -1,0 +1,150 @@
+.editor .ly-heading {
+  padding: var(--ly-space-1) var(--ly-gutter-touch);
+  min-height: var(--ly-touch);
+  gap: var(--ly-space-2);
+  color: var(--ly-ink);
+}
+.editor .ly-row__label {
+  overflow-wrap: anywhere;
+}
+.editor .ly-link {
+  min-height: var(--ly-touch);
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.editor .ly-row__label ly-select {
+  flex: none;
+}
+.editor .ly-block .ly-field,
+.editor .ly-block .ly-picker {
+  flex: none;
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+}
+.editor .ly-block .ly-seg {
+  flex: none;
+}
+.ly-check__opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ly-check__option {
+  position: relative;
+  min-width: 48px;
+  line-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--ly-radius-pill);
+  background: var(--ly-fill);
+  color: var(--ly-ink-2);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+}
+.ly-check__option:after {
+  content: "";
+  position: absolute;
+  inset: -5px -3px;
+}
+.ly-check__option.selected {
+  font-weight: 600;
+}
+.ly-check__option.green {
+  background: var(--ly-green-soft);
+  color: var(--ly-green);
+}
+.ly-check__option.amber {
+  background: var(--ly-amber-soft);
+  color: var(--ly-amber-text);
+}
+.ly-check__option.red {
+  background: var(--ly-red-soft);
+  color: var(--ly-red);
+}
+.editor .date-pickers {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.editor .date-pickers ly-date:first-child {
+  min-width: 120px;
+}
+.editor .date-pickers ly-date + ly-date {
+  flex: none;
+  min-width: 86px;
+}
+.editor .ly-block .date-pickers {
+  flex: none;
+}
+.editor .ly-heading + .field-error {
+  padding: 0 var(--ly-gutter-touch) var(--ly-space-3);
+}
+.editor .ly-foot .ly-btn {
+  padding: 0 var(--ly-space-2);
+}
+@media (max-width: 360px) {
+  .editor .ly-row:not(.ly-block) .ly-row__label {
+    max-width: 42%;
+  }
+}
+
+/* 岚云 UI 2.1.0 PhotoGrid。首拍占整行，续拍与照片同格。 */
+.record-photos .ly-photos {
+  padding-top: 0;
+}
+.ly-block .record-photos .ly-photos {
+  padding: var(--ly-space-2) 0 0;
+}
+.record-photos .camera-slot {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--ly-space-1);
+  border: 1px dashed var(--ly-blue);
+  background: var(--ly-blue-soft);
+  color: var(--ly-blue-text);
+  font-size: 12px;
+  line-height: 16px;
+}
+.record-photos .camera-slot.pressed {
+  background: var(--ly-blue-ring);
+}
+.record-photos .camera-empty {
+  grid-column: 1 / -1;
+  aspect-ratio: auto;
+  min-height: calc(2 * var(--ly-touch));
+}
+.record-photos .camera-slot image {
+  width: 22px;
+  height: 22px;
+}
+.record-photos .ly-photo__img {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--ly-ink-2);
+}
+.record-photos .ly-photo__del {
+  position: absolute;
+  top: var(--ly-space-1);
+  right: var(--ly-space-1);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+}
+.record-photos .ly-photo__del:after {
+  content: "";
+  position: absolute;
+  inset: -4px -4px -8px -8px;
+}
+.record-photos .ly-photo__del image {
+  width: 9px;
+  height: 9px;
+}

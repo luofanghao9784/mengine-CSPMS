@@ -1,0 +1,28 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page has-dock">
+  <template is="siteBackdrop"/>
+  <view wx:if="{{project}}" class="approval-project">{{project}}</view>
+  <view class="ly-seg" role="tablist" aria-label="审批类型">
+    <view class="ly-option {{queue === 'records' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'records'}}"
+      data-queue="records" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">每日记录<text class="ly-count-badge">{{total || 0}}</text></view>
+    <view class="ly-option {{queue === 'forms' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'forms'}}"
+      data-queue="forms" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">单据<text class="ly-count-badge">{{forms.length}}</text></view>
+  </view>
+  <view class="ly-cells ly-pad approval-card" wx:for="{{queue === 'records' ? records : forms}}" wx:key="key" wx:for-item="entry"
+    role="button" data-id="{{entry.id}}" data-notice="{{entry.notice}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
+    <view class="ly-heading">
+      <text class="grow approval-title">{{entry.title}}</text>
+      <text class="approval-status amber">待审批</text>
+      <view class="ly-chev" aria-hidden="true"/>
+    </view>
+    <view class="ly-kv" wx:for="{{entry.fields}}" wx:key="label">
+      <text>{{item.label}}</text><text>{{item.value}}</text>
+    </view>
+  </view>
+  <view wx:if="{{queue === 'records' && more}}" class="ly-cells">
+    <template is="loadMore" data="{{shown:records.length,total,loading,failed}}"/>
+  </view>
+  <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
+  <template wx:if="{{!loading && !error && !(queue === 'records' ? records.length : forms.length)}}" is="empty" data="{{title:'暂无待审批事项'}}"/>
+</view>
+<ly-feedback id="feedback"/>

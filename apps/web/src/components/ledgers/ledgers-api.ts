@@ -1,4 +1,5 @@
-import { apiRequest, type ApiResult } from "@/lib/api/client"
+import { getToken } from "@/lib/api/token-store"
+import { API_BASE_URL, apiRequest, type ApiResult } from "@/lib/api/client"
 
 import type {
   LedgerExportResult,
@@ -46,12 +47,37 @@ export function createLedgersApi(options: LedgersApiOptions = {}): LedgersApi {
     return `${ledgerPath(params.projectId, `/${encodeURIComponent(params.code)}/records`)}?${search.toString()}`
   }
 
+  async function template(projectId: string, code: string, preview: boolean): Promise<LedgersResult<Blob>> {
+    const token = getToken()
+    if (!token) return { ok: false, error: { message: "请先登录" } }
+    const path = ledgerPath(projectId, `/${encodeURIComponent(code)}/template`) + (preview ? "?preview=1" : "")
+    const response = await fetch(API_BASE_URL.replace(/\/$/u, "") + path, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!response.ok) {
+      const message = response.status === 403 ? "没有台账查看权限" : preview ? "空白模板预览失败，请检查文档转换服务" : "空白模板下载失败，请稍后重试"
+      return { ok: false, error: { message } }
+    }
+    return { ok: true, data: await response.blob() }
+  }
+
   return {
+    downloadTemplate: (projectId, code) => template(projectId, code, false),
+    previewTemplate: (projectId, code) => template(projectId, code, true),
+
     list: async (projectId, signal) =>
       adapt(await request<LedgerList>(ledgerPath(projectId, ""), { signal })),
 
     listRecords: async (params) =>
       adapt(await request<LedgerRecordsResponse>(buildRecordsPath(params), { signal: params.signal })),
+
+    archive: async (projectId, code, filters) =>
+      adapt(
+        await request<{ id: string; fileName: string; total: number; reused?: boolean }>(
+          ledgerPath(projectId, `/${encodeURIComponent(code)}/archive`),
+          { method: "POST", body: filters },
+        ),
+      ),
 
     recordExport: async (projectId, code) =>
       adapt(

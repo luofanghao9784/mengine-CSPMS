@@ -5,6 +5,7 @@ import type { ProjectSummary } from "@/lib/api/types"
 import type { TenantSummary } from "@/lib/api/types"
 
 import {
+  canCreateCompanyProject,
   listWorkspaceProjects,
   matchesWorkspaceSearch,
   projectsForTenant,
@@ -86,6 +87,18 @@ function workspaceData(overrides: Partial<WorkspaceSwitchData> = {}): WorkspaceS
     ...overrides,
   }
 }
+
+describe("新建项目只认当前公司的管理员身份", () => {
+  const permissions = new Set(["company.project.view", "company.project.manage"])
+
+  it("公司管理员无需是主管理员，切换到只有普通身份的公司后不能新建", () => {
+    const tenants = [TENANT_A, { ...TENANT_B, role: "company_user" }]
+    expect(canCreateCompanyProject(workspaceData({ tenants }), permissions)).toBe(true)
+    const switched = workspaceData({ tenants, currentTenantId: TENANT_B.tenantId })
+    expect(canCreateCompanyProject(switched, permissions)).toBe(false)
+    expect(canCreateCompanyProject(undefined, permissions)).toBe(false)
+  })
+})
 
 describe("resolveStaffTenantIdForReturn（变异防护）", () => {
   it("正向：项目路径返回该项目所属员工公司", () => {

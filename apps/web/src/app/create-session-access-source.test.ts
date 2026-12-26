@@ -74,9 +74,7 @@ describe("createSessionAccessSource", () => {
     await ensureProjectAccessLoaded(PID)
     expect(getProjectAccessCache(PID)).toBeUndefined()
 
-    const source = createSessionAccessSource(authenticatedSession, () => {}, {
-      onLoginSuccess: () => {},
-    })
+    const source = createSessionAccessSource(authenticatedSession, () => {})
     expect(source.projectPermissions(PID)).toBe("loading")
 
     await vi.waitFor(() => {
@@ -100,9 +98,7 @@ describe("createSessionAccessSource", () => {
     bindProjectAccessFetcher(vi.fn().mockResolvedValue(body))
     await ensureProjectAccessLoaded(PID)
 
-    const source = createSessionAccessSource(authenticatedSession, () => {}, {
-      onLoginSuccess: () => {},
-    })
+    const source = createSessionAccessSource(authenticatedSession, () => {})
     const permissions = source.projectPermissions(PID)
     expect(permissions).not.toBe("forbidden")
     expect(permissions).not.toBe("loading")
@@ -148,7 +144,7 @@ describe("createSessionAccessSource", () => {
             }
           : null,
     }
-    const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
+    const source = createSessionAccessSource(session, () => {})
     expect(source.workspace?.currentTenantId).toBe("t-02")
     expect(source.workspace?.primaryStaffTenantId).toBe("t-02")
     expect(source.workspace?.hasCompanyRole).toBe(hasAnyCompanyRole(session.state.status === "authenticated" ? session.state.me.tenants : []))
@@ -165,9 +161,7 @@ describe("createSessionAccessSource", () => {
         ),
       )
       await ensureProjectAccessLoaded(PID)
-      const source = createSessionAccessSource(authenticatedSession, () => {}, {
-        onLoginSuccess: () => {},
-      })
+      const source = createSessionAccessSource(authenticatedSession, () => {})
       const state = source.projectPermissions(PID)
       if (code === "FORBIDDEN") {
         expect(state).toBe("forbidden")
@@ -198,7 +192,7 @@ describe("createSessionAccessSource", () => {
       },
       currentTenant: null,
     }
-    const source = createSessionAccessSource(session, () => {}, { onLoginSuccess: () => {} })
+    const source = createSessionAccessSource(session, () => {})
     expect(source.isPlatformAdmin).toBe(true)
     expect(source.landingPath).toBe("/platform/home/users")
   })

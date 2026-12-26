@@ -13,7 +13,7 @@ export type EventSourceKind =
 /** 立达口径：0 未处理、1 已完成、2 未通过。 */
 export type ProjectEventStatus = 0 | 1 | 2
 
-export type ProjectEventFilter = "all" | "pending" | "handled"
+export type ProjectEventFilter = "all" | "pending" | "handled" | "open" | "overdue" | "waiting" | "review" | "direct" | "dispatch" | "monitor"
 
 export interface EventSourceForm {
   readonly kind: EventNoticeContactFormKind
@@ -62,7 +62,42 @@ export interface EventAttachmentItem {
   readonly uploadedAt: string
 }
 
+export interface RectificationReply {
+  readonly id: string
+  readonly author: string
+  readonly at: string
+  readonly content: string
+  readonly passed: boolean | null
+  readonly reviewer: string | null
+  readonly reviewedAt: string | null
+  readonly review: string | null
+}
+
+export interface ContractorNotice {
+  readonly assignedBy?: string | null
+  readonly id: string
+  readonly reason: string
+  readonly content: string | null
+  readonly assignedAt: string
+  readonly dueAt: string
+  readonly overdue: boolean
+  readonly status: ProjectEventStatus
+  readonly replies: readonly RectificationReply[]
+}
+
 export interface ProjectEventItem {
+  readonly originator?: string | null
+  readonly supervisor?: string | null
+  readonly completedBy?: string | null
+  readonly approvedBy?: string | null
+  readonly approvedAt?: string | null
+  readonly recordId?: string | null
+  readonly contractor?: string | null
+  readonly assignedBy?: string | null
+  readonly assignedAt?: string | null
+  readonly awaitingReview?: boolean
+  readonly overdue?: boolean
+  readonly hazardPart?: string | null
   readonly id: string
   readonly name: string
   readonly content: string | null
@@ -93,6 +128,8 @@ export interface ProjectEventRecordItem {
 
 export interface ProjectEventDetail extends ProjectEventItem {
   readonly records: ProjectEventRecordItem[]
+  readonly replies?: readonly RectificationReply[]
+  readonly recipients?: readonly { id: string; name: string }[]
   readonly currentUserName: string
   /** F-63 图片卡片墙：带 id、文件名、大小、上传时间。 */
   readonly images: EventImageItem[]
@@ -114,6 +151,7 @@ export interface ProjectEventListParams {
 }
 
 export interface HandleEventPayload {
+  readonly replyId?: string
   readonly conclusion: string
   readonly passed?: boolean
   readonly draft: boolean

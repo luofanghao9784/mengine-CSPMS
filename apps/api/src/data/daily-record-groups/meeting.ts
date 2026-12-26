@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 
-import { datetimeField, integerField, longTextField, selectField, textField } from './fields.ts';
+import { datetimeField, integerField, optionalDatetimeField, optionalLongTextField, selectField, textField } from './fields.ts';
 import { contentText } from './summary.ts';
 import type { DailyRecordContent, DailyRecordGroupModule } from './types.ts';
 
@@ -23,7 +23,7 @@ const meetingBaseFields = {
   location: textField(),
   host: textField(),
   recorder: textField(),
-  content: longTextField(),
+  content: optionalLongTextField(),
 };
 
 const firstSiteSchema = z
@@ -37,6 +37,8 @@ const regularSchema = z
   .object({
     ...meetingBaseFields,
     meetingName: textField(),
+    reminderContent: optionalLongTextField(),
+    reminderTime: optionalDatetimeField(),
     session: integerField({ min: 1 }),
   })
   .strict();
@@ -46,6 +48,8 @@ const topicSchema = z
     ...meetingBaseFields,
     topic: textField(),
     category: selectField(CATEGORY_VALUES),
+    reminderContent: optionalLongTextField(),
+    reminderTime: optionalDatetimeField(),
   })
   .strict();
 

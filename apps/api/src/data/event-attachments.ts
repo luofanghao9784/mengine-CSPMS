@@ -9,6 +9,7 @@
 
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import { lockOpenProject } from './rectifications.ts';
 
 export const EVENT_ATTACHMENT_KINDS = ['reply_file', 'image'] as const;
 
@@ -112,12 +113,16 @@ function isUniqueViolation(error: unknown): boolean {
 
 interface LockedEventRow {
   status: number;
+  contractor_id: string | null;
+  source_type: string;
+  hazard_id: string | null;
 }
 
-async function lockEventForWrite(db: Db, scope: ProjectScope, eventId: string): Promise<void> {
+export async function lockEventForWrite(db: Db, scope: ProjectScope, eventId: string): Promise<void> {
+  await lockOpenProject(db, scope);
   const result = await db.query<LockedEventRow>(
-    `SELECT status FROM project_events
-     WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+    `SELECT status, contractor_id, source_type, hazard_id FROM project_events
+     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3
      FOR UPDATE`,
     [scope.tenantId, scope.projectId, eventId],
   );
@@ -130,6 +135,27 @@ async function lockEventForWrite(db: Db, scope: ProjectScope, eventId: string): 
       EVENT_ATTACHMENT_ERROR_CODES.eventCompleted,
       '事件已完成，不能再上传或删除附件',
     );
+  }
+  if (event.source_type === 'notice' && event.hazard_id && !event.contractor_id) {
+    throw new EventAttachmentError(
+      EVENT_ATTACHMENT_ERROR_CODES.conflict,
+      '危大工程通知单须先下发施工单位并收到回复',
+    );
+  }
+  if (event.contractor_id) {
+    // 与事件复查保持相同的加锁顺序，防止复查结束后继续修改本轮附件。
+    const pending = await db.query<{ id: string }>(
+      `SELECT id FROM rectification_replies
+       WHERE tenant_id = $1 AND project_id = $2 AND event_id = $3 AND review_id IS NULL
+       FOR UPDATE`,
+      [scope.tenantId, scope.projectId, eventId],
+    );
+    if (!pending.rows.length) {
+      throw new EventAttachmentError(
+        EVENT_ATTACHMENT_ERROR_CODES.conflict,
+        '请等待施工单位回复后再上传或删除附件',
+      );
+    }
   }
 }
 

@@ -1,4 +1,15 @@
+import { type Formatting } from "@/components/daily-records/rich-field"
+import type { NoticeContactFormImage } from "@/components/daily-records/types"
+
 export type MonthlyReportStatus = "draft" | "submitted" | "approved" | "returned"
+
+export interface PeriodicFields {
+  periodProgress: string | null
+  periodQuality: string | null
+  completedPayment: string | null
+  paymentControl: string | null
+  workStatistics: string | null
+}
 
 export interface MonthlyReportTextFields {
   finishedProgress: string | null
@@ -18,6 +29,8 @@ export interface MonthlyReportTextFields {
 }
 
 export interface MonthlyReportListItem {
+  periodic?: boolean
+  files?: readonly NoticeContactFormImage[]
   id: string
   periodStart: string
   periodEnd: string
@@ -33,14 +46,19 @@ export interface MonthlyReportListItem {
 }
 
 export interface MonthlyReportDetail extends MonthlyReportListItem, MonthlyReportTextFields {
+  fileSections?: Record<string, readonly string[]>
+  periodicFields?: PeriodicFields
+  formatting?: Formatting
   tenantId: string
   projectId: string
 }
 
 export interface MonthlyReportListParams {
+  periodic?: boolean | "all"
   from?: string
   to?: string
   status?: MonthlyReportStatus
+  view?: "reported" | "mineReturned"
   page: number
   pageSize: number
   signal?: AbortSignal
@@ -56,8 +74,12 @@ export interface MonthlyReportList {
 export type MonthlyReportWriteAction = "draft" | "submit"
 
 export interface MonthlyReportWritePayload extends Partial<MonthlyReportTextFields> {
+  fileSections?: Record<string, readonly string[]>
+  periodicFields?: PeriodicFields
+  formatting?: Formatting
   periodStart: string
   periodEnd: string
+  fileIds?: readonly string[]
   action: MonthlyReportWriteAction
 }
 

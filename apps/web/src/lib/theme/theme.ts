@@ -1,23 +1,17 @@
-import { useCallback, useLayoutEffect, useState } from "react"
+import { useCallback, useLayoutEffect } from "react"
+import { setMode, useMode, useResolvedMode } from "@lanyun/ui"
 
-/**
- * 明暗主题（F-80）。
- *
- * - 默认浅色，不跟随系统；只有用户主动切换后才写入 localStorage；
- * - 只读写 `cspms-theme`（light / dark）这一个键，值不合法时按浅色处理；
- * - 通过给 `documentElement` 加 / 去 `dark` 类切换，色值全部来自 index.css；
- * - localStorage 不可用（隐私模式、被策略禁用）时显式退回浅色，不向上抛错。
- */
+/** 沿用既有偏好键。默认浅色，只有主动选择跟随系统时才监听明暗变化。 */
 export const THEME_STORAGE_KEY = "cspms-theme"
 
-export const THEMES = ["light", "dark"] as const
+export const THEMES = ["light", "dark", "auto"] as const
 
 export type Theme = (typeof THEMES)[number]
 
 export const DEFAULT_THEME: Theme = "light"
 
 export function parseTheme(value: string | null): Theme {
-  return value === "dark" ? "dark" : DEFAULT_THEME
+  return value === "dark" || value === "auto" ? value : DEFAULT_THEME
 }
 
 /** 读取已保存的主题；读不到或读取失败都视为默认浅色。 */
@@ -33,7 +27,9 @@ export function readStoredTheme(): Theme {
 /** 把主题写到根节点；组件与 index.html 的首屏脚本共用同一套约定。 */
 export function applyTheme(theme: Theme): void {
   if (typeof document === "undefined") return
-  document.documentElement.classList.toggle("dark", theme === "dark")
+  setMode(theme, { persist: false })
+  const dark = theme === "dark" || (theme === "auto" && window.matchMedia?.("(prefers-color-scheme: dark)").matches)
+  document.documentElement.classList.toggle("dark", Boolean(dark))
 }
 
 /** 保存主题；存储不可用时只返回失败，不影响当前页面显示。 */
@@ -49,26 +45,32 @@ export function writeStoredTheme(theme: Theme): boolean {
 
 export type ThemeController = {
   theme: Theme
+  resolved: "light" | "dark"
   setTheme: (theme: Theme) => void
   toggle: () => void
 }
 
 /** 读取 / 切换主题；挂载与切换时同步根节点类名，保证首屏与后续操作一致。 */
 export function useTheme(): ThemeController {
-  const [theme, setThemeState] = useState<Theme>(readStoredTheme)
+  const [theme] = useMode()
+  const resolved = useResolvedMode()
 
   useLayoutEffect(() => {
-    applyTheme(theme)
-  }, [theme])
+    applyTheme(readStoredTheme())
+  }, [])
+
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle("dark", resolved === "dark")
+  }, [resolved])
 
   const setTheme = useCallback((next: Theme) => {
-    setThemeState(next)
+    applyTheme(next)
     writeStoredTheme(next)
   }, [])
 
   const toggle = useCallback(() => {
-    setTheme(theme === "dark" ? "light" : "dark")
-  }, [setTheme, theme])
+    setTheme(resolved === "dark" ? "light" : "dark")
+  }, [setTheme, resolved])
 
-  return { theme, setTheme, toggle }
+  return { theme, resolved, setTheme, toggle }
 }

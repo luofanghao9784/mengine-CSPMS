@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe("验收 1：折叠 / 展开", () => {
-  it("正向：点折叠按钮后宽度变 64px，再点回 248px", async () => {
+  it("正向：点折叠按钮后宽度变 64px，再点回 232px", async () => {
     const user = userEvent.setup()
     renderShell()
 
@@ -102,60 +102,46 @@ describe("验收 1：折叠 / 展开", () => {
   })
 })
 
-describe("F-83：侧栏字号放大（老板反馈：侧栏与右侧正文观感一致）", () => {
-  it("正向：导航项 14px / 行高 1.5、图标 18px、项高 40px，项与项之间仍无间距", () => {
+describe("岚云原生侧栏", () => {
+  it("正向：原生导航项、图标 16px，项之间由规范控制间距", () => {
     renderShell({ pathname: "/test-overview" })
 
     const items = within(mainNav()).getAllByRole("link")
     expect(items).toHaveLength(2)
     for (const item of items) {
-      expect(item).toHaveClass("h-10")
-      expect(item).toHaveClass("text-[14px]")
-      expect(item).toHaveClass("leading-[1.5]")
-      expect(item.querySelector("svg")).toHaveClass("size-[18px]")
+      expect(item).toHaveClass("ly-nav-item")
+      expect(item.parentElement).toHaveClass("ly-nav-group")
+      expect(item.querySelector("span")?.textContent).toBe(item.getAttribute("aria-label"))
+      expect(item.querySelector("svg")).toHaveAttribute("width", "16")
     }
-    // 同一分组内两项是相邻兄弟：中间没有额外间距包裹层，节距就是项高 40px。
+    // 同一分组内两项是相邻兄弟：间距由岚云导航项统一定义。
     expect(items[0]?.nextElementSibling).toBe(items[1])
   })
 
-  it("正向：分组标题 12px、品牌名 15px，展开宽度 248px", () => {
+  it("正向：原生分组标题和品牌名，展开宽度 232px", () => {
     renderShell()
 
-    expect(SIDEBAR_WIDTH_PX.expanded).toBe(248)
-    expect(rail()).toHaveStyle({ width: "248px" })
-    expect(within(mainNav()).getByText("测试分组（演示）")).toHaveClass(
-      "text-[12px]",
-      "leading-[1.5]",
-    )
-    expect(within(rail()).getByText("梦擎监理管理系统")).toHaveClass("text-[15px]", "leading-[1.5]")
+    expect(SIDEBAR_WIDTH_PX.expanded).toBe(232)
+    expect(rail()).toHaveStyle({ width: "232px" })
+    expect(within(mainNav()).getByText("测试分组（演示）").parentElement).toHaveClass("ly-nav-group")
+    expect(within(rail()).getByText("岚云监理管理系统").parentElement).toHaveClass("ly-brand__name")
   })
 
-  it("正向：品牌区中文 15px + 英文短名 12px muted 单行，logo 有浅色圆角底板", () => {
+  it("正向：原生品牌区使用中文名、英文短名和项目标志", () => {
     renderShell()
-
-    const chinese = within(rail()).getByText("梦擎监理管理系统")
-    expect(chinese).toHaveClass("text-[15px]", "leading-[1.5]", "font-semibold")
-
-    const english = within(rail()).getByText("Mengine CSPMS")
-    expect(english).toHaveClass(
-      "text-[12px]",
-      "leading-[1.5]",
-      "whitespace-nowrap",
-      "truncate",
-      "text-sidebar-foreground/60",
-    )
-
-    const logo = rail().querySelector('[data-slot="shell-logo"]')
-    expect(logo).not.toBeNull()
-    expect(logo).toHaveClass("size-8", "bg-white", "rounded-lg")
-    // 中文与英文两行所在行与 logo 一起垂直居中。
-    expect(logo?.parentElement).toHaveClass("items-center")
-
+    const chinese = within(rail()).getByText("岚云监理管理系统")
+    expect(chinese.tagName).toBe("B")
+    const english = within(rail()).getByText("Lanyun CSPMS")
+    expect(english.tagName).toBe("SMALL")
+    expect(english).toHaveAttribute("data-latin", "true")
+    expect(english.parentElement).toBe(chinese.parentElement)
+    const logo = rail().querySelector(".ly-blogo")
+    expect(logo?.parentElement).toHaveClass("ly-brand__id")
     const image = logo?.querySelector("img")
     expect(image).toHaveAttribute("src", "/logo.png")
     // 旁边已有可见中文名，logo 按装饰性处理，不重复朗读。
     expect(image).toHaveAttribute("alt", "")
-    expect(image).toHaveClass("object-contain", "size-7")
+    expect(logo).toHaveAttribute("aria-hidden", "true")
   })
 
   it("正向：折叠态只保留 logo，不显示中英文文字，logo 用品牌名作替代文本", async () => {
@@ -164,44 +150,45 @@ describe("F-83：侧栏字号放大（老板反馈：侧栏与右侧正文观感
 
     await user.click(screen.getByRole("button", { name: "折叠侧栏" }))
 
-    expect(within(rail()).queryByText("梦擎监理管理系统")).not.toBeInTheDocument()
-    expect(within(rail()).queryByText("Mengine CSPMS")).not.toBeInTheDocument()
+    expect(within(rail()).queryByText("岚云监理管理系统")).not.toBeInTheDocument()
+    expect(within(rail()).queryByText("Lanyun CSPMS")).not.toBeInTheDocument()
 
-    const logo = rail().querySelector('[data-slot="shell-logo"]')
+    const logo = rail().querySelector('.ly-blogo')
     expect(logo).not.toBeNull()
-    expect(logo?.querySelector("img")).toHaveAttribute("alt", "梦擎监理管理系统")
+    expect(logo?.querySelector("img")).toHaveAttribute("alt", "岚云监理管理系统")
   })
 
-  it("正向：折叠态图标仍居中、项高 40px", async () => {
+  it("正向：折叠态使用紧凑侧栏并保留导航名称", async () => {
     const user = userEvent.setup()
     renderShell()
 
     await user.click(screen.getByRole("button", { name: "折叠侧栏" }))
 
     for (const item of within(mainNav()).getAllByRole("link")) {
-      expect(item).toHaveClass("h-10")
-      expect(item).toHaveClass("justify-center")
-      expect(item.querySelector("svg")).toHaveClass("size-[18px]")
+      expect(item).toHaveClass("ly-nav-item")
+      expect(rail()).toHaveAttribute("data-collapsed", "true")
+      expect(item).toHaveAccessibleName(item.textContent!)
+      expect(item.querySelector("svg")).toHaveAttribute("width", "16")
     }
   })
 })
 
 describe("顶栏", () => {
-  it("正向：渲染标题与用户菜单占位", () => {
+  it("正向：渲染标题且不冒用演示身份", () => {
     renderShell({ title: "测试-标题（演示）" })
 
     expect(screen.getByRole("heading", { level: 1, name: "测试-标题（演示）" })).toBeInTheDocument()
-    expect(screen.getByLabelText("用户菜单占位")).toHaveTextContent("测试-用户（演示）")
+    expect(screen.queryByText("测试-用户（演示）")).not.toBeInTheDocument()
   })
 
   it("正向：面包屑显示「工作台 / 页名」，页名取 pageTitle，标题 h1 仍保留", () => {
-    renderShell({ title: "梦擎监理管理系统", pageTitle: "测试-页名（演示）" })
+    renderShell({ title: "岚云监理管理系统", pageTitle: "测试-页名（演示）" })
 
     const breadcrumb = screen.getByRole("navigation", { name: "面包屑" })
     expect(breadcrumb).toHaveTextContent("工作台 / 测试-页名（演示）")
     expect(screen.getByRole("heading", { level: 1, name: "测试-页名（演示）" })).toBeInTheDocument()
     // 侧栏品牌仍用 title，不被页名替换。
-    expect(within(rail()).getByText("梦擎监理管理系统")).toBeInTheDocument()
+    expect(within(rail()).getByText("岚云监理管理系统")).toBeInTheDocument()
   })
 
   it("正向：传入真实角色名时显示徽标，不传时不渲染", () => {
@@ -220,7 +207,7 @@ describe("顶栏", () => {
 
     const bell = screen.getByRole("button", { name: "通知" })
     expect(bell).toBeDisabled()
-    expect(bell).toHaveAttribute("title", "通知功能暂未开放")
+    expect(bell).toHaveAttribute("data-hint", "通知功能暂未开放")
     expect(bell.textContent).toBe("")
     expect(bell.querySelector("[data-slot='badge']")).toBeNull()
 
@@ -432,18 +419,18 @@ describe("验收 2：键盘操作、选中高亮与滑动指示器", () => {
     renderShell({ pathname: "/test-overview" })
 
     const nav = rail().querySelector('[data-slot="shell-nav"]')
-    const groupsBox = nav?.querySelector(":scope > .space-y-4")
+    const groupsBox = nav?.querySelector(":scope > .ly-nav-group")
     expect(groupsBox).not.toBeNull()
     // 指示器若插在分组容器外面成为它的兄弟，`:first-child` 之类的选择器会失效、分组整体下移。
     const indicator = rail().querySelector('[data-slot="shell-nav-indicator"]')
     expect(indicator?.parentElement).toBe(nav)
     expect(groupsBox?.parentElement).toBe(nav)
 
-    const before = Array.from(rail().querySelectorAll('[data-slot="shell-nav-group"]')).map((node) => node.className)
+    const before = Array.from(rail().querySelectorAll('.ly-nav-group')).map((node) => node.className)
 
     await user.click(within(rail()).getByRole("link", { name: "测试-记录（演示）" }))
 
-    const after = Array.from(rail().querySelectorAll('[data-slot="shell-nav-group"]')).map((node) => node.className)
+    const after = Array.from(rail().querySelectorAll('.ly-nav-group')).map((node) => node.className)
     expect(after).toEqual(before)
   })
 
@@ -568,21 +555,11 @@ describe("验收 5：窄屏抽屉", () => {
     await user.click(screen.getByRole("button", { name: "打开导航" }))
     const dialog = screen.getByRole("dialog", { name: "侧边导航" })
 
-    const logo = dialog.querySelector('[data-slot="shell-drawer-logo"]')
-    expect(logo).toHaveClass("size-8", "bg-white", "rounded-lg")
+    const logo = dialog.querySelector('.ly-brand__id > .ly-blogo')
+    expect(logo).toHaveAttribute("aria-hidden", "true")
     expect(logo?.querySelector("img")).toHaveAttribute("src", "/logo.png")
-    expect(within(dialog).getByText("梦擎监理管理系统")).toHaveClass(
-      "text-[15px]",
-      "leading-[1.5]",
-      "font-semibold",
-    )
-    expect(within(dialog).getByText("Mengine CSPMS")).toHaveClass(
-      "text-[12px]",
-      "leading-[1.5]",
-      "whitespace-nowrap",
-      "truncate",
-      "text-sidebar-foreground/60",
-    )
+    expect(within(dialog).getByText("岚云监理管理系统").parentElement).toHaveClass("ly-brand__name")
+    expect(within(dialog).getByText("Lanyun CSPMS")).toHaveAttribute("data-latin", "true")
   })
 
   it("正向：点遮罩关闭抽屉", async () => {
@@ -681,11 +658,11 @@ describe("headerActions 顶栏插槽", () => {
     expect(document.querySelector('[data-slot="shell-header-actions"]')).not.toBeNull()
   })
 
-  it("反向：未传入时不出现 shell-header-actions 且用户菜单仍靠右", () => {
+  it("反向：未传入时不出现 shell-header-actions 且不出现空账号入口", () => {
     renderShell()
 
     expect(document.querySelector('[data-slot="shell-header-actions"]')).toBeNull()
-    expect(screen.getByLabelText("用户菜单占位")).toHaveClass("ml-auto")
+    expect(document.querySelector(".ly-account__btn")).toBeNull()
   })
 })
 

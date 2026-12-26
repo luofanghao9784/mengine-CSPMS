@@ -1,0 +1,96 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page">
+  <template is="siteBackdrop"/>
+  <view class="title">{{project}}</view>
+  <template wx:if="{{loading}}" is="loading"/>
+  <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:summary ? '更新失败，当前显示上次数据' : '工程概况加载失败',detail:error,action:'retry'}}"/>
+  <view wx:if="{{summary}}" class="ly-cells ly-pad progress">
+    <view class="flex between"><text class="title">工程进度</text><text class="ly-sub">{{summary.days}}</text></view>
+    <view wx:for="{{summary.progress}}" wx:key="label" class="ly-progress">
+      <view class="ly-progress__label"><text>{{item.label}}</text><text class="value">{{item.value}}</text></view>
+      <view wx:if="{{item.width !== null}}" class="ly-progress__track">
+        <view class="fill {{item.tone}}" style="width: {{item.width}}%"/>
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{canViewEvents && summary.events}}" class="ly-cells">
+    <view class="ly-row" role="button" data-page="rectifications" data-stage="notices" bindtap="go" hover-class="pressed">
+      <view class="grow title">未闭环事件 {{summary.events.open}} 项<text wx:if="{{summary.events.overdue}}" class="ly-meta red">逾期 {{summary.events.overdue}} 项</text></view>
+      <text class="ly-sub">整改通知单</text><view class="ly-chev"/>
+    </view>
+    <view class="ly-counts">
+      <view class="ly-count"><view class="ly-number">{{summary.events.monitor}}</view><view class="ly-count__label">待监理处理</view></view>
+      <view class="ly-count" role="button" data-page="rectifications" data-stage="dispatch" bindtap="go" hover-class="pressed">
+        <view class="ly-number">{{summary.events.dispatch}}</view><view class="ly-count__label">待下发</view>
+      </view>
+      <view class="ly-count" role="button" data-page="rectifications" data-stage="waiting" bindtap="go" hover-class="pressed">
+        <view class="ly-number">{{summary.events.waiting}}</view><view class="ly-count__label">待回复</view>
+      </view>
+      <view class="ly-count" role="button" data-page="rectifications" data-stage="review" bindtap="go" hover-class="pressed">
+        <view class="ly-number">{{summary.events.review}}</view><view class="ly-count__label">待复查</view>
+      </view>
+    </view>
+  </view>
+  <view wx:if="{{summary && summary.activeHazards.length}}" class="ly-cells">
+    <view class="ly-heading">进行中的危大工程<text class="ly-meta">{{summary.activeHazards.length}} 项</text></view>
+    <block wx:for="{{summary.activeHazards}}" wx:key="id">
+      <view wx:if="{{expanded || index < 3}}" class="ly-row">
+        <view class="grow">
+          <view>{{item.name}}</view>
+          <view wx:if="{{item.part}}" class="ly-sub">{{item.part}}</view>
+        </view>
+        <text wx:if="{{item.major}}" class="ly-sub red">超危大</text>
+      </view>
+    </block>
+    <view wx:if="{{summary.activeHazards.length > 3}}" class="ly-row ly-link" role="button" bindtap="toggleHazards" hover-class="pressed">{{expanded ? '收起' : '查看全部'}}</view>
+  </view>
+  <view wx:if="{{records}}" class="ly-cells">
+    <view class="ly-row">
+      <text class="grow title">每日记录</text>
+      <text class="ly-sub">已通过 {{records.approved}} 份 · 待审批 {{records.submitted}} 份</text>
+    </view>
+    <view class="flex summary-row" data-page="calendar" bindtap="go" hover-class="pressed" role="button" aria-label="本周填报 {{records.total}} 份，查看记录日历">
+      <view>
+        <view class="ly-number">{{records.total}} 份</view>
+        <view class="ly-sub">本周填报</view>
+      </view>
+      <view class="ly-week">
+        <view wx:for="{{records.bars}}" wx:key="label" class="weekday {{item.current ? 'current' : ''}}" aria-label="周{{item.label}} {{item.value}} 份">
+          <view class="bar" style="height: {{item.height}}%"/><text>{{item.label}}</text>
+        </view>
+      </view>
+      <view class="ly-chev"/>
+    </view>
+  </view>
+
+  <view wx:if="{{records}}" class="ly-cells">
+    <view class="ly-heading">质量验收<text class="ly-meta">近 30 天</text></view>
+    <view wx:if="{{records.acceptance.total}}" class="ly-counts">
+      <view class="ly-count"><view class="ly-number">{{records.acceptance.total}}</view><view class="ly-count__label">已审批</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.acceptance.passed}}</view><view class="ly-count__label">通过</view></view>
+      <view class="ly-count"><view class="ly-number {{records.acceptance.failed ? 'red' : ''}}">{{records.acceptance.failed}}</view><view class="ly-count__label">不通过</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.acceptance.rate}}</view><view class="ly-count__label">通过率</view></view>
+    </view>
+    <view wx:else class="ly-pad ly-sub">暂无已审批的质量验收记录</view>
+  </view>
+
+  <view wx:if="{{records}}" class="ly-cells">
+    <view class="ly-heading">施工投入<text class="ly-meta">{{records.resources ? '最近填报 ' + records.resources.day : '近 30 天'}}</text></view>
+    <view wx:if="{{records.resources}}" class="ly-counts">
+      <view class="ly-count"><view class="ly-number">{{records.resources.people}}</view><view class="ly-count__label">总人次</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.resources.managers}}</view><view class="ly-count__label">管理人次</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.resources.machines}}</view><view class="ly-count__label">机械台次</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.resources.parts}}</view><view class="ly-count__label">施工部位</view></view>
+    </view>
+    <view wx:else class="ly-pad ly-sub">暂无施工进展记录</view>
+  </view>
+
+  <view wx:if="{{summary}}" class="ly-cells">
+    <view class="ly-heading">投资支付</view>
+    <view wx:for="{{summary.payments}}" wx:key="label" class="ly-kv">
+      <text>{{item.label}}</text><text>{{item.value}}</text>
+    </view>
+  </view>
+</view>
+<ly-feedback id="feedback"/>

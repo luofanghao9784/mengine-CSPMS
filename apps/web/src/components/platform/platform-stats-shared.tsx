@@ -23,11 +23,11 @@ export function PlatformStatsError({
       role="alert"
       className="flex flex-col items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-5 py-4"
     >
-      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+      <div className="flex items-center gap-2 ly-body font-medium text-foreground">
         <AlertTriangle aria-hidden="true" className="size-4 text-destructive" />
         <span>统计加载失败</span>
       </div>
-      <p className="text-xs leading-5 text-muted-foreground">{message}</p>
+      <p className="ly-footnote leading-5 text-muted-foreground">{message}</p>
       <Button type="button" variant="outline" size="sm" onClick={onRetry}>
         <RotateCw aria-hidden="true" />
         重新加载
@@ -41,8 +41,8 @@ export function PendingValue({ label }: { label: string }) {
   return (
     <span
       data-slot="platform-stats-pending"
-      title={`${label}：规格口径或数据字段待核，不以估算值代替`}
-      className="text-sm font-medium text-muted-foreground"
+      data-hint={`${label}待核实`}
+      className="ly-body font-medium text-muted-foreground"
     >
       待核
     </span>

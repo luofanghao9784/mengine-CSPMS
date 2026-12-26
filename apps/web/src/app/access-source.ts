@@ -1,5 +1,6 @@
 import type { LoginSubmitPayload } from "@/components/auth/login-page"
 
+import type { PlatformRole } from "./platform-roles"
 import type { WorkspaceSwitchData } from "./workspace-data"
 
 export interface DemoProject {
@@ -14,6 +15,7 @@ export interface AccessSource {
   landingPath: string
   /** F-86：平台级门闸只认后端 `/auth/me` 返回的 `user.isPlatformAdmin`。 */
   isPlatformAdmin: boolean
+  platformRole?: PlatformRole
   /** F-94：需要先完成强制改密，前端只渲染改密页。 */
   mustChangePassword?: boolean
   companyPermissions(): Set<string>
@@ -24,7 +26,7 @@ export interface AccessSource {
   login?(payload: LoginSubmitPayload): void | Promise<void>
 }
 
-/** 会话恢复中占位：受保护路径只显示骨架，不判 403。 */
+/** 会话恢复中占位：受保护路径只显示加载标志，不判 403。 */
 export const unknownAccessSource: AccessSource = {
   status: "unknown",
   landingPath: "/login",

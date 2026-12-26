@@ -10,8 +10,8 @@ import { useTheme } from "@/lib/theme/theme"
  * `aria-pressed` 反映当前是否为深色，读屏用户不必依赖图标判断。
  */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { theme, toggle } = useTheme()
-  const dark = theme === "dark"
+  const { resolved, toggle } = useTheme()
+  const dark = resolved === "dark"
 
   return (
     <button
@@ -21,7 +21,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       aria-pressed={dark}
       onClick={toggle}
       className={cn(
-        "inline-flex size-9 shrink-0 items-center justify-center rounded-[6.4px] border border-border bg-card text-muted-foreground transition-colors hover:border-ink-300 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
+        "inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:border-ink-300 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none",
         className,
       )}
     >

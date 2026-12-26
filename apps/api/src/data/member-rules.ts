@@ -112,38 +112,47 @@ export async function transferOwnership(
   fromMemberId: string,
   toMemberId: string,
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    const from = await lockTenantMemberForUpdate(tx, scope, fromMemberId);
-    const to = await lockTenantMemberForUpdate(tx, scope, toMemberId);
-    if (from === null || to === null) {
-      throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
-    }
-    assertMemberActive(from, '出让方');
-    assertMemberActive(to, '受让方');
-    if (!from.isOwner) {
-      throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
-    }
-    if (to.kind !== 'staff' || to.roleCode !== 'company_admin') {
-      throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '受让方必须是公司管理员员工');
-    }
+  await db.transaction((tx) => transferOwnershipInTransaction(tx, scope, fromMemberId, toMemberId));
+}
 
-    const clear = await tx.query<{ id: string }>(
-      `UPDATE tenant_members SET is_owner = FALSE
-       WHERE id = $1 AND tenant_id = $2 AND is_owner = TRUE
-       RETURNING id`,
-      [fromMemberId, scope.tenantId],
-    );
-    if (clear.rows[0] === undefined) {
-      throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
-    }
-    const grant = await tx.query<{ id: string }>(
-      `UPDATE tenant_members SET is_owner = TRUE
-       WHERE id = $1 AND tenant_id = $2 AND kind = 'staff' AND is_active = TRUE
-       RETURNING id`,
-      [toMemberId, scope.tenantId],
-    );
-    if (grant.rows[0] === undefined) {
-      throw new Error('授予主管理员失败');
-    }
-  });
+export async function transferOwnershipInTransaction(
+  tx: Db,
+  scope: TenantScope,
+  fromMemberId: string,
+  toMemberId: string,
+): Promise<void> {
+  if (fromMemberId === toMemberId) {
+    throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '请选择其他公司管理员');
+  }
+  const from = await lockTenantMemberForUpdate(tx, scope, fromMemberId);
+  const to = await lockTenantMemberForUpdate(tx, scope, toMemberId);
+  if (from === null || to === null) {
+    throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
+  }
+  assertMemberActive(from, '出让方');
+  assertMemberActive(to, '受让方');
+  if (!from.isOwner) {
+    throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
+  }
+  if (to.kind !== 'staff' || to.roleCode !== 'company_admin') {
+    throw new DataError(DATA_ERROR_CODES.transferInvalidTarget, '受让方必须是公司管理员员工');
+  }
+  const clear = await tx.query<{ id: string }>(
+    `UPDATE tenant_members SET is_owner = FALSE
+     WHERE id = $1 AND tenant_id = $2 AND is_owner = TRUE
+     RETURNING id`,
+    [fromMemberId, scope.tenantId],
+  );
+  if (clear.rows[0] === undefined) {
+    throw new DataError(DATA_ERROR_CODES.notOwner, '出让方不是主管理员');
+  }
+  const grant = await tx.query<{ id: string }>(
+    `UPDATE tenant_members SET is_owner = TRUE
+     WHERE id = $1 AND tenant_id = $2 AND kind = 'staff' AND is_active = TRUE
+     RETURNING id`,
+    [toMemberId, scope.tenantId],
+  );
+  if (grant.rows[0] === undefined) {
+    throw new Error('授予主管理员失败');
+  }
 }

@@ -418,11 +418,11 @@ describe("F-85：登录页中英文品牌与 logo", () => {
   it("正向：中文动画标题仍在，正下方是英文短名单行，标题上方有浅色底板 logo", () => {
     const { container } = renderPage()
 
-    const heading = screen.getByRole("heading", { level: 1, name: "梦擎监理管理系统" })
-    const english = screen.getByText("Mengine CSPMS")
+    const heading = screen.getByRole("heading", { level: 1, name: "岚云监理管理系统" })
+    const english = screen.getByText("Lanyun CSPMS")
 
     expect(english).toHaveClass(
-      "text-sm",
+      "ly-body",
       "leading-[1.5]",
       "whitespace-nowrap",
       "text-ink-300",

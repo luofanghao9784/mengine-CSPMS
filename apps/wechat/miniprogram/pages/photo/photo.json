@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "相机",
+  "usingComponents": {
+    "ly-select": "/components/ly-select/index",
+    "ly-date": "/components/ly-date/index"
+  }
+}

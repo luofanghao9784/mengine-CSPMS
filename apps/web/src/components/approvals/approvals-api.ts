@@ -30,6 +30,7 @@ function buildPendingPath(projectId: string, params: PendingApprovalParams): str
     page: String(params.page),
     pageSize: String(params.pageSize),
   })
+  if (params.periodic !== undefined) search.set("periodic", String(params.periodic))
   if (params.groupCode !== undefined && params.groupCode.length > 0) {
     search.set("groupCode", params.groupCode)
   }
@@ -65,7 +66,7 @@ export function createApprovalsApi(
     listLogs: async (projectId, params) =>
       adapt(
         await request<ApprovalLogList>(
-          `${approvalsPath(projectId, "logs")}?page=${params.page}&pageSize=${params.pageSize}`,
+          `${approvalsPath(projectId, "logs")}?page=${params.page}&pageSize=${params.pageSize}${params.eventId ? "&eventId=" + encodeURIComponent(params.eventId) : ""}`,
           { signal: params.signal },
         ),
       ),

@@ -1,0 +1,566 @@
+--- a/src/components/shell.tsx
++++ b/src/components/shell.tsx
+@@ -100,4 +100,6 @@
+           className="ly-tab"
+           role="tab"
++          aria-label={t.label}
++          aria-keyshortcuts={t.pinned ? undefined : 'Delete'}
+           tabIndex={t.key === activeKey ? 0 : -1}
+           aria-selected={t.key === activeKey}
+@@ -135,8 +137,8 @@
+           <span className="ly-tab__label">{t.label}</span>
+           {!t.pinned && (
+-            <button
+-              type="button"
++            <span
+               className="ly-tab__close"
+-              aria-label={`关闭 ${t.label}`}
++              title={`关闭 ${t.label}`}
++              aria-hidden="true"
+               onClick={(e) => {
+                 e.stopPropagation();
+@@ -145,5 +147,5 @@
+             >
+               <IconClose />
+-            </button>
++            </span>
+           )}
+         </div>
+--- a/src/styles/components.css
++++ b/src/styles/components.css
+@@ -470,5 +470,5 @@
+ .ly-select[data-placeholder='true'][data-variant='field'] .ly-select__value,
+ .ly-date[data-placeholder='true']:not([data-variant='pill']) .ly-date__value {
+-  color: var(--ly-ink-4);
++  color: var(--ly-ink-2);
+ }
+ .ly-select[aria-invalid='true'],
+@@ -1505,4 +1505,5 @@
+ 
+ .ly-chip {
++  max-width: 100%;
+   display: inline-flex;
+   align-items: center;
+@@ -1518,7 +1519,11 @@
+ }
+ .ly-chip b {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+   font-weight: 600;
+ }
+ .ly-chip button {
++  flex-shrink: 0;
+   display: grid;
+   place-items: center;
+@@ -1738,5 +1743,8 @@
+   align-items: center;
+   gap: 4px;
+-  height: 40px;
++  min-height: 40px;
++  max-width: 100%;
++  flex-wrap: wrap;
++  row-gap: var(--ly-space-2);
+   padding: 0 6px 0 16px;
+   border-radius: var(--ly-radius-pill);
+@@ -3512,4 +3520,5 @@
+   color: var(--ly-ink);
+ }
++.ly-tab:focus-visible .ly-tab__close,
+ .ly-tab:hover .ly-tab__close,
+ .ly-tab.is-hover .ly-tab__close,
+@@ -6277,2 +6286,28 @@
+ .ly-pwstrength li[data-ok] { color: var(--ly-green); }
+ .ly-pwstrength li[data-ok]::before { content: '✓ '; }
++
++/* 组合侧栏允许外部包裹品牌切换器。紧凑和抽屉布局由 Sidebar 的 className 选择。 */
++.ly-side__brand:has(> * > .ly-brand) { padding: 0; }
++.ly-side--compact :is(.ly-brand__name, .ly-brand__ptext, .ly-account__text, .ly-account__chev, .ly-nav-item > span) { display: none; }
++.ly-side--compact :is(.ly-brand__id, .ly-brand__proj, .ly-account__btn, .ly-nav-item) {
++  justify-content: center;
++  padding-inline: 0;
++}
++.ly-side--drawer :is(.ly-brand, .ly-account):has(.ly-side-layer) { z-index: 2; }
++.ly-side--drawer .ly-side-layer { max-width: 100%; }
++.ly-side--drawer :is(.ly-switcher, .ly-acmenu) { max-width: calc(100vw - 2 * var(--ly-space-3)); }
++.ly-side--drawer .ly-switcher { max-height: calc(100dvh - 148px); }
++
++@media (max-width: 620px) {
++  .ly-sheet.ly-acenter { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
++  .ly-acenter__nav nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .ly-acenter__nav .ly-idcard { display: none; }
++}
++@media (max-width: 700px) {
++  .ly-toolbar__lead + .ly-toolbar__filters::before { display: none; }
++}
++@media (max-width: 1023px) {
++  .ly-tabs .ly-tab[aria-selected='false'] { display: none; }
++  .ly-tabs .ly-tab[aria-selected='true'] { min-width: 0; flex: 1; }
++  .ly-tabs .ly-tab[data-pinned='true'] .ly-tab__label { display: block; }
++}
+--- a/dist/components.css
++++ b/dist/components.css
+@@ -470,5 +470,5 @@
+ .ly-select[data-placeholder='true'][data-variant='field'] .ly-select__value,
+ .ly-date[data-placeholder='true']:not([data-variant='pill']) .ly-date__value {
+-  color: var(--ly-ink-4);
++  color: var(--ly-ink-2);
+ }
+ .ly-select[aria-invalid='true'],
+@@ -1505,4 +1505,5 @@
+ 
+ .ly-chip {
++  max-width: 100%;
+   display: inline-flex;
+   align-items: center;
+@@ -1518,7 +1519,11 @@
+ }
+ .ly-chip b {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+   font-weight: 600;
+ }
+ .ly-chip button {
++  flex-shrink: 0;
+   display: grid;
+   place-items: center;
+@@ -1738,5 +1743,8 @@
+   align-items: center;
+   gap: 4px;
+-  height: 40px;
++  min-height: 40px;
++  max-width: 100%;
++  flex-wrap: wrap;
++  row-gap: var(--ly-space-2);
+   padding: 0 6px 0 16px;
+   border-radius: var(--ly-radius-pill);
+@@ -3512,4 +3520,5 @@
+   color: var(--ly-ink);
+ }
++.ly-tab:focus-visible .ly-tab__close,
+ .ly-tab:hover .ly-tab__close,
+ .ly-tab.is-hover .ly-tab__close,
+@@ -6277,2 +6286,28 @@
+ .ly-pwstrength li[data-ok] { color: var(--ly-green); }
+ .ly-pwstrength li[data-ok]::before { content: '✓ '; }
++
++/* 组合侧栏允许外部包裹品牌切换器。紧凑和抽屉布局由 Sidebar 的 className 选择。 */
++.ly-side__brand:has(> * > .ly-brand) { padding: 0; }
++.ly-side--compact :is(.ly-brand__name, .ly-brand__ptext, .ly-account__text, .ly-account__chev, .ly-nav-item > span) { display: none; }
++.ly-side--compact :is(.ly-brand__id, .ly-brand__proj, .ly-account__btn, .ly-nav-item) {
++  justify-content: center;
++  padding-inline: 0;
++}
++.ly-side--drawer :is(.ly-brand, .ly-account):has(.ly-side-layer) { z-index: 2; }
++.ly-side--drawer .ly-side-layer { max-width: 100%; }
++.ly-side--drawer :is(.ly-switcher, .ly-acmenu) { max-width: calc(100vw - 2 * var(--ly-space-3)); }
++.ly-side--drawer .ly-switcher { max-height: calc(100dvh - 148px); }
++
++@media (max-width: 620px) {
++  .ly-sheet.ly-acenter { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
++  .ly-acenter__nav nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .ly-acenter__nav .ly-idcard { display: none; }
++}
++@media (max-width: 700px) {
++  .ly-toolbar__lead + .ly-toolbar__filters::before { display: none; }
++}
++@media (max-width: 1023px) {
++  .ly-tabs .ly-tab[aria-selected='false'] { display: none; }
++  .ly-tabs .ly-tab[aria-selected='true'] { min-width: 0; flex: 1; }
++  .ly-tabs .ly-tab[data-pinned='true'] .ly-tab__label { display: block; }
++}
+--- a/dist/lanyun.css
++++ b/dist/lanyun.css
+@@ -736,5 +736,5 @@
+ .ly-select[data-placeholder='true'][data-variant='field'] .ly-select__value,
+ .ly-date[data-placeholder='true']:not([data-variant='pill']) .ly-date__value {
+-  color: var(--ly-ink-4);
++  color: var(--ly-ink-2);
+ }
+ .ly-select[aria-invalid='true'],
+@@ -1771,4 +1771,5 @@
+ 
+ .ly-chip {
++  max-width: 100%;
+   display: inline-flex;
+   align-items: center;
+@@ -1784,7 +1785,11 @@
+ }
+ .ly-chip b {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
+   font-weight: 600;
+ }
+ .ly-chip button {
++  flex-shrink: 0;
+   display: grid;
+   place-items: center;
+@@ -2004,5 +2009,8 @@
+   align-items: center;
+   gap: 4px;
+-  height: 40px;
++  min-height: 40px;
++  max-width: 100%;
++  flex-wrap: wrap;
++  row-gap: var(--ly-space-2);
+   padding: 0 6px 0 16px;
+   border-radius: var(--ly-radius-pill);
+@@ -3778,4 +3786,5 @@
+   color: var(--ly-ink);
+ }
++.ly-tab:focus-visible .ly-tab__close,
+ .ly-tab:hover .ly-tab__close,
+ .ly-tab.is-hover .ly-tab__close,
+@@ -6543,2 +6552,28 @@
+ .ly-pwstrength li[data-ok] { color: var(--ly-green); }
+ .ly-pwstrength li[data-ok]::before { content: '✓ '; }
++
++/* 组合侧栏允许外部包裹品牌切换器。紧凑和抽屉布局由 Sidebar 的 className 选择。 */
++.ly-side__brand:has(> * > .ly-brand) { padding: 0; }
++.ly-side--compact :is(.ly-brand__name, .ly-brand__ptext, .ly-account__text, .ly-account__chev, .ly-nav-item > span) { display: none; }
++.ly-side--compact :is(.ly-brand__id, .ly-brand__proj, .ly-account__btn, .ly-nav-item) {
++  justify-content: center;
++  padding-inline: 0;
++}
++.ly-side--drawer :is(.ly-brand, .ly-account):has(.ly-side-layer) { z-index: 2; }
++.ly-side--drawer .ly-side-layer { max-width: 100%; }
++.ly-side--drawer :is(.ly-switcher, .ly-acmenu) { max-width: calc(100vw - 2 * var(--ly-space-3)); }
++.ly-side--drawer .ly-switcher { max-height: calc(100dvh - 148px); }
++
++@media (max-width: 620px) {
++  .ly-sheet.ly-acenter { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
++  .ly-acenter__nav nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .ly-acenter__nav .ly-idcard { display: none; }
++}
++@media (max-width: 700px) {
++  .ly-toolbar__lead + .ly-toolbar__filters::before { display: none; }
++}
++@media (max-width: 1023px) {
++  .ly-tabs .ly-tab[aria-selected='false'] { display: none; }
++  .ly-tabs .ly-tab[aria-selected='true'] { min-width: 0; flex: 1; }
++  .ly-tabs .ly-tab[data-pinned='true'] .ly-tab__label { display: block; }
++}
+--- a/src/components/pickers.tsx
++++ b/src/components/pickers.tsx
+@@ -33,5 +33,5 @@
+   const anchor = React.useRef<HTMLElement | null>(null);
+   const pop = React.useRef<HTMLDivElement | null>(null);
+-  const [pos, setPos] = React.useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' });
++  const [pos, setPos] = React.useState<React.CSSProperties>({ position: 'fixed', opacity: 0 });
+   const canPortal = typeof document !== 'undefined' && !inline;
+ 
+@@ -101,4 +101,6 @@
+ }
+ interface SelectBase {
++  id?: string;
++  describedBy?: string;
+   options: SelectOption[];
+   /** 没有选择时显示；筛选器写「全部 xx」 */
+@@ -157,5 +159,4 @@
+   const [active, setActive] = React.useState(Math.max(0, firstSel));
+   const ref = React.useRef<HTMLDivElement>(null);
+-  React.useEffect(() => setActive(0), [q]);
+   React.useEffect(() => {
+     if (typeof document === 'undefined') return;
+@@ -166,4 +167,5 @@
+   }, [active]);
+   const key = (e: React.KeyboardEvent) => {
++    if (e.nativeEvent.isComposing) return;
+     if (e.key === 'ArrowDown') setActive((a) => Math.min(enabled.length - 1, a + 1));
+     else if (e.key === 'ArrowUp') setActive((a) => Math.max(0, a - 1));
+@@ -171,5 +173,8 @@
+     else if (e.key === 'End') setActive(enabled.length - 1);
+     else if (e.key === 'Enter' && enabled[active]) onPick(enabled[active].value);
+-    else if (e.key === 'Escape' || e.key === 'Tab') onClose();
++    else if (e.key === 'Escape' || e.key === 'Tab') {
++      e.stopPropagation();
++      onClose();
++    }
+     else return;
+     e.preventDefault();
+@@ -181,5 +186,5 @@
+         <label className="ly-listbox__search">
+           <IconSearch />
+-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索" aria-label="搜索选项" aria-controls={id} />
++          <input value={q} onChange={(e) => { setQ(e.target.value); setActive(0); }} placeholder="搜索" aria-label="搜索选项" aria-controls={id} />
+         </label>
+       )}
+@@ -254,4 +259,7 @@
+         ref={anchor as React.RefObject<HTMLButtonElement>}
+         type="button"
++        aria-describedby={base.describedBy}
++        id={base.id}
++        role="combobox"
+         className="ly-select"
+         data-variant={base.variant === 'field' ? 'field' : undefined}
+@@ -338,5 +346,5 @@
+ 
+ /* ---------------------------------------------------------------- 时间 */
+-type ShellBase = Pick<SelectBase, 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
++type ShellBase = Pick<SelectBase, 'describedBy' | 'id' | 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
+ const p2 = (n: number) => String(n).padStart(2, '0');
+ 
+@@ -1101,4 +1109,6 @@
+ 
+ interface DateTriggerBase {
++  /** 复用已有的键盘输入和定位层。 */
++  panelOnly?: boolean;
+   placeholder?: string;
+   /** field 表单（默认）· pill 工具栏筛选 */
+@@ -1139,4 +1149,5 @@
+   const close = React.useCallback(() => setOpen(false), []);
+   const { anchor, render } = usePopup({ open, onClose: close, inline: base.inline, align });
++  if (base.panelOnly) return panel(close);
+   return (
+     <span className={cx('ly-picker', base.className)} style={base.style} data-block={base.variant !== 'pill' || undefined}>
+@@ -1219,4 +1230,5 @@
+               data-variant="plain"
+               data-size="sm"
++              disabled={!!((props.min && todayS < props.min) || (props.max && todayS > props.max) || props.isDisabled?.(todayS))}
+               onClick={() => {
+                 onChange?.(todayS);
+--- a/dist/types/components/pickers.d.ts
++++ b/dist/types/components/pickers.d.ts
+@@ -12,4 +12,6 @@
+ }
+ interface SelectBase {
++  id?: string;
++  describedBy?: string;
+     options: SelectOption[];
+     /** 没有选择时显示；筛选器写「全部 xx」 */
+@@ -46,5 +48,5 @@
+ /** 多选下拉：列表筛选里一次选多个楼栋、状态。选中后不收起 */
+ export declare function MultiSelect(props: MultiSelectProps): React.JSX.Element;
+-type ShellBase = Pick<SelectBase, 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
++type ShellBase = Pick<SelectBase, 'describedBy' | 'id' | 'variant' | 'disabled' | 'invalid' | 'label' | 'open' | 'inline' | 'className' | 'style'>;
+ export interface TimePickerProps extends ShellBase {
+     /** "HH:mm"，24 小时制 */
+@@ -179,4 +181,6 @@
+ export declare function Calendar({ value, range, onSelect, month, onMonthChange, today, min, max, isDisabled, hover, onHover, hidePrev, hideNext }: CalendarProps): React.JSX.Element;
+ interface DateTriggerBase {
++  /** 复用已有的键盘输入和定位层。 */
++  panelOnly?: boolean;
+     placeholder?: string;
+     /** field 表单（默认）· pill 工具栏筛选 */
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -134,5 +134,5 @@
+     /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u4E0A\u4E00\u9875", disabled: page <= 1, onClick: () => onChange == null ? void 0 : onChange(page - 1), children: /* @__PURE__ */ jsx2(IconChevronLeft, {}) }),
+     list.map(
+-      (p, i) => p === "\u2026" ? /* @__PURE__ */ jsx2("i", { children: "\u2026" }, `e${i}`) : /* @__PURE__ */ jsx2("button", { type: "button", "aria-current": p === page ? "page" : void 0, onClick: () => onChange == null ? void 0 : onChange(p), children: p }, p)
++      (p, i) => p === "\u2026" ? /* @__PURE__ */ jsx2("i", { children: "\u2026" }, `e${i}`) : /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": `第 ${p} 页`, "aria-current": p === page ? "page" : void 0, onClick: () => onChange == null ? void 0 : onChange(p), children: p }, p)
+     ),
+     /* @__PURE__ */ jsx2("button", { type: "button", "aria-label": "\u4E0B\u4E00\u9875", disabled: page >= pages, onClick: () => onChange == null ? void 0 : onChange(page + 1), children: /* @__PURE__ */ jsx2(IconChevronRight, {}) })
+@@ -665,5 +665,5 @@
+   const anchor = React4.useRef(null);
+   const pop = React4.useRef(null);
+-  const [pos, setPos] = React4.useState({ position: "fixed", visibility: "hidden" });
++  const [pos, setPos] = React4.useState({ position: "fixed", opacity: 0 });
+   const canPortal = typeof document !== "undefined" && !inline;
+   React4.useLayoutEffect(() => {
+@@ -731,5 +731,4 @@
+   const [active, setActive] = React4.useState(Math.max(0, firstSel));
+   const ref = React4.useRef(null);
+-  React4.useEffect(() => setActive(0), [q]);
+   React4.useEffect(() => {
+     var _a, _b, _c;
+@@ -742,4 +741,5 @@
+   }, [active]);
+   const key = (e) => {
++    if (e.nativeEvent.isComposing) return;
+     if (e.key === "ArrowDown") setActive((a) => Math.min(enabled.length - 1, a + 1));
+     else if (e.key === "ArrowUp") setActive((a) => Math.max(0, a - 1));
+@@ -747,5 +747,8 @@
+     else if (e.key === "End") setActive(enabled.length - 1);
+     else if (e.key === "Enter" && enabled[active]) onPick(enabled[active].value);
+-    else if (e.key === "Escape" || e.key === "Tab") onClose();
++    else if (e.key === "Escape" || e.key === "Tab") {
++      e.stopPropagation();
++      onClose();
++    }
+     else return;
+     e.preventDefault();
+@@ -755,5 +758,5 @@
+     searchable && /* @__PURE__ */ jsxs4("label", { className: "ly-listbox__search", children: [
+       /* @__PURE__ */ jsx4(IconSearch, {}),
+-      /* @__PURE__ */ jsx4("input", { value: q, onChange: (e) => setQ(e.target.value), placeholder: "\u641C\u7D22", "aria-label": "\u641C\u7D22\u9009\u9879", "aria-controls": id })
++      /* @__PURE__ */ jsx4("input", { value: q, onChange: (e) => { setQ(e.target.value); setActive(0); }, placeholder: "\u641C\u7D22", "aria-label": "\u641C\u7D22\u9009\u9879", "aria-controls": id })
+     ] }),
+     /* @__PURE__ */ jsxs4("div", { className: "ly-listbox__scroll", role: "listbox", id, "aria-multiselectable": multiple || void 0, children: [
+@@ -820,4 +823,7 @@
+         ref: anchor,
+         type: "button",
++        "aria-describedby": base.describedBy,
++        id: base.id,
++        role: "combobox",
+         className: "ly-select",
+         "data-variant": base.variant === "field" ? "field" : void 0,
+@@ -1523,4 +1529,5 @@
+   const close = React4.useCallback(() => setOpen(false), []);
+   const { anchor, render } = usePopup({ open, onClose: close, inline: base.inline, align });
++  if (base.panelOnly) return panel(close);
+   return /* @__PURE__ */ jsxs4("span", { className: cx("ly-picker", base.className), style: base.style, "data-block": base.variant !== "pill" || void 0, children: [
+     /* @__PURE__ */ jsxs4(
+@@ -1603,4 +1610,5 @@
+               "data-variant": "plain",
+               "data-size": "sm",
++              disabled: !!((props.min && todayS < props.min) || (props.max && todayS > props.max) || props.isDisabled?.(todayS)),
+               onClick: () => {
+                 onChange == null ? void 0 : onChange(todayS);
+@@ -1885,12 +1893,12 @@
+   ] }, s)) });
+ }
+-function Sheet({ open, onClose, title, subtitle, size = "md", headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }) {
++function Sheet({ embedded, open, onClose, title, subtitle, size = "md", headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }) {
+   useEsc(open && !inline, onClose);
+   const titleId = React6.useId();
+   if (!open) return null;
+-  const sheet = /* @__PURE__ */ jsxs6("div", { className: cx2("ly-sheet", className), "data-testid": testId, "data-size": size === "md" ? void 0 : size, role: "dialog", "aria-modal": !inline, "aria-labelledby": titleId, children: [
++  const sheet = /* @__PURE__ */ jsxs6("div", { className: cx2("ly-sheet", className), "data-testid": testId, "data-size": size === "md" ? void 0 : size, role: embedded ? void 0 : "dialog", "aria-modal": embedded ? void 0 : !inline, "aria-labelledby": embedded ? void 0 : titleId, children: [
+     /* @__PURE__ */ jsxs6("header", { className: "ly-sheet__head", children: [
+       /* @__PURE__ */ jsxs6("div", { className: "ly-sheet__title", children: [
+-        /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
++        embedded ? title : /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
+         subtitle && /* @__PURE__ */ jsx6("p", { children: subtitle })
+       ] }),
+@@ -1922,5 +1930,5 @@
+   ] });
+ }
+-function Alert({ open, title, message, actions, icon, iconTone = "app", accessory, onCancel, inline, testId }) {
++function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone = "app", accessory, onCancel, inline, testId }) {
+   useEsc(open && !inline, onCancel);
+   const titleId = React6.useId();
+@@ -1931,10 +1939,10 @@
+     return order[(_a = a.role) != null ? _a : "cancel"] - order[(_b = b.role) != null ? _b : "cancel"];
+   });
+-  const box = /* @__PURE__ */ jsxs6("div", { className: "ly-alert", "data-testid": testId, role: "alertdialog", "aria-modal": !inline, "aria-labelledby": titleId, children: [
++  const box = /* @__PURE__ */ jsxs6("div", { className: "ly-alert", "data-testid": testId, role: embedded ? void 0 : "alertdialog", "aria-modal": embedded ? void 0 : !inline, "aria-labelledby": embedded ? void 0 : titleId, children: [
+     (icon || iconTone === "caution") && /* @__PURE__ */ jsx6("div", { className: "ly-alert__icon", "data-tone": iconTone === "caution" ? "caution" : void 0, children: iconTone === "caution" ? /* @__PURE__ */ jsx6(IconCaution, {}) : icon }),
+-    /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
++    embedded ? title : /* @__PURE__ */ jsx6("h2", { id: titleId, children: title }),
+     message && /* @__PURE__ */ jsx6("p", { children: message }),
+     accessory,
+-    /* @__PURE__ */ jsx6("div", { className: "ly-alert__actions", children: sorted.map((a) => /* @__PURE__ */ jsx6(
++    /* @__PURE__ */ jsx6("div", { className: "ly-alert__actions", children: actionSlot ?? sorted.map((a) => /* @__PURE__ */ jsx6(
+       Button,
+       {
+@@ -2045,4 +2053,6 @@
+         className: "ly-tab",
+         role: "tab",
++        "aria-label": t.label,
++        "aria-keyshortcuts": t.pinned ? void 0 : "Delete",
+         tabIndex: t.key === activeKey ? 0 : -1,
+         "aria-selected": t.key === activeKey,
+@@ -2079,9 +2089,9 @@
+           /* @__PURE__ */ jsx7("span", { className: "ly-tab__label", children: t.label }),
+           !t.pinned && /* @__PURE__ */ jsx7(
+-            "button",
++            "span",
+             {
+-              type: "button",
+               className: "ly-tab__close",
+-              "aria-label": `\u5173\u95ED ${t.label}`,
++              title: `关闭 ${t.label}`,
++              "aria-hidden": "true",
+               onClick: (e) => {
+                 e.stopPropagation();
+--- a/src/components/layout.tsx
++++ b/src/components/layout.tsx
+@@ -207,5 +207,5 @@
+           <i key={`e${i}`}>…</i>
+         ) : (
+-          <button key={p} type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onChange?.(p)}>
++          <button key={p} type="button" aria-label={`第 ${p} 页`} aria-current={p === page ? 'page' : undefined} onClick={() => onChange?.(p)}>
+             {p}
+           </button>
+--- a/src/components/panels.tsx
++++ b/src/components/panels.tsx
+@@ -44,4 +44,6 @@
+ 
+ export interface SheetProps {
++  /** 由外层弹窗管理焦点和标题语义。 */
++  embedded?: boolean;
+   open: boolean;
+   /** Esc 与「取消」调用；有未保存改动时由调用方先弹 Alert 确认 */
+@@ -72,13 +74,13 @@
+ }
+ /** 面板：表单弹窗与详情面板的统一外壳 */
+-export function Sheet({ open, onClose, title, subtitle, size = 'md', headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps) {
++export function Sheet({ embedded, open, onClose, title, subtitle, size = 'md', headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps) {
+   useEsc(open && !inline, onClose);
+   const titleId = React.useId();
+   if (!open) return null;
+   const sheet = (
+-    <div className={cx('ly-sheet', className)} data-testid={testId} data-size={size === 'md' ? undefined : size} role="dialog" aria-modal={!inline} aria-labelledby={titleId}>
++    <div className={cx('ly-sheet', className)} data-testid={testId} data-size={size === 'md' ? undefined : size} role={embedded ? undefined : 'dialog'} aria-modal={embedded ? undefined : !inline} aria-labelledby={embedded ? undefined : titleId}>
+       <header className="ly-sheet__head">
+         <div className="ly-sheet__title">
+-          <h2 id={titleId}>{title}</h2>
++          {embedded ? title : <h2 id={titleId}>{title}</h2>}
+           {subtitle && <p>{subtitle}</p>}
+         </div>
+@@ -165,4 +167,6 @@
+ }
+ export interface AlertProps {
++  embedded?: boolean;
++  actionSlot?: React.ReactNode;
+   open: boolean;
+   title: React.ReactNode;
+@@ -181,5 +185,5 @@
+ }
+ /** 提醒框：左对齐标题与说明，整宽胶囊按钮上下排列 */
+-export function Alert({ open, title, message, actions, icon, iconTone = 'app', accessory, onCancel, inline, testId }: AlertProps) {
++export function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone = 'app', accessory, onCancel, inline, testId }: AlertProps) {
+   useEsc(open && !inline, onCancel);
+   const titleId = React.useId();
+@@ -188,5 +192,5 @@
+   const sorted = [...actions].sort((a, b) => order[a.role ?? 'cancel'] - order[b.role ?? 'cancel']);
+   const box = (
+-    <div className="ly-alert" data-testid={testId} role="alertdialog" aria-modal={!inline} aria-labelledby={titleId}>
++    <div className="ly-alert" data-testid={testId} role={embedded ? undefined : 'alertdialog'} aria-modal={embedded ? undefined : !inline} aria-labelledby={embedded ? undefined : titleId}>
+       {(icon || iconTone === 'caution') && (
+         <div className="ly-alert__icon" data-tone={iconTone === 'caution' ? 'caution' : undefined}>
+@@ -194,9 +198,9 @@
+         </div>
+       )}
+-      <h2 id={titleId}>{title}</h2>
++      {embedded ? title : <h2 id={titleId}>{title}</h2>}
+       {message && <p>{message}</p>}
+       {accessory}
+       <div className="ly-alert__actions">
+-        {sorted.map((a) => (
++        {actionSlot ?? sorted.map((a) => (
+           <Button
+             key={a.label}
+--- a/dist/types/components/panels.d.ts
++++ b/dist/types/components/panels.d.ts
+@@ -6,4 +6,6 @@
+ export declare function Steps({ steps, current }: StepsProps): React.JSX.Element;
+ export interface SheetProps {
++  /** 由外层弹窗管理焦点和标题语义。 */
++  embedded?: boolean;
+     open: boolean;
+     /** Esc 与「取消」调用；有未保存改动时由调用方先弹 Alert 确认 */
+@@ -34,5 +36,5 @@
+ }
+ /** 面板：表单弹窗与详情面板的统一外壳 */
+-export declare function Sheet({ open, onClose, title, subtitle, size, headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps): React.JSX.Element | null;
++export declare function Sheet({ embedded, open, onClose, title, subtitle, size, headerAccessory, showClose, hint, hintTone, footer, children, inline, ai, className, testId }: SheetProps): React.JSX.Element | null;
+ export interface FormGroupProps {
+     title?: React.ReactNode;
+@@ -64,4 +66,6 @@
+ }
+ export interface AlertProps {
++  embedded?: boolean;
++  actionSlot?: React.ReactNode;
+     open: boolean;
+     title: React.ReactNode;
+@@ -80,5 +84,5 @@
+ }
+ /** 提醒框：左对齐标题与说明，整宽胶囊按钮上下排列 */
+-export declare function Alert({ open, title, message, actions, icon, iconTone, accessory, onCancel, inline, testId }: AlertProps): React.JSX.Element | null;
++export declare function Alert({ embedded, actionSlot, open, title, message, actions, icon, iconTone, accessory, onCancel, inline, testId }: AlertProps): React.JSX.Element | null;
+ export interface PopoverProps {
+     title: React.ReactNode;

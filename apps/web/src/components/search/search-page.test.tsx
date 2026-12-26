@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -14,6 +15,7 @@ const SEARCH_ONLY_PERMISSIONS = new Set(["project.search.use"])
 function makeItem(overrides: Partial<SearchFileItem> = {}): SearchFileItem {
   return {
     id: "11111111-2222-4333-8444-555555555555",
+    source: "project",
     fileName: "演示-旁站记录（测试）",
     extension: "pdf",
     folderCode: "f255",
@@ -54,17 +56,30 @@ afterEach(() => {
 })
 
 describe("SearchPage 全域搜索页", () => {
-  it("范围按钮：全部与项目资料可用，公司/平台知识库标注待接入并禁用，不做监理日志搜索", () => {
+  it("无规范权限时仅可搜索项目资料", () => {
     renderPage()
 
     const group = screen.getByRole("group", { name: "搜索范围" })
     expect(within(group).getByRole("button", { name: "全部" })).toHaveAttribute("aria-pressed", "true")
     expect(within(group).getByRole("button", { name: "项目资料" })).toBeEnabled()
-    expect(within(group).getByRole("button", { name: "公司知识库（待接入）" })).toBeDisabled()
-    expect(within(group).getByRole("button", { name: "平台知识库（待接入）" })).toBeDisabled()
-    expect(screen.getByText("目前仅含项目资料。")).toBeInTheDocument()
+    expect(within(group).getByRole("button", { name: "公司知识库" })).toBeDisabled()
+    expect(within(group).getByRole("button", { name: "平台知识库" })).toBeDisabled()
+    expect(screen.getByText("当前账号仅可搜索项目资料。")).toBeInTheDocument()
     expect(screen.queryByText(/监理日志搜索/)).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "全域搜索" })).toBeInTheDocument()
+  })
+
+  it("有规范权限时可以在三类来源间切换并重新检索", async () => {
+    const harness = renderPage(new Set([...VIEW_PERMISSIONS, "project.standard.view"]))
+    const user = userEvent.setup()
+    fireEvent.change(screen.getByLabelText("检索关键词"), { target: { value: "演示" } })
+    await user.click(screen.getByRole("button", { name: "检索数据" }))
+    for (const [label, scope] of [["公司知识库", "company"], ["平台知识库", "platform"], ["全部", "all"]] as const) {
+      await user.click(screen.getByRole("button", { name: label }))
+      expect(harness.searchFiles).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: "演示", page: 1, scope }),
+      )
+    }
   })
 
   it("输入校验：空、超长、超过 5 个词都提示错误且不发请求", async () => {
@@ -106,9 +121,9 @@ describe("SearchPage 全域搜索页", () => {
       )
     })
 
-    const mark = await screen.findByText("旁站")
+    const mark = await screen.findByText("旁站", { selector: "mark" })
     expect(mark.tagName).toBe("MARK")
-    const row = mark.closest("tr")
+    const row = mark.closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     const cells = within(row as HTMLElement)
     expect(row?.textContent).toContain("<script>演示-旁站</script>（测试）")
@@ -118,11 +133,12 @@ describe("SearchPage 全域搜索页", () => {
     expect(cells.getByText("0")).toBeInTheDocument()
     expect(document.querySelector("script")).toBeNull()
 
-    await user.click(cells.getByRole("button", { name: "下载 <script>演示-旁站</script>（测试）" }))
+    await user.click(openActions(cells).getByRole("button", { name: "下载 <script>演示-旁站</script>（测试）" }))
     await waitFor(() => {
       expect(harness.download).toHaveBeenCalledWith(
         "demo-pid-001",
         "11111111-2222-4333-8444-555555555555",
+        "project",
       )
     })
     expect(createObjectURL).toHaveBeenCalled()
@@ -135,7 +151,7 @@ describe("SearchPage 全域搜索页", () => {
     await user.click(screen.getByRole("button", { name: "检索数据" }))
 
     await waitFor(() => {
-      expect(screen.getByText("旁站")).toBeInTheDocument()
+      expect(screen.getByText("旁站", { selector: "mark" })).toBeInTheDocument()
     })
     expect(screen.queryByRole("button", { name: /^下载 / })).not.toBeInTheDocument()
     expect(harness.download).not.toHaveBeenCalled()
@@ -149,7 +165,7 @@ describe("SearchPage 全域搜索页", () => {
     fireEvent.change(screen.getByLabelText("检索关键词"), { target: { value: "演示" } })
     await user.click(screen.getByRole("button", { name: "检索数据" }))
     await waitFor(() => {
-      expect(screen.getByText("演示")).toBeInTheDocument()
+      expect(screen.getByText("演示", { selector: "mark" })).toBeInTheDocument()
     })
 
     await user.click(screen.getByRole("button", { name: "第 2 页" }))

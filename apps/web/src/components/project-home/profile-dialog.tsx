@@ -1,10 +1,13 @@
+import { ActionMenu } from "@/components/business/action-menu"
+import { DetailGrid } from "@/components/business/detail-grid"
+import { FormGroup, Grid, Section, Stack } from "@lanyun/ui"
 import { useEffect, useState } from "react"
-import { ArrowDown, ArrowUp, Download, Plus, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react"
 
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { DateInput, Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -12,14 +15,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 
 import { defaultProjectHomeApi } from "./project-home-api"
 import {
@@ -35,7 +30,21 @@ import {
 
 const PROFILE_GROUPS: FormDialogGroup[] = [
   { id: "general", title: "一般情况" },
+  { id: "parties", title: "参建单位" },
+  { id: "investment", title: "投资与合同", columns: 3 },
+  { id: "schedule", title: "计划工期" },
+  { id: "structure", title: "结构与面积" },
 ]
+
+const PARTY_FIELDS = new Set([
+  "constructionUnit", "agentConstructionUnit", "designUnit", "surveyUnit",
+  "auditUnit", "testingUnit", "buildingUnit", "supervisionUnit",
+])
+const INVESTMENT_FIELDS = new Set(["totalInvestmentScale", "buildingInstallationInvestment", "provisionalSum"])
+const STRUCTURE_FIELDS = new Set([
+  "generalConstructionUnit", "structuralType", "basicType", "numberOfLayers", "buildingHeight", "floorArea",
+  "undergroundArea", "civilAirDefenseLevel", "seismicFortificationCategory",
+])
 
 const PROFILE_FIELDS: FormDialogField[] = PROFILE_FIELD_ORDER.map(([id, label]) => {
   if (id === "constructionPurpose") {
@@ -51,9 +60,14 @@ const PROFILE_FIELDS: FormDialogField[] = PROFILE_FIELD_ORDER.map(([id, label]) 
     }
   }
   if (id === "startTime" || id === "endTime") {
-    return { id, groupId: "general", label, type: "date" as const }
+    return { id, groupId: "schedule", label, type: "date" as const }
   }
-  return { id, groupId: "general", label, type: "text" as const }
+  let groupId = "general"
+  if (PARTY_FIELDS.has(id)) groupId = "parties"
+  if (INVESTMENT_FIELDS.has(id)) groupId = "investment"
+  if (STRUCTURE_FIELDS.has(id)) groupId = "structure"
+  const fullWidth = id === "projectName" || id === "generalConstructionUnit"
+  return { id, groupId, label, type: "text" as const, fullWidth }
 })
 
 const READ_ONLY_FIELDS = new Set(["projectName", "supervisionUnit"])
@@ -200,7 +214,7 @@ export function ProfileDialog({
       title="工程概况表"
       description={error}
       descriptionRole={error === undefined ? undefined : "alert"}
-      groups={PROFILE_GROUPS}
+      groups={canEdit ? PROFILE_GROUPS : []}
       fields={PROFILE_FIELDS}
       values={values}
       onFieldChange={(fieldId, value) => {
@@ -218,29 +232,30 @@ export function ProfileDialog({
       hideDraftAction
       readOnly={!canEdit}
       cancelLabel="取消"
-      className="sm:max-w-5xl"
       renderField={(field, context) =>
         READ_ONLY_FIELDS.has(field.id) ? (
           <Input id={context.fieldId} value={values[field.id] ?? ""} disabled />
         ) : undefined
       }
     >
-      <fieldset className="space-y-3">
+      {!canEdit && PROFILE_GROUPS.map((group) => (
+        <Section key={group.id} title={group.title}>
+          <DetailGrid items={PROFILE_FIELDS.filter((field) => field.groupId === group.id).map((field) => {
+            const value = values[field.id]
+            const display = field.options?.find(option => option.value === value)?.label ?? value
+            return {
+              label: field.label,
+              wide: field.fullWidth,
+              value: <textarea aria-label={field.label} disabled rows={1}
+                className="block w-full resize-none field-sizing-content" value={display || "—"} />,
+            }
+          })} />
+        </Section>
+      ))}
+      <section aria-label="分部项目工程情况" className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <legend className="text-sm font-medium text-foreground">分部项目工程情况</legend>
+          <h3 className="ly-body font-semibold">分部项目工程情况</h3>
           <div className="flex gap-2">
-            {/* 立达导出 xlsx 的格式未获取，按任务口径显示「待接入」并禁用。 */}
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              disabled
-              title="立达导出格式未获取"
-            >
-              <Download aria-hidden="true" className="size-3.5" />
-              导出
-              <span className="text-[11px] text-muted-foreground">待接入</span>
-            </Button>
             {canEdit ? (
               <Button
                 variant="outline"
@@ -255,62 +270,58 @@ export function ProfileDialog({
           </div>
         </div>
         {rows.length === 0 ? (
-          <p role="status" className="rounded-xl bg-muted p-4 text-sm text-muted-foreground">
+          <p role="status" className="rounded-xl bg-muted p-4 ly-body text-muted-foreground">
             暂无分部项目。
           </p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>操作</TableHead>
-                {SUBPART_COLUMN_ORDER.map(([key, label]) => (
-                  <TableHead key={key}>{label}</TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((row, index) => (
-                <TableRow key={index}>
-                  <TableCell>
-                    {canEdit ? (
-                      <div className="flex gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          type="button"
-                          aria-label={`上移第 ${index + 1} 行`}
-                          disabled={index === 0}
-                          onClick={() => setRows((current) => moveRow(current, index, -1))}
-                        >
-                          <ArrowUp aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          type="button"
-                          aria-label={`下移第 ${index + 1} 行`}
-                          disabled={index === rows.length - 1}
-                          onClick={() => setRows((current) => moveRow(current, index, 1))}
-                        >
-                          <ArrowDown aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          type="button"
-                          aria-label={`删除第 ${index + 1} 行`}
-                          onClick={() =>
-                            setRows((current) => current.filter((_, item) => item !== index))
-                          }
-                        >
-                          <Trash2 aria-hidden="true" />
-                        </Button>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell>
+          rows.map((row, index) => !canEdit ? (
+            <Section key={index} title={row.subpartProjectName}>
+              <DetailGrid items={SUBPART_COLUMN_ORDER.slice(1).map(([key, label]) => ({ label, value: row[key] }))} />
+            </Section>
+          ) : (
+            <FormGroup key={index}>
+              <Stack className="p-3">
+                <Stack direction="row" justify="between">
+                  <span className="font-medium">{row.subpartProjectName}</span>
+                  {canEdit && (
+                    <ActionMenu>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`上移第 ${index + 1} 行`}
+                        disabled={index === 0}
+                        onClick={() => setRows((current) => moveRow(current, index, -1))}
+                      >
+                        <ArrowUp aria-hidden="true" />上移
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`下移第 ${index + 1} 行`}
+                        disabled={index === rows.length - 1}
+                        onClick={() => setRows((current) => moveRow(current, index, 1))}
+                      >
+                        <ArrowDown aria-hidden="true" />下移
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        aria-label={`删除第 ${index + 1} 行`}
+                        onClick={() =>
+                          setRows((current) => current.filter((_, item) => item !== index))
+                        }
+                      >
+                        <Trash2 aria-hidden="true" />删除
+                      </Button>
+                    </ActionMenu>
+                  )}
+                </Stack>
+                <Grid min={208} className="cspms-field-grid">
+                  <Stack gap="xs">
+                    <span>工程名称</span>
                     <Select<string>
                       value={row.subpartProjectName}
                       items={SUBPART_PROJECT_NAME_OPTIONS.map((name) => ({
@@ -326,7 +337,7 @@ export function ProfileDialog({
                       }}
                       disabled={!canEdit}
                     >
-                      <SelectTrigger className="min-w-40" aria-label={`第 ${index + 1} 行工程名称`}>
+                      <SelectTrigger className="w-full" aria-label={`第 ${index + 1} 行工程名称`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -337,32 +348,33 @@ export function ProfileDialog({
                         ))}
                       </SelectContent>
                     </Select>
-                  </TableCell>
-                  {SUBPART_COLUMN_ORDER.filter(([key]) => key !== "subpartProjectName").map(
-                    ([key, label]) => (
-                      <TableCell key={key}>
-                        <Input
-                          aria-label={`第 ${index + 1} 行${label}`}
-                          type={
-                            key.endsWith("Time")
-                              ? "date"
-                              : "text"
-                          }
-                          value={text(row[key] as string | null)}
-                          disabled={!canEdit}
-                          onChange={(event) =>
-                            setRows((current) => rowUpdate(current, index, key, event.target.value))
-                          }
-                        />
-                      </TableCell>
-                    ),
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+                  </Stack>
+                  {SUBPART_COLUMN_ORDER.map(([key, label]) => {
+                    if (key === "subpartProjectName") return null
+                    const update = (value: string) =>
+                      setRows((current) => rowUpdate(current, index, key, value))
+                    const control = {
+                      "aria-label": `第 ${index + 1} 行${label}`,
+                      value: text(row[key]),
+                      disabled: !canEdit,
+                    }
+                    return (
+                      <Stack key={key} gap="xs">
+                        <span>{label}</span>
+                        {key.endsWith("Time") ? (
+                          <DateInput {...control} onValueChange={update} />
+                        ) : (
+                          <Input {...control} onChange={(event) => update(event.target.value)} />
+                        )}
+                      </Stack>
+                    )
+                  })}
+                </Grid>
+              </Stack>
+            </FormGroup>
+          ))
         )}
-      </fieldset>
+      </section>
     </FormDialog>
   )
 }

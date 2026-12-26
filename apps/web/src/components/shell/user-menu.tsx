@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from "react"
-import { KeyRound, LogOut } from "lucide-react"
+import { moveChoiceFocus } from "@/components/ui/choice-navigation"
+import { useCallback, useState } from "react"
+import { AccountCenter, AccountMenu, Button, Segmented, SideAccount, Stack } from "@lanyun/ui"
+import { KeyRound, UserRound } from "lucide-react"
+import { useTheme } from "@/lib/theme/theme"
+import { useShellSidebar } from "./shell-sidebar-context"
 
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DetailGrid } from "@/components/business/detail-grid"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog/types"
-import { Button } from "@/components/ui/button"
 import { apiRequest } from "@/lib/api/client"
 import { ApiError } from "@/lib/api/errors"
 import { validatePasswordChange } from "@/lib/password-policy"
@@ -45,15 +50,11 @@ const CHANGE_PASSWORD_FIELDS: FormDialogField[] = [
   },
 ]
 
-function initialsFromDisplayName(name: string): string {
-  const trimmed = name.trim()
-  if (trimmed.length === 0) return "测"
-  return trimmed.slice(0, 1)
-}
-
 export function UserMenu({ displayName, phoneMasked, onLogout, onPasswordChanged }: UserMenuProps) {
-  const menuId = useId()
-  const rootRef = useRef<HTMLDivElement>(null)
+  const { roleName, drawer, collapsed } = useShellSidebar()
+  const { theme, setTheme } = useTheme()
+  const [section, setSection] = useState<string | null>(null)
+  const user = { name: displayName, role: roleName, account: phoneMasked }
   const [open, setOpen] = useState(false)
   const [changeOpen, setChangeOpen] = useState(false)
   const [values, setValues] = useState<FormDialogValues>({
@@ -64,28 +65,6 @@ export function UserMenu({ displayName, phoneMasked, onLogout, onPasswordChanged
   const [dirty, setDirty] = useState(false)
   const [submitError, setSubmitError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
-      if (!rootRef.current?.contains(target)) {
-        setOpen(false)
-      }
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false)
-      }
-    }
-    document.addEventListener("mousedown", onPointerDown)
-    document.addEventListener("keydown", onKeyDown)
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown)
-      document.removeEventListener("keydown", onKeyDown)
-    }
-  }, [open])
 
   const resetChangeForm = useCallback(() => {
     setValues({ oldPassword: "", newPassword: "", confirmPassword: "" })
@@ -131,25 +110,83 @@ export function UserMenu({ displayName, phoneMasked, onLogout, onPasswordChanged
     [onPasswordChanged, resetChangeForm, submitting],
   )
 
+  function changePassword() {
+    setOpen(false)
+    setSection(null)
+    resetChangeForm()
+    setChangeOpen(true)
+  }
+
+  const sections = [
+    { key: "profile", label: "个人资料", icon: <UserRound /> },
+    { key: "security", label: "账号与安全", icon: <KeyRound /> },
+  ]
+  const sectionContent = section === "profile" ? (
+    <DetailGrid items={[
+      { label: "姓名", value: displayName },
+      { label: "手机号", value: phoneMasked || "未设置" },
+      ...(roleName ? [{ label: "当前角色", value: roleName }] : []),
+    ]} />
+  ) : (
+    <Button onClick={changePassword}>修改密码</Button>
+  )
+
   return (
     <>
-      <UserMenuDropdown
-        rootRef={rootRef}
-        menuId={menuId}
-        displayName={displayName}
-        phoneMasked={phoneMasked}
-        open={open}
-        onToggle={() => setOpen((previous) => !previous)}
-        onChangePassword={() => {
-          setOpen(false)
-          resetChangeForm()
-          setChangeOpen(true)
-        }}
-        onLogout={() => {
-          setOpen(false)
-          void onLogout()
-        }}
-      />
+      <div data-slot="shell-user-menu" className={collapsed ? "mx-auto w-7 overflow-clip" : undefined}>
+        <SideAccount
+          user={user}
+          subline={roleName || phoneMasked}
+          open={open}
+          inline={drawer}
+          onOpenChange={setOpen}
+          menu={
+            <AccountMenu
+              user={user}
+              items={sections.map(({ key, label, icon }) => ({
+                label,
+                icon,
+                onSelect: () => {
+                  setOpen(false)
+                  setSection(key)
+                },
+              }))}
+              appearance={theme}
+              onAppearanceChange={setTheme}
+              onSignOut={() => { setOpen(false); void onLogout() }}
+            />
+          }
+        />
+      </div>
+      {drawer ? (
+        <Dialog open={section !== null} onOpenChange={(next) => { if (!next) setSection(null) }}>
+          <DialogContent kind="detail" onKeyDown={moveChoiceFocus}>
+            <DialogHeader><DialogTitle>账号中心</DialogTitle></DialogHeader>
+            <Stack gap="lg">
+              <Segmented
+                role="tabs"
+                label="账号中心"
+                block
+                items={sections.map(({ key, label }) => ({ value: key, label }))}
+                value={section ?? "profile"}
+                onChange={setSection}
+              />
+              {sectionContent}
+            </Stack>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <AccountCenter
+          open={section !== null}
+          user={user}
+          section={section ?? "profile"}
+          sections={sections}
+          onSectionChange={setSection}
+          onClose={() => setSection(null)}
+        >
+          {sectionContent}
+        </AccountCenter>
+      )}
 
       <FormDialog
         open={changeOpen}
@@ -171,94 +208,8 @@ export function UserMenu({ displayName, phoneMasked, onLogout, onPasswordChanged
           setSubmitError(undefined)
         }}
         onCancel={resetChangeForm}
-        onDraft={() => {
-          /* 改密弹窗不使用暂存 */
-        }}
         onSave={(nextValues) => handleSavePassword(nextValues)}
       />
     </>
-  )
-}
-
-interface UserMenuDropdownProps {
-  readonly rootRef: RefObject<HTMLDivElement | null>
-  readonly menuId: string
-  readonly displayName: string
-  readonly phoneMasked?: string
-  readonly open: boolean
-  readonly onToggle: () => void
-  readonly onChangePassword: () => void
-  readonly onLogout: () => void
-}
-
-function UserMenuDropdown({
-  rootRef,
-  menuId,
-  displayName,
-  phoneMasked,
-  open,
-  onToggle,
-  onChangePassword,
-  onLogout,
-}: UserMenuDropdownProps) {
-  return (
-    <div ref={rootRef} className="relative flex items-center gap-2" data-slot="shell-user-menu">
-      <button
-        type="button"
-        id={`${menuId}-trigger`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={`${menuId}-menu`}
-        className="flex items-center gap-2 rounded-md py-1 pr-1 pl-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-        onClick={onToggle}
-      >
-        <span
-          aria-hidden="true"
-          data-slot="shell-user-avatar"
-          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-ink-900 text-[12px] font-semibold text-white shadow-[0_0_0_2px_var(--card),0_0_0_3px_var(--brand-500)]"
-        >
-          {initialsFromDisplayName(displayName)}
-        </span>
-        <span className="hidden min-w-0 flex-col items-start sm:flex">
-          <span className="max-w-[8rem] truncate text-[13px] leading-[1.2] font-medium">
-            {displayName}
-          </span>
-          {phoneMasked === undefined ? null : (
-            <span className="max-w-[8rem] truncate text-[11px] leading-[1.5] text-muted-foreground">
-              {phoneMasked}
-            </span>
-          )}
-        </span>
-      </button>
-      {open ? (
-        <div
-          id={`${menuId}-menu`}
-          role="menu"
-          aria-labelledby={`${menuId}-trigger`}
-          className="absolute top-full right-0 z-50 mt-1 min-w-[10rem] rounded-md border bg-popover p-1 shadow-md"
-        >
-          <Button
-            type="button"
-            role="menuitem"
-            variant="ghost"
-            className="h-8 w-full justify-start gap-2 px-2 text-[12px] leading-[1.5] font-normal"
-            onClick={onChangePassword}
-          >
-            <KeyRound aria-hidden="true" className="size-3.5" />
-            修改密码
-          </Button>
-          <Button
-            type="button"
-            role="menuitem"
-            variant="ghost"
-            className="h-8 w-full justify-start gap-2 px-2 text-[12px] leading-[1.5] font-normal"
-            onClick={() => void onLogout()}
-          >
-            <LogOut aria-hidden="true" className="size-3.5" />
-            退出登录
-          </Button>
-        </div>
-      ) : null}
-    </div>
   )
 }

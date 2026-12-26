@@ -156,7 +156,21 @@ export function batchContentDisposition(displayName: string, asciiFallback: stri
   return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeRfc5987(displayName)}`;
 }
 
-/** 批量下载包名里的时间戳：UTC+8 的 YYYYMMDDHHmm。 */
+/** 旧版归档的下载名仅替换系统生成的后缀，不改原文件和存储键。 */
+export function archiveDownloadName(name: string): string {
+  return name
+    .replace(/^(.*台账(?:（[^（）_]*）)*(?:_(?:全部期间|(?:起始|\d{4}-\d{2}-\d{2})至(?:今|\d{4}-\d{2}-\d{2})))?_|照片)(\d{13})(?=\.(?:xlsx|jpe?g|png)$)/iu,
+      (_, title: string, stamp: string) => {
+        const time = new Date(Number(stamp) + 8 * 3600000).toISOString().slice(0, 19);
+        return title + time.replace('T', ' ').replace(':', '时').replace(':', '分') + '秒';
+      })
+    .replace(/^(监理通知单(?:复查记录)?|工作联系单(?:复查记录)?|施工单位整改回复)_(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})_[\da-f]{8}(?:_[\da-f]{8})?(?=\.docx$)/iu,
+      '$1_$2-$3-$4 $5时$6分')
+    .replace(/^(危大工程销项记录_\d{4}-\d{2}-\d{2})_[\da-f]{8}(?=\.docx$)/iu, '$1')
+    .replace(/^现场照片-[\da-f]{8}-(\d+)(?=\.jpg$)/iu, '现场照片 第$1张');
+}
+
+/** 批量下载包名按北京时间显示，避免文件名包含冒号。 */
 export function archiveBatchTimestamp(date: Date): string {
   const parts = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai',
@@ -169,7 +183,7 @@ export function archiveBatchTimestamp(date: Date): string {
   }).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((item) => item.type === type)?.value ?? '';
-  return `${part('year')}${part('month')}${part('day')}${part('hour')}${part('minute')}`;
+  return [part('year'), part('month'), part('day')].join('-') + '_' + part('hour') + '-' + part('minute');
 }
 
 export function archiveBatchFileName(date: Date): string {

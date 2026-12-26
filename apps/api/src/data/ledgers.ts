@@ -11,7 +11,7 @@
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { archiveFolderCodeOfId } from './archive-catalog.ts';
-import { archiveVisibilitySql } from './archive-files.ts';
+import { archiveVisibilitySql, type ArchiveViewer } from './archive-files.ts';
 import { LIDA_LEDGER_CARDS } from './archive-tree.ts';
 import { dailyRecordSubTypeLabel } from './daily-records-catalog.ts';
 import { aggregateNonconformityLedger } from './ledger-nonconformity.ts';
@@ -234,12 +234,14 @@ export interface LedgerSummary {
   readonly groupCode?: string;
   readonly subTypes: readonly LedgerSubType[];
   readonly recordCount: number;
+  readonly approvedCount?: number;
   readonly fileCount: number;
   readonly latestUpdatedAt: Date | null;
   readonly downloadCount: number;
 }
 
 interface RecordAggregateRow {
+  approved: number;
   group_code: string;
   sub_type: string;
   count: number;
@@ -270,16 +272,16 @@ function toNumber(value: string | number): number {
 
 /**
  * 33 张台账卡片：纳入记录数、当前用户可见文件数、最近更新、下载量。
- * `canSeeInternal` 由路由按当前用户是否有 `project.record.view` 计算，
- * 与 F-44 的文件可见性判断共用同一套口径。
+ * 与资料库共用项目内部和指定单位的文件可见范围。
  */
 export async function listLedgerSummaries(
   db: Db,
   scope: ProjectScope,
-  canSeeInternal: boolean,
+  viewer: ArchiveViewer,
 ): Promise<readonly LedgerSummary[]> {
   const recordsResult = await db.query<RecordAggregateRow>(
-    `SELECT d.group_code, d.sub_type, count(*)::int AS count, max(d.updated_at) AS latest
+    `SELECT d.group_code, d.sub_type, count(*)::int AS count,
+            COUNT(*) FILTER (WHERE d.status = 'approved')::int AS approved, max(d.updated_at) AS latest
      FROM daily_records d
      WHERE d.tenant_id = $1 AND d.project_id = $2
        AND d.status = ANY($3::text[])
@@ -288,7 +290,7 @@ export async function listLedgerSummaries(
   );
 
   const ledgerFolderCodes = LEDGER_DEFINITIONS.map((definition) => definition.folderCode);
-  const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', '$4', viewer);
   const filesResult = await db.query<FileAggregateRow>(
     `SELECT df.folder_code, count(*)::int AS count,
             COALESCE(sum(df.download_count), 0)::bigint AS downloads,
@@ -361,6 +363,9 @@ export async function listLedgerSummaries(
         : {}),
       subTypes: definition.subTypes,
       recordCount,
+      ...(source.kind === 'records'
+        ? { approvedCount: recordRows.reduce((sum, row) => sum + row.approved, 0) }
+        : {}),
       fileCount: fileRow?.count ?? 0,
       latestUpdatedAt: latestOf(recordLatest, fileRow?.latest ?? null),
       downloadCount: (exportRow?.count ?? 0) + toNumber(fileRow?.downloads ?? 0),
@@ -368,7 +373,45 @@ export async function listLedgerSummaries(
   });
 }
 
+export interface LedgerPhoto {
+  id: string;
+  field: string | null;
+  eventId: string | null;
+}
+
+/** 仅在台账当前页取预览标识。读取图片仍走记录或事件本身的鉴权接口。 */
+export async function listLedgerPhotos(
+  db: Db, scope: ProjectScope, ids: string[], permissions: readonly string[],
+) {
+  const photos = new Map<string, LedgerPhoto[]>();
+  const records = permissions.includes('project.record.view');
+  const events = permissions.includes('project.event.view');
+  if (!ids.length || (!records && !events)) return photos;
+  const result = await db.query<LedgerPhoto & { record_id: string }>(
+    `SELECT daily_record_id AS record_id, id, field_code AS field, NULL::uuid AS "eventId", created_at
+       FROM record_attachments
+      WHERE $4::boolean AND tenant_id=$1 AND project_id=$2 AND daily_record_id=ANY($3::uuid[])
+        AND notice_contact_form_id IS NULL AND claimed_at IS NOT NULL AND payment_inactive IS NULL
+        AND mime_type IN ('image/jpeg','image/png')
+      UNION ALL
+     SELECT e.source_record_id, a.id, NULL, e.id, a.created_at
+       FROM project_events e JOIN project_event_attachments a
+         ON a.tenant_id=e.tenant_id AND a.project_id=e.project_id AND a.event_id=e.id
+      WHERE $5::boolean AND e.tenant_id=$1 AND e.project_id=$2 AND e.source_record_id=ANY($3::uuid[])
+        AND NOT e.ledger_void AND a.mime_type IN ('image/jpeg','image/png')
+      ORDER BY created_at, id`,
+    [scope.tenantId, scope.projectId, ids, records, events],
+  );
+  for (const { record_id, id, field, eventId } of result.rows) {
+    const group = photos.get(record_id) ?? [];
+    group.push({ id, field, eventId });
+    photos.set(record_id, group);
+  }
+  return photos;
+}
+
 export interface LedgerRecord {
+  readonly contractName?: string;
   readonly id: string;
   readonly groupCode: string;
   readonly subType: string;
@@ -376,12 +419,14 @@ export interface LedgerRecord {
   readonly content: Readonly<Record<string, unknown>>;
   readonly summary: string;
   readonly status: LedgerRecordStatus;
+  readonly createdByUserId: string;
   readonly createdByName: string;
   readonly submittedAt: Date | null;
   readonly decidedAt: Date | null;
 }
 
 interface LedgerRecordRow {
+  contract_name: string | null;
   id: string;
   group_code: string;
   sub_type: string;
@@ -389,12 +434,14 @@ interface LedgerRecordRow {
   content: unknown;
   summary: string;
   status: LedgerRecordStatus;
+  created_by_user_id: string;
   created_by_name: string;
   submitted_at: Date | null;
   decided_at: Date | null;
 }
 
 export interface ListLedgerRecordsFilter {
+  readonly includeContractName?: boolean;
   readonly subType?: string;
   readonly from?: string;
   readonly to?: string;
@@ -455,9 +502,16 @@ export async function listLedgerRecords(
 
   const offset = (filter.page - 1) * filter.pageSize;
   const listParams = [...params, filter.pageSize, offset];
+  const contractName = filter.includeContractName && source.subTypes.includes('construction_payment')
+    ? `(SELECT df.original_name FROM document_files df
+         WHERE df.tenant_id=d.tenant_id AND df.project_id=d.project_id AND df.folder_code='f17'
+           AND df.publication IN ('internal','public') AND df.id=CASE
+             WHEN d.content->>'contractFileId' ~* '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$'
+             THEN (d.content->>'contractFileId')::uuid END)`
+    : 'NULL';
   const result = await db.query<LedgerRecordRow>(
-    `SELECT d.id, d.group_code, d.sub_type, d.record_date, d.content, d.summary, d.status,
-            u.display_name AS created_by_name, d.submitted_at, d.decided_at
+    `SELECT ${contractName} AS contract_name, d.id, d.group_code, d.sub_type, d.record_date, d.content, d.summary, d.status,
+            d.created_by_user_id, u.display_name AS created_by_name, d.submitted_at, d.decided_at
      FROM daily_records d
      INNER JOIN users u ON u.id = d.created_by_user_id
      WHERE ${where}
@@ -469,6 +523,7 @@ export async function listLedgerRecords(
   return {
     items: result.rows.map((row) => ({
       id: row.id,
+      ...(row.contract_name ? { contractName: row.contract_name } : {}),
       groupCode: row.group_code,
       subType: row.sub_type,
       recordDate: row.record_date,
@@ -478,6 +533,7 @@ export async function listLedgerRecords(
           : {},
       summary: row.summary,
       status: row.status,
+      createdByUserId: row.created_by_user_id,
       createdByName: row.created_by_name,
       submittedAt: row.submitted_at,
       decidedAt: row.decided_at,
@@ -492,7 +548,7 @@ export async function recordLedgerExport(
   scope: ProjectScope,
   definition: LedgerDefinition,
   exportedByUserId: string,
-  canSeeInternal: boolean,
+  viewer: ArchiveViewer,
 ): Promise<number> {
   return db.transaction(async (tx) => {
     await tx.query(
@@ -508,7 +564,7 @@ export async function recordLedgerExport(
       [scope.tenantId, scope.projectId, definition.code],
     );
 
-    const visibility = archiveVisibilitySql('df', '$4', canSeeInternal);
+    const visibility = archiveVisibilitySql('df', '$4', viewer);
     const fileDownloads = await tx.query<{ downloads: string | number }>(
       `SELECT COALESCE(sum(df.download_count), 0)::bigint AS downloads
        FROM document_files df

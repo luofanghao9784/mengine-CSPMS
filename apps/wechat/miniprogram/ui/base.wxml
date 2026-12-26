@@ -1,0 +1,74 @@
+<template name="siteBackdrop">
+  <view class="site-backdrop" aria-hidden="true">
+    <image class="site-cover" src="/assets/site-cover.jpg" mode="aspectFill" aria-hidden="true"/>
+  </view>
+</template>
+<template name="loadMore">
+  <view wx:if="{{shown < total}}" class="ly-more" role="button" aria-busy="{{loading}}"
+    aria-disabled="{{loading}}" hover-class="{{loading ? 'none' : 'pressed'}}" hover-stay-time="80" bindtap="onReachBottom">
+    <template wx:if="{{loading}}" is="loading" data="{{label:'正在加载…'}}"/>
+    <block wx:elif="{{failed}}">没加载出来，点一下重试</block>
+    <block wx:else>加载更多<text class="ly-sub">{{shown}} / {{total}}</text></block>
+  </view>
+</template>
+<template name="rows">
+  <view wx:if="{{rows.length}}" class="ly-cells ly-reveal">
+    <view wx:if="{{title}}" class="ly-heading">{{title}}<text wx:if="{{!more}}" class="ly-meta">{{rows.length}} {{unit || '份'}}</text></view>
+    <view wx:for="{{rows}}" wx:key="key" class="ly-cell" hover-class="pressed" role="button"
+      data-id="{{item.id}}" data-edit="{{item.edit}}" data-notice="{{item.notice}}" hover-stay-time="80" bindtap="openCell">
+      <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png"/>
+      <view class="ly-cell__main">
+        <view class="grow">
+          <view class="ly-cell__title">{{item.title}}</view>
+          <view wx:if="{{item.subtitle}}" class="ly-sub">{{item.subtitle}}</view>
+        </view>
+        <text class="ly-cell__value {{item.tone}}">{{item.value}}</text><view class="ly-chev"/>
+      </view>
+    </view>
+    <template wx:if="{{more && !skipMore}}" is="loadMore" data="{{shown,total,loading,failed}}"/>
+  </view>
+</template>
+<template name="empty">
+  <view class="ly-empty">
+    <view class="ly-empty__title">{{title}}</view>
+    <view wx:if="{{note}}" class="ly-sub">{{note}}</view>
+  </view>
+</template>
+<template name="counts">
+  <view class="ly-counts">
+    <view wx:for="{{counts}}" wx:key="label" class="ly-count {{filter === item.label ? 'selected' : ''}}"
+      data-label="{{item.label}}" hover-class="pressed" hover-stay-time="80" bindtap="filterStatus" role="button" aria-pressed="{{filter === item.label}}"
+      aria-label="{{item.label}}，{{item.n === '—' ? '待更新' : item.n + ' 份'}}">
+      <view class="ly-number {{item.n === 0 || item.n === '—' ? 'muted' : item.red ? 'red' : ''}}">{{item.n}}</view>
+      <view class="ly-count__label">{{item.label}}</view>
+    </view>
+  </view>
+</template>
+
+<template name="notice">
+  <view class="ly-notice {{tone || 'blue'}}" role="{{tone === 'red' ? 'alert' : 'status'}}">
+    <view class="ly-notice__icon" aria-hidden="true">{{tone === 'red' || tone === 'amber' ? '!' : 'i'}}</view>
+    <view class="ly-notice__body">
+      <view class="ly-notice__title">{{title}}</view>
+      <view wx:if="{{detail}}" class="ly-notice__detail">{{detail}}</view>
+    </view>
+    <view wx:if="{{action}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="{{action}}">{{actionText || '重试'}}</view>
+  </view>
+</template>
+<template name="loading">
+  <view class="ly-loading" role="status" aria-busy="true" aria-label="{{label || '正在加载'}}">
+    <image src="/assets/brand-blue.png" class="ly-loader" aria-hidden="true"/>
+    <text wx:if="{{!compact}}">{{label || '正在加载'}}</text>
+  </view>
+</template>
+<template name="loadState">
+  <template wx:if="{{loading}}" is="loading"/>
+  <template wx:elif="{{error}}" is="notice" data="{{tone:'red',title:'加载失败',detail:error,action:'retry'}}"/>
+</template>
+<template name="recordList">
+  <block wx:for="{{sections}}" wx:key="title">
+    <template is="rows" data="{{title:item.title,rows:item.rows,theme,more,skipMore:index !== sections.length - 1,shown,total,loading,failed}}"/>
+  </block>
+  <template wx:if="{{!more || !sections.length || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
+  <template wx:if="{{!sections.length && !loading && !error}}" is="empty" data="{{title:empty}}"/>
+</template>

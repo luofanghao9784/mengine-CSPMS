@@ -1,10 +1,14 @@
+export type SearchSource = "project" | "company" | "platform"
+
 export interface SearchFileItem {
+  readonly source: SearchSource
   readonly id: string
   readonly fileName: string
   readonly extension: string
   readonly folderCode: string
   readonly folderName: string
-  readonly publication: "public" | "internal"
+  readonly excerpt?: string | null
+  readonly publication: "specific" | "public" | "internal" | "kb_normal" | "kb_internal" | "kb_public" | "kb_company"
   readonly uploadedByName: string
   readonly uploadedAt: string
   readonly downloadCount: number
@@ -19,6 +23,7 @@ export interface SearchFilesList {
 
 export interface SearchFilesParams {
   readonly projectId: string
+  readonly scope?: SearchSource | "all"
   readonly q: string
   readonly page: number
   readonly pageSize: number
@@ -35,5 +40,5 @@ export type SearchBlobResult =
 
 export interface SearchApi {
   searchFiles(params: SearchFilesParams): Promise<SearchResult<SearchFilesList>>
-  download(projectId: string, fileId: string): Promise<SearchBlobResult>
+  download(projectId: string, fileId: string, source?: SearchSource): Promise<SearchBlobResult>
 }

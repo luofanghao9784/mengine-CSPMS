@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -240,9 +241,10 @@ describe("F-90-6 平台建设单位账号页", () => {
     expect(screen.getByText(TENANT_A.name)).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "旧联系人" })).not.toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "旧联系方式" })).not.toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole("button", { name: "使用说明" }))
     expect(screen.getByText("按所属公司维护建设单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "新增建设单位" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(openActions().getByRole("button", { name: "编辑" })).toBeInTheDocument()
   })
 
   it("新建建设单位未选所属公司时提示必填且不提交", async () => {
@@ -285,12 +287,12 @@ describe("F-90-6 平台建设单位账号页", () => {
       expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
     })
     const projectA = await form.findByRole("checkbox", {
-      name: "关联项目 测试-项目甲（测试）（PRJ-甲）",
+      name: "关联项目 测试-项目甲（测试）",
     })
     await user.click(projectA)
     expect(projectA).toBeChecked()
     const contactProjectA = form.getByRole("checkbox", {
-      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+      name: "首联系人项目 测试-项目甲（测试）",
     })
     await user.click(contactProjectA)
     expect(contactProjectA).toBeChecked()
@@ -301,15 +303,15 @@ describe("F-90-6 平台建设单位账号页", () => {
       expect(fake.listProjectOptions).toHaveBeenLastCalledWith(TENANT_B.id)
     })
     // 乙公司的候选请求仍在进行，甲公司的项目与首联系人勾选已不可见。
-    expect(form.queryByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
-    expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(form.queryByLabelText("关联项目 测试-项目甲（测试）")).not.toBeInTheDocument()
+    expect(form.queryByLabelText("首联系人项目 测试-项目甲（测试）")).not.toBeInTheDocument()
     expect(form.getByText("正在加载当前公司项目…")).toBeInTheDocument()
 
     await act(async () => {
       resolveTenantBProjects({ ok: true, data: [PROJECT_B] })
     })
     const projectB = await form.findByRole("checkbox", {
-      name: "关联项目 测试-项目乙（测试）（PRJ-乙）",
+      name: "关联项目 测试-项目乙（测试）",
     })
     expect(projectB).not.toBeChecked()
     expect(form.getAllByRole("checkbox", { name: /^关联项目 /u })).toEqual([projectB])
@@ -335,11 +337,11 @@ describe("F-90-6 平台建设单位账号页", () => {
     // 先勾选甲公司的单位项目和首联系人项目，再验证切换后的提交参数。
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_A.name }))
-    await user.click(await form.findByLabelText("关联项目 测试-项目甲（测试）（PRJ-甲）"))
-    await user.click(form.getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）" }))
+    await user.click(await form.findByLabelText("关联项目 测试-项目甲（测试）"))
+    await user.click(form.getByRole("checkbox", { name: "首联系人项目 测试-项目甲（测试）" }))
     await user.click(company)
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
-    await form.findByLabelText("关联项目 测试-项目乙（测试）（PRJ-乙）")
+    await form.findByLabelText("关联项目 测试-项目乙（测试）")
 
     await user.click(form.getByText("保存", { selector: "button" }))
     await waitFor(() => {
@@ -383,6 +385,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     render(<PlatformContractorPage api={fake.api} tenantsApi={createTenantsApi()} />)
 
     expect(screen.getByRole("heading", { level: 2, name: "施工单位" })).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole("button", { name: "使用说明" }))
     expect(screen.getByText("按所属公司维护施工单位资料与联系人账号；项目授权只能选择所属公司已有项目。")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "新增施工单位" })).toBeInTheDocument()
     await screen.findByText(CONTRACTOR_ROW.name)
@@ -406,7 +409,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "新增施工单位" }))
     const dialog = await screen.findByRole("dialog", { name: "新增施工单位" })
-    expect(within(dialog).queryByRole("checkbox", { name: "首联系人访问位 首页" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("checkbox", { name: "首联系人访问权限 首页" })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("combobox", { name: "地区 省级" })).not.toBeInTheDocument()
   })
 
@@ -445,7 +448,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     expect(form.getByRole("button", { name: "保存" })).toBeDisabled()
     await user.click(retry)
     expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_B.id], [TENANT_B.id]])
-    await form.findByRole("checkbox", { name: "关联项目 测试-项目乙（测试）（PRJ-乙）" })
+    await form.findByRole("checkbox", { name: "关联项目 测试-项目乙（测试）" })
   })
 
   it("新建施工单位候选成功返回空列表时显示两个项目区的空态", async () => {
@@ -485,7 +488,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     await user.click(await screen.findByRole("option", { name: TENANT_B.name }))
     await user.click(await form.findByRole("button", { name: "重试" }))
 
-    const projectLabel = "测试-项目乙（测试）（PRJ-乙）"
+    const projectLabel = "测试-项目乙（测试）"
     const projectB = await form.findByRole("checkbox", { name: `关联项目 ${projectLabel}` })
     expect(form.queryByRole("checkbox", { name: `首联系人项目 ${projectLabel}` })).not.toBeInTheDocument()
     await user.click(projectB)
@@ -520,7 +523,8 @@ describe("F-90-6 平台施工单位账号页", () => {
     await user.click(within(deactivate).getByRole("button", { name: "确认停用" }))
     expect(fake.update).toHaveBeenCalledWith(CONTRACTOR_ROW.id, "contractor", { isActive: false }, TENANT_A.id)
 
-    await user.click(await screen.findByRole("button", { name: "删除" }))
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     const remove = await screen.findByRole("dialog", { name: "删除参建单位？" })
     expect(fake.remove).not.toHaveBeenCalled()
     await user.click(within(remove).getByRole("button", { name: "确认删除" }))
@@ -536,7 +540,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     const panel = within(await screen.findByRole("region", { name: `${CONTRACTOR_ROW.name} 的联系人账号` }))
     expect(fake.detail).toHaveBeenCalledWith(CONTRACTOR_ROW.id, "contractor", TENANT_A.id)
     expect(panel.getByRole("cell", { name: ACCOUNT.phoneMasked ?? "" })).toBeInTheDocument()
-    expect(panel.getByRole("button", { name: "重置口令" })).toBeInTheDocument()
+    expect(openActions(panel).getByRole("button", { name: "重置口令" })).toBeInTheDocument()
 
     await user.click(panel.getByRole("button", { name: "新增联系人" }))
     const add = within(await screen.findByRole("dialog", { name: "新增联系人" }))
@@ -555,7 +559,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     )
     await user.click(await screen.findByRole("button", { name: "我已记录" }))
 
-    await user.click(panel.getByRole("button", { name: "编辑" }))
+    await user.click(openActions(panel).getByRole("button", { name: "编辑" }))
     const edit = within(await screen.findByRole("dialog", { name: "编辑联系人" }))
     await user.click(await edit.findByRole("checkbox", { name: /测试-项目甲/u }))
     await user.click(edit.getByRole("button", { name: "保存" }))
@@ -571,7 +575,7 @@ describe("F-90-6 平台施工单位账号页", () => {
     await user.click(await screen.findByRole("button", { name: "联系人" }))
     const panel = within(await screen.findByRole("region", { name: `${CONTRACTOR_ROW.name} 的联系人账号` }))
 
-    await user.click(panel.getByRole("button", { name: "停用" }))
+    await user.click(openActions(panel).getByRole("button", { name: "停用" }))
     const deactivate = within(await screen.findByRole("dialog", { name: "停用联系人？" }))
     expect(fake.setContactActive).not.toHaveBeenCalled()
     await user.click(deactivate.getByRole("button", { name: "确认停用" }))
@@ -579,7 +583,7 @@ describe("F-90-6 平台施工单位账号页", () => {
       CONTRACTOR_ROW.id, "contractor", ACCOUNT.memberId, false, TENANT_A.id,
     )
 
-    await user.click(panel.getByRole("button", { name: "删除" }))
+    await user.click(openActions(panel).getByRole("button", { name: "删除" }))
     const remove = within(await screen.findByRole("dialog", { name: "删除联系人账号？" }))
     expect(fake.deleteContact).not.toHaveBeenCalled()
     await user.click(remove.getByRole("button", { name: "确认删除" }))
@@ -896,7 +900,7 @@ describe("F-90-3b 平台建设与施工单位编辑和重置口令", () => {
       render(<Page tenantsApi={createTenantsApi()} />)
       expect(await screen.findByText(first.name)).toBeInTheDocument()
       const row = await screen.findByRole("row", { name: new RegExp(second.name, "u") })
-      await user.click(within(row).getByRole("button", { name: "编辑" }))
+      await user.click(openActions(within(row)).getByRole("button", { name: "编辑" }))
       const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
       const tenant = dialog.getByRole("textbox", { name: "所属公司" })
       expect(tenant).toHaveValue(TENANT_B.name)
@@ -928,7 +932,7 @@ describe("F-90-3b 平台建设与施工单位编辑和重置口令", () => {
 
       await user.click(within(updatedRow).getByRole("button", { name: "联系人" }))
       const panel = within(await screen.findByRole("region", { name: `${updatedName} 的联系人账号` }))
-      await user.click(panel.getByRole("button", { name: "重置口令" }))
+      await user.click(openActions(panel).getByRole("button", { name: "重置口令" }))
       const confirm = within(await screen.findByRole("dialog", { name: "重置联系人口令？" }))
       expect(confirm.getByText(/旧口令与现有登录会立即失效/u)).toBeInTheDocument()
       expect(fetchMock.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0)
@@ -1036,7 +1040,8 @@ describe("平台建设单位编辑按详情快照提交变更", () => {
     vi.stubGlobal("fetch", fetchMock)
     try {
       render(<PlatformOwnerPage tenantsApi={createTenantsApi()} />)
-      await user.click(await screen.findByRole("button", { name: "编辑" }))
+      await screen.findByRole("button", { name: "更多操作" })
+      await user.click(openActions().getByRole("button", { name: "编辑" }))
       const dialogName = "编辑参建单位"
       const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
       const projectLabel = (project: CompanyProjectOption) => `关联项目 ${formatCompanyProjectOption(project)}`

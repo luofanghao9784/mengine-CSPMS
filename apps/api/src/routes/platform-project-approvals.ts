@@ -4,76 +4,82 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { recordProjectFee } from '../data/project-fees.ts';
+import { PROJECT_COST_MAX_CENTS } from '../data/projects.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import {
-  PLATFORM_APPROVAL_QUEUES,
-  PLATFORM_QUEUE_STATUS,
   findPlatformProjectDetail,
   listPlatformProjects,
-  type PlatformApprovalQueue,
   type PlatformProjectListItem,
 } from '../data/platform-project-approvals.ts';
-import { platformAdminScopeOf, type PlatformAdminScope } from '../data/platform-scope.ts';
+import type { PlatformWriteScope } from '../data/platform-system.ts';
+import { platformAdminScopeOf } from '../data/platform-scope.ts';
 import {
   ProjectStatusError,
   PROJECT_STATUS_ERROR_CODES,
-  transitionProjectStatusAsPlatform,
 } from '../data/project-status.ts';
 import { findUserById } from '../data/users.ts';
 import type { ProjectStatus } from '../data/types.ts';
 import { ERROR_CODES, type ErrorCode, buildErrorBody } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 
-export interface PlatformProjectApprovalRoutesDeps {
+export interface PlatformProjectBillingRoutesDeps {
   readonly db: Db | null;
   readonly logger: AppLogger;
 }
 
 const STATUS_VALUES = [
-  'pending_approval',
-  'negotiating',
   'in_progress',
   'closing',
   'closed',
 ] as const satisfies readonly ProjectStatus[];
 
 const listQuerySchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  tenantId: z.string().uuid().optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(10),
-});
-
-const queueQuerySchema = listQuerySchema.extend({
-  queue: z.enum(PLATFORM_APPROVAL_QUEUES),
 });
 
 const projectsQuerySchema = listQuerySchema.extend({
   status: z.enum(STATUS_VALUES).optional(),
 });
 
-const decisionBodySchema = z
-  .object({
-    queue: z.enum(PLATFORM_APPROVAL_QUEUES),
-    action: z.enum(['approve', 'negotiate']),
-  })
-  .strict();
+const amount = z.number().int().min(0).max(PROJECT_COST_MAX_CENTS);
+const entryFields = {
+  reviewVersion: z.string().uuid(),
+  note: z.string().trim().min(1).max(300),
+};
+const calendarDate = z.iso.date().refine((date) => !date.startsWith('0000'));
+const movementFields = {
+  ...entryFields,
+  amount: amount.positive(),
+  occurredOn: calendarDate,
+};
+const feeBody = z.discriminatedUnion('kind', [
+  z.object({
+    ...entryFields,
+    kind: z.literal('billing'),
+    approvedCost: amount.optional(),
+    amount: amount.nullable().optional(),
+    feePerDay: amount.nullable().optional(),
+    terms: z.array(z.object({ dueDate: calendarDate, amount: amount.positive() }).strict()).max(120).optional(),
+  }).strict(),
+  z.object({
+    ...entryFields,
+    kind: z.literal('contact'),
+    revision: z.uuid().nullable(),
+    asOf: calendarDate,
+    reviewOn: calendarDate.optional(),
+    promise: z.object({ on: calendarDate, amount: amount.positive() }).strict().optional(),
+    withdrawPromise: z.literal(true).optional(),
+  }).strict(),
+  z.object({ ...movementFields, kind: z.literal('receipt') }).strict(),
+  z.object({ ...movementFields, kind: z.literal('refund'), refundOf: z.string().uuid().nullable() }).strict(),
+]);
 
 const projectIdParamSchema = z.object({ projectId: z.string().uuid() });
-
-/** 队列 + 动作 → 目标状态；`null` 表示该组合暂不支持（保持占位，见 PC-7）。 */
-const QUEUE_ACTIONS: Readonly<
-  Record<PlatformApprovalQueue, Readonly<Partial<Record<'approve' | 'negotiate', ProjectStatus | null>>>>
-> = {
-  new: { approve: 'in_progress', negotiate: 'negotiating' },
-  price: { approve: 'in_progress', negotiate: null },
-  close: { approve: 'closed' },
-};
-
-const DECISION_REASONS: Readonly<Record<PlatformApprovalQueue, Readonly<Record<string, string>>>> = {
-  new: { approve: '平台审批：同意新增项目申请', negotiate: '平台审批：新增项目申请转商议' },
-  price: { approve: '平台审批：同意价格商议申请' },
-  close: { approve: '平台审批：同意项目结束申请' },
-};
 
 function databaseUnavailable(reply: FastifyReply, requestId: string): void {
   reply
@@ -100,6 +106,13 @@ function serializeListItem(item: PlatformProjectListItem) {
     id: item.id,
     tenantId: item.tenantId,
     tenantName: item.tenantName,
+    tenantActive: item.tenantActive,
+    canSettle: item.canSettle,
+    priceReviewRequired: item.priceReviewRequired,
+    approvedCost: item.approvedCost,
+    feePerDay: item.feePerDay,
+    collectedFee: item.collectedFee,
+    reviewVersion: item.reviewVersion,
     code: item.code,
     name: item.name,
     status: item.status,
@@ -123,8 +136,8 @@ function serializeListItem(item: PlatformProjectListItem) {
 async function resolvePlatformAdminScope(
   request: FastifyRequest,
   reply: FastifyReply,
-  deps: PlatformProjectApprovalRoutesDeps,
-): Promise<PlatformAdminScope | null> {
+  deps: PlatformProjectBillingRoutesDeps,
+): Promise<PlatformWriteScope | null> {
   if (request.session === undefined) {
     return null;
   }
@@ -153,10 +166,10 @@ async function resolvePlatformAdminScope(
     sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权访问');
     return null;
   }
-  return scope;
+  return { ...scope, tokenVersion: request.session.tokenVersion };
 }
 
-function handleTransitionError(error: unknown, reply: FastifyReply, requestId: string): boolean {
+function handleFeeError(error: unknown, reply: FastifyReply, requestId: string): boolean {
   if (!(error instanceof ProjectStatusError)) {
     return false;
   }
@@ -164,16 +177,13 @@ function handleTransitionError(error: unknown, reply: FastifyReply, requestId: s
     case PROJECT_STATUS_ERROR_CODES.projectNotFound:
       sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
       return true;
-    case PROJECT_STATUS_ERROR_CODES.transitionNotAllowed:
-      sendError(reply, requestId, 409, ERROR_CODES.projectTransitionNotAllowed, '不允许的状态转换');
-      return true;
     case PROJECT_STATUS_ERROR_CODES.staleStatus:
       sendError(
         reply,
         requestId,
         409,
         ERROR_CODES.projectTransitionNotAllowed,
-        '项目当前状态已变化，请刷新后重试',
+        error.message,
       );
       return true;
     case PROJECT_STATUS_ERROR_CODES.permissionDenied:
@@ -184,131 +194,33 @@ function handleTransitionError(error: unknown, reply: FastifyReply, requestId: s
   }
 }
 
-/**
- * F-89 平台项目审批队列与全系统项目管理。
- *
- * 全部接口服务端强制 `users.is_platform_admin`（声明 + 处理函数复核）；
- * 审批动作统一走 `transitionProjectStatusAsPlatform`，状态与事件只按
- * `project_status_transitions` 转换表写入，不硬改 status。
- */
-export function registerPlatformProjectApprovalRoutes(
+/** 平台只查看收费所需的项目信息和登记费用，状态操作由公司端办理。 */
+export function registerPlatformProjectBillingRoutes(
   app: FastifyInstance,
-  deps: PlatformProjectApprovalRoutesDeps,
+  deps: PlatformProjectBillingRoutesDeps,
 ): void {
-  app.get(
-    '/platform/project-approvals',
-    { config: { access: { platformAdmin: true } } },
-    async (request, reply) => {
-      const scope = await resolvePlatformAdminScope(request, reply, deps);
-      if (scope === null) return;
-      const db = deps.db;
-      if (db === null) return;
-
-      const parsed = queueQuerySchema.safeParse(request.query);
-      if (!parsed.success) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
-        return;
-      }
-      const queue = parsed.data.queue;
-
-      try {
-        const result = await listPlatformProjects(db, scope, {
-          page: parsed.data.page,
-          pageSize: parsed.data.pageSize,
-          status: PLATFORM_QUEUE_STATUS[queue],
-        });
-        reply.type('application/json; charset=utf-8').send({
-          queue,
-          items: result.items.map(serializeListItem),
-          total: result.total,
-          page: parsed.data.page,
-          pageSize: parsed.data.pageSize,
-        });
-      } catch (error) {
-        if (isDbUnavailableError(error)) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'database query failed',
-          );
-          databaseUnavailable(reply, request.id);
-          return;
-        }
-        throw error;
-      }
-    },
-  );
-
   app.post(
-    '/platform/project-approvals/:projectId/decision',
+    '/platform/projects/:projectId/fees',
     { config: { access: { platformAdmin: true } } },
     async (request, reply) => {
       const scope = await resolvePlatformAdminScope(request, reply, deps);
-      if (scope === null) return;
-      const db = deps.db;
-      if (db === null) return;
-
-      const parsedParam = projectIdParamSchema.safeParse(request.params);
-      const parsedBody = decisionBodySchema.safeParse(request.body);
-      if (!parsedParam.success || !parsedBody.success) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请求不合法');
-        return;
-      }
-
-      const { queue, action } = parsedBody.data;
-      const target = QUEUE_ACTIONS[queue][action];
-      if (target === undefined) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '该队列不支持此操作');
-        return;
-      }
-      if (target === null) {
-        // 立达价格商议队列的「商议」在商议中阶段如何流转未采集（PC-7），不自创状态机。
-        sendError(
-          reply,
-          request.id,
-          409,
-          ERROR_CODES.projectTransitionNotAllowed,
-          '「商议」在商议中阶段的流转规格待核（PC-7），当前不改变项目状态',
-        );
-        return;
-      }
-
-      const reason = DECISION_REASONS[queue][action];
-      if (reason === undefined) {
-        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '该队列不支持此操作');
+      if (!scope || !deps.db) return;
+      const param = projectIdParamSchema.safeParse(request.params);
+      const body = feeBody.safeParse(request.body);
+      if (!param.success || !body.success ||
+          (body.data.kind === 'contact' && (body.data.promise || body.data.withdrawPromise) &&
+            (!body.data.reviewOn || (body.data.promise && body.data.withdrawPromise))) ||
+          (body.data.kind === 'billing' && body.data.terms === undefined &&
+           body.data.approvedCost === undefined && body.data.amount == null && body.data.feePerDay == null)) {
+        sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '请核对费用和登记说明');
         return;
       }
       try {
-        const { project, event } = await transitionProjectStatusAsPlatform(db, scope, {
-          projectId: parsedParam.data.projectId,
-          toStatus: target,
-          expectedFromStatus: PLATFORM_QUEUE_STATUS[queue],
-          reason,
-        });
-        reply.type('application/json; charset=utf-8').send({
-          project: {
-            id: project.id,
-            tenantId: project.tenantId,
-            code: project.code,
-            name: project.name,
-            status: project.status,
-          },
-          event: {
-            id: event.id,
-            fromStatus: event.fromStatus,
-            toStatus: event.toStatus,
-            actorUserId: event.actorUserId,
-            actorScope: event.actorScope,
-            reason: event.reason,
-            at: event.at.toISOString(),
-          },
-        });
+        await recordProjectFee(deps.db, scope, param.data.projectId, body.data);
+        reply.send({ saved: true });
       } catch (error) {
-        if (handleTransitionError(error, reply, request.id)) return;
+        if (handleFeeError(error, reply, request.id)) return;
         if (isDbUnavailableError(error)) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'database query failed',
-          );
           databaseUnavailable(reply, request.id);
           return;
         }
@@ -331,9 +243,7 @@ export function registerPlatformProjectApprovalRoutes(
 
     try {
       const result = await listPlatformProjects(db, scope, {
-        page: parsed.data.page,
-        pageSize: parsed.data.pageSize,
-        status: parsed.data.status,
+        ...parsed.data,
       });
       reply.type('application/json; charset=utf-8').send({
         items: result.items.map(serializeListItem),
@@ -370,13 +280,18 @@ export function registerPlatformProjectApprovalRoutes(
       }
 
       try {
-        const detail = await findPlatformProjectDetail(db, scope, parsed.data.projectId);
+        const detail = await db.transaction(async (tx) => {
+          await tx.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+          return findPlatformProjectDetail(tx, scope, parsed.data.projectId);
+        });
         if (detail === null) {
           sendError(reply, request.id, 404, ERROR_CODES.projectNotFound, '项目不存在');
           return;
         }
         reply.type('application/json; charset=utf-8').send({
           ...serializeListItem(detail),
+          fees: detail.fees,
+          account: detail.account,
           events: detail.events.map((event) => ({
             id: event.id,
             fromStatus: event.fromStatus,

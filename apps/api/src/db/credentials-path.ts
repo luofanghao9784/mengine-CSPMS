@@ -68,7 +68,7 @@ export function assertCredentialsFileOutsideRepo(
     }
   }
 
-  if (isPathInsideRepository(repoRoot, realTarget)) {
+  if (isPathInsideRepository(fs.realpathSync.native(repoRoot), realTarget)) {
     throw new CredentialsPathError('凭据文件必须写在仓库目录之外');
   }
 

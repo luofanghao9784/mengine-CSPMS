@@ -3,7 +3,15 @@ import type { Db } from './db.ts';
 
 export type WorkerGender = 'male' | 'female';
 
+interface WorkerPeriod {
+  projectName: string;
+  enteredOn: string;
+  leftOn: string;
+}
+
 export interface ConstructionWorkerRecord {
+  readonly previousProjects: WorkerPeriod[];
+  readonly onSite: boolean;
   readonly id: string;
   readonly tenantId: string;
   readonly name: string;
@@ -46,6 +54,9 @@ export interface ConstructionWorkerInput {
 
 export interface ConstructionWorkerListQuery {
   readonly name?: string;
+  readonly projectId?: string;
+  readonly partyId?: string;
+  readonly onSite?: boolean;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -75,13 +86,27 @@ interface ConstructionWorkerRow {
   updated_at: Date;
   party_name: string | null;
   project_name: string | null;
+  previous_projects: WorkerPeriod[];
+  on_site: boolean;
 }
+
+export const WORKER_ON_SITE = `w.project_id IS NOT NULL
+  AND COALESCE(w.entry_time, (w.created_at AT TIME ZONE 'Asia/Shanghai')::date) <= (now() AT TIME ZONE 'Asia/Shanghai')::date
+  AND (w.screen_time IS NULL OR w.screen_time > (now() AT TIME ZONE 'Asia/Shanghai')::date)`;
 
 const WORKER_SELECT = `SELECT w.id, w.tenant_id, w.name, w.gender, w.id_card_last6, w.hometown,
          w.entry_time, w.screen_time, w.tel, w.party_id, w.project_id, w.position,
          w.is_migrant_worker, w.is_unpaid_wages, w.is_sign_a_contract,
          w.created_at, w.updated_at,
-         p.name AS party_name, pr.name AS project_name
+         p.name AS party_name, pr.name AS project_name, (${WORKER_ON_SITE}) AS on_site,
+         COALESCE((
+           SELECT json_agg(json_build_object(
+             'projectName', old.name, 'enteredOn', period.entered_on, 'leftOn', period.left_on
+           ) ORDER BY period.left_on DESC)
+           FROM worker_project_periods period
+           JOIN projects old ON old.tenant_id = period.tenant_id AND old.id = period.project_id
+           WHERE period.tenant_id = w.tenant_id AND period.worker_id = w.id
+         ), '[]'::json) AS previous_projects
   FROM construction_workers w
   LEFT JOIN parties p ON p.tenant_id = w.tenant_id AND p.id = w.party_id
   LEFT JOIN projects pr ON pr.tenant_id = w.tenant_id AND pr.id = w.project_id`;
@@ -89,6 +114,8 @@ const WORKER_SELECT = `SELECT w.id, w.tenant_id, w.name, w.gender, w.id_card_las
 function toRecord(row: ConstructionWorkerRow): ConstructionWorkerRecord {
   return {
     id: row.id,
+    previousProjects: row.previous_projects,
+    onSite: row.on_site,
     tenantId: row.tenant_id,
     name: row.name,
     gender: row.gender,
@@ -127,22 +154,25 @@ export async function listConstructionWorkers(
   query: ConstructionWorkerListQuery,
 ): Promise<ConstructionWorkerListResult> {
   const pattern = normalizeNameFilter(query.name);
-  const params = [scope.tenantId, pattern];
+  const params = [scope.tenantId, pattern, query.projectId ?? null, query.partyId ?? null, query.onSite ?? null];
+  const where = `WHERE w.tenant_id = $1
+    AND ($2::text IS NULL OR w.name ILIKE '%' || $2 || '%' ESCAPE '!')
+    AND ($3::uuid IS NULL OR w.project_id = $3)
+    AND ($4::uuid IS NULL OR w.party_id = $4)
+    AND ($5::boolean IS NULL OR (${WORKER_ON_SITE}) = $5)`;
 
   const rows = await db.query<ConstructionWorkerRow>(
     `${WORKER_SELECT}
-     WHERE w.tenant_id = $1
-       AND ($2::text IS NULL OR w.name ILIKE '%' || $2 || '%' ESCAPE '!')
+     ${where}
      ORDER BY w.created_at DESC, w.id DESC
-     LIMIT $3 OFFSET $4`,
+     LIMIT $6 OFFSET $7`,
     [...params, query.pageSize, (query.page - 1) * query.pageSize],
   );
 
   const counted = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM construction_workers w
-     WHERE w.tenant_id = $1
-       AND ($2::text IS NULL OR w.name ILIKE '%' || $2 || '%' ESCAPE '!')`,
+     ${where}`,
     params,
   );
 
@@ -157,10 +187,11 @@ export async function findConstructionWorkerById(
   db: Db,
   scope: TenantScope,
   workerId: string,
+  forUpdate = false,
 ): Promise<ConstructionWorkerRecord | null> {
   const result = await db.query<ConstructionWorkerRow>(
     `${WORKER_SELECT}
-     WHERE w.tenant_id = $1 AND w.id = $2`,
+     WHERE w.tenant_id = $1 AND w.id = $2 ${forUpdate ? 'FOR UPDATE OF w' : ''}`,
     [scope.tenantId, workerId],
   );
   const row = result.rows[0];

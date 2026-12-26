@@ -16,7 +16,9 @@ import {
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { lockContractorPartyForWorker } from '../data/parties.ts';
-import { findProjectById } from '../data/projects.ts';
+import { localDateInUtc8 } from '../data/project-home.ts';
+import { lockEditableProject } from '../data/project-members.ts';
+import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import { scopeFromAccess, type TenantScope } from '../permissions/scope.ts';
@@ -74,6 +76,7 @@ const workerBodySchema = z.object({
 
 // 编辑时各字段均可省略；出现 `null` 表示清空该字段（手机号留空表示不修改由调用方处理）。
 const workerPatchBodySchema = z.object({
+  expectedProjectId: z.string().uuid().toLowerCase().nullish(),
   name: z.string().trim().min(1).max(50).optional(),
   gender: z.enum(['male', 'female']).nullish(),
   idCardLast6: idCardLast6Schema.nullish(),
@@ -90,6 +93,9 @@ const workerPatchBodySchema = z.object({
 });
 
 const listQuerySchema = z.object({
+  partyId: z.string().uuid().optional(),
+  projectId: z.string().uuid().optional(),
+  onSite: z.enum(['true', 'false']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(10),
   name: z.string().trim().max(50).optional(),
@@ -187,6 +193,8 @@ function presentWorker(worker: ConstructionWorkerRecord) {
     partyName: worker.partyName,
     projectId: worker.projectId,
     projectName: worker.projectName,
+    previousProjects: worker.previousProjects,
+    onSite: worker.onSite,
     position: worker.position,
     isMigrantWorker: worker.isMigrantWorker,
     isUnpaidWages: worker.isUnpaidWages,
@@ -257,11 +265,8 @@ async function writeWithWorkerParty<T>(
   partyId: string | null | undefined,
   write: (db: Db) => Promise<T>,
 ): Promise<T | 'party-invalid'> {
-  if (partyId === null || partyId === undefined) {
-    return write(db);
-  }
   return db.transaction(async (tx) => {
-    if (!(await lockContractorPartyForWorker(tx, scope, partyId))) {
+    if (partyId && !(await lockContractorPartyForWorker(tx, scope, partyId))) {
       return 'party-invalid';
     }
     return write(tx);
@@ -292,6 +297,14 @@ export function registerConstructionWorkerRoutes(
         databaseUnavailable(reply, request.id);
         return undefined;
       }
+      if (error instanceof DataError && error.code === DATA_ERROR_CODES.projectNotFound) {
+        sendError(reply, request.id, 404, ERROR_CODES.workerProjectInvalid, '工作项目不存在或不属于当前公司');
+        return undefined;
+      }
+      if (error instanceof DataError && error.code === DATA_ERROR_CODES.projectClosed) {
+        sendError(reply, request.id, 409, ERROR_CODES.projectNotEditable, '不能调入已结束项目');
+        return undefined;
+      }
       if (handleConstraintError(error, reply, request.id)) {
         return undefined;
       }
@@ -313,6 +326,9 @@ export function registerConstructionWorkerRoutes(
           return null;
         }
         return listConstructionWorkers(db, scope, {
+          projectId: query.projectId,
+          partyId: query.partyId,
+          onSite: query.onSite === undefined ? undefined : query.onSite === 'true',
           ...(query.name !== undefined && query.name.length > 0 ? { name: query.name } : {}),
           page: query.page,
           pageSize: query.pageSize,
@@ -388,10 +404,7 @@ export function registerConstructionWorkerRoutes(
         }
         return writeWithWorkerParty(db, scope, input.partyId, async (writeDb) => {
           if (input.projectId !== null) {
-            const project = await findProjectById(writeDb, scope, input.projectId);
-            if (project === null) {
-              return 'project-invalid' as const;
-            }
+            await lockEditableProject(writeDb, scope, input.projectId);
           }
           return createConstructionWorker(writeDb, scope, input);
         });
@@ -401,16 +414,6 @@ export function registerConstructionWorkerRoutes(
       }
       if (created === 'party-invalid') {
         sendError(reply, request.id, 400, ERROR_CODES.workerPartyInvalid, '所属单位不存在或不是施工单位');
-        return;
-      }
-      if (created === 'project-invalid') {
-        sendError(
-          reply,
-          request.id,
-          404,
-          ERROR_CODES.workerProjectInvalid,
-          '工作项目不存在或不属于当前公司',
-        );
         return;
       }
       reply.code(201).type('application/json; charset=utf-8').send(presentWorker(created));
@@ -435,53 +438,80 @@ export function registerConstructionWorkerRoutes(
         if (scope === null) {
           return 'forbidden' as const;
         }
-        const existing = await findConstructionWorkerById(db, scope, params.workerId);
-        if (existing === null) {
-          return 'not-found' as const;
-        }
-
-        const entryTime = body.entryTime === undefined ? existing.entryTime : normalized(body.entryTime);
-        const screenTime =
-          body.screenTime === undefined ? existing.screenTime : normalized(body.screenTime);
-        if (screenTime !== null && entryTime !== null && screenTime < entryTime) {
-          return { error: '出场时间不得早于进场时间' } as const;
-        }
-
-        const patch: {
-          name?: ConstructionWorkerInput['name'];
-          gender?: ConstructionWorkerInput['gender'];
-          idCardLast6?: ConstructionWorkerInput['idCardLast6'];
-          hometown?: ConstructionWorkerInput['hometown'];
-          entryTime?: ConstructionWorkerInput['entryTime'];
-          screenTime?: ConstructionWorkerInput['screenTime'];
-          tel?: ConstructionWorkerInput['tel'];
-          partyId?: ConstructionWorkerInput['partyId'];
-          projectId?: ConstructionWorkerInput['projectId'];
-          position?: ConstructionWorkerInput['position'];
-          isMigrantWorker?: ConstructionWorkerInput['isMigrantWorker'];
-          isUnpaidWages?: ConstructionWorkerInput['isUnpaidWages'];
-          isSignAContract?: ConstructionWorkerInput['isSignAContract'];
-        } = {};
-        if (body.name !== undefined) patch.name = body.name;
-        if (body.gender !== undefined) patch.gender = body.gender;
-        if (body.idCardLast6 !== undefined) patch.idCardLast6 = normalized(body.idCardLast6);
-        if (body.hometown !== undefined) patch.hometown = normalized(body.hometown);
-        if (body.entryTime !== undefined) patch.entryTime = normalized(body.entryTime);
-        if (body.screenTime !== undefined) patch.screenTime = normalized(body.screenTime);
-        if (body.tel !== undefined) patch.tel = normalized(body.tel);
-        if (body.partyId !== undefined) patch.partyId = body.partyId;
-        if (body.projectId !== undefined) patch.projectId = body.projectId;
-        if (body.position !== undefined) patch.position = normalized(body.position);
-        if (body.isMigrantWorker !== undefined) patch.isMigrantWorker = body.isMigrantWorker;
-        if (body.isUnpaidWages !== undefined) patch.isUnpaidWages = body.isUnpaidWages;
-        if (body.isSignAContract !== undefined) patch.isSignAContract = body.isSignAContract;
         return writeWithWorkerParty(db, scope, body.partyId, async (writeDb) => {
-          if (body.projectId !== undefined && body.projectId !== null) {
-            const project = await findProjectById(writeDb, scope, body.projectId);
-            if (project === null) {
-              return 'project-invalid' as const;
+          const existing = await findConstructionWorkerById(writeDb, scope, params.workerId, true);
+          if (!existing) return 'not-found' as const;
+          if (body.expectedProjectId !== undefined && body.expectedProjectId !== existing.projectId) {
+            return 'project-changed' as const;
+          }
+
+          const projectId = body.projectId === undefined ? existing.projectId : body.projectId?.toLowerCase() ?? null;
+          const moving = projectId !== existing.projectId;
+          if (moving && projectId) {
+            await lockEditableProject(writeDb, scope, projectId);
+          }
+          const today = localDateInUtc8();
+          const entering = moving && projectId !== null;
+          const entryTime = entering
+            ? normalized(body.entryTime) ?? today
+            : body.entryTime === undefined ? existing.entryTime : normalized(body.entryTime);
+          const screenTime = body.screenTime === undefined && !entering
+            ? existing.screenTime : normalized(body.screenTime);
+          if (entryTime && screenTime && screenTime < entryTime) {
+            return { error: '出场时间不得早于进场时间' } as const;
+          }
+          if (entering && entryTime && entryTime > today) {
+            return { error: '调入日期不得晚于今天' } as const;
+          }
+          const previousEnd = existing.previousProjects[0]?.leftOn;
+          if (projectId && previousEnd && (!entryTime || entryTime < previousEnd)) {
+            return { error: `进场时间不得早于上一项目的出场日 ${previousEnd}` } as const;
+          }
+          if (moving && existing.projectId) {
+            const started = existing.entryTime ?? localDateInUtc8(existing.createdAt);
+            const transferDate = entering && entryTime ? entryTime : today;
+            if (started > transferDate && entering) {
+              return { error: '调入日期不得早于原项目进场时间' } as const;
+            }
+            const end = existing.screenTime && existing.screenTime < transferDate
+              ? existing.screenTime : transferDate;
+            if (end > started) {
+              await writeDb.query(
+                `INSERT INTO worker_project_periods (tenant_id, worker_id, project_id, entered_on, left_on)
+                 VALUES ($1, $2, $3, $4, $5)`,
+                [scope.tenantId, existing.id, existing.projectId, started, end],
+              );
             }
           }
+
+          const patch: {
+            name?: ConstructionWorkerInput['name'];
+            gender?: ConstructionWorkerInput['gender'];
+            idCardLast6?: ConstructionWorkerInput['idCardLast6'];
+            hometown?: ConstructionWorkerInput['hometown'];
+            entryTime?: ConstructionWorkerInput['entryTime'];
+            screenTime?: ConstructionWorkerInput['screenTime'];
+            tel?: ConstructionWorkerInput['tel'];
+            partyId?: ConstructionWorkerInput['partyId'];
+            projectId?: ConstructionWorkerInput['projectId'];
+            position?: ConstructionWorkerInput['position'];
+            isMigrantWorker?: ConstructionWorkerInput['isMigrantWorker'];
+            isUnpaidWages?: ConstructionWorkerInput['isUnpaidWages'];
+            isSignAContract?: ConstructionWorkerInput['isSignAContract'];
+          } = {};
+          if (body.name !== undefined) patch.name = body.name;
+          if (body.gender !== undefined) patch.gender = body.gender;
+          if (body.idCardLast6 !== undefined) patch.idCardLast6 = normalized(body.idCardLast6);
+          if (body.hometown !== undefined) patch.hometown = normalized(body.hometown);
+          if (entering || body.entryTime !== undefined) patch.entryTime = entryTime;
+          if (entering || body.screenTime !== undefined) patch.screenTime = screenTime;
+          if (body.tel !== undefined) patch.tel = normalized(body.tel);
+          if (body.partyId !== undefined) patch.partyId = body.partyId;
+          if (body.projectId !== undefined) patch.projectId = body.projectId;
+          if (body.position !== undefined) patch.position = normalized(body.position);
+          if (body.isMigrantWorker !== undefined) patch.isMigrantWorker = body.isMigrantWorker;
+          if (body.isUnpaidWages !== undefined) patch.isUnpaidWages = body.isUnpaidWages;
+          if (body.isSignAContract !== undefined) patch.isSignAContract = body.isSignAContract;
           const record = await updateConstructionWorker(writeDb, scope, params.workerId, patch);
           return record ?? ('not-found' as const);
         });
@@ -500,14 +530,8 @@ export function registerConstructionWorkerRoutes(
         sendError(reply, request.id, 400, ERROR_CODES.workerPartyInvalid, '所属单位不存在或不是施工单位');
         return;
       }
-      if (updated === 'project-invalid') {
-        sendError(
-          reply,
-          request.id,
-          404,
-          ERROR_CODES.workerProjectInvalid,
-          '工作项目不存在或不属于当前公司',
-        );
+      if (updated === 'project-changed') {
+        sendError(reply, request.id, 409, ERROR_CODES.workerProjectInvalid, '工作项目已变更，请刷新后重新操作');
         return;
       }
       if ('error' in updated) {

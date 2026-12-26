@@ -5,7 +5,7 @@ import { createPlatformTenantsApi } from "./platform-tenant-accounts-api"
 /**
  * F-91-7 平台级「全系统用户管理」数据源与类型。
  *
- * 一行是一个公司内部员工成员关系（`memberId`）；姓名、手机号、证件尾号属于全局账号，
+ * 一行是一个公司内部员工成员关系（`memberId`）；姓名、手机号属于全局账号，
  * 角色与成员状态只属于所属公司。所有写操作都由后端按平台管理员复核，
  * 前端只按响应里的 `capabilities` 决定展示哪些入口。
  */
@@ -40,14 +40,13 @@ export interface PlatformUserRow {
   capabilities: PlatformUserCapabilities
 }
 
-/** 详情：在列表字段上增加证件尾号、用户资料版本与公司关系数。 */
+/** 详情：在列表字段上增加用户资料版本与公司关系数。 */
 export interface PlatformUserDetail extends PlatformUserRow {
   /**
    * 本公司成员关系是否启用（只读）。与合成 `status` 不同：
    * 公司停用但关系仍启用时为 `true`，编辑弹窗的「启用状态」以它为准。
    */
   memberActive: boolean
-  idCardLast6: string | null
   updatedAt: string
   companyCount: number
   /** 启停/编辑响应额外返回；普通 GET 详情没有该字段。 */
@@ -58,6 +57,7 @@ export interface PlatformUserListParams {
   page: number
   pageSize: number
   name?: string
+  tenantId?: string
 }
 
 export interface PlatformUserList {
@@ -72,7 +72,6 @@ export interface PlatformUserCreateInput {
   phone: string
   name: string
   roleCode: PlatformUserRoleCode
-  idCardLast6?: string | null
   active: boolean
 }
 
@@ -86,7 +85,6 @@ export interface PlatformUserCreateResult {
 export interface PlatformUserUpdateInput {
   name?: string
   phone?: string
-  idCardLast6?: string | null
   roleCode?: PlatformUserRoleCode
   active?: boolean
   acknowledgeGlobalEffect?: boolean
@@ -157,6 +155,7 @@ function buildListPath(params: PlatformUserListParams): string {
     page: String(params.page),
     pageSize: String(params.pageSize),
   })
+  if (params.tenantId) search.set("tenantId", params.tenantId)
   const name = params.name?.trim() ?? ""
   if (name.length > 0) search.set("name", name)
   return `/platform/users?${search.toString()}`

@@ -1,19 +1,17 @@
+import { Loader } from "@lanyun/ui"
 import { type CSSProperties } from "react"
 import {
   ClipboardCheck,
   FolderKanban,
-  Handshake,
   HardHat,
   type LucideIcon,
 } from "lucide-react"
 import { cn } from "cn"
 
 import {
-  BlurText,
   CountUp,
   DotGrid,
   MOTION_STAGGER_MS,
-  ShinyText,
   SpotlightCard,
   motionVars,
 } from "@/components/motion"
@@ -24,12 +22,11 @@ import type {
 } from "@/lib/api/company-overview"
 
 export type OverviewHeroProps = {
-  tenantName: string | null
   counts: CompanyOverview["counts"] | null
   trend: CompanyOverviewTrend | null
   loading: boolean
   reducedMotion: boolean
-  /** null 表示「三态项目合计」（全部状态）。 */
+  /** null 表示「未结束项目合计」（全部状态）。 */
   activeStatus: OverviewProjectStatus | null
   onStatusChange: (status: OverviewProjectStatus | null) => void
 }
@@ -42,14 +39,10 @@ const COUNT_CARDS: ReadonlyArray<{
   icon: LucideIcon
   status: OverviewProjectStatus | null
 }> = [
-  { key: "total", label: "三态项目合计", icon: FolderKanban, status: null },
-  { key: "negotiating", label: "商议中", icon: Handshake, status: "negotiating" },
+  { key: "total", label: "未结束项目合计", icon: FolderKanban, status: null },
   { key: "inProgress", label: "进行中", icon: HardHat, status: "in_progress" },
   { key: "closing", label: "结束申请中", icon: ClipboardCheck, status: "closing" },
 ]
-
-/** 入场用 reveal，悬停等微交互仍走 slow；两个时长都从令牌取，不写毫秒。 */
-const REVEAL_DURATION = motionVars("reveal")["--motion-duration"]
 
 /** 趋势增量显示：正数带「+」，负数用真正的减号「−」，0 显示「+0」。 */
 export function formatTrendDelta(value: number): string {
@@ -83,24 +76,7 @@ export function buildSparkline(
   }
 }
 
-function StatSkeleton() {
-  return (
-    <div
-      data-slot="overview-count-skeleton"
-      className="rounded-xl bg-white/5 p-4 ring-1 ring-inset ring-white/10 dark:bg-ink-900/55"
-    >
-      <div className="flex items-center justify-between">
-        <span className="h-3 w-20 rounded bg-white/10" />
-        <span className="size-7 rounded-lg bg-white/10" />
-      </div>
-      <span className="mt-3 block h-8 w-14 rounded bg-white/10" />
-      <span className="mt-3 block h-1 w-full rounded bg-white/10" />
-    </div>
-  )
-}
-
 export function OverviewHero({
-  tenantName,
   counts,
   trend,
   loading,
@@ -111,13 +87,12 @@ export function OverviewHero({
   return (
     <section
       data-slot="overview-hero"
-      className="relative isolate mb-[18px] overflow-hidden rounded-[14.4px] bg-ink-950 px-7 pt-[26px] pb-6 text-white dark:overflow-visible dark:rounded-none dark:bg-transparent dark:px-1 dark:pt-2.5 dark:pb-1.5"
+      className="relative isolate mb-3 overflow-hidden rounded-xl"
     >
-      {/* 浅色模式下 Hero 自己就是一块登录页；深色模式交给页面背景，这里不再叠一层点阵。 */}
       <div
         aria-hidden="true"
         data-slot="overview-hero-backdrop"
-        className="pointer-events-none absolute inset-0 -z-10 dark:hidden"
+        className="pointer-events-none absolute inset-0 -z-10 overflow-hidden opacity-5 dark:hidden"
       >
         <div
           aria-hidden="true"
@@ -127,8 +102,8 @@ export function OverviewHero({
           <DotGrid
             dotSize={3}
             gap={19}
-            baseColor="#2c3442"
-            activeColor="#e5671a"
+            baseColor="var(--ly-ink-4)"
+            activeColor="var(--ly-blue)"
             proximity={150}
             strength={0.7}
           />
@@ -147,43 +122,25 @@ export function OverviewHero({
         />
       </div>
 
-      <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[12px] leading-[1.5]">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-500" />
-        <ShinyText text="工程监理 · 公司项目总览" color="#9aa3b2" shineColor="#ffffff" />
-      </span>
-
-      <BlurText
-        as="h2"
-        text="项目总览"
-        split="letters"
-        revealOnView={false}
-        duration="reveal"
-        className="mt-3.5 block text-[34px] font-semibold leading-[1.15] tracking-[-0.025em] text-white dark:text-[40px]"
-      />
-
-      <p className="mt-1.5 max-w-2xl text-sm leading-[1.75] text-ink-300">
-        {tenantName !== null ? (
-          <>
-            <span>{tenantName}</span>
-            <span> · 只统计商议中、进行中与结束申请中的项目</span>
-          </>
-        ) : loading ? (
-          <span>正在读取公司信息…</span>
-        ) : (
-          <span>只统计商议中、进行中与结束申请中的项目</span>
-        )}
-      </p>
+      <h2 className="sr-only">项目总览</h2>
 
       <section
         data-slot="overview-counts"
         aria-label="项目状态计数"
-        className="mt-[22px] grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid gap-3"
       >
         {COUNT_CARDS.map((card, index) => {
           const value = counts?.[card.key]
 
           if (loading || value === undefined) {
-            return <StatSkeleton key={card.key} />
+            return (
+              <div key={card.key} className="overview-stat min-h-28 rounded-xl px-3 py-2" aria-busy={loading}>
+                <span className="ly-body text-foreground">{card.label}</span>
+                <div className="grid min-h-16 place-items-center">
+                  {loading ? <Loader /> : "—"}
+                </div>
+              </div>
+            )
           }
 
           const Icon = card.icon
@@ -196,10 +153,10 @@ export function OverviewHero({
               key={card.key}
               data-slot="overview-count"
               data-count-key={card.key}
-              spotlightColor="rgba(229, 103, 26, 0.18)"
+              spotlightColor="var(--ly-blue-soft)"
               spotlightSize={320}
               disabled={reducedMotion}
-              className="relative rounded-[11.2px]"
+              className="relative rounded-xl"
             >
               <button
                 type="button"
@@ -207,45 +164,42 @@ export function OverviewHero({
                 data-count-key={card.key}
                 data-active={active ? "true" : "false"}
                 aria-pressed={active}
-                onClick={() => onStatusChange(card.status)}
+                onClick={() => onStatusChange(active ? null : card.status)}
                 className={cn(
-                  "overview-stat flex w-full cursor-pointer flex-col rounded-[11.2px] px-4 pt-[14px] pb-[10px] text-left shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)] backdrop-blur-[6px] hover:shadow-[inset_0_0_0_1px_rgba(249,138,83,0.35)]",
-                  index === 0 && active ? "overview-stat-main" : "",
+                  "overview-stat flex w-full cursor-pointer flex-col rounded-xl px-3 py-2 text-left",
                   reducedMotion ? "" : "overview-enter",
                 )}
                 style={
                   {
                     ...motionVars("slow"),
-                    "--overview-reveal": REVEAL_DURATION,
-                    animationDelay: `${index * MOTION_STAGGER_MS}ms`,
+                    animationDelay: `${Math.min(index, 2) * MOTION_STAGGER_MS}ms`,
                   } as CSSProperties
                 }
               >
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-[13px] text-ink-300">{card.label}</span>
-                  <span className="flex size-7 items-center justify-center rounded-lg bg-brand-400/15 text-brand-400">
+                  <span className="ly-body text-foreground">{card.label}</span>
+                  <span className="overview-stat-icon flex size-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
                     <Icon aria-hidden="true" className="size-4" />
                   </span>
                 </div>
 
-                <div className="mt-2 flex items-end justify-between gap-2">
-                  <p className="text-[34px] font-semibold leading-none tracking-[-0.03em] tnum">
+                <div className="mt-1 flex flex-wrap items-end justify-between gap-1">
+                  <p className="ly-display font-semibold leading-none tracking-[-0.03em] tnum">
                     <CountUp
                       to={value}
-                      startOnView={false}
-                      duration="reveal"
+                      duration="slow"
                       data-slot="overview-count-value"
                     />
-                    <small className="ml-1 text-[12px] font-normal text-ink-400">个</small>
+                    <small className="ml-1 ly-footnote font-normal text-muted-foreground">个</small>
                   </p>
                   {delta === undefined ? null : (
                     <span
                       data-slot="overview-delta"
                       data-count-key={card.key}
-                      className="text-[11px] text-ink-400"
+                      className="ly-caption text-muted-foreground"
                     >
                       近 3 月{" "}
-                      <b className="font-medium text-brand-300">{formatTrendDelta(delta)}</b>
+                      <b className="font-medium text-primary">{formatTrendDelta(delta)}</b>
                     </span>
                   )}
                 </div>
@@ -255,7 +209,7 @@ export function OverviewHero({
                     data-slot="overview-sparkline"
                     data-count-key={card.key}
                     aria-hidden="true"
-                    className="mt-1.5 block h-[34px] w-full"
+                    className="mt-1 block h-4 w-full"
                     viewBox="0 0 240 34"
                     preserveAspectRatio="none"
                   >
@@ -267,8 +221,8 @@ export function OverviewHero({
                         x2="0"
                         y2="1"
                       >
-                        <stop offset="0%" stopColor="#e5671a" stopOpacity="0.35" />
-                        <stop offset="100%" stopColor="#e5671a" stopOpacity="0" />
+                        <stop offset="0%" stopColor="var(--ly-blue)" stopOpacity="0.35" />
+                        <stop offset="100%" stopColor="var(--ly-blue)" stopOpacity="0" />
                       </linearGradient>
                     </defs>
                     <path

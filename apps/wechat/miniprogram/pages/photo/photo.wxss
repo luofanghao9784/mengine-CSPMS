@@ -1,0 +1,215 @@
+/* 沿用电脑端取景高度和岚云 v2.1.0 的水印背景、圆角及字号。 */
+.finder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: min(42vh, 400px);
+  border-radius: var(--ly-radius-md);
+  overflow: hidden;
+  color: var(--ly-on-dark);
+}
+.finder.active {
+  background: var(--ly-glass-dark-solid);
+}
+.finder .ly-loading {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.lens {
+  width: 100%;
+  height: 100%;
+}
+.frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+}
+.stamp {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  right: 0;
+  padding: var(--ly-space-3);
+  background: var(--ly-glass-dark-solid);
+  opacity: 0.8;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  color: var(--ly-on-dark);
+  pointer-events: none;
+}
+.line {
+  color: var(--ly-on-dark);
+  white-space: normal;
+  font-size: 13px;
+  line-height: 18px;
+}
+.fixed {
+  text-align: right;
+}
+.capture-time {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.capture-time ly-date:first-child {
+  min-width: 122px;
+}
+.ly-block .ly-picker,
+.ly-block .fixed {
+  text-align: left;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+/* 拍摄与预览共用照片条，首拍前后快门保持在同一位置。 */
+.ly-page.has-foot {
+  --shutter-size: calc(3 * var(--ly-space-6));
+  padding-bottom: calc(var(--action-height, var(--shutter-size)) + var(--ly-space-8) + var(--roll-height, 0px) + max(20px, env(safe-area-inset-bottom)));
+}
+.reviewing {
+  --action-height: var(--ly-touch);
+}
+.camera-foot {
+  flex-direction: column;
+  gap: var(--ly-space-3);
+}
+.camera-foot > view,
+.photo-roll {
+  width: 100%;
+  max-width: calc(var(--ly-page-form) - 2 * var(--ly-gutter-touch));
+  pointer-events: auto;
+}
+.capture-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ly-space-2);
+}
+.capture-actions button.ly-btn {
+  align-self: center;
+  width: 100%;
+  padding: 0 var(--ly-space-1);
+  white-space: nowrap;
+}
+button.shutter,
+button.shutter[disabled] {
+  place-self: center;
+  display: block;
+  width: var(--shutter-size);
+  height: var(--shutter-size);
+  margin: 0;
+  padding: var(--ly-space-1);
+  border: var(--ly-space-1) solid var(--ly-on-dark);
+  border-radius: 50%;
+  background: var(--ly-glass-dark-solid);
+  box-shadow: var(--ly-shadow-dock);
+  pointer-events: auto;
+}
+button.shutter::after {
+  border: 0;
+}
+.shutter-disc {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--ly-on-dark);
+}
+.shutter-pressed .shutter-disc {
+  opacity: 0.8;
+}
+.review-actions {
+  display: flex;
+  gap: var(--ly-space-2);
+}
+.review-tools .ly-link {
+  display: flex;
+  align-items: center;
+  min-height: var(--ly-touch);
+}
+.has-roll {
+  --shot-size: calc(var(--ly-touch) + var(--ly-space-3));
+  --roll-height: calc(var(--shot-size) + var(--ly-space-5));
+}
+.has-roll .camera-foot {
+  background: linear-gradient(transparent, var(--ly-ios-paper) var(--ly-space-5));
+  padding-top: var(--ly-space-5);
+}
+.photo-roll .ly-photos {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+  padding: var(--ly-space-1);
+  gap: var(--ly-space-2);
+}
+.photo-roll .ly-photo {
+  flex: none;
+  width: var(--shot-size);
+  height: var(--shot-size);
+  border-radius: var(--ly-radius-md);
+}
+.photo-roll .ly-photo:first-child {
+  margin-left: auto;
+}
+.photo-roll .ly-photo:last-child {
+  margin-right: auto;
+}
+.photo-roll .current {
+  box-shadow: 0 0 0 2px var(--ly-surface), 0 0 0 4px var(--ly-blue);
+}
+.photo-roll .pressed {
+  opacity: 0.6;
+}
+.photo-roll .picked {
+  position: absolute;
+  inset: auto 0 0;
+  text-align: center;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ly-on-dark);
+  background: var(--ly-blue-action);
+}
+.ly-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 var(--ly-gutter-touch);
+}
+.ly-progress__label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--ly-ink-2);
+}
+.ly-progress__label text {
+  color: var(--ly-ink);
+  font-weight: 600;
+}
+.ly-progress__track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--ly-radius-pill);
+  background: var(--ly-fill);
+}
+.ly-progress__value {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ly-blue);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shutter-disc {
+    transition: transform 150ms var(--ly-ease);
+  }
+  .shutter-pressed .shutter-disc {
+    transform: scale(0.94);
+  }
+  .ly-progress__value {
+    transition: width 300ms var(--ly-ease);
+  }
+  .photo-roll .ly-photo {
+    animation: ly-fade-in 150ms var(--ly-ease);
+    transition: box-shadow 150ms var(--ly-ease), opacity 150ms var(--ly-ease);
+  }
+}

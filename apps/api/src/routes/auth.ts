@@ -10,7 +10,7 @@ import { passwordHashPolicyFrom, tokenServiceConfigFrom } from '../auth/config.t
 const DUMMY_LOGIN_PASSWORD_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$VGVzdFNhbHQ$VGVzdEhhc2hWYWx1ZVRlc3RBcHB0ZXN0';
 import { MAX_PASSWORD_BYTES, MAX_PASSWORD_CHARS, MAX_PHONE_CHARS } from '../auth/constants.ts';
-import { createAuthSession, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
+import { createAuthSession, findAuthSessionForUser, revokeAllAuthSessionsForUser, revokeAuthSession } from '../data/auth-sessions.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import {
   isLoginBlockedByDisabledTenants,
@@ -48,6 +48,7 @@ const loginBodySchema = z.object({
   password: z.string().min(1).max(MAX_PASSWORD_CHARS),
   /** 「记住登录」：签发的令牌与服务端会话使用较长有效期。缺省按不记住处理。 */
   remember: z.boolean().optional().default(false),
+  wechat: z.boolean().optional().default(false),
 });
 
 const changePasswordBodySchema = z.object({
@@ -130,6 +131,7 @@ async function issueAuthSession(
   userId: string,
   tokenVersion: number,
   ttlSeconds: number,
+  isWechat: boolean,
 ): Promise<IssuedAuthSession> {
   const sessionId = randomUUID();
   const signed = await deps.tokenService.sign(userId, {
@@ -140,6 +142,7 @@ async function issueAuthSession(
   await createAuthSession(db, {
     id: sessionId,
     userId,
+    isWechat,
     expiresAt: new Date(signed.payload.exp * 1000),
   });
   return {
@@ -340,6 +343,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           credential.id,
           credential.tokenVersion,
           remember ? deps.env.TOKEN_REMEMBER_TTL_SECONDS : deps.env.TOKEN_TTL_SECONDS,
+          parsed.data.wechat,
         );
         await clearLoginFailuresForPhone(tx, phone);
         return {
@@ -522,6 +526,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     const sessionUserId = request.session.userId;
     // 强制改密：本次请求进来时标志为 true 才重新签发会话，用户改完直接进入系统。
     const mustIssueNewSession = request.session.mustChangePassword === true;
+    const previousSessionId = request.session.sessionId;
     // 重签沿用原会话的「记住登录」选择：只有原令牌有效期正好等于记住登录时长才继续用长时长；
     // 对不上（普通会话，或配置已变更）一律按普通时长签发，绝不把短会话延长成记住登录。
     const reissueTtlSeconds =
@@ -551,15 +556,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           ipAddress: request.ip,
         });
         // 强制改密后紧接着签发新会话；签发失败同样触发回滚，旧会话不会被误吊销。
-        const issued = mustIssueNewSession
-          ? await issueAuthSession(
-              tx,
-              deps,
-              updated.id,
-              updated.tokenVersion,
-              reissueTtlSeconds,
-            )
-          : null;
+        let issued: IssuedAuthSession | null = null;
+        if (mustIssueNewSession) {
+          const previous = await findAuthSessionForUser(tx, previousSessionId, sessionUserId);
+          if (!previous) throw new Error('改密前的会话不存在');
+          issued = await issueAuthSession(
+            tx, deps, updated.id, updated.tokenVersion, reissueTtlSeconds, previous.isWechat,
+          );
+        }
         return { updated, issued };
       });
     } catch (error) {

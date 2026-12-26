@@ -5,7 +5,6 @@
  * 双向权限与跨项目/跨公司隔离、approval_logs 新类型约束。
  */
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
@@ -15,9 +14,7 @@ import {
   listMonthlyReports,
   type MonthlyReportStatus,
 } from '../data/monthly-reports.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
-import { findProjectById } from '../data/projects.ts';
-import { pScope, tScope } from '../data/test-scope.ts';
+import { pScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import {
@@ -52,7 +49,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
 interface Harness {
   readonly app: AppHandle['app'];
@@ -67,47 +63,6 @@ function auth(token: string): Record<string, string> {
 
 function json<T>(response: { json: () => unknown }): T {
   return response.json() as T;
-}
-
-async function findMemberId(db: Db, tenantId: string, userId: string): Promise<string> {
-  const result = await db.query<{ id: string }>(
-    `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
-    [tenantId, userId],
-  );
-  const id = result.rows[0]?.id;
-  if (id === undefined) throw new Error('测试成员不存在');
-  return id;
-}
-
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: 'in_progress',
-): Promise<void> {
-  const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ] as const;
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
 }
 
 const BASE_TEXT = {
@@ -162,11 +117,13 @@ async function countReports(db: Db, tenantId: string, projectId: string): Promis
   return result.rows[0]?.count ?? 0;
 }
 
-async function monthlyWorkValue(app: AppHandle['app'], pid: string, token: string): Promise<string> {
+async function monthlyWorkValue(
+  app: AppHandle['app'], pid: string, token: string, key: 'monthly' | 'periodic' = 'monthly',
+): Promise<string> {
   const response = await app.inject({ method: 'GET', url: `/projects/${pid}/home`, headers: auth(token) });
   expect(response.statusCode).toBe(200);
   const body = json<{ dailyWork: { items: { key: string; pending: boolean; value: string }[] } }>(response);
-  const item = body.dailyWork.items.find((entry) => entry.key === 'monthly');
+  const item = body.dailyWork.items.find((entry) => entry.key === key);
   if (item === undefined) throw new Error('首页缺少月报项');
   expect(item.pending).toBe(false);
   return item.value;
@@ -194,8 +151,6 @@ describe('F-57 监理月报接口', () => {
       await handle.app.ready();
       try {
         const fixture = await seedAccessFixture(db);
-        const ownerMemberId = await findMemberId(db, fixture.tenantA.tenantId, fixture.tenantA.ownerUserId);
-        await advanceTo(db, fixture.tenantA.tenantId, fixture.tenantA.projectAId, ownerMemberId, 'in_progress');
         await run({ app: handle.app, db, fixture, logs });
       } finally {
         await handle.app.close();
@@ -299,6 +254,75 @@ describe('F-57 监理月报接口', () => {
         });
       },
     );
+
+    it('期报与月报同日独立暂存，期报可提交并由总监审批归档', async () => {
+      await withHarness(async ({ app, db, fixture }) => {
+        const pid = fixture.tenantA.projectAId;
+        const writer = await loginToken(app, fixture.users.plainUser.phone);
+        const headers = auth(writer);
+        const chief = auth(await loginToken(app, fixture.users.chief.phone));
+        const external = auth(await loginToken(app, fixture.users.extContractor.phone));
+        const url = `/projects/${pid}/monthly-reports`;
+        const period = { action: 'draft', periodStart: '2026-12-01', periodEnd: '2026-12-15' };
+        const monthly = await app.inject({ method: 'POST', url, headers, payload: period });
+        expect(monthly.statusCode).toBe(201);
+        const periodicFields = {
+          periodProgress: '测试-期内进展',
+          periodQuality: '测试-工程质量',
+          completedPayment: '测试-已付统计',
+          paymentControl: '测试-支付控制',
+          workStatistics: '测试-监理统计',
+        };
+        const payload = { ...period, periodicFields };
+        const denied = await app.inject({ method: 'POST', url, headers: external, payload });
+        expect(denied.statusCode).toBe(403);
+        const draft = await app.inject({ method: 'POST', url, headers, payload });
+        expect(draft.statusCode).toBe(201);
+        const id = json<{ id: string }>(draft).id;
+        const list = await app.inject({ method: 'GET', url: url + '?periodic=true', headers });
+        expect(json<{ items: { id: string }[] }>(list).items.map(item => item.id)).toEqual([id]);
+        const combined = await app.inject({ method: 'GET', url: url + '?periodic=all', headers });
+        expect(combined.statusCode).toBe(200);
+        expect(combined.json().total).toBe(2);
+        expect(combined.json().items.map((row: { id: string; periodic: boolean }) => [row.id, row.periodic]))
+          .toEqual([[id, true], [monthly.json().id, false]]);
+        const normal = await app.inject({ method: 'GET', url, headers });
+        expect(json<{ items: { id: string }[] }>(normal).items.map(item => item.id)).toEqual([json<{ id: string }>(monthly).id]);
+        const submit = await app.inject({
+          method: 'PATCH', url: `${url}/${id}`, headers,
+          payload: { action: 'submit', supervisionEmphasis: '测试-下期工作' },
+        });
+        expect(submit.statusCode).toBe(200);
+        expect(json<{ periodicFields: unknown }>(submit).periodicFields).toEqual(periodicFields);
+        expect(await monthlyWorkValue(app, pid, writer)).toBe('0份');
+        expect(await monthlyWorkValue(app, pid, writer, 'periodic')).toBe('1份');
+        const pendingPath = `/projects/${pid}/approvals/pending?targetType=monthly_report`;
+        const monthlyPending = await app.inject({ method: 'GET', url: pendingPath + '&periodic=false', headers: chief });
+        const periodicPending = await app.inject({ method: 'GET', url: pendingPath + '&periodic=true', headers: chief });
+        expect(monthlyPending.statusCode).toBe(200);
+        expect(monthlyPending.json()).toMatchObject({ total: 0, items: [] });
+        expect(periodicPending.statusCode).toBe(200);
+        expect(periodicPending.json()).toMatchObject({ total: 1, items: [{ id, typeLabel: '监理期报' }] });
+        const approval = {
+          method: 'POST' as const, url: `/projects/${pid}/approvals/approve`,
+          payload: { targetType: 'monthly_report', ids: [id], expectedStatus: 'submitted' },
+        };
+        expect((await app.inject({ ...approval, headers })).statusCode).toBe(403);
+        const approved = await app.inject({ ...approval, headers: chief });
+        expect(approved.statusCode).toBe(200);
+        const files = await db.query<{ original_name: string; content_text: string }>(
+          `SELECT original_name, content_text FROM document_files WHERE project_id = $1 AND folder_code = 'f27'`, [pid],
+        );
+        expect(files.rows.map(file => file.original_name)).toEqual(['监理期报_2026-12-01 至 2026-12-15.docx']);
+        const content = files.rows[0]!.content_text;
+        let previous = -1;
+        for (const value of [...Object.values(periodicFields), '测试-下期工作']) {
+          const index = content.indexOf(value);
+          expect(index).toBeGreaterThan(previous);
+          previous = index;
+        }
+      });
+    });
 
     it(
       '验收 2/6：总监通过/退回月报，审批日志 target_type=monthly_report；退回后修改再保存',
@@ -637,7 +661,6 @@ describe('F-57 监理月报接口', () => {
           expect(json<{ code: string }>(anonymous).code).toBe('UNAUTHENTICATED');
 
           // 跨项目：同公司另一个项目只看得到自己的；用 A 的 id 在 B 下改/删/审批均为 404。
-          await advanceTo(db, tenantId, pidB, await findMemberId(db, tenantId, fixture.users.specialUser.id), 'in_progress');
           const reportB = await seedMonthly(db, {
             tenantId,
             projectId: pidB,

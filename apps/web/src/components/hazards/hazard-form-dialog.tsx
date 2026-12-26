@@ -1,13 +1,17 @@
+import { ActionMenu } from "@/components/business/action-menu"
+import { FormGroup, Grid, Switch } from "@lanyun/ui"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Upload } from "lucide-react"
 
 import { validateArchiveFile } from "@/components/archive/archive-upload-dialog"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog/types"
+import { isOfficeFileName, OfficeEditButton } from "@/components/archive/office-editor"
+import { canPreviewFile, ArchivePreview } from "@/components/archive/archive-preview"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { ChoiceSegments } from "@/components/ui/radio-group"
 
 import type {
   HazardAttachment,
@@ -50,25 +54,29 @@ const FIELDS: readonly FormDialogField[] = [
     label: "危大工程规模/工程特点/特征描述",
     type: "textarea",
   },
-  { id: "constructionPlanName", groupId: "info", label: "专项施工方案名称" },
-  { id: "approvalUnit", groupId: "info", label: "专项施工方案报审单位" },
-  { id: "approvalTime", groupId: "info", label: "专项施工方案报审日期", type: "date" },
-  { id: "reviewer", groupId: "info", label: "监理审核人员" },
-  { id: "auditConclusion", groupId: "info", label: "专项施工方案审核结论", type: "textarea" },
+  { id: "constructionPlanName", groupId: "plan", label: "专项施工方案名称" },
+  { id: "approvalUnit", groupId: "plan", label: "专项施工方案报审单位" },
+  { id: "approvalTime", groupId: "plan", label: "专项施工方案报审日期", type: "date" },
+  { id: "reviewer", groupId: "plan", label: "监理审核人员" },
+  { id: "auditConclusion", groupId: "plan", label: "专项施工方案审核结论", type: "textarea" },
   {
     id: "argumentSituation",
-    groupId: "info",
+    groupId: "plan",
     label: "需验证的专项施工方案专家论证情况",
     type: "textarea",
   },
-  { id: "reviewStatus", groupId: "info", label: "需业主审批的审核情况" },
-  { id: "declarationDate", groupId: "info", label: "申报日期", type: "date", required: true },
-  { id: "isPass", groupId: "info", label: "是否审核通过", type: "custom" },
-  { id: "passingTime", groupId: "info", label: "审核通过时间", type: "date" },
-  { id: "status", groupId: "info", label: "状态", type: "select" },
+  { id: "reviewStatus", groupId: "review", label: "需业主审批的审核情况", fullWidth: true },
+  { id: "declarationDate", groupId: "review", label: "申报日期", type: "date", required: true },
+  { id: "isPass", groupId: "review", label: "是否审核通过", type: "custom" },
+  { id: "passingTime", groupId: "review", label: "审核通过时间", type: "date" },
+  { id: "status", groupId: "review", label: "状态", type: "select" },
 ]
 
-const GROUPS = [{ id: "info", title: "记录信息" }]
+const GROUPS = [
+  { id: "info", title: "记录信息" },
+  { id: "plan", title: "专项施工方案" },
+  { id: "review", title: "审批情况" },
+]
 
 function contentIndex(category: HazardCategory | undefined, content: string): string {
   if (category === undefined) return ""
@@ -128,6 +136,7 @@ function dateOrNull(value: string): string | null {
 }
 
 export interface HazardFormDialogProps {
+  readonly canPreview?: boolean
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly projectId: string
@@ -138,8 +147,9 @@ export interface HazardFormDialogProps {
   readonly onSaved: (detail: HazardDetail) => void
 }
 
-/** 添加/修改记录弹窗：字段顺序与立达一致，附件按 7 个上传项上传到资料域。 */
+/** 添加/修改记录弹窗：字段顺序与立达一致，附件按材料类型上传到资料域。 */
 export function HazardFormDialog({
+  canPreview,
   open,
   onOpenChange,
   projectId,
@@ -318,43 +328,32 @@ export function HazardFormDialog({
   }
 
   const renderField = (field: FormDialogField, context: { fieldId: string; readOnly: boolean }) => {
-    if (field.id === "isSuperDanger" || field.id === "isPass") {
-      const options =
-        field.id === "isSuperDanger"
-          ? [
-              { value: "true", label: "是" },
-              { value: "false", label: "否" },
-            ]
-          : [
-              { value: "", label: "未填写" },
-              { value: "true", label: "是" },
-              { value: "false", label: "否" },
-            ]
+    if (field.id === "isSuperDanger") {
       return (
-        <RadioGroup
-          aria-label={field.label}
-          className="flex flex-wrap gap-4"
-          value={values[field.id] ?? ""}
+        <Switch
+          id={context.fieldId}
+          label={field.label}
+          checked={values[field.id] === "true"}
           disabled={submitting}
-          onValueChange={(value) => handleFieldChange(field.id, String(value ?? ""))}
-        >
-          {options.map((option) => (
-            <div key={option.value || "empty"} className="flex items-center gap-2">
-              <RadioGroupItem
-                id={`${context.fieldId}-${option.value || "empty"}`}
-                value={option.value}
-                aria-labelledby={`${context.fieldId}-${option.value || "empty"}-label`}
-              />
-              <Label
-                id={`${context.fieldId}-${option.value || "empty"}-label`}
-                htmlFor={`${context.fieldId}-${option.value || "empty"}`}
-                className="font-normal"
-              >
-                {option.label}
-              </Label>
-            </div>
-          ))}
-        </RadioGroup>
+          onChange={(checked) => handleFieldChange(field.id, String(checked))}
+        />
+      )
+    }
+    if (field.id === "isPass") {
+      const options = [
+        { value: "", label: "未填写" },
+        { value: "true", label: "是" },
+        { value: "false", label: "否" },
+      ]
+      return (
+        <ChoiceSegments
+          id={context.fieldId}
+          label={field.label}
+          options={options}
+          value={values[field.id] ?? ""}
+          readOnly={submitting}
+          onChange={(value) => handleFieldChange(field.id, value)}
+        />
       )
     }
     return undefined
@@ -364,8 +363,8 @@ export function HazardFormDialog({
     <FormDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={mode === "create" ? "添加记录" : "修改记录"}
-      description="危大工程内容取自所选类别的立达字典条目；附件保存到资料归档对应目录。"
+      title={mode === "create" ? "新增危大工程" : "修改危大工程"}
+      description="先选类别，再选危大工程内容。附件将归入对应目录。"
       groups={GROUPS}
       fields={FIELDS.map((field) =>
         fieldOptions[field.id] === undefined ? field : { ...field, options: fieldOptions[field.id] },
@@ -380,22 +379,24 @@ export function HazardFormDialog({
         setError(undefined)
       }}
       onDraft={() => undefined}
+      submitError={error}
       onSave={handleSave}
       hideDraftAction
-      className="sm:max-w-3xl"
       renderField={renderField}
     >
-      <section className="space-y-3" aria-label="附件上传">
-        <h3 className="text-sm font-medium">附件</h3>
-        {HAZARD_UPLOAD_ITEMS.map((item) => {
-          const current = attachments[item.key]
-          return (
-            <div key={item.key} className="space-y-1.5">
-              <Label htmlFor={`hazard-upload-${item.key}`}>{item.label}</Label>
-              {item.enabled ? (
-                <div className="flex flex-wrap items-center gap-2">
+      <FormGroup title="附件">
+        <Grid min={288} role="region" aria-label="附件上传" className="cspms-field-grid p-3">
+          {HAZARD_UPLOAD_ITEMS.map((item) => {
+            const current = attachments[item.key]
+            const fileId = `hazard-upload-${item.key}`
+            return (
+              <div key={item.key} className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor={fileId}>{item.label}</Label>
                   <Input
-                    id={`hazard-upload-${item.key}`}
+                    id={fileId}
+                    className="sr-only"
+                    tabIndex={-1}
                     type="file"
                     accept=".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg"
                     disabled={submitting || uploading !== undefined}
@@ -404,18 +405,40 @@ export function HazardFormDialog({
                       event.target.value = ""
                     }}
                   />
-                  {current === undefined ? (
-                    <span className="text-xs text-muted-foreground">
-                      {uploading === item.key ? "上传中…" : "未上传"}
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                      <Upload aria-hidden="true" className="size-3" />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-label={`${current ? "替换" : "选择"}${item.label.replace(/上传$/, "")}文件`}
+                    disabled={submitting || uploading !== undefined}
+                    onClick={() => document.getElementById(fileId)?.click()}
+                  >
+                    <Upload aria-hidden="true" className="size-3" />
+                    {uploading === item.key ? "上传中…" : current ? "替换" : "选择文件"}
+                  </Button>
+                </div>
+                {current && (
+                  <div className="flex items-center justify-between gap-2 ly-footnote text-muted-foreground">
+                    <span className="min-w-0 flex-1 break-all">
                       {current.fileName}.{current.extension}
+                    </span>
+                    <ActionMenu keepMounted>
+                      {canPreview && canPreviewFile(current.extension) && <ArchivePreview projectId={projectId}
+                        file={{ id: current.fileId, fileName: current.fileName, extension: current.extension }} />}
+                      {canPreview && pendingUploadIds.current.has(current.fileId) && isOfficeFileName(current.originalName) && (
+                        <OfficeEditButton path={"/projects/" + projectId + "/office/hazard"}
+                          fileId={current.fileId} name={current.originalName}
+                          onSaved={({ fileName, sizeBytes }) => {
+                            const extension = fileName.split(".").pop() ?? current.extension
+                            setAttachments(state => ({
+                              ...state, [item.key]: { ...current, originalName: fileName, extension, sizeBytes },
+                            }))
+                          }} />
+                      )}
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
+                        variant="outline"
                         disabled={submitting || uploading !== undefined}
                         onClick={() =>
                           setAttachments((state) => {
@@ -427,23 +450,14 @@ export function HazardFormDialog({
                       >
                         移除
                       </Button>
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  待接入：立达口径未获取，暂不开放上传。
-                </p>
-              )}
-            </div>
-          )
-        })}
-        {error !== undefined ? (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
-        ) : null}
-      </section>
+                    </ActionMenu>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </Grid>
+      </FormGroup>
     </FormDialog>
   )
 }

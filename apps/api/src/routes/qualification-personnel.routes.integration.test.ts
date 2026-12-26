@@ -15,10 +15,8 @@ import {
 } from '../data/qualification-personnel.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
-import { findProjectById } from '../data/projects.ts';
 import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import {
   type DatabaseSuite,
@@ -153,37 +151,6 @@ function personnelPath(projectId: string): string {
   return `/projects/${projectId}/qualification-personnel`;
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: ProjectStatus,
-): Promise<void> {
-  const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ] as const;
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ['project.approve'],
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到目标状态 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
-}
-
 async function withPersonnelApp(
   database: DatabaseSuite,
   suffix: string,
@@ -208,13 +175,10 @@ async function withPersonnelApp(
     if (adminAMember === null || adminBMember === null || chiefMember === null) {
       throw new Error('测试夹具缺少公司成员');
     }
-    await advanceTo(db, seeded.tenantA.tenantId, seeded.tenantA.projectAId, adminAMember.id, 'in_progress');
-    await advanceTo(db, seeded.tenantA.tenantId, seeded.tenantA.projectBId, adminAMember.id, 'in_progress');
     await addProjectMember(db, pScope(seeded.tenantA.tenantId, seeded.tenantA.projectBId), {
       tenantMemberId: chiefMember.id,
       position: 'chief_supervisor',
     });
-    await advanceTo(db, seeded.tenantB.tenantId, seeded.tenantB.projectId, adminBMember.id, 'in_progress');
 
     const fixture: Fixture = {
       ...seeded,
@@ -323,6 +287,42 @@ function byName(items: readonly PersonnelBody[], name: string): PersonnelBody {
 
 describe('F-58 审查审核施工人员管理', () => {
   registerDatabaseSuite('F-58 施工人员管理接口', (database: DatabaseSuite) => {
+    it('项目办结后能查施工人员，不能修改或批量删除', async () => {
+      await withPersonnelApp(database, 'closed', async ({ db, handle, fixture }) => {
+        const { tenantId, projectAId: projectId, ownerUserId } = fixture.tenantA;
+        const token = fixture.tokens.inspector;
+        await createRecord(handle, token, projectId, personnelContent(), 'submit');
+        const before = await listPersonnel(handle, token, projectId);
+        const person = byName(before.items, '测试-进场人员甲（演示）');
+        const owner = await findActiveTenantMemberForUser(db, ownerUserId, tenantId);
+        if (!owner) throw new Error('测试项目缺少管理员');
+        for (const toStatus of ['closing', 'closed'] as const) {
+          await transitionProjectStatus(db, tScope(tenantId), {
+            projectId,
+            actorMemberId: owner.id,
+            actorPermissions: ['company.project.manage', 'project.close'],
+            expectedFromStatus: toStatus === 'closing' ? 'in_progress' : 'closing',
+            toStatus,
+          });
+        }
+        const patch = await handle.app.inject({
+          method: 'PATCH',
+          url: `${personnelPath(projectId)}/${person.id}`,
+          headers: auth(token),
+          payload: { name: '测试-办结后修改' },
+        });
+        const deletion = await handle.app.inject({
+          method: 'POST',
+          url: `${personnelPath(projectId)}/batch-delete`,
+          headers: auth(token),
+          payload: { ids: [person.id] },
+        });
+        expect(patch.statusCode).toBe(409);
+        expect(deletion.statusCode).toBe(409);
+        expect(await listPersonnel(handle, token, projectId)).toEqual(before);
+      });
+    });
+
     it('验收1、2：人员资格审查 7 列与身份证号，旧记录可读可改，小写 x 存大写', async () => {
       await withPersonnelApp(database, 'columns', async ({ db, handle, fixture }) => {
         const projectId = fixture.tenantA.projectAId;
@@ -357,6 +357,27 @@ describe('F-58 审查审核施工人员管理', () => {
         expect(invalid.statusCode).toBe(400);
         expect(invalid.json()).toMatchObject({ code: 'INVALID_REQUEST' });
         expect(await countPersonnel(db, projectId)).toBe(1);
+      });
+    });
+
+    it('旧报审表去掉证件列后，调换人员顺序再提交不会清空或串用原证件', async () => {
+      await withPersonnelApp(database, 'legacy', async ({ handle, fixture }) => {
+        const projectId = fixture.tenantA.projectAId;
+        const token = fixture.tokens.inspector;
+        const draft = await createRecord(handle, token, projectId, personnelContent(), 'draft');
+        const people = PEOPLE.map(({ post, name, phone, certificateNo }) => ({
+          post, name, phone, certificateNo,
+        })).reverse();
+        people[0]!.post = '测试-调整岗位';
+        const saved = await submitRecord(handle, token, projectId, draft.id, personnelContent(people));
+        const rows = saved.content['personnel'] as Record<string, unknown>[];
+        expect(rows[0]).not.toHaveProperty('idCard');
+        expect(rows[0]?.post).toBe('测试-调整岗位');
+        expect(rows[1]?.idCard).toBe(PEOPLE[1]!.idCard);
+        expect(rows[2]?.idCard).toBe(PEOPLE[0]!.idCard!.toUpperCase());
+        const listed = await listPersonnel(handle, token, projectId);
+        expect(byName(listed.items, PEOPLE[0]!.name).idCard).toBe(PEOPLE[0]!.idCard!.toUpperCase());
+        expect(byName(listed.items, PEOPLE[2]!.name).idCard).toBeNull();
       });
     });
 

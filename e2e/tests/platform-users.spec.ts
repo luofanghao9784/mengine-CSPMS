@@ -20,6 +20,11 @@ function rowByName(page: Page, name: string): Locator {
   return page.getByRole("row").filter({ has: page.getByText(name, { exact: true }) })
 }
 
+async function openEdit(page: Page, row: Locator) {
+  await row.getByRole("button", { name: "更多操作", exact: true }).click()
+  await page.getByRole("dialog", { name: "更多操作" }).getByRole("button", { name: /编辑/u }).click()
+}
+
 async function loginAsPlatformAdmin(page: Page): Promise<void> {
   const platformAdmin = accountByKey("platform_admin", credentials)
   await submitLogin(page, platformAdmin.phone, platformAdmin.password, { remember: true })
@@ -29,18 +34,18 @@ async function loginAsPlatformAdmin(page: Page): Promise<void> {
 }
 
 async function applyNameFilter(page: Page, name: string): Promise<void> {
-  const input = page.getByRole("textbox", { name: "姓名", exact: true })
+  const input = page.getByRole("searchbox", { name: "姓名", exact: true })
   await input.fill(name)
   await page.getByRole("button", { name: "查询", exact: true }).click()
 }
 
 async function filterByName(page: Page, name: string): Promise<void> {
   await applyNameFilter(page, name)
-  await expect(page.getByText(name, { exact: true })).toBeVisible()
+  await expect(rowByName(page, name).getByText(name, { exact: true })).toBeVisible()
 }
 
 async function clearNameFilter(page: Page): Promise<void> {
-  const input = page.getByRole("textbox", { name: "姓名", exact: true })
+  const input = page.getByRole("searchbox", { name: "姓名", exact: true })
   await input.fill("")
   await page.getByRole("button", { name: "查询", exact: true }).click()
 }
@@ -198,6 +203,7 @@ test.describe("F-91-7 全系统用户管理", () => {
   test("名册筛选、添加、编辑、并发冲突、启停全流程", async ({ page, request }) => {
     const suffix = uniqueSuffix()
     await loginAsPlatformAdmin(page)
+    await expect(page.getByRole("columnheader")).toHaveCount(7)
     const headerTexts = (await page.getByRole("columnheader").allTextContents()).map((text) =>
       text.trim(),
     )
@@ -239,19 +245,22 @@ test.describe("F-91-7 全系统用户管理", () => {
     try {
       await filterByName(page, createdName)
       const row = rowByName(page, createdName)
-      await row.getByRole("button", { name: /编辑/u }).click()
+      await openEdit(page, row)
       const editDialog = page.getByRole("dialog", { name: "编辑用户" })
       await expect(editDialog).toBeVisible()
-      await expect(editDialog.getByText(/姓名、手机号、身份证号影响该账号全部公司/u)).toBeVisible()
+      await expect(editDialog.getByText(/姓名、手机号影响该账号全部公司/u)).toBeVisible()
+      await expect(editDialog.getByLabel(/身份证/u)).toHaveCount(0)
 
       const editedName = `（测试）平台用户${suffix}甲改`
       await editDialog.getByLabel(/真实姓名/u).fill(editedName)
-      await editDialog.locator("label").getByText("只读用户").click()
+      const editOption = editDialog.getByRole("radio", { name: "只读用户", exact: true })
+      await editOption.click()
+      await expect(editOption).toBeChecked()
       await editDialog.getByRole("button", { name: "保存", exact: true }).click()
       await expect(page.getByText(editedName, { exact: true })).toBeVisible()
       await expect(rowByName(page, editedName).getByText("只读用户", { exact: true })).toBeVisible()
 
-      await rowByName(page, editedName).getByRole("button", { name: /编辑/u }).click()
+      await openEdit(page, rowByName(page, editedName))
       const conflictDialog = page.getByRole("dialog", { name: "编辑用户" })
       await expect(conflictDialog).toBeVisible()
 
@@ -291,17 +300,21 @@ test.describe("F-91-7 全系统用户管理", () => {
       await conflictDialog.getByRole("button", { name: "保存", exact: true }).click()
       await expect(page.getByText(conflictName, { exact: true })).toBeVisible()
 
-      await rowByName(page, conflictName).getByRole("button", { name: /编辑/u }).click()
+      await openEdit(page, rowByName(page, conflictName))
       const deactivateDialog = page.getByRole("dialog", { name: "编辑用户" })
-      await deactivateDialog.locator("label").getByText("停用", { exact: true }).click()
+      const deactivateOption = deactivateDialog.getByRole("radio", { name: "停用", exact: true })
+      await deactivateOption.click()
+      await expect(deactivateOption).toBeChecked()
       await deactivateDialog.getByRole("button", { name: "保存", exact: true }).click()
       await expect(
         rowByName(page, conflictName).getByText("停用", { exact: true }),
       ).toBeVisible()
 
-      await rowByName(page, conflictName).getByRole("button", { name: /编辑/u }).click()
+      await openEdit(page, rowByName(page, conflictName))
       const enableDialog = page.getByRole("dialog", { name: "编辑用户" })
-      await enableDialog.locator("label").getByText("启用", { exact: true }).click()
+      const enableOption = enableDialog.getByRole("radio", { name: "启用", exact: true })
+      await enableOption.click()
+      await expect(enableOption).toBeChecked()
       const finalName = `（测试）平台用户${suffix}甲启用`
       await enableDialog.getByLabel(/真实姓名/u).fill(finalName)
       await enableDialog.getByRole("button", { name: "保存", exact: true }).click()
@@ -361,11 +374,11 @@ test.describe("F-91-7 全系统用户管理", () => {
 
       await batchDialog.getByRole("button", { name: "关闭", exact: true }).click()
       // 乙已在页面外被软删，刷新后仍在名册但不可删除：勾选收敛只剔除不可选行，
-      // 因此乙不再勾选，工具条回到未选择提示，不能要求「已选择 1 个」。
+      // 因此乙不再勾选，未选择时隐藏批量操作栏。
       const failedRow = rowByName(page, second.name)
       await expect(failedRow.getByRole("checkbox")).not.toBeChecked()
       await expect(failedRow.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true")
-      await expect(page.getByText("勾选用户后可批量删除", { exact: true })).toBeVisible()
+      await expect(page.getByRole("toolbar", { name: "批量操作" })).toHaveCount(0)
       await expect(page.getByText(/已选择 \d+ 个/u)).toHaveCount(0)
 
       await clearNameFilter(page)
@@ -459,7 +472,7 @@ test("E2E_SCREENSHOT_DIR 非空时输出 F-91-7 页面截图", async ({ page, re
     await createDialog.getByRole("button", { name: "取消", exact: true }).click()
 
     await applyNameFilter(page, prefix)
-    await rowByName(page, editUser.name).getByRole("button", { name: /编辑/u }).click()
+    await openEdit(page, rowByName(page, editUser.name))
     const editDialog = page.getByRole("dialog", { name: "编辑用户" })
     await expect(editDialog.getByText(/影响该账号全部公司/u)).toBeVisible()
     await editDialog.screenshot({

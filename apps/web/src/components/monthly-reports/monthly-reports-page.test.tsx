@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -108,14 +109,39 @@ async function renderPage(
   render(<MonthlyReportsPage pid="demo-pid-001" permissions={permissions} api={harness.api} />)
   if (!options.listError) {
     await waitFor(() => {
-      expect(harness.list).toHaveBeenCalled()
+      expect(harness.list).toHaveBeenCalledWith("demo-pid-001", expect.objectContaining({ periodic: false }))
     })
   }
   return harness
 }
 
+describe("监理期报", () => {
+  it("可按时间段填写期报专属字段，月报进度字段不混入", async () => {
+    const user = userEvent.setup()
+    const harness = createApi([])
+    render(<MonthlyReportsPage periodic pid="demo-pid-001" permissions={UPDATE_PERMISSIONS} api={harness.api} />)
+    await user.click(await screen.findByRole("button", { name: "写期报" }))
+    expect(harness.list).toHaveBeenCalledWith("demo-pid-001", expect.objectContaining({ periodic: true }))
+    fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-12-01" } })
+    fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-12-15" } })
+    await user.type(screen.getByLabelText("工程进展情况"), "测试-期内进展")
+    expect(screen.queryByLabelText("下月计划完成形象进度")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "暂存" }))
+    expect(await screen.findByText("期报已保存，当前状态为「暂存」")).toBeInTheDocument()
+    expect(harness.create.mock.calls[0]?.[1].periodicFields.periodProgress).toBe("测试-期内进展")
+    expect(harness.create.mock.calls[0]?.[1]).not.toHaveProperty("finishedProgress")
+  })
+
+  it("只读用户不能新建期报", async () => {
+    const harness = createApi([])
+    render(<MonthlyReportsPage periodic pid="demo-pid-001" permissions={READONLY_PERMISSIONS} api={harness.api} />)
+    expect(await screen.findByText("暂无期报")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "写期报" })).not.toBeInTheDocument()
+  })
+})
+
 describe("MonthlyReportsPage 列表与权限", () => {
-  it("正向：列名、期间文本、四态标签与附件待接入；有权限可建/删本人暂存", async () => {
+  it("正向：列名、期间文本、四态标签与附件数量；有权限可建/删本人暂存", async () => {
     const rows = [
       listItem({ id: "draft-1", status: "draft", isOwn: true }),
       listItem({
@@ -143,9 +169,9 @@ describe("MonthlyReportsPage 列表与权限", () => {
     for (const header of ["上传人员", "上传时间", "状态", "附件", "操作"]) {
       expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument()
     }
-    expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "写月报" })).toBeInTheDocument()
     expect(screen.getAllByText("2026.10.1-2026.10.31").length).toBeGreaterThan(0)
-    expect(screen.getAllByText("待接入").length).toBe(rows.length)
+    expect(screen.getAllByText("无附件").length).toBe(rows.length)
     expect(screen.getByText("暂存").closest("[data-slot='status-tag']")?.getAttribute("data-tone")).toBe("gray")
     for (const node of screen.getAllByText("待审批")) {
       expect(node.closest("[data-slot='status-tag']")?.getAttribute("data-tone")).toBe("sky")
@@ -155,19 +181,20 @@ describe("MonthlyReportsPage 列表与权限", () => {
     expect(screen.getByText("退回原因：演示-请补充安全问题（测试）")).toBeInTheDocument()
 
     // 操作列只有立达的「查看」「删除」；编辑从查看弹窗进入。
-    const draftRow = screen.getByText("测试-填写人甲（演示）").closest("tr")
-    expect(within(draftRow as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
-    expect(within(draftRow as HTMLElement).getByRole("button", { name: "删除" })).toBeInTheDocument()
-    expect(within(draftRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    const draftRow = screen.getByText("测试-填写人甲（演示）").closest<HTMLElement>('[role="row"]')
+    const actions = openActions(within(draftRow as HTMLElement))
+    expect(actions.getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除" })).toBeInTheDocument()
+    expect(actions.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
 
-    const submittedRow = screen.getByText("测试-填写人乙（演示）").closest("tr")
+    const submittedRow = screen.getByText("测试-填写人乙（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(submittedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
   })
 
   it("反向：只读权限没有添加、删除、勾选与批量删除", async () => {
     await renderPage([listItem({ id: "draft-1" })], READONLY_PERMISSIONS)
 
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "写月报" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "批量删除" })).not.toBeInTheDocument()
     expect(screen.queryByRole("checkbox", { name: /选择/ })).not.toBeInTheDocument()
@@ -179,29 +206,30 @@ describe("MonthlyReportsPage 表单与状态", () => {
   it("表单文案与立达逐字一致，保存时只把工程监理的工作重点设为必填", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([])
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    await user.click(screen.getByRole("button", { name: "写月报" }))
 
     expect(screen.getByText("月报记录填写时间")).toBeInTheDocument()
     for (const label of MONTHLY_LABELS) {
       expect(screen.getByLabelText(new RegExp(label.replace(/[（）]/gu, "."), "u"))).toBeInTheDocument()
     }
-    expect(screen.getByText("上传文件")).toBeInTheDocument()
+    expect(screen.getAllByText("上传文件")).toHaveLength(15)
+    expect(screen.getByRole("group", { name: "整份报告附件" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "取消" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "暂存" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "保存" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "提交审批" })).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-10-01" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-10-31" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     expect(screen.getByText("请填写此项")).toBeInTheDocument()
     expect(harness.create).not.toHaveBeenCalled()
   })
 
-  it("暂存发 action=draft；填写工作重点后保存发 action=submit", async () => {
+  it("暂存发 action=draft；填写工作重点后提交审批发 action=submit", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([])
 
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    await user.click(screen.getByRole("button", { name: "写月报" }))
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-10-01" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-10-31" } })
     await user.click(screen.getByRole("button", { name: "暂存" }))
@@ -212,11 +240,13 @@ describe("MonthlyReportsPage 表单与状态", () => {
       )
     })
 
-    await user.click(screen.getByRole("button", { name: "添加记录" }))
+    expect(await screen.findByText("月报已保存，当前状态为「暂存」")).toBeInTheDocument()
+    harness.create.mockResolvedValueOnce({ ok: true, data: detailOf(listItem({ status: "submitted" })) })
+    await user.click(screen.getByRole("button", { name: "写月报" }))
     fireEvent.change(screen.getByLabelText(/开始日期/), { target: { value: "2026-11-01" } })
     fireEvent.change(screen.getByLabelText(/结束日期/), { target: { value: "2026-11-30" } })
     await user.type(screen.getByLabelText(/工程监理的工作重点/), "演示-工作重点（测试）")
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenLastCalledWith(
         "demo-pid-001",
@@ -226,21 +256,22 @@ describe("MonthlyReportsPage 表单与状态", () => {
         }),
       )
     })
+    expect(await screen.findByText("月报已保存，当前状态为「待审批」")).toBeInTheDocument()
   })
 
   it("查看为只读弹窗，显示 14 项内容且没有可编辑控件；暂存记录可从弹窗进入编辑", async () => {
     const user = userEvent.setup()
     const harness = await renderPage([listItem({ id: "draft-1", status: "draft" })])
 
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看月报" })
     expect(within(dialog).getByText("演示-本月完成主体结构二层（测试）")).toBeInTheDocument()
     expect(within(dialog).getByText("演示-内部管理重点（测试）")).toBeInTheDocument()
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument()
 
     await user.click(within(dialog).getByRole("button", { name: "编辑" }))
-    expect(await screen.findByRole("dialog", { name: "编辑记录" })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    expect(await screen.findByRole("dialog", { name: "编辑监理月报" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledWith(
         "demo-pid-001",
@@ -273,7 +304,7 @@ describe("MonthlyReportsPage 表单与状态", () => {
     const user = userEvent.setup()
     const harness = await renderPage([listItem({ id: "draft-1" })])
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 draft-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择第 1 行" }))
     await user.click(screen.getByRole("button", { name: "批量删除" }))
     expect(screen.getByRole("dialog", { name: "删除月报？" })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "确认删除" }))

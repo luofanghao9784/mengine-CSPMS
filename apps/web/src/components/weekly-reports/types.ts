@@ -1,3 +1,6 @@
+import { type Formatting } from "@/components/daily-records/rich-field"
+import type { NoticeContactFormImage } from "@/components/daily-records/types"
+
 export type WeeklyReportStatus = "draft" | "submitted" | "approved" | "returned"
 
 export interface WeeklyReportTextFields {
@@ -17,6 +20,7 @@ export interface WeeklyReportTextFields {
 }
 
 export interface WeeklyReportListItem {
+  files?: readonly NoticeContactFormImage[]
   id: string
   periodStart: string
   periodEnd: string
@@ -32,6 +36,7 @@ export interface WeeklyReportListItem {
 }
 
 export interface WeeklyReportDetail extends WeeklyReportListItem, WeeklyReportTextFields {
+  formatting?: Formatting
   tenantId: string
   projectId: string
 }
@@ -40,6 +45,7 @@ export interface WeeklyReportListParams {
   from?: string
   to?: string
   status?: WeeklyReportStatus
+  view?: "reported" | "mineReturned"
   page: number
   pageSize: number
   signal?: AbortSignal
@@ -55,8 +61,10 @@ export interface WeeklyReportList {
 export type WeeklyReportWriteAction = "draft" | "submit"
 
 export interface WeeklyReportWritePayload extends Partial<WeeklyReportTextFields> {
+  formatting?: Formatting
   periodStart: string
   periodEnd: string
+  fileIds?: readonly string[]
   action: WeeklyReportWriteAction
 }
 

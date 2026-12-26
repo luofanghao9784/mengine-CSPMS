@@ -1,3 +1,5 @@
+import { Feedback } from "@lanyun/ui"
+import { openActions } from "@/test/open-actions"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -14,6 +16,7 @@ import type {
 
 const ACTIVE_ROW: PlatformTenantRow = {
   id: "t-1",
+  canDelete: false,
   name: "测试-甲监理公司（测试）",
   contactName: "测试-联系人甲（测试）",
   contactPhoneMasked: "138****0001",
@@ -26,6 +29,7 @@ const ACTIVE_ROW: PlatformTenantRow = {
 
 const INACTIVE_ROW: PlatformTenantRow = {
   id: "t-2",
+  canDelete: true,
   name: "测试-乙监理公司（测试）",
   contactName: "测试-联系人乙（测试）",
   contactPhoneMasked: "139****0002",
@@ -76,37 +80,37 @@ function createHarness(options: { createError?: string } = {}) {
 
 async function renderPage(options: { createError?: string } = {}) {
   const harness = createHarness(options)
-  render(<PlatformTenantAccountsPage api={harness.api} />)
+  render(<><PlatformTenantAccountsPage api={harness.api} /><Feedback /></>)
   await screen.findByText(ACTIVE_ROW.name)
   return harness
 }
 
 describe("PlatformTenantAccountsPage 列表", () => {
-  it("列顺序与立达 §6.3 一致；列表脱敏、项目数真实、总计收费无数据源显示待接入", async () => {
+  it("公司后优先显示项目数和总计收费；列表脱敏、项目数真实、总计收费无数据源显示未登记", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
 
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent?.trim() ?? "")
-    expect(headers).toEqual(["", "公司名称", "联系人", "联系方式", "项目数", "总计收费", "操作"])
+    expect(headers).toEqual(["", "公司名称", "项目数", "总计收费", "联系人", "联系方式", "操作"])
 
     expect(screen.getByText(ACTIVE_ROW.contactPhoneMasked)).toBeInTheDocument()
     expect(screen.getByText(INACTIVE_ROW.contactPhoneMasked)).toBeInTheDocument()
     expect(screen.queryByText("13800000001")).not.toBeInTheDocument()
 
-    const activeRow = screen.getByText(ACTIVE_ROW.name).closest("tr")
+    const activeRow = screen.getByText(ACTIVE_ROW.name).closest<HTMLElement>('[role="row"]')
     expect(activeRow).not.toBeNull()
     expect(within(activeRow as HTMLElement).getByText("2")).toBeInTheDocument()
-    expect(within(activeRow as HTMLElement).getByText("待接入")).toBeInTheDocument()
-    expect(within(activeRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(within(activeRow as HTMLElement).getByText("未登记")).toBeInTheDocument()
+    expect(openActions(within(activeRow as HTMLElement)).getByRole("button", { name: "编辑" })).toBeInTheDocument()
     expect(
       within(activeRow as HTMLElement).queryByText("停用", {
         selector: '[data-slot="status-tag"]',
       }),
     ).not.toBeInTheDocument()
 
-    const inactiveRow = screen.getByText(INACTIVE_ROW.name).closest("tr")
+    const inactiveRow = screen.getByText(INACTIVE_ROW.name).closest<HTMLElement>('[role="row"]')
     expect(within(inactiveRow as HTMLElement).getByText("停用")).toBeInTheDocument()
-    expect(within(inactiveRow as HTMLElement).getByRole("button", { name: "启用" })).toBeInTheDocument()
+    expect(openActions(within(inactiveRow as HTMLElement)).getByRole("button", { name: "启用" })).toBeInTheDocument()
     expect(screen.getByText(/第 1–2 条，共 2 条/u)).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "刷新列表" }))
@@ -132,21 +136,21 @@ describe("PlatformTenantAccountsPage 添加", () => {
   it("必填与电话长度校验；成功后一次性展示初始口令，关闭后不再出现", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.click(screen.getByRole("button", { name: "开通公司" }))
 
-    expect(screen.getByRole("heading", { name: "公司查看" })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    expect(screen.getByRole("heading", { name: "添加监理公司" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "确认开通" }))
     expect(screen.getAllByRole("alert").some((node) => node.textContent === "请填写此项")).toBe(true)
 
     await user.type(screen.getByLabelText(/公司名称/u), CREATED_ROW.name)
     await user.type(screen.getByLabelText(/联系人姓名/u), CREATED_ROW.contactName)
     await user.type(screen.getByLabelText(/联系人电话/u), "12")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "确认开通" }))
     expect(screen.getByText("联系人电话长度需在 3–20 位")).toBeInTheDocument()
 
     await user.clear(screen.getByLabelText(/联系人电话/u))
     await user.type(screen.getByLabelText(/联系人电话/u), "13700000003")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "确认开通" }))
 
     await screen.findByRole("heading", { name: "公司已开通" })
     expect(screen.getByText(/首位主管理员首次登录须先修改密码/u)).toBeInTheDocument()
@@ -171,14 +175,14 @@ describe("PlatformTenantAccountsPage 添加", () => {
   it("撞号时服务端错误留在弹窗内，不回显他公司信息", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ createError: "该手机号已被使用，请更换联系人电话" })
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.click(screen.getByRole("button", { name: "开通公司" }))
     await user.type(screen.getByLabelText(/公司名称/u), CREATED_ROW.name)
     await user.type(screen.getByLabelText(/联系人姓名/u), CREATED_ROW.contactName)
     await user.type(screen.getByLabelText(/联系人电话/u), "13700000003")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "确认开通" }))
 
     expect(await screen.findByText("该手机号已被使用，请更换联系人电话")).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "公司查看" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "添加监理公司" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { name: "公司已开通" })).not.toBeInTheDocument()
     expect(harness.create).toHaveBeenCalledTimes(1)
   })
@@ -186,14 +190,14 @@ describe("PlatformTenantAccountsPage 添加", () => {
   it("联系人电话含内部空白时提示且不调用开通接口", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    await user.click(screen.getByRole("button", { name: "添加账号" }))
+    await user.click(screen.getByRole("button", { name: "开通公司" }))
     await user.type(screen.getByLabelText(/公司名称/u), CREATED_ROW.name)
     await user.type(screen.getByLabelText(/联系人姓名/u), CREATED_ROW.contactName)
     await user.type(screen.getByLabelText(/联系人电话/u), "137 0000 0003")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "确认开通" }))
 
     expect(screen.getByText("联系人电话不能包含空格")).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "公司查看" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "添加监理公司" })).toBeInTheDocument()
     expect(harness.create).not.toHaveBeenCalled()
   })
 })
@@ -202,8 +206,8 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
   it("编辑前拉详情回填完整电话；保存调用 PATCH", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const activeRow = screen.getByText(ACTIVE_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(activeRow).getByRole("button", { name: "编辑" }))
+    const activeRow = screen.getByText(ACTIVE_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(activeRow)).getByRole("button", { name: "编辑" }))
 
     expect(await screen.findByDisplayValue("13800000001")).toBeInTheDocument()
     expect(harness.detail).toHaveBeenCalledWith("t-1")
@@ -211,7 +215,7 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
     const contactName = screen.getByLabelText(/联系人姓名/u)
     await user.clear(contactName)
     await user.type(contactName, "测试-联系人甲改（测试）")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "保存修改" }))
 
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
@@ -228,13 +232,13 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
   it("编辑联系人电话含内部空白时提示且不调用保存接口", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const activeRow = screen.getByText(ACTIVE_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(activeRow).getByRole("button", { name: "编辑" }))
+    const activeRow = screen.getByText(ACTIVE_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(activeRow)).getByRole("button", { name: "编辑" }))
 
     const contactPhone = await screen.findByDisplayValue("13800000001")
     await user.clear(contactPhone)
     await user.type(contactPhone, "138 0000 0001")
-    await user.click(screen.getByRole("button", { name: "确认" }))
+    await user.click(screen.getByRole("button", { name: "保存修改" }))
 
     expect(screen.getByText("联系人电话不能包含空格")).toBeInTheDocument()
     expect(harness.update).not.toHaveBeenCalled()
@@ -243,8 +247,8 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
   it("停用需二次确认，确认后才调用接口", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const row = screen.getByText(ACTIVE_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: "停用" }))
+    const row = screen.getByText(ACTIVE_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: "停用" }))
 
     expect(screen.getByRole("heading", { name: "停用公司" })).toBeInTheDocument()
     expect(harness.setActive).not.toHaveBeenCalled()
@@ -257,23 +261,23 @@ describe("PlatformTenantAccountsPage 编辑与启停", () => {
 })
 
 describe("PlatformTenantAccountsPage 批量删除", () => {
-  it("勾选后可批量删除，确认主句为「确定要删除吗？」且写明不可恢复；删除后清空勾选", async () => {
+  it("已使用公司不可选，误开户需输入删除确认，完成后清空勾选", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    await user.click(screen.getByRole("checkbox", { name: "选择 t-1" }))
-    await user.click(screen.getByRole("button", { name: "删除账号" }))
-
-    expect(screen.getByRole("heading", { name: "删除公司" })).toBeInTheDocument()
-    expect(screen.getByText(/确定要删除吗？已选择 1 家公司/u)).toBeInTheDocument()
+    const protectedRow = screen.getByRole("checkbox", { name: `选择 ${ACTIVE_ROW.name}` })
+    expect(protectedRow).toHaveAttribute("aria-disabled", "true")
+    await user.click(protectedRow)
+    expect(screen.queryByRole("button", { name: "删除公司" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${INACTIVE_ROW.name}` }))
+    await user.click(screen.getByRole("button", { name: "删除公司" }))
+    expect(screen.getByText(`删除「${INACTIVE_ROW.name}」？`)).toBeInTheDocument()
     expect(screen.getByText(/删除后公司数据不可恢复，成员会话立即失效/u)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "确认删除" })).toBeDisabled()
+    expect(harness.remove).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText("输入「删除」确认"), "删除")
     await user.click(screen.getByRole("button", { name: "确认删除" }))
-
-    await waitFor(() => {
-      expect(harness.remove).toHaveBeenCalledWith("t-1")
-    })
-    await waitFor(() => {
-      expect(screen.getByRole("checkbox", { name: "选择 t-1" })).not.toBeChecked()
-    })
+    await waitFor(() => expect(harness.remove).toHaveBeenCalledExactlyOnceWith("t-2"))
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: `选择 ${INACTIVE_ROW.name}` })).not.toBeChecked())
   })
 })
 

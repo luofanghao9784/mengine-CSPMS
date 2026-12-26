@@ -1,0 +1,37 @@
+/* 微信自定义导航在页面外独立渲染。此处仅提取 ui/tokens.wxss 中 NavDock 使用的 v2.1.0 变量。 */
+.ly-dock {
+  --ly-blue-text: #2558c4;
+  --ly-on-dark: #ffffff;
+  --ly-shadow-rgb: 27, 31, 58;
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", system-ui, sans-serif;
+  --ly-dock: 62px;
+  --ly-dock-col: 80px;
+  --ly-radius-pill: 999px;
+  --ly-shadow-dock: 0 0 0 0.5px rgba(27, 31, 58, 0.1), 0 1px 3px rgba(27, 31, 58, 0.08), 0 14px 34px -8px rgba(37, 64, 140, 0.3);
+  --ly-dock-tint: linear-gradient(160deg, rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.68) 45%, rgba(255, 255, 255, 0.78));
+  --ly-dock-depth: inset 0 0 14px 0 rgba(255, 255, 255, 0.4), inset 0 -8px 14px -10px rgba(90, 130, 240, 0.2);
+  --ly-dock-rim: linear-gradient(165deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.5) 35%, rgba(255, 255, 255, 0.25) 65%, rgba(255, 255, 255, 0.5) 100%);
+  --ly-dock-thumb: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.52));
+  --ly-dock-boost: saturate(190%) brightness(1.04);
+  --ly-dock-on: var(--ly-blue-text);
+  --ly-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ly-glass-solid: #f8fafe;
+  --ly-ios-ink: #14161b;
+  --ly-ios-red-fill: #e0382d;
+}
+@media (prefers-color-scheme: dark) {
+  .ly-dock {
+    --ly-blue-text: #9dbdff;
+    --ly-shadow-rgb: 0, 0, 0;
+    --ly-shadow-dock: 0 0 0 0.5px rgba(0, 0, 0, 0.6), 0 16px 36px -8px rgba(0, 0, 0, 0.75);
+    --ly-dock-tint: linear-gradient(160deg, rgba(40, 42, 50, 0.84), rgba(14, 15, 20, 0.8) 48%, rgba(26, 28, 34, 0.8));
+    --ly-dock-depth: inset 0 0 16px 0 rgba(255, 250, 244, 0.035), inset 0 -8px 14px -10px rgba(150, 180, 255, 0.1);
+    --ly-dock-rim: linear-gradient(165deg, rgba(255, 250, 244, 0.22) 0%, rgba(255, 250, 244, 0.12) 35%, rgba(255, 250, 244, 0.06) 65%, rgba(255, 250, 244, 0.1) 100%);
+    --ly-dock-thumb: linear-gradient(180deg, rgba(255, 250, 244, 0.19), rgba(255, 250, 244, 0.08));
+    --ly-dock-boost: saturate(150%) brightness(0.8);
+    --ly-dock-on: #c6d8ff;
+    --ly-glass-solid: #322f2b;
+    --ly-ios-ink: #f2f3f7;
+    --ly-ios-red-fill: #e5483d;
+  }
+}

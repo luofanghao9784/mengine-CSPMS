@@ -10,8 +10,6 @@ import {
 
 /** 表驱动：每个状态期望的语义色，与设计稿一一对应。 */
 const expectedTones: { status: string; tone: string }[] = [
-  { status: "待审批", tone: "amber" },
-  { status: "商议中", tone: "violet" },
   { status: "进行中", tone: "emerald" },
   { status: "结束申请中", tone: "sky" },
   { status: "已结束", tone: "gray" },
@@ -20,10 +18,10 @@ const expectedTones: { status: string; tone: string }[] = [
 ]
 
 describe("StatusTag 状态 → 颜色映射（表驱动）", () => {
-  it("覆盖项目状态五种与审批状态两种，共 7 条", () => {
-    expect(PROJECT_STATUSES).toHaveLength(5)
+  it("覆盖项目状态三种与审批状态两种，共 5 条", () => {
+    expect(PROJECT_STATUSES).toHaveLength(3)
     expect(APPROVAL_STATUSES).toHaveLength(2)
-    expect(expectedTones).toHaveLength(7)
+    expect(expectedTones).toHaveLength(5)
   })
 
   it.each(expectedTones)("$status 渲染为 $tone 语义色并显示状态文案", ({ status, tone }) => {
@@ -73,11 +71,11 @@ describe("StatusTag 状态 → 颜色映射（表驱动）", () => {
 
 describe("StatusTag 显式语义色", () => {
   it("同名状态可按业务显式指定语义色，不影响全局映射", () => {
-    render(<StatusTag status="待审批" tone="sky" />)
+    render(<StatusTag status="进行中" tone="sky" />)
 
-    const tag = screen.getByText("待审批")
+    const tag = screen.getByText("进行中")
     expect(tag).toHaveAttribute("data-tone", "sky")
     expect(tag.className).toContain("bg-tone-sky-bg")
-    expect(toneForStatus("待审批")).toBe("amber")
+    expect(toneForStatus("进行中")).toBe("emerald")
   })
 })

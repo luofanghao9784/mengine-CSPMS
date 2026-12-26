@@ -469,11 +469,11 @@ describe('需要真实数据库：F-20b 数据范围', () => {
       try {
         const seed = await seedTwoTenants(url);
         const before = await findProjectById(db, tScope(seed.tenantAId), seed.projectA1Id);
-        expect(before?.status).toBe('pending_approval');
+        expect(before?.status).toBe('in_progress');
         try {
           await transitionProjectStatus(db, tScope(seed.tenantBId), {
             projectId: seed.projectA1Id,
-            toStatus: 'negotiating',
+            toStatus: 'closing',
             actorMemberId: seed.ownerBMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
           });
@@ -485,7 +485,7 @@ describe('需要真实数据库：F-20b 数据范围', () => {
           );
         }
         const after = await findProjectById(db, tScope(seed.tenantAId), seed.projectA1Id);
-        expect(after?.status).toBe('pending_approval');
+        expect(after?.status).toBe('in_progress');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
@@ -498,18 +498,6 @@ describe('需要真实数据库：F-20b 数据范围', () => {
       const db = createDb(url);
       try {
         const seed = await seedTwoTenants(url);
-        await transitionProjectStatus(db, tScope(seed.tenantAId), {
-          projectId: seed.projectA1Id,
-          toStatus: 'negotiating',
-          actorMemberId: seed.ownerAMemberId,
-          actorPermissions: ALL_TENANT_PERMISSIONS,
-        });
-        await transitionProjectStatus(db, tScope(seed.tenantAId), {
-          projectId: seed.projectA1Id,
-          toStatus: 'in_progress',
-          actorMemberId: seed.ownerAMemberId,
-          actorPermissions: ALL_TENANT_PERMISSIONS,
-        });
         await transitionProjectStatus(db, tScope(seed.tenantAId), {
           projectId: seed.projectA1Id,
           toStatus: 'closing',

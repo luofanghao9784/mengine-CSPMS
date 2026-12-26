@@ -8,13 +8,13 @@ interface PlaceholderPageProps {
 /** 菜单占位页：统一说明后续批次实现。 */
 export function PlaceholderPage({ title, subtitle }: PlaceholderPageProps) {
   return (
-    <div className="mx-auto max-w-[1080px]">
+    <div className="w-full">
       {subtitle ? (
-        <p className="mb-2 text-xs text-muted-foreground">{subtitle}</p>
+        <p className="mb-2 ly-footnote text-muted-foreground">{subtitle}</p>
       ) : null}
       <EmptyState
         title={title}
-        description="本页面将在后续批次实现（演示）。"
+        description="该功能暂未开放。"
       />
     </div>
   )

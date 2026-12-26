@@ -1,7 +1,8 @@
+import { openActions } from "@/test/open-actions"
 /**
  * F-42 前端表单与只读渲染用例：审查审核、检查两个分组。
  *
- * 覆盖子类型页签、表格加减行、下拉选项、日期与布尔控件、跨字段提示，以及只读查看。
+ * 覆盖子类型页签、表格加减行、分段选项、日期与布尔控件、跨字段提示，以及只读查看。
  */
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
@@ -79,11 +80,12 @@ async function renderPage(harness: ApiHarness = createApi()) {
 }
 
 describe("F-42 审查审核表单", () => {
-  it("公司资质审查：表格加减行、结果下拉并暂存", async () => {
+  it("公司资质审查：表格加减行、结果分段选择并暂存", async () => {
     const user = userEvent.setup()
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
     expect(screen.getByRole("tab", { name: "施工人员管理" })).toBeEnabled()
     expect(
@@ -102,10 +104,10 @@ describe("F-42 审查审核表单", () => {
     fireEvent.change(screen.getByLabelText("审查项"), {
       target: { value: "营业执照（测试）" },
     })
-    await user.click(screen.getByRole("combobox", { name: "结果" }))
-    const options = await screen.findAllByRole("option")
+    const group = screen.getByRole("radiogroup", { name: "结果" })
+    const options = within(group).getAllByRole("radio")
     expect(options.map((option) => option.textContent)).toEqual(["符合", "不符合"])
-    await user.click(await screen.findByRole("option", { name: "符合" }))
+    await user.click(within(group).getByRole("radio", { name: "符合" }))
     fireEvent.change(screen.getByLabelText("说明"), {
       target: { value: "已核验（测试）" },
     })
@@ -149,11 +151,12 @@ describe("F-42 审查审核表单", () => {
     )
   })
 
-  it("人员资格审查：进场人员表格含电话号码、身份证号、证书与有效期限列", async () => {
+  it("人员资格审查：进场人员表格不收集身份证，保留电话、证书与有效期限", async () => {
     const user = userEvent.setup()
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
     await user.click(screen.getByRole("tab", { name: "人员资格审查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -167,9 +170,7 @@ describe("F-42 审查审核表单", () => {
       target: { value: "测试-人员甲（演示）" },
     })
     fireEvent.change(screen.getByLabelText("电话号码"), { target: { value: "19900000001" } })
-    fireEvent.change(screen.getByLabelText("身份证号"), {
-      target: { value: "12345" },
-    })
+    expect(screen.queryByLabelText(/身份证/)).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText("证书名称"), {
       target: { value: "岗位证书（测试）" },
     })
@@ -188,16 +189,7 @@ describe("F-42 审查审核表单", () => {
       target: { value: "同意进场（测试）" },
     })
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "进场人员信息表第 1 行身份证号格式不正确",
-    )
-    expect(harness.create).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByLabelText("身份证号"), {
-      target: { value: "11010119900101001x" },
-    })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -214,7 +206,6 @@ describe("F-42 审查审核表单", () => {
               post: "木工",
               name: "测试-人员甲（演示）",
               phone: "19900000001",
-              idCard: "11010119900101001x",
               certificateName: "岗位证书（测试）",
               certificateNo: "TES-A-001（测试）",
               validUntil: "2027-12-31",
@@ -230,6 +221,7 @@ describe("F-42 审查审核表单", () => {
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
     await user.click(screen.getByRole("tab", { name: "非危大施工方案审查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -253,7 +245,7 @@ describe("F-42 审查审核表单", () => {
       target: { value: "同意（测试）" },
     })
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -281,6 +273,7 @@ describe("F-42 检查表单", () => {
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "检查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
 
@@ -309,12 +302,12 @@ describe("F-42 检查表单", () => {
     })
     fireEvent.change(screen.getByLabelText(/回复日期/u), { target: { value: "2026-11-19" } })
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     expect(screen.getByRole("alert")).toHaveTextContent("回复日期不得早于检查日期")
     expect(harness.create).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText(/回复日期/u), { target: { value: "2026-11-25" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -340,19 +333,20 @@ describe("F-42 检查表单", () => {
     )
   })
 
-  it("专项检查：类别下拉为质量类/安全类并提交类别代码", async () => {
+  it("专项检查：类别分段选项为质量类/安全类并提交类别代码", async () => {
     const user = userEvent.setup()
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "检查" }))
     await user.click(screen.getByRole("tab", { name: "专项检查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
 
-    await user.click(screen.getByRole("combobox", { name: "类别" }))
-    const options = await screen.findAllByRole("option")
+    const group = screen.getByRole("radiogroup", { name: "类别" })
+    const options = within(group).getAllByRole("radio")
     expect(options.map((option) => option.textContent)).toEqual(["质量类", "安全类"])
-    await user.click(await screen.findByRole("option", { name: "质量类" }))
+    await user.click(within(group).getByRole("radio", { name: "质量类" }))
 
     fireEvent.change(screen.getByLabelText(/检查主题/u), {
       target: { value: "演示专项检查（测试）" },
@@ -378,7 +372,7 @@ describe("F-42 检查表单", () => {
       target: { value: "演示施工单位-甲（测试）" },
     })
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -394,6 +388,7 @@ describe("F-42 检查表单", () => {
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "检查" }))
     await user.click(screen.getByRole("tab", { name: "外部检查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -401,8 +396,8 @@ describe("F-42 检查表单", () => {
     fireEvent.change(screen.getByLabelText(/检查事由/u), {
       target: { value: "主管部门抽查（测试）" },
     })
-    await user.click(screen.getByRole("combobox", { name: "类别" }))
-    await user.click(await screen.findByRole("option", { name: "安全类" }))
+    const group = screen.getByRole("radiogroup", { name: "类别" })
+    await user.click(within(group).getByRole("radio", { name: "安全类" }))
     fireEvent.change(screen.getByLabelText(/^检查单位/u), {
       target: { value: "演示主管部门（测试）" },
     })
@@ -412,7 +407,7 @@ describe("F-42 检查表单", () => {
     })
     fireEvent.change(screen.getByLabelText(/回复日期/u), { target: { value: "2026-11-22" } })
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -435,6 +430,7 @@ describe("F-42 检查表单", () => {
     const harness = createApi()
     await renderPage(harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "检查" }))
     await user.click(screen.getByRole("tab", { name: "农民工专项检查" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -446,8 +442,10 @@ describe("F-42 检查表单", () => {
     fireEvent.change(screen.getByLabelText(/检查内容/u), {
       target: { value: "抽查农民工工资发放（测试）" },
     })
-    await user.click(screen.getByRole("combobox", { name: "检查记录是否回复" }))
-    await user.click(await screen.findByRole("option", { name: "是" }))
+    const replied = screen.getByRole("switch", { name: "检查记录是否回复" })
+    expect(replied).toHaveAttribute("aria-checked", "false")
+    await user.click(replied)
+    expect(replied).toHaveAttribute("aria-checked", "true")
 
     await user.click(screen.getByRole("button", { name: "暂存" }))
     await waitFor(() => {
@@ -473,8 +471,9 @@ describe("F-42 只读查看", () => {
     await renderPage(createApi([makeRow()]))
 
     await screen.findByText("演示资质单位-甲（测试）｜主体结构施工（测试）｜不符合项：1 项")
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
 
     const dialog = await screen.findByRole("dialog", { name: "查看记录" })
     expect(within(dialog).getByText("审查内容")).toBeInTheDocument()

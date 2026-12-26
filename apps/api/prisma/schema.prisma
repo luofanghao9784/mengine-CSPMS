@@ -151,7 +151,7 @@ model Project {
   tenantId  String    @map("tenant_id") @db.Uuid
   code      String
   name      String
-  status    String    @default("pending_approval")
+  status    String    @default("in_progress")
   startDate DateTime  @map("start_date") @db.Date
   endDate   DateTime? @map("end_date") @db.Date
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)

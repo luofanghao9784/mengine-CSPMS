@@ -5,7 +5,6 @@
  * 跨项目/跨公司隔离，以及总监审批与类型中文名。
  */
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
@@ -18,10 +17,8 @@ import {
 import { createDailyRecord, findDailyRecordById, listDailyRecords } from '../data/daily-records.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { findProjectById } from '../data/projects.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
@@ -51,7 +48,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 const RECORD_DATE = '2026-11-30';
 
 const SIDE_CONTENT = {
@@ -197,37 +193,6 @@ function recordPath(projectId: string, recordId: string): string {
   return `${recordsPath(projectId)}/${recordId}`;
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: ProjectStatus,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到目标状态 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
-}
-
 async function withGroupApp(
   database: DatabaseSuite,
   suffix: string,
@@ -279,13 +244,13 @@ async function buildFixtureFromSeeded(
   if (adminAMember === null || adminBMember === null || chiefMember === null) {
     throw new Error('测试夹具缺少公司成员');
   }
-  await advanceTo(db, seeded.tenantA.tenantId, seeded.tenantA.projectAId, adminAMember.id, 'in_progress');
-  await advanceTo(db, seeded.tenantA.tenantId, seeded.tenantA.projectBId, adminAMember.id, 'in_progress');
+  expect((await findProjectById(db, tScope(seeded.tenantA.tenantId), seeded.tenantA.projectAId))?.status).toBe('in_progress');
+  expect((await findProjectById(db, tScope(seeded.tenantA.tenantId), seeded.tenantA.projectBId))?.status).toBe('in_progress');
   await addProjectMember(db, pScope(seeded.tenantA.tenantId, seeded.tenantA.projectBId), {
     tenantMemberId: chiefMember.id,
     position: 'chief_supervisor',
   });
-  await advanceTo(db, seeded.tenantB.tenantId, seeded.tenantB.projectId, adminBMember.id, 'in_progress');
+  expect((await findProjectById(db, tScope(seeded.tenantB.tenantId), seeded.tenantB.projectId))?.status).toBe('in_progress');
 
   return {
     ...seeded,

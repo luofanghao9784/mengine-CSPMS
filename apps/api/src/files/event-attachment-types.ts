@@ -27,7 +27,7 @@ export const EVENT_IMAGE_EXTENSION_MIME: Readonly<Record<EventImageExtension, st
   png: 'image/png',
 };
 
-/** 只对 PDF、JPG、PNG 开放在线预览。 */
+/** 直接返回的原件仅限 PDF、JPG、PNG。Office 附件另行转换为 PDF。 */
 export const EVENT_ATTACHMENT_PREVIEW_EXTENSIONS = ['pdf', 'jpg', 'png'] as const;
 
 const IMAGE_HEADER_BY_EXTENSION: Readonly<Record<EventImageExtension, readonly number[]>> = {
@@ -77,7 +77,7 @@ export function normalizeEventReplyFileExtension(fileName: string): EventReplyFi
   return normalizeArchiveExtension(fileName);
 }
 
-/** 预览按文件名的最终扩展名判断，允许 pdf/jpg/png。 */
+/** 按最终扩展名判断是否允许直接预览原件。 */
 export function isEventAttachmentPreviewable(fileName: string): boolean {
   const image = normalizeEventImageExtension(fileName);
   if (image !== null) return true;

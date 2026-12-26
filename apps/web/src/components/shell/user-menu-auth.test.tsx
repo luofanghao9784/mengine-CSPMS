@@ -168,8 +168,6 @@ describe("登录页记住登录", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
-    // 顶栏用户菜单副标题显示当前用户的真实脱敏手机号（不写死演示文案）。
-    expect(screen.getByText("000****0001")).toBeInTheDocument()
     expect(window.localStorage.getItem(TOKEN_STORAGE_KEY)).toBe(DEMO_TOKEN)
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
     for (const storage of [window.localStorage, window.sessionStorage]) {
@@ -183,6 +181,7 @@ describe("登录页记住登录", () => {
     // 退出前人为放一份 sessionStorage 令牌，验证退出会同时清掉两处存储。
     window.sessionStorage.setItem(TOKEN_STORAGE_KEY, DEMO_TOKEN)
     await openUserMenu(user)
+    expect(screen.getByRole("menu", { name: "账号菜单" })).toHaveTextContent("000****0001")
     await user.click(screen.getByRole("menuitem", { name: "退出登录" }))
 
     await waitFor(() => {
@@ -413,7 +412,9 @@ describe("UserMenu 退出登录", () => {
 describe("UserMenu 修改密码", () => {
   async function fillChangePasswordForm(user: ReturnType<typeof userEvent.setup>): Promise<void> {
     await openUserMenu(user)
-    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    await user.click(screen.getByRole("menuitem", { name: "账号与安全" }))
+    const center = screen.getByRole("dialog", { name: "账号中心" })
+    await user.click(within(center).getByRole("button", { name: "修改密码" }))
     const dialog = await screen.findByRole("dialog", { name: "修改密码" })
     const passwordInputs = () => dialog.querySelectorAll<HTMLInputElement>('input[type="password"]')
     await waitFor(() => {
@@ -447,7 +448,9 @@ describe("UserMenu 修改密码", () => {
     const user = userEvent.setup()
     await mountProjectHome(fetchMock)
     await openUserMenu(user)
-    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    await user.click(screen.getByRole("menuitem", { name: "账号与安全" }))
+    const center = screen.getByRole("dialog", { name: "账号中心" })
+    await user.click(within(center).getByRole("button", { name: "修改密码" }))
     const dialog = await screen.findByRole("dialog", { name: "修改密码" })
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -654,7 +657,9 @@ describe("UserMenu 修改密码", () => {
     await mountProjectHome(fetchMock)
 
     await openUserMenu(user)
-    await user.click(screen.getByRole("menuitem", { name: "修改密码" }))
+    await user.click(screen.getByRole("menuitem", { name: "账号与安全" }))
+    const center = screen.getByRole("dialog", { name: "账号中心" })
+    await user.click(within(center).getByRole("button", { name: "修改密码" }))
     const dialog = await screen.findByRole("dialog", { name: "修改密码" })
     const inputs = dialog.querySelectorAll<HTMLInputElement>('input[type="password"]')
     await waitFor(() => expect(inputs.length).toBe(3))

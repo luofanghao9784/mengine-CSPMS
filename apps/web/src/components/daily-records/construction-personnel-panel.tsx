@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Pencil, Trash2 } from "lucide-react"
+import { Pencil } from "lucide-react"
 
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
-import { ListPage } from "@/components/list"
+import { BatchBar, ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 
+import { localDateInUtc8 } from "./catalog"
 import { createConstructionPersonnelApi } from "./construction-personnel-api"
 import type {
   ConstructionPersonnelApi,
@@ -23,13 +24,11 @@ import type {
 } from "./construction-personnel-types"
 
 const PAGE_SIZE = 10
-const ID_CARD_PATTERN = /^(\d{15}|\d{17}[\dX])$/u
 
 const EMPTY_VALUES: FormDialogValues = {
   position: "",
   name: "",
   phone: "",
-  idCard: "",
   certName: "",
   certNo: "",
   validUntil: "",
@@ -47,7 +46,6 @@ function valuesFromItem(item: ConstructionPersonnelItem): FormDialogValues {
     position: item.position ?? "",
     name: item.name,
     phone: item.phone ?? "",
-    idCard: item.idCard ?? "",
     certName: item.certName ?? "",
     certNo: item.certNo ?? "",
     validUntil: item.validUntil ?? "",
@@ -60,10 +58,6 @@ function valuesFromItem(item: ConstructionPersonnelItem): FormDialogValues {
 export function validatePersonnelForm(values: FormDialogValues): string | null {
   const name = values.name?.trim() ?? ""
   if (name.length === 0) return "姓名不能为空"
-  const idCard = (values.idCard ?? "").trim().toUpperCase()
-  if (idCard.length > 0 && !ID_CARD_PATTERN.test(idCard)) {
-    return "身份证号须为 15 位数字或 17 位数字加数字/X"
-  }
   return null
 }
 
@@ -72,7 +66,6 @@ export function buildPersonnelInput(values: FormDialogValues): ConstructionPerso
     position: optional(values.position),
     name: values.name?.trim() ?? "",
     phone: optional(values.phone),
-    idCard: optional(values.idCard)?.toUpperCase() ?? null,
     certName: optional(values.certName),
     certNo: optional(values.certNo),
     validUntil: optional(values.validUntil),
@@ -193,7 +186,6 @@ export function ConstructionPersonnelPanel({
       { id: "position", groupId: "basic", label: "岗位名称" },
       { id: "name", groupId: "basic", label: "姓名", required: true },
       { id: "phone", groupId: "basic", label: "电话号码" },
-      { id: "idCard", groupId: "basic", label: "身份证号" },
       { id: "certName", groupId: "basic", label: "证书名称" },
       { id: "certNo", groupId: "basic", label: "证书编号" },
       { id: "validUntil", groupId: "basic", label: "有效期至", type: "date" },
@@ -205,23 +197,41 @@ export function ConstructionPersonnelPanel({
 
   const columns = useMemo<ListColumn<ConstructionPersonnelItem>[]>(() => {
     const base: ListColumn<ConstructionPersonnelItem>[] = [
+      { id: "name", header: "姓名", render: (row) => row.name },
+      { id: "position", header: "岗位名称", render: (row) => row.position ?? "—" },
+      {
+        id: "validUntil",
+        header: "有效期",
+        className: "ly-num ly-r text-right",
+        render: (row) => {
+          if (!row.validUntil) return "—"
+          return (
+            <div>
+              <span>{row.validUntil}</span>
+              {row.validUntil < localDateInUtc8() && <p className="ly-footnote text-destructive">已过期</p>}
+            </div>
+          )
+        },
+      },
+      { id: "certName", header: "证书名称", render: (row) => row.certName ?? "—" },
+      {
+        id: "handlingStatus",
+        header: "处理情况",
+        render: (row) => (
+          <span className="line-clamp-2" title={row.handlingStatus ?? undefined}>{row.handlingStatus ?? "—"}</span>
+        ),
+      },
+      { id: "phone", header: "电话号码", className: "tnum", render: (row) => row.phone ?? "—" },
+      { id: "certNo", header: "证书编号", className: "ly-code", render: (row) => row.certNo ?? "—" },
       {
         id: "index",
         header: "序号",
-        className: "tnum w-16",
+        className: "tnum w-12 text-right",
         render: (row) => {
           const index = rows.findIndex((item) => item.id === row.id)
           return index < 0 ? "—" : (page - 1) * PAGE_SIZE + index + 1
         },
       },
-      { id: "position", header: "岗位名称", render: (row) => row.position ?? "—" },
-      { id: "name", header: "姓名", render: (row) => row.name },
-      { id: "phone", header: "电话号码", className: "tnum", render: (row) => row.phone ?? "—" },
-      { id: "idCard", header: "身份证号", className: "tnum", render: (row) => row.idCard ?? "—" },
-      { id: "certName", header: "证书名称", render: (row) => row.certName ?? "—" },
-      { id: "certNo", header: "证书编号", render: (row) => row.certNo ?? "—" },
-      { id: "validUntil", header: "有效期", className: "tnum", render: (row) => row.validUntil ?? "—" },
-      { id: "handlingStatus", header: "处理情况", render: (row) => row.handlingStatus ?? "—" },
     ]
     if (!canManage) return base
     return [
@@ -232,7 +242,7 @@ export function ConstructionPersonnelPanel({
         className: "w-20",
         render: (row) =>
           row.canEdit ? (
-            <Button variant="ghost" size="sm" onClick={() => openEdit(row)}>
+            <Button variant="outline" size="xs" onClick={() => openEdit(row)}>
               <Pencil className="size-3.5" aria-hidden="true" />
               修改
             </Button>
@@ -243,42 +253,41 @@ export function ConstructionPersonnelPanel({
     ]
   }, [canManage, page, rows])
 
-  const toolbar = canManage ? (
-    <div className="flex items-center justify-end rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-      <Button
-        variant="destructive"
-        disabled={selectedIds.size === 0}
-        onClick={() => {
-          setActionError(undefined)
-          setDeleteOpen(true)
-        }}
-      >
-        <Trash2 aria-hidden="true" />
-        批量删除
-      </Button>
-    </div>
-  ) : undefined
-
   return (
     <div className="space-y-4">
       {actionError !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
 
       <ListPage
+        primaryColumn="name"
         loadState={loadState}
         columns={columns}
         rows={rows}
         pagination={{ total, page, pageSize: PAGE_SIZE, onPageChange: setPage }}
-        filters={toolbar}
         selectable={canManage}
+        isRowSelectable={(row) => row.canEdit}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle="暂无施工人员，人员来自人员资格审查的进场人员信息"
+      />
+
+      <BatchBar
+        selectedIds={selectedIds}
+        onDeselectAll={() => setSelectedIds(new Set())}
+        actions={[{
+          id: "delete",
+          label: "批量删除",
+          visible: canManage,
+          onAction: () => {
+            setActionError(undefined)
+            setDeleteOpen(true)
+          },
+        }]}
       />
 
       <FormDialog
@@ -287,7 +296,7 @@ export function ConstructionPersonnelPanel({
           if (!open) setEditing(null)
         }}
         title="修改记录"
-        groups={[{ id: "basic", title: "人员信息" }]}
+        groups={[{ id: "basic", title: "人员信息", columns: 3 }]}
         fields={formFields}
         values={formValues}
         dirty={dirty}
@@ -303,27 +312,22 @@ export function ConstructionPersonnelPanel({
           setDirty(false)
         }}
         onDraft={() => undefined}
+        submitError={formError}
         onSave={submitForm}
-      >
-        {formError !== undefined ? (
-          <p role="alert" className="text-xs text-destructive">
-            {formError}
-          </p>
-        ) : null}
-      </FormDialog>
+      />
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>批量删除</DialogTitle>
             <DialogDescription>确认删除所选施工人员？此操作不可恢复。</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
               取消
             </Button>
-            <Button variant="destructive" disabled={deleting} onClick={() => void confirmDelete()}>
-              {deleting ? "删除中…" : "确认删除"}
+            <Button loading={deleting} variant="default" onClick={() => void confirmDelete()}>
+              确认删除
             </Button>
           </DialogFooter>
         </DialogContent>

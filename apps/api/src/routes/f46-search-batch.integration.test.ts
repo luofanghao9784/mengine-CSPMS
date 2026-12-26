@@ -14,16 +14,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { fromBuffer } from 'yauzl';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
-import { findProjectById } from '../data/projects.ts';
 import { searchArchiveFiles } from '../data/archive-search.ts';
-import { pScope, tScope } from '../data/test-scope.ts';
+import { pScope } from '../data/test-scope.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import { DEFAULT_FILE_BATCH_MAX_BYTES, DEFAULT_FILE_MAX_BYTES, DEFAULT_FILE_STORAGE_DIR, type ApiEnv } from '../env.ts';
@@ -85,47 +82,6 @@ function errorCodeOf(body: Buffer): string {
     throw new Error('错误响应缺少 code');
   }
   return String((payload as { code?: unknown }).code);
-}
-
-async function findMemberId(db: Db, tenantId: string, userId: string): Promise<string> {
-  const result = await db.query<{ id: string }>(
-    `SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2`,
-    [tenantId, userId],
-  );
-  const id = result.rows[0]?.id;
-  if (id === undefined) throw new Error('测试成员不存在');
-  return id;
-}
-
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: 'in_progress',
-): Promise<void> {
-  const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ] as const;
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: [...TENANT_PERMISSION_CODES],
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
 }
 
 interface InsertFileInput {
@@ -346,19 +302,6 @@ describe('F-46 全域搜索与批量下载', () => {
       await handle.app.ready();
       try {
         const fixture = await seedAccessFixture(db);
-        const ownerMemberId = await findMemberId(
-          db,
-          fixture.tenantA.tenantId,
-          fixture.tenantA.ownerUserId,
-        );
-        await advanceTo(db, fixture.tenantA.tenantId, fixture.tenantA.projectAId, ownerMemberId, 'in_progress');
-        await advanceTo(db, fixture.tenantA.tenantId, fixture.tenantA.projectBId, ownerMemberId, 'in_progress');
-        const tenantBMemberId = await findMemberId(
-          db,
-          fixture.tenantB.tenantId,
-          fixture.tenantB.adminUserId,
-        );
-        await advanceTo(db, fixture.tenantB.tenantId, fixture.tenantB.projectId, tenantBMemberId, 'in_progress');
         await run({ app: handle.app, db, fixture, storageDir });
       } finally {
         await handle.app.close();

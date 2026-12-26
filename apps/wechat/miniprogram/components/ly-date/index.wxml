@@ -1,0 +1,51 @@
+<view class="select-anchor">
+  <view class="ly-select field {{open ? 'expanded' : ''}} {{disabled ? 'disabled' : ''}}" role="button" aria-label="{{label}}，{{value || placeholder}}"
+    aria-expanded="{{open}}" aria-disabled="{{disabled}}" bindtap="show">
+    <text class="ly-select__value {{!value ? 'placeholder' : ''}}">{{value || placeholder}}</text>
+    <view class="{{mode === 'time' ? 'clock-icon' : 'calendar-icon'}}" aria-hidden="true"/>
+  </view>
+</view>
+<root-portal wx:if="{{open}}">
+  <view class="ly-portal">
+    <view class="select-outside" catchtap="close" catchtouchmove="preventScroll" aria-label="关闭选择" role="button"/>
+    <view wx:if="{{mode === 'time'}}" class="ly-listbox" style="{{position}}" aria-label="{{label}}">
+      <view class="ly-timepop__head"><text>时</text><text>分</text></view>
+      <view class="ly-timepop__cols">
+        <scroll-view class="time-column" scroll-y enhanced show-scrollbar="{{false}}" style="height:{{maxHeight - 28}}px" role="listbox" aria-label="小时" scroll-into-view="hour-{{hour}}">
+          <view wx:for="{{hours}}" wx:key="*this" id="hour-{{item}}" class="choice {{item === hour ? 'picked' : ''}} {{item + ':59' < start ? 'disabled' : ''}}"
+            role="option" aria-selected="{{item === hour}}" aria-disabled="{{item + ':59' < start}}" data-hour="{{item}}" bindtap="selectHour">{{item}}</view>
+        </scroll-view>
+        <scroll-view class="time-column" scroll-y enhanced show-scrollbar="{{false}}" style="height:{{maxHeight - 28}}px" role="listbox" aria-label="分钟" scroll-into-view="minute-{{minute}}">
+          <view wx:for="{{minutes}}" wx:key="*this" id="minute-{{item}}" class="choice {{hour + ':' + item === value ? 'picked' : ''}} {{hour + ':' + item < start ? 'disabled' : ''}}"
+            role="option" aria-selected="{{hour + ':' + item === value}}" aria-disabled="{{hour + ':' + item < start}}" data-value="{{hour + ':' + item}}" bindtap="pick">{{item}}</view>
+        </scroll-view>
+      </view>
+    </view>
+    <view wx:else class="ly-listbox ly-datepop" style="{{position}}" aria-label="{{label}}">
+      <scroll-view scroll-y enhanced show-scrollbar="{{false}}" style="max-height:{{maxHeight}}px">
+        <view class="ly-cal">
+          <view class="ly-cal__head">
+            <view wx:if="{{mode === 'date'}}" class="ly-cal__title" role="button" aria-label="切换年月" bindtap="toggleMonths">
+              {{year}} 年 {{month}} 月<view class="ly-chev {{monthsOnly ? 'down' : ''}}"/>
+            </view>
+            <text wx:else>{{year}} 年</text>
+            <view class="ly-cal__nav">
+              <view class="month-step" role="button" aria-label="{{monthsOnly ? '上一年' : '上个月'}}" data-step="{{-1}}" bindtap="shift"><view class="ly-chev prev"/></view>
+              <view class="month-step" role="button" aria-label="{{monthsOnly ? '下一年' : '下个月'}}" data-step="{{1}}" bindtap="shift"><view class="ly-chev"/></view>
+            </view>
+          </view>
+          <view wx:if="{{!monthsOnly}}" class="ly-cal__week">
+            <text wx:for="{{weekdays}}" wx:key="*this" class="{{index >= 5 ? 'weekend' : ''}}">{{item}}</text>
+          </view>
+          <view class="{{monthsOnly ? 'ly-cal__months' : 'ly-cal__grid'}}">
+            <view wx:for="{{cells}}" wx:key="value" class="ly-cal__cell" data-value="{{item.value}}" bindtap="pick" role="button"
+              aria-label="{{item.value}}" aria-disabled="{{item.disabled}}" aria-pressed="{{item.selected}}">
+              <view class="ly-cal__day {{item.outside ? 'outside' : ''}} {{item.current ? 'today' : ''}} {{item.selected ? 'picked' : ''}} {{item.disabled ? 'disabled' : ''}}">{{item.text}}</view>
+            </view>
+          </view>
+        </view>
+        <view wx:if="{{mode === 'date'}}" class="ly-link {{today < start ? 'disabled' : ''}}" data-value="{{today}}" role="button" aria-disabled="{{today < start}}" bindtap="pick">今天</view>
+      </scroll-view>
+    </view>
+  </view>
+</root-portal>

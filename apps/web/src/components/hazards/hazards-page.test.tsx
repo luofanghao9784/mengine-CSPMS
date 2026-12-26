@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -174,7 +175,7 @@ describe("F-50 危大管理页", () => {
 
     expect(await screen.findByRole("heading", { level: 2, name: "危大管理" })).toBeInTheDocument()
     const summary = await screen.findByText(CATEGORY_0_ITEM_0)
-    const row = summary.closest("tr")
+    const row = summary.closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     expect(within(row as HTMLElement).getByText("1")).toBeInTheDocument()
     expect(within(row as HTMLElement).getByText("演示-基坑东侧（测试）")).toBeInTheDocument()
@@ -183,7 +184,7 @@ describe("F-50 危大管理页", () => {
     expect(screen.getByRole("combobox", { name: "状态 1" })).toHaveTextContent("未进行")
     expect(screen.getByRole("combobox", { name: "状态 1" })).toBeDisabled()
 
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "新增危大工程" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
   })
 
@@ -192,16 +193,15 @@ describe("F-50 危大管理页", () => {
     const harness = createApi([])
     render(<HazardsPage projectId={PROJECT_ID} permissions={MANAGE} api={harness.api} />)
 
-    await user.click(await screen.findByRole("button", { name: "添加记录" }))
-    const dialog = await screen.findByRole("dialog", { name: "添加记录" })
+    await user.click(await screen.findByRole("button", { name: "新增危大工程" }))
+    const dialog = await screen.findByRole("dialog", { name: "新增危大工程" })
 
     await user.click(within(dialog).getByRole("combobox", { name: /危大工程名称/ }))
     await user.click(await screen.findByRole("option", { name: "基坑工程" }))
     await user.click(within(dialog).getByRole("combobox", { name: /危大工程内容/ }))
     await user.click(await screen.findByRole("option", { name: CATEGORY_0_ITEM_2 }))
 
-    const superGroup = within(dialog).getByRole("radiogroup", { name: "是否超危大工程" })
-    expect(within(superGroup).getByRole("radio", { name: "是" })).toHaveAttribute(
+    expect(within(dialog).getByRole("switch", { name: "是否超危大工程" })).toHaveAttribute(
       "aria-checked",
       "true",
     )
@@ -227,7 +227,7 @@ describe("F-50 危大管理页", () => {
       attachments: [],
     })
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "添加记录" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("dialog", { name: "新增危大工程" })).not.toBeInTheDocument()
     })
   })
 
@@ -236,11 +236,14 @@ describe("F-50 危大管理页", () => {
     const harness = createApi()
     render(<HazardsPage projectId={PROJECT_ID} permissions={MANAGE} api={harness.api} />)
 
-    await user.click(await screen.findByRole("button", { name: "编辑" }))
-    const dialog = await screen.findByRole("dialog", { name: "修改记录" })
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
+    const dialog = await screen.findByRole("dialog", { name: "修改危大工程" })
     expect(within(dialog).getByText("演示-专项方案（测试）.pdf")).toBeInTheDocument()
     expect(within(dialog).getByText(/业主审核上传/)).toBeInTheDocument()
-    expect(within(dialog).getAllByText(/立达口径未获取/)).toHaveLength(2)
+    for (const label of ["业主审核上传", "施工单位两级交底记录", "危大工程结论"]) {
+      expect(within(dialog).getByLabelText(label)).toBeEnabled()
+    }
 
     fireEvent.change(within(dialog).getByLabelText(/危大工程部位/), {
       target: { value: "演示-基坑北侧（测试）" },

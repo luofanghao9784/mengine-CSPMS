@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Db, DbQueryResult } from './db.ts';
-import type { PlatformAdminScope } from './platform-scope.ts';
+import type { PlatformWriteScope } from './platform-system.ts';
 import { deletePlatformTenant, setPlatformTenantActive } from './platform-tenants.ts';
 
-const scope: PlatformAdminScope = { kind: 'platform-admin', userId: '平台管理员（测试）' };
+const scope: PlatformWriteScope = { tokenVersion: 1, kind: 'platform-admin', userId: '平台管理员（测试）' };
 const firstUserId = '00000000-0000-4000-8000-000000000001';
 const secondUserId = '00000000-0000-4000-8000-000000000002';
 const thirdUserId = '00000000-0000-4000-8000-000000000003';
@@ -21,6 +21,7 @@ const tenant = {
 
 function mockTransaction() {
   const query = vi.fn<Db['query']>().mockResolvedValue({ rows: [], rowCount: 0 });
+  query.mockResolvedValueOnce({ rows: [{ id: scope.userId }], rowCount: 1 });
   const tx: Db = {
     query: <Row>(sql: string, params?: readonly unknown[]) =>
       query(sql.replace(/\s+/gu, ' ').trim(), params) as Promise<DbQueryResult<Row>>,
@@ -42,8 +43,9 @@ describe('平台公司成员会话吊销锁序', () => {
       .mockResolvedValueOnce({ rows: [{ ...tenant, is_active: false }], rowCount: 1 });
 
     const outcome = await setPlatformTenantActive(db, scope, tenant.id, false);
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining('token_version=$2'), [scope.userId, 1, 'admin']);
     expect(outcome).toMatchObject({ kind: 'updated', tenant: { id: tenant.id, isActive: false } });
-    expect(query).toHaveBeenNthCalledWith(2,
+    expect(query).toHaveBeenNthCalledWith(3,
       'SELECT DISTINCT user_id FROM tenant_members WHERE tenant_id = $1 ORDER BY user_id', [tenant.id]);
     const revokeSession = 'UPDATE auth_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL';
     expect(query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE '))).toEqual([
@@ -57,7 +59,7 @@ describe('平台公司成员会话吊销锁序', () => {
     const { db, query } = mockTransaction();
     query.mockResolvedValueOnce({ rows: [], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [tenant], rowCount: 1 })
-      .mockResolvedValueOnce({ rows: [{ exists: false }], rowCount: 1 })
+      .mockResolvedValueOnce({ rows: [{ exists: false, can_delete: true }], rowCount: 1 })
       .mockResolvedValueOnce({ rows: [
         { user_id: firstUserId, is_platform_admin: false },
         { user_id: secondUserId, is_platform_admin: false },
@@ -76,8 +78,8 @@ describe('平台公司成员会话吊销锁序', () => {
     const remainingAt = sqls.findIndex((sql) => sql.startsWith('SELECT EXISTS (SELECT 1 FROM tenant_members WHERE user_id = $1)'));
     expect(deleteAt).toBeGreaterThan(-1);
     expect(remainingAt).toBeGreaterThan(deleteAt);
-    expect(query).toHaveBeenNthCalledWith(1, expect.stringMatching(/^SELECT pg_advisory_xact_lock/u), undefined);
-    expect(query).toHaveBeenNthCalledWith(4, expect.stringMatching(/ ORDER BY tm\.user_id$/u), [tenant.id]);
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringMatching(/^SELECT pg_advisory_xact_lock/u), undefined);
+    expect(query).toHaveBeenNthCalledWith(5, expect.stringMatching(/ ORDER BY tm\.user_id$/u), [tenant.id]);
     const revokeSession = 'UPDATE auth_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL';
     expect(query.mock.calls.filter(([sql]) => sql.startsWith('UPDATE '))).toEqual([
       ['UPDATE users SET is_active = FALSE, token_version = token_version + 1 WHERE id = $1', [firstUserId]],

@@ -26,7 +26,7 @@ export const DEMO_COMMAND_GROUPS: readonly CommandPaletteGroup[] = [
         id: "proj-b",
         label: "测试-项目乙（演示）",
         keywords: ["xm", "yi"],
-        hint: "商议中",
+        hint: "进行中",
       },
     ],
   },

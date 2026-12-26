@@ -1096,7 +1096,7 @@ describe('F-96e 项目电子章接口', () => {
           );
           expect(baseline.statusCode).toBe(200);
           // 直接按转换表逐步推进到已结束，避免绕过数据库状态触发器。
-          for (const status of ['negotiating', 'in_progress', 'closing', 'closed']) {
+          for (const status of ['closing', 'closed']) {
             await appDb.query(`UPDATE projects SET status = $2 WHERE id = $1`, [projectId, status]);
           }
 

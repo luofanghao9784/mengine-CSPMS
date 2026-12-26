@@ -35,7 +35,7 @@ const sideStationSchema = z
     planConformity: optionalTextField(),
     testingSampling: optionalTextField(),
     otherWork: optionalTextField(),
-    constructionStatus: longTextField(),
+    constructionStatus: longTextField().optional(),
     issues: longTextField(),
     rectification: optionalTextField(),
   })
@@ -58,7 +58,7 @@ function sideStationSummary(content: DailyRecordContent): string {
   const startAt = contentText(content, 'startAt');
   const endAt = contentText(content, 'endAt');
   const date = startAt.length >= 10 ? startAt.slice(0, 10) : '';
-  return `${date} ${contentText(content, 'keyPartProcess')}｜${contentText(content, 'contractor')}｜${timePart(startAt)}–${timePart(endAt)}｜${contentText(content, 'constructionStatus')}`;
+  return `${date} ${contentText(content, 'keyPartProcess')}｜${contentText(content, 'contractor')}｜${timePart(startAt)}–${timePart(endAt)}${contentText(content, 'constructionStatus') ? '｜' + contentText(content, 'constructionStatus') : ''}`;
 }
 
 const hazardSideStationSchema = z

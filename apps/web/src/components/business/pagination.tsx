@@ -1,9 +1,9 @@
+import { ListFoot, Pagination as NativePagination } from "@lanyun/ui"
 import { ChevronLeft, ChevronRight } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { cn } from "cn"
 
-type PaginationProps = {
-  /** 总条数；-1 表示加载中。 */
+export type PaginationProps = {
+  /** 总条数为负数表示正在获取。 */
   total?: number
   page?: number
   pageSize?: number
@@ -11,101 +11,25 @@ type PaginationProps = {
   className?: string
 }
 
-/** 计算分页按钮要展示的页码：首尾固定，当前页左右各一页，其余用省略号折叠。 */
-export function pageItems(page: number, pageCount: number): (number | "gap")[] {
-  if (pageCount <= 7) {
-    return Array.from({ length: pageCount }, (_, index) => index + 1)
-  }
-
-  const items: (number | "gap")[] = [1]
-  const start = Math.max(2, page - 1)
-  const end = Math.min(pageCount - 1, page + 1)
-
-  if (start > 2) items.push("gap")
-  for (let current = start; current <= end; current += 1) items.push(current)
-  if (end < pageCount - 1) items.push("gap")
-  items.push(pageCount)
-
-  return items
-}
-
-/** 分页条：显示区间与总条数，页码按钮可用 Tab 聚焦、Enter / 空格切换。 */
-function Pagination({
-  total = 0,
-  page = 1,
-  pageSize = 10,
-  onPageChange,
-  className,
-}: PaginationProps) {
-  const loading = total < 0
-  const safeTotal = Math.max(0, total)
-  const pageCount = Math.max(1, Math.ceil(safeTotal / pageSize))
-  const current = Math.min(Math.max(1, page), pageCount)
-  const from = safeTotal === 0 ? 0 : (current - 1) * pageSize + 1
-  const to = Math.min(safeTotal, current * pageSize)
-
-  const summary = loading
-    ? "加载中…"
-    : safeTotal === 0
-      ? "共 0 条"
-      : `第 ${from}–${to} 条，共 ${safeTotal} 条`
+export function Pagination({ total = 0, page = 1, pageSize = 10, onPageChange, className }: PaginationProps) {
+  const size = Number.isFinite(pageSize) && pageSize > 0 ? pageSize : 10
+  const current = Math.max(1, Math.min(page, Math.ceil(total / size)))
 
   return (
-    <nav
-      data-slot="pagination"
-      aria-label="分页"
-      className={cn(
-        "flex items-center justify-between gap-3 text-xs text-muted-foreground",
-        className
-      )}
-    >
-      <span className="tnum">{summary}</span>
-      <div className="flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="上一页"
-          disabled={loading || current <= 1}
-          onClick={() => onPageChange?.(current - 1)}
-        >
-          <ChevronLeft />
-        </Button>
-        {pageItems(current, loading ? 1 : pageCount).map((item, index) =>
-          item === "gap" ? (
-            <span key={`gap-${index}`} aria-hidden="true" className="px-1">
-              …
-            </span>
-          ) : (
-            <Button
-              key={item}
-              size="icon-sm"
-              variant={item === current ? "outline" : "ghost"}
-              aria-label={`第 ${item} 页`}
-              aria-current={item === current ? "page" : undefined}
-              disabled={loading}
-              onClick={() => onPageChange?.(item)}
-              className={cn(
-                "tnum text-xs",
-                item === current && "bg-card font-semibold text-foreground shadow-xs"
-              )}
-            >
-              {item}
-            </Button>
-          )
+    <div data-slot="pagination" data-single={total <= size || undefined}>
+      <ListFoot className={cn("cspms-pager", className)}>
+        {total > 0 ? (
+          <NativePagination page={current} pageSize={size} total={total} onChange={onPageChange} />
+        ) : (
+          // 原生分页在空数据时会显示「第 1–0 条」，此时不提供可点击页码。
+          <nav aria-label="分页" className="ly-pager">
+            <span>{total < 0 ? "加载中…" : "共 0 条"}</span>
+            <button type="button" aria-label="上一页" disabled><ChevronLeft /></button>
+            <button type="button" aria-current="page" aria-label="第 1 页" disabled>1</button>
+            <button type="button" aria-label="下一页" disabled><ChevronRight /></button>
+          </nav>
         )}
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="下一页"
-          disabled={loading || current >= pageCount}
-          onClick={() => onPageChange?.(current + 1)}
-        >
-          <ChevronRight />
-        </Button>
-      </div>
-    </nav>
+      </ListFoot>
+    </div>
   )
 }
-
-export { Pagination }
-export type { PaginationProps }

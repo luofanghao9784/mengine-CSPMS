@@ -1,6 +1,10 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import * as records from "@/components/daily-records/daily-records-api"
+import * as client from "@/lib/api/client"
 
 import { ApprovalsPage, formatApprovalDateTime } from "./approvals-page"
 import type {
@@ -129,6 +133,7 @@ function createApi(
     const filtered = pending.filter(
       (item) =>
         item.targetType === params.targetType
+        && (params.periodic === undefined || (item.typeLabel === "监理期报") === params.periodic)
         && (params.groupCode === undefined
           || (item.targetType === "daily_record" && item.groupCode === params.groupCode)),
     )
@@ -181,28 +186,98 @@ function renderPage(
   return harness
 }
 
+const originalLocation = window.location.href
+afterEach(() => {
+  vi.restoreAllMocks()
+  window.history.replaceState(null, "", originalLocation)
+})
+
+describe("审批弹窗的现场照片", () => {
+  const record = makeDaily(1, {
+    groupCode: "check",
+    subType: "external",
+    typeLabel: "检查 / 外部检查",
+    summary: "测试-带照片的外部检查",
+    content: {},
+    attachments: [
+      { id: "test-photo", fileName: "测试现场.JPG", fieldCode: "external_check_record" },
+      { id: "test-pdf", fileName: "测试说明.pdf" },
+    ],
+  })
+
+  async function openInspection(permissions: ReadonlySet<string>) {
+    renderPage(permissions, createApi([record]))
+    const row = (await screen.findByText(record.summary)).closest('[role="row"]')
+    const actions = openActions(within(row as HTMLElement))
+    await userEvent.setup().click(actions.getByRole("button", { name: "查看" }))
+    return within(await screen.findByRole("dialog", { name: "查看审批内容" }))
+  }
+
+  it("有记录查看权限时直接显示分栏照片，保留文档操作", async () => {
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = vi.fn(() => "blob:test-inspection")
+      static override revokeObjectURL = vi.fn()
+    })
+    try {
+      const preview = vi.spyOn(records, "previewRecordAttachment").mockResolvedValue({
+        ok: true, blob: new Blob(["测试图片"], { type: "image/jpeg" }),
+      })
+      const dialog = await openInspection(new Set([...FULL_PERMISSIONS, "project.record.view"]))
+      expect(await dialog.findByRole("img", { name: "外部检查记录" })).toHaveAttribute("src", "blob:test-inspection")
+      expect(dialog.queryByText("测试现场.JPG")).not.toBeInTheDocument()
+      const actions = openActions(dialog)
+      expect(actions.getByRole("button", { name: "预览 测试说明.pdf" })).toBeInTheDocument()
+      expect(actions.getByRole("button", { name: "下载 测试说明.pdf" })).toBeInTheDocument()
+      await userEvent.setup().keyboard("{Escape}")
+      expect(preview).toHaveBeenCalledExactlyOnceWith(PROJECT_ID, "test-photo")
+      fireEvent.click(dialog.getByRole("button", { name: "关闭" }))
+      await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-inspection"))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("只有审批权限时，不请求照片或提供下载入口", async () => {
+    const preview = vi.spyOn(records, "previewRecordAttachment")
+    const dialog = await openInspection(FULL_PERMISSIONS)
+    expect(dialog.getByText("提交附件")).toBeInTheDocument()
+    expect(dialog.queryByRole("img", { name: "外部检查记录" })).not.toBeInTheDocument()
+    expect(dialog.queryByRole("button", { name: "更多操作" })).not.toBeInTheDocument()
+    expect(dialog.queryByRole("button", { name: /下载/u })).not.toBeInTheDocument()
+    expect(preview).not.toHaveBeenCalled()
+  })
+})
+
 describe("ApprovalsPage 页签与列表", () => {
-  it("正向：总监看到四个页签（通知单-即时审批可用），列表含类型、上传人员与北京时间", async () => {
+  it("正向：总监看到六个页签（通知单-即时审批可用），列表含类型、上传人员与北京时间", async () => {
     const user = userEvent.setup()
     const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeWeekly()]))
     expect(screen.getByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "每日记录-批量审批" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "每日记录审批" })).toHaveAttribute(
       "aria-selected",
       "true",
     )
     expect(screen.getByRole("tab", { name: "监理周报审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "监理月报审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "监理期报审批" })).toBeInTheDocument()
     const noticeTab = screen.getByRole("tab", { name: /通知单-即时审批/u })
     expect(noticeTab).not.toHaveAttribute("aria-disabled", "true")
     expect(within(noticeTab).queryByText("待接入")).not.toBeInTheDocument()
+    const tabs = within(screen.getByRole("tablist", { name: "审批类型" })).getAllByRole("tab")
+    expect(tabs).toHaveLength(6)
+    expect(tabs[4]).toBe(noticeTab)
+    expect(tabs[5]).toHaveAccessibleName("台账更正审批")
+    expect(screen.queryByRole("button", { name: "台账更正审批" })).not.toBeInTheDocument()
 
     await screen.findByText("演示施工进度记录-1（测试）")
     expect(screen.getByText("施工情况 / 工程施工进展情况")).toBeInTheDocument()
     expect(screen.getByText("测试-监理员（演示）")).toBeInTheDocument()
     expect(screen.getByText("2026-03-01 10:00")).toBeInTheDocument()
     expect(screen.getByRole("checkbox", { name: "全选当前页" })).toBeInTheDocument()
-    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
-    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
-    expect(within(row as HTMLElement).getByRole("button", { name: "退回" })).toBeInTheDocument()
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest<HTMLElement>('[role="row"]')
+    const actions = openActions(within(row as HTMLElement))
+    expect(actions.getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "退回" })).toBeInTheDocument()
 
     await user.click(screen.getByRole("tab", { name: "监理周报审批" }))
     await screen.findByText("2026-03-02 至 2026-03-08")
@@ -213,15 +288,42 @@ describe("ApprovalsPage 页签与列表", () => {
     expect(screen.getByText("监理周报")).toBeInTheDocument()
   })
 
+  it("台账更正审批与其他类型同级，切换后独立加载申请，返回每日记录时恢复分组", async () => {
+    const user = userEvent.setup()
+    const request = vi.spyOn(client, "apiRequest").mockResolvedValue({ ok: true, data: { items: [] } })
+    renderPage()
+    await screen.findByText("演示施工进度记录-1（测试）")
+    const ledger = screen.getByRole("tab", { name: "台账更正审批" })
+    await user.click(ledger)
+    expect(ledger).toHaveAttribute("aria-selected", "true")
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("ledger")
+    expect(screen.queryByText("记录分组")).not.toBeInTheDocument()
+    expect(await screen.findByText("暂无台账更正或作废申请")).toBeInTheDocument()
+    expect(request).toHaveBeenCalledWith(`/projects/${PROJECT_ID}/payment-changes`, expect.objectContaining({ signal: expect.any(AbortSignal) }))
+    await user.click(screen.getByRole("tab", { name: "每日记录审批" }))
+    expect(screen.getByText("记录分组")).toBeInTheDocument()
+    expect(await screen.findByText("演示施工进度记录-1（测试）")).toBeInTheDocument()
+  })
+
   it("反向：只有 view 权限时看不到勾选、批量通过与退回，只能查看和打开审批记录", async () => {
+    window.history.replaceState(null, "", "?tab=ledger")
+    const request = vi.spyOn(client, "apiRequest")
     renderPage(VIEW_ONLY_PERMISSIONS)
+    expect(screen.queryByRole("tab", { name: "台账更正审批" })).not.toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "每日记录审批" })).toHaveAttribute("aria-selected", "true")
+    expect(request).not.toHaveBeenCalledWith(`/projects/${PROJECT_ID}/payment-changes`, expect.anything())
     await screen.findByText("演示施工进度记录-1（测试）")
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "批量通过" })).not.toBeInTheDocument()
-    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest<HTMLElement>('[role="row"]')
     expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByRole("button", { name: "通过" })).not.toBeInTheDocument()
     expect(within(row as HTMLElement).queryByRole("button", { name: "退回" })).not.toBeInTheDocument()
     expect(screen.getByRole("button", { name: "审批记录" })).toBeInTheDocument()
+    await userEvent.setup().click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
+    expect(within(dialog).queryByRole("button", { name: "通过此条" })).not.toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "退回" })).not.toBeInTheDocument()
   })
 
   it("分组筛选只列已启用的 12 个分组，新分组记录按注册表显示类型与只读内容", async () => {
@@ -267,8 +369,8 @@ describe("ApprovalsPage 页签与列表", () => {
     ])
     await user.keyboard("{Escape}")
 
-    const row = screen.getByText(materialSummary).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    const row = screen.getByText(materialSummary).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
     expect(within(dialog).getByText("填写日期")).toBeInTheDocument()
     expect(within(dialog).getByText("类型")).toBeInTheDocument()
@@ -300,9 +402,9 @@ describe("F-40b 审批页只读整数显示", () => {
     const user = userEvent.setup()
     renderPage(FULL_PERMISSIONS, createApi([makeDaily(1)]))
     const summary = await screen.findByText("演示施工进度记录-1（测试）")
-    const row = summary.closest("tr")
+    const row = summary.closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "查看" }))
 
     const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
     const laborTable = within(dialog).getByRole("table", { name: "管理人员及劳动力" })
@@ -312,6 +414,57 @@ describe("F-40b 审批页只读整数显示", () => {
 })
 
 describe("ApprovalsPage 批量通过与退回", () => {
+  it("行内通过仅确认当前行，取消不提交且保留其他行勾选", async () => {
+    const user = userEvent.setup()
+    const first = makeDaily(1)
+    const second = makeDaily(2)
+    const harness = renderPage(FULL_PERMISSIONS, createApi([first, second]))
+    const firstRow = await screen.findByRole("row", { name: /演示施工进度记录-1/ })
+    const secondRow = screen.getByRole("row", { name: /演示施工进度记录-2/ })
+    const other = within(firstRow).getByRole("checkbox")
+    const approve = () => openActions(within(secondRow)).getByRole("button", { name: "通过" })
+    await user.click(other)
+    await user.click(approve())
+    const dialog = await screen.findByRole("dialog", { name: "单条审批" })
+    await user.click(within(dialog).getByRole("button", { name: "取消" }))
+    expect(harness.approve).not.toHaveBeenCalled()
+    expect(other).toBeChecked()
+
+    await user.click(approve())
+    const confirmation = await screen.findByRole("dialog", { name: "单条审批" })
+    await user.click(within(confirmation).getByRole("button", { name: "确认通过" }))
+    expect(harness.approve).toHaveBeenCalledTimes(1)
+    expect(harness.approve).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "daily_record",
+      ids: [second.id],
+      expectedStatus: "submitted",
+    })
+  })
+
+  it("详情确认只通过正在查看的记录，取消时不提交，也不带上列表中已勾选的另一条", async () => {
+    const user = userEvent.setup()
+    const first = makeDaily(1)
+    const second = makeDaily(2)
+    const harness = renderPage(FULL_PERMISSIONS, createApi([first, second]))
+    const otherRow = (await screen.findByText("演示施工进度记录-1（测试）")).closest<HTMLElement>('[role="row"]')
+    const targetRow = screen.getByText("演示施工进度记录-2（测试）").closest<HTMLElement>('[role="row"]')
+    await user.click(within(otherRow as HTMLElement).getByRole("checkbox"))
+    await user.click(openActions(within(targetRow as HTMLElement)).getByRole("button", { name: "查看" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "查看审批内容" }))
+
+    await user.click(dialog.getByRole("button", { name: "通过此条" }))
+    await user.click(dialog.getByRole("button", { name: "取消" }))
+    expect(harness.approve).not.toHaveBeenCalled()
+    await user.click(dialog.getByRole("button", { name: "通过此条" }))
+    await user.click(dialog.getByRole("button", { name: "确认通过" }))
+    expect(harness.approve).toHaveBeenCalledTimes(1)
+    expect(harness.approve).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "daily_record",
+      ids: [second.id],
+      expectedStatus: "submitted",
+    })
+  })
+
   it("勾选 3 条后批量通过：确认弹窗显示条数，调用正确接口并刷新提示", async () => {
     const user = userEvent.setup()
     const harness = renderPage(
@@ -321,7 +474,7 @@ describe("ApprovalsPage 批量通过与退回", () => {
     await screen.findByText("演示施工进度记录-1（测试）")
 
     await user.click(screen.getByRole("checkbox", { name: "全选当前页" }))
-    expect(document.querySelector('[data-slot="batch-bar-count"]')?.textContent).toBe("3")
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")?.textContent).toBe("已选 3 项")
     await user.click(screen.getByRole("button", { name: "批量通过" }))
     const dialog = screen.getByRole("dialog", { name: "批量通过" })
     expect(dialog).toHaveTextContent("确认通过所选 3 条每日记录")
@@ -344,8 +497,8 @@ describe("ApprovalsPage 批量通过与退回", () => {
     const user = userEvent.setup()
     const harness = renderPage()
     await screen.findByText("演示施工进度记录-1（测试）")
-    const row = screen.getByText("演示施工进度记录-1（测试）").closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "退回" }))
+    const row = screen.getByText("演示施工进度记录-1（测试）").closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "退回" }))
 
     const dialog = await screen.findByRole("dialog", { name: "退回审批对象" })
     await user.click(within(dialog).getByRole("button", { name: "确认退回" }))
@@ -426,7 +579,9 @@ describe("ApprovalsPage 审批记录", () => {
 describe("ApprovalsPage 空状态与错误状态", () => {
   it("没有待审批对象时显示空状态", async () => {
     renderPage(FULL_PERMISSIONS, createApi([]))
-    expect(await screen.findByRole("status")).toHaveTextContent("暂无待审批的每日记录")
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("暂无待审批的每日记录")
+    })
   })
 
   it("加载失败时显示错误状态，重试会再次请求", async () => {
@@ -445,6 +600,21 @@ describe("ApprovalsPage 空状态与错误状态", () => {
 })
 
 describe("ApprovalsPage 月报审批", () => {
+  it("月报与期报切换时重新按类型查询，不沿用月报的批量勾选", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeMonthly()]))
+    await user.click(screen.getByRole("tab", { name: "监理月报审批" }))
+    await user.click(await screen.findByRole("checkbox", { name: "全选当前页" }))
+    expect(screen.getByRole("button", { name: "批量通过" })).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: "监理期报审批" }))
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("periodic")
+    expect(harness.listPending).toHaveBeenLastCalledWith(
+      PROJECT_ID, expect.objectContaining({ targetType: "monthly_report", periodic: true, page: 1 }),
+    )
+    expect(await screen.findByText("暂无待审批的期报")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "批量通过" })).not.toBeInTheDocument()
+  })
+
   it("月报页签拉取 monthly_report，查看显示 14 项内容并可退回", async () => {
     const user = userEvent.setup()
     const harness = renderPage(FULL_PERMISSIONS, createApi([makeMonthly()]))
@@ -453,19 +623,19 @@ describe("ApprovalsPage 月报审批", () => {
     const summary = await screen.findByText("2026-10-01 至 2026-10-31")
     expect(harness.listPending).toHaveBeenLastCalledWith(
       PROJECT_ID,
-      expect.objectContaining({ targetType: "monthly_report", page: 1 }),
+      expect.objectContaining({ targetType: "monthly_report", periodic: false, page: 1 }),
     )
 
-    const row = summary.closest("tr")
+    const row = summary.closest<HTMLElement>('[role="row"]')
     expect(within(row as HTMLElement).getByText("监理月报")).toBeInTheDocument()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看审批内容" })
     expect(within(dialog).getByText("截止本月末完成形象进度（各单体工程或专项工程）")).toBeInTheDocument()
     expect(within(dialog).getByText("完成主体结构二层（测试）")).toBeInTheDocument()
     expect(within(dialog).getByText("模板支撑验收（测试）")).toBeInTheDocument()
 
     await user.click(within(dialog).getByRole("button", { name: "关闭" }))
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "退回" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "退回" }))
     const returnDialog = await screen.findByRole("dialog", { name: "退回审批对象" })
     fireEvent.change(within(returnDialog).getByLabelText("退回原因"), {
       target: { value: "演示-请补充本月安全问题（测试）" },
@@ -484,7 +654,7 @@ describe("ApprovalsPage 月报审批", () => {
     const harness = renderPage(VIEW_ONLY_PERMISSIONS, createApi([makeMonthly()]))
     await user.click(screen.getByRole("tab", { name: "监理月报审批" }))
     const summary = await screen.findByText("2026-10-01 至 2026-10-31")
-    const row = summary.closest("tr")
+    const row = summary.closest<HTMLElement>('[role="row"]')
     expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
     expect(within(row as HTMLElement).queryByRole("button", { name: "退回" })).not.toBeInTheDocument()
     expect(harness.listPending).toHaveBeenLastCalledWith(

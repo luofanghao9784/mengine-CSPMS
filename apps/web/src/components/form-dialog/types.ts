@@ -16,6 +16,8 @@ export type FormDialogField = {
   id: string
   groupId: string
   label: string
+  /** 长名称、跨列选择器等需要单独占一行。 */
+  fullWidth?: boolean
   required?: boolean
   /** 必填项为空时的提示；缺省用通用「请填写此项」。 */
   requiredMessage?: string
@@ -28,6 +30,8 @@ export type FormDialogField = {
 export type FormDialogGroup = {
   id: string
   title: string
+  /** 短字段允许三列，默认最多两列。窄屏自动换行。 */
+  columns?: 2 | 3
   description?: string
 }
 

@@ -321,11 +321,12 @@ describe("FormDialog 提交中禁止关闭", () => {
     )
   }
 
-  it("preventDismiss 为 true：取消、Esc 与关闭按钮都无效，也不弹出放弃确认", async () => {
+  it("preventDismiss 为 true：无关闭按钮，取消、Esc 与点击遮罩都不关闭表单", async () => {
     const user = userEvent.setup()
     const onCancel = vi.fn()
     const onOpenChange = vi.fn()
     render(<DismissHarness preventDismiss onCancel={onCancel} onOpenChange={onOpenChange} />)
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled()
 
     await user.click(screen.getByRole("button", { name: "取消" }))
     expect(onCancel).not.toHaveBeenCalled()
@@ -337,7 +338,10 @@ describe("FormDialog 提交中禁止关闭", () => {
     expect(onOpenChange).not.toHaveBeenCalled()
     expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "Close" }))
+    expect(screen.queryByRole("button", { name: "关闭面板" })).not.toBeInTheDocument()
+    const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]')!
+    expect(overlay).toBeInTheDocument()
+    await user.click(overlay)
     expect(onCancel).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()
     expect(screen.queryByRole("dialog", { name: "放弃未保存的修改？" })).not.toBeInTheDocument()

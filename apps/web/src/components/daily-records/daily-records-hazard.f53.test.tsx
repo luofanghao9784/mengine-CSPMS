@@ -148,6 +148,7 @@ describe("F-53 危大巡视表单", () => {
       />,
     )
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "巡视检查" }))
     await user.click(screen.getByRole("tab", { name: "危大巡视" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -173,7 +174,7 @@ describe("F-53 危大巡视表单", () => {
     const firstGroup = screen.getByRole("radiogroup", { name: /^1\. 是否已具备/u })
     await user.click(within(firstGroup).getByRole("radio", { name: "具备" }))
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -194,6 +195,35 @@ describe("F-53 危大巡视表单", () => {
     expect((call[1].content["inspectionItems"] as Array<string | null>)[1]).toBeNull()
   })
 
+  it("在建工程入口核对清单后自动打开表单并选中对应工程", async () => {
+    const original = window.location.href
+    window.history.replaceState({}, "", "?group=inspection&hazard=h-1")
+    try {
+      const harness = createHazardApi([HAZARD_OPTION])
+      render(<DailyRecordsPage projectId="demo-pid-001" permissions={FULL_PERMISSIONS} api={harness.api} />)
+      const dialog = await screen.findByRole("dialog", { name: "添加记录" })
+      expect(within(dialog).getByRole("combobox", { name: "危大工程清单序号" })).toHaveTextContent(HAZARD_OPTION.label)
+    } finally {
+      window.history.replaceState({}, "", original)
+    }
+  })
+
+  it("销项后旧入口不打开表单，即使项目还有其他可填报工程", async () => {
+    const original = window.location.href
+    window.history.replaceState({}, "", "?group=inspection&hazard=closed-test")
+    try {
+      const harness = createHazardApi([HAZARD_OPTION])
+      render(<DailyRecordsPage projectId="demo-pid-001" permissions={FULL_PERMISSIONS} api={harness.api} />)
+      expect(await screen.findByText("该危大工程已销项或不在可填报范围内，请到危大管理查看。")).toBeInTheDocument()
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "添加记录" }))
+      expect(screen.getByRole("dialog", { name: "添加记录" })).toBeInTheDocument()
+      expect(screen.getByText("请选择危大工程")).toBeInTheDocument()
+    } finally {
+      window.history.replaceState({}, "", original)
+    }
+  })
+
   it("本项目暂无危大工程时显示提示并禁用保存与暂存", async () => {
     const user = userEvent.setup()
     const harness = createHazardApi([])
@@ -205,13 +235,14 @@ describe("F-53 危大巡视表单", () => {
       />,
     )
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "巡视检查" }))
     await user.click(screen.getByRole("tab", { name: "危大巡视" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
 
     expect(screen.getByText("本项目暂无危大工程，请先在危大管理中添加")).toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "危大工程清单序号" })).toBeDisabled()
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "提交审批" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "暂存" })).toBeDisabled()
   })
 })

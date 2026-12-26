@@ -1,0 +1,80 @@
+/* 岚云移动端交互。静态样式就是最终状态，减少动态效果时保留颜色、边框和文字反馈。 */
+.ly-search:focus-within,
+.ly-area:focus-within {
+  box-shadow: var(--ly-shadow-focus);
+}
+.ly-row:focus-within .ly-row__label {
+  color: var(--ly-blue-text);
+}
+.ly-row.invalid .ly-row__label {
+  color: var(--ly-red);
+}
+.ly-search .ly-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ly-touch);
+  min-height: var(--ly-touch);
+}
+.ly-link.pressed,
+.hero-project.pressed,
+.ly-photo__img.pressed,
+.ly-photo__del.pressed,
+.ly-remove.pressed {
+  background-color: transparent;
+  opacity: 0.6;
+}
+@keyframes ly-cellx-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ly-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button.ly-btn {
+    transition: transform 150ms var(--ly-ease), opacity 150ms var(--ly-ease), background-color 150ms var(--ly-ease);
+  }
+  button.ly-btn.button-hover:not([disabled]) {
+    transform: scale(0.97);
+  }
+  .ly-more,
+  .ly-cell,
+  .ly-row,
+  .entry,
+  .day,
+  .ly-photo {
+    transition: background-color 150ms var(--ly-ease);
+  }
+  .ly-link,
+  .hero-project,
+  .ly-photo__img,
+  .ly-photo__del,
+  .ly-remove {
+    transition: opacity 150ms var(--ly-ease);
+  }
+  .ly-search,
+  .ly-area {
+    transition: box-shadow 150ms var(--ly-ease);
+  }
+  .ly-count__label,
+  .ly-number,
+  .ly-row__label {
+    transition: color 150ms var(--ly-ease);
+  }
+  .ly-count,
+  .ly-check__option,
+  .ly-option {
+    transition: color 150ms var(--ly-ease), background-color 150ms var(--ly-ease), box-shadow 150ms var(--ly-ease);
+  }
+  .ly-reveal,
+  .field-error {
+    animation: ly-cellx-in 200ms var(--ly-ease);
+  }
+  .ly-fade,
+  .ly-empty,
+  .ly-notice {
+    animation: ly-fade-in 150ms var(--ly-ease);
+  }
+}

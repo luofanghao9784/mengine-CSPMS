@@ -29,10 +29,12 @@ const decisionParamsSchema = z.object({
   id: z.string().uuid(),
 });
 const decisionBodySchema = z
-  .object({ decision: z.enum(['approved', 'rejected']) })
+  .object({ decision: z.enum(['approved', 'rejected']), expectedUpdatedAt: z.iso.datetime().optional() })
   .strict();
 
 export interface InstantApprovalRoutesDeps {
+  readonly fileStorageDir: string;
+  readonly fileMaxBytes: number;
   readonly db: Db | null;
   readonly logger: AppLogger;
 }
@@ -200,7 +202,10 @@ export function registerInstantApprovalRoutes(
         decideInstantApproval(db, context.scope, {
           id: params.id,
           decision: body.decision,
+          expectedUpdatedAt: body.expectedUpdatedAt,
           actorUserId: context.userId,
+          storageDir: deps.fileStorageDir,
+          maxBytes: deps.fileMaxBytes,
         }));
       if (result === undefined) return;
 

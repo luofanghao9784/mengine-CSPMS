@@ -22,6 +22,7 @@ import {
   clearToken,
   getRememberPersistHint,
   getToken,
+  getTokenGeneration,
   hasLocalStoredToken,
   setToken,
 } from "../api/token-store"
@@ -54,6 +55,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
    * 否则子页面的首个 effect 请求会先于 Provider 的 effect 发出，丢掉 `X-Tenant-Id`（M1）。
    */
   const currentTenantRef = useRef<TenantSummary | null>(null)
+  const refreshVersion = useRef(0)
   /** 主动退出/改密后退出流程：期间任何 401 都不触发被动过期提示。 */
   const logoutInProgressRef = useRef(false)
   const onRequireLoginRef = useRef(onRequireLogin)
@@ -71,6 +73,7 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
 
   /** 清空会话现场：先同步清租户，再置匿名，确保导航到登录页前已无业务上下文。 */
   const clearSession = useCallback(() => {
+    refreshVersion.current += 1
     applyCurrentTenant(null)
     setState({ status: "anonymous" })
   }, [applyCurrentTenant])
@@ -78,10 +81,8 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   const applyMe = useCallback(
     (me: MeSuccessBody) => {
       const previous = currentTenantRef.current
-      const next =
-        previous !== null && me.tenants.some((tenant) => tenant.tenantId === previous.tenantId)
-          ? previous
-          : pickDefaultTenant(me.tenants)
+      const next = me.tenants.find((tenant) => tenant.tenantId === previous?.tenantId)
+        ?? pickDefaultTenant(me.tenants)
       applyCurrentTenant(next)
       setState({ status: "authenticated", me })
     },
@@ -94,7 +95,11 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   }, [currentTenant])
 
   const refreshMe = useCallback(async () => {
+    // 打开切换器和保存项目可能重叠，旧请求不能覆盖新数据或已切换的账号。
+    const generation = getTokenGeneration()
+    const version = ++refreshVersion.current
     const result = await apiRequest<MeSuccessBody>("/auth/me")
+    if (version !== refreshVersion.current || generation !== getTokenGeneration()) return
     if (!result.ok) {
       if (shouldBecomeAnonymous(result.error)) {
         clearSession()

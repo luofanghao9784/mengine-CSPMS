@@ -1,34 +1,37 @@
-/**
- * 全域搜索（项目资料范围，F-46）。
- *
- * 只查本项目 `document_files`，可见性复用 data/archive-files.ts 的同一个判断：
- * 列表看不到的文件，搜索结果里也不能出现。公司知识库、平台知识库不在本任务范围。
- */
+/** 全域搜索。项目资料沿用归档的可见范围，知识库沿用规范查询的目录范围。 */
 
 import type { ProjectScope } from '../permissions/scope.ts';
-import { archiveVisibilitySql, type ArchivePublication } from './archive-files.ts';
+import { archiveVisibilitySql, type ArchivePublication, type ArchiveViewer } from './archive-files.ts';
+import { KNOWLEDGE_PLATFORM_FOLDER_CODE, KNOWLEDGE_UPLOAD_FOLDER_CODES } from './knowledge-catalog.ts';
+import type { KnowledgePublication } from './knowledge-files.ts';
 import type { Db } from './db.ts';
 
 /** 检索词最多 5 个（按空白切分）。 */
 export const SEARCH_MAX_TERMS = 5;
 
+type SearchSource = 'project' | 'company' | 'platform';
+
 export interface ArchiveSearchRecord {
+  readonly excerpt: string | null;
+  readonly source: SearchSource;
   readonly id: string;
   readonly folderCode: string;
   readonly fileName: string;
   readonly extension: string;
-  readonly publication: ArchivePublication;
+  readonly publication: ArchivePublication | KnowledgePublication;
   readonly uploadedByName: string;
   readonly downloadCount: number;
   readonly createdAt: Date;
 }
 
 interface ArchiveSearchRow {
+  excerpt: string | null;
+  source: SearchSource;
   id: string;
   folder_code: string;
   file_name: string;
   extension: string;
-  publication: ArchivePublication;
+  publication: ArchivePublication | KnowledgePublication;
   uploaded_by_display_name: string;
   download_count: number;
   created_at: Date;
@@ -37,6 +40,8 @@ interface ArchiveSearchRow {
 export interface SearchArchiveFilesFilter {
   /** 已切分并去空的检索词，调用方保证 1～5 个。 */
   readonly terms: readonly string[];
+  readonly searchContent?: boolean;
+  readonly scope?: SearchSource | 'all';
   readonly page: number;
   readonly pageSize: number;
 }
@@ -71,6 +76,8 @@ export function splitSearchTerms(query: string): string[] {
 function toArchiveSearchRecord(row: ArchiveSearchRow): ArchiveSearchRecord {
   return {
     id: row.id,
+    excerpt: row.excerpt,
+    source: row.source,
     folderCode: row.folder_code,
     fileName: row.file_name,
     extension: row.extension,
@@ -82,49 +89,74 @@ function toArchiveSearchRecord(row: ArchiveSearchRow): ArchiveSearchRecord {
 }
 
 /**
- * 每个检索词须命中文件名或任一关键词（多词 AND）；结果按上传时间倒序。
+ * 每个检索词须命中文件名、项目资料正文或任一关键词（多词 AND）；结果按上传时间倒序。
  * 文件名与关键词都只做字面 ILIKE，`%`、`_`、`\` 由 `escapeLikeTerm` 转义。
  */
 export async function searchArchiveFiles(
   db: Db,
   scope: ProjectScope,
   filter: SearchArchiveFilesFilter,
-  canSeeInternal: boolean,
+  canSeeInternal: ArchiveViewer,
 ): Promise<SearchArchiveFilesResult> {
-  const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
-  const params: unknown[] = [scope.tenantId, scope.projectId, visibility.value];
+  const selected = filter.scope ?? 'project';
+  const params: unknown[] = [];
+  const sources: string[] = [];
+  const columns = `id, folder_code, file_name, extension, publication, keywords,
+                   uploaded_by_user_id, download_count, created_at`;
+  if (selected === 'project' || selected === 'all') {
+    const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+    params.push(scope.tenantId, scope.projectId, visibility.value);
+    const body = filter.searchContent ? 'content_text' : 'NULL::text AS content_text';
+    sources.push(`SELECT 'project' AS source, ${columns}, ${body}
+      FROM document_files df
+      WHERE df.tenant_id = $1 AND df.project_id = $2 AND df.scope_kind = 'project'
+        AND ${visibility.sql}`);
+  }
+  if (selected === 'company' || selected === 'all') {
+    params.push(scope.tenantId, KNOWLEDGE_UPLOAD_FOLDER_CODES);
+    sources.push(`SELECT 'company' AS source, ${columns}, NULL::text AS content_text
+      FROM document_files
+      WHERE tenant_id = $${params.length - 1} AND scope_kind = 'tenant'
+        AND folder_code = ANY($${params.length}::text[])`);
+  }
+  if (selected === 'platform' || selected === 'all') {
+    params.push(KNOWLEDGE_PLATFORM_FOLDER_CODE);
+    sources.push(`SELECT 'platform' AS source, ${columns}, NULL::text AS content_text
+      FROM platform_knowledge_files WHERE folder_code = $${params.length}`);
+  }
+  const from = `FROM (${sources.join(' UNION ALL ')}) df`;
   const termConditions = filter.terms.map((term) => {
     params.push(containsLikePattern(term));
     const placeholder = `$${params.length}`;
     return `(df.file_name ILIKE ${placeholder} ESCAPE '\\'
+        OR df.content_text ILIKE ${placeholder} ESCAPE '\\'
         OR EXISTS (
           SELECT 1 FROM unnest(df.keywords) AS keyword
           WHERE keyword ILIKE ${placeholder} ESCAPE '\\'
         ))`;
   });
-  const where = [
-    'df.tenant_id = $1',
-    'df.project_id = $2',
-    visibility.sql,
-    ...termConditions,
-  ].join(' AND ');
+  const where = termConditions.join(' AND ');
 
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
-     FROM document_files df
+     ${from}
      WHERE ${where}`,
     params,
   );
 
   const offset = (filter.page - 1) * filter.pageSize;
-  const listParams = [...params, filter.pageSize, offset];
+  const listParams = [...params, filter.terms, filter.pageSize, offset];
   const result = await db.query<ArchiveSearchRow>(
-    `SELECT df.id, df.folder_code, df.file_name, df.extension, df.publication,
-            u.display_name AS uploaded_by_display_name, df.download_count, df.created_at
-     FROM document_files df
+    `SELECT df.source, df.id, df.folder_code, df.file_name, df.extension, df.publication,
+            u.display_name AS uploaded_by_display_name, df.download_count, df.created_at,
+            (SELECT substring(df.content_text FROM greatest(1, pos - 40) FOR 160)
+             FROM (SELECT strpos(lower(df.content_text), lower(term)) AS pos
+                   FROM unnest($${params.length + 1}::text[]) term) matches
+             WHERE pos > 0 ORDER BY pos LIMIT 1) AS excerpt
+     ${from}
      INNER JOIN users u ON u.id = df.uploaded_by_user_id
      WHERE ${where}
-     ORDER BY df.created_at DESC, df.id
+     ORDER BY df.created_at DESC, df.id, df.source
      LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
     listParams,
   );

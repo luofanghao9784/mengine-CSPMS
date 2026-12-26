@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import { Pagination, pageItems } from "./pagination"
+import { Pagination } from "./pagination"
 
 describe("Pagination 分页", () => {
   it("正向：展示区间与总条数，当前页标记 aria-current=page", () => {
@@ -64,18 +64,16 @@ describe("Pagination 分页", () => {
   })
 })
 
-describe("pageItems 页码折叠", () => {
-  it("正向：总页数不超过 7 时全部展开", () => {
-    expect(pageItems(1, 1)).toEqual([1])
-    expect(pageItems(3, 7)).toEqual([1, 2, 3, 4, 5, 6, 7])
-  })
-
-  it("正向：中间页折叠成 首 / 省略 / 当前±1 / 省略 / 尾", () => {
-    expect(pageItems(5, 20)).toEqual([1, "gap", 4, 5, 6, "gap", 20])
-  })
-
-  it("边界：靠近首页与末页时不出现多余省略号", () => {
-    expect(pageItems(1, 20)).toEqual([1, 2, "gap", 20])
-    expect(pageItems(20, 20)).toEqual([1, "gap", 19, 20])
+describe("岚云分页折叠", () => {
+  it.each([
+    [1, 1, ["1"]],
+    [3, 7, ["1", "2", "3", "4", "…", "7"]],
+    [5, 20, ["1", "…", "4", "5", "6", "…", "20"]],
+    [1, 20, ["1", "2", "…", "20"]],
+    [20, 20, ["1", "…", "19", "20"]],
+  ] as const)("当前第 %i 页，共 %i 页", (page, pages, expected) => {
+    render(<Pagination page={page} total={pages * 10} />)
+    const items = screen.getByRole("navigation", { name: "分页" }).querySelectorAll("button, i")
+    expect(Array.from(items, (node) => node.textContent).slice(1, -1)).toEqual(expected)
   })
 })

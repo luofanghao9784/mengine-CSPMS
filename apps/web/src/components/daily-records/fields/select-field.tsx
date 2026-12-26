@@ -1,3 +1,4 @@
+import { ChoiceSegments } from "@/components/ui/radio-group"
 import {
   Select,
   SelectContent,
@@ -29,6 +30,19 @@ export function SelectField({
   invalid,
   onChange,
 }: SelectFieldProps) {
+  if (options.length >= 2 && options.length <= 4) {
+    return (
+      <ChoiceSegments
+        id={id}
+        label={label}
+        value={value}
+        options={options}
+        readOnly={readOnly}
+        invalid={invalid}
+        onChange={onChange}
+      />
+    )
+  }
   const selected = options.find((option) => option.value === value)
   return (
     <Select<string>

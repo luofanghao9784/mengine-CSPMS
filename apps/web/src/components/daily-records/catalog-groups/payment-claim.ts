@@ -93,7 +93,7 @@ const paymentFields: readonly RecordFieldDef[] = [
     id: "supervisorOpinion",
     label: "监理单位审核意见",
     type: "textarea",
-    required: true,
+    required: false,
     maxLength: TEXT_LIMIT,
     placeholder: "填写监理单位审核意见",
   },
@@ -221,7 +221,11 @@ export const paymentClaimGroup: RecordGroupDef = {
     {
       code: "construction_payment",
       label: "施工款项支付情况",
-      fields: paymentFields,
+      fields: [
+        { id: "contractFileId", label: "关联合同", type: "text", required: false, maxLength: 36 },
+        ...paymentFields,
+        { id: "notes", label: "备注", type: "text", required: false, maxLength: TEXT_LIMIT },
+      ],
     },
     {
       code: "other_payment",
@@ -243,6 +247,13 @@ export const paymentClaimGroup: RecordGroupDef = {
       // F-70 立达 notice_investment：没有联系单/通知单、上传文件、上传图片、水印内容。
       tail: { noticeForm: false, files: false, images: false, watermark: false },
       fields: [
+        {
+          id: "number",
+          label: "编号",
+          type: "text",
+          required: false,
+          maxLength: TEXT_LIMIT,
+        },
         {
           id: "reason",
           label: "事由",

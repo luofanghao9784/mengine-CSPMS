@@ -103,6 +103,7 @@ export async function findCredentialByPhone(db: Db, phone: string): Promise<User
 }
 
 export interface CreateUserInput {
+  readonly idCardLast6?: string | null;
   readonly phone: string;
   readonly displayName: string;
   /** 必须是已哈希的口令，明文不得传入本层。 */
@@ -113,10 +114,10 @@ export interface CreateUserInput {
 
 export async function createUser(db: Db, input: CreateUserInput): Promise<UserRecord> {
   const result = await db.query<UserRowPublic>(
-    `INSERT INTO users (phone, display_name, password_hash, must_change_password)
-     VALUES ($1, $2, $3, COALESCE($4, FALSE))
+    `INSERT INTO users (phone, display_name, password_hash, must_change_password, id_card_last6)
+     VALUES ($1, $2, $3, COALESCE($4, FALSE), $5)
      RETURNING ${USER_PUBLIC_COLUMNS}`,
-    [input.phone, input.displayName, input.passwordHash, input.mustChangePassword ?? false],
+    [input.phone, input.displayName, input.passwordHash, input.mustChangePassword ?? false, input.idCardLast6 ?? null],
   );
   const row = result.rows[0];
   if (row === undefined) {

@@ -146,7 +146,7 @@ describe("knowledge-api 直连文件请求的 401 会话闭环", () => {
     })
     await expect(api.download(COMPANY_SCOPE, FILE_ID)).resolves.toEqual({
       ok: false,
-      error: { message: "下载失败！" },
+      error: { message: "下载失败" },
     })
 
     const request = vi.fn().mockResolvedValue({ ok: false, error: { message: "请求失败" } })

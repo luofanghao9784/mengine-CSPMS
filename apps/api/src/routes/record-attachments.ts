@@ -7,12 +7,14 @@
  * 文件不进资料归档 document_files，也不出现在单据预览与总监即时审批页。
  */
 
+import { registerSitePhotoRoutes } from './site-photos.ts';
 import { rm } from 'node:fs/promises';
 
 import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { isOfficeDocument, type OfficePreviews } from '../files/office-preview.ts';
 import '../session/session-types.ts';
 
 import type { Db } from '../data/db.ts';
@@ -26,6 +28,7 @@ import {
   deleteStagedRecordAttachment,
   discardRecordAttachmentRecord,
   findRecordAttachmentById,
+  findReturnedAttachment,
   type RecordAttachmentRecord,
   type RecordAttachmentSummary,
 } from '../data/record-attachments.ts';
@@ -68,6 +71,7 @@ const IMAGE_ALLOWED_MESSAGE = '只允许上传 jpg、jpeg、png 图片';
 const FILE_ALLOWED_MESSAGE = '只允许上传 rar、zip、doc、docx、pdf、jpg 文件';
 
 export interface RecordAttachmentRoutesDeps {
+  readonly previews: OfficePreviews;
   readonly db: Db | null;
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
@@ -156,6 +160,9 @@ function handleRecordAttachmentError(
     return false;
   }
   switch (error.code) {
+    case RECORD_ATTACHMENT_ERROR_CODES.projectNotWritable:
+      sendError(reply, requestId, 409, ERROR_CODES.projectNotWritable, error.message);
+      return true;
     case RECORD_ATTACHMENT_ERROR_CODES.notFound:
       sendError(reply, requestId, 404, ERROR_CODES.recordAttachmentNotFound, error.message);
       return true;
@@ -184,7 +191,7 @@ function asciiFallbackName(file: RecordAttachmentSummary): string {
     })
     .join('')
     .trim();
-  return sanitized.length > 0 ? sanitized : `record-attachment-${file.id.slice(0, 8)}`;
+  return sanitized.length > 0 ? sanitized : `record-attachment`;
 }
 
 /** RFC 5987 `filename*=UTF-8''…` + ASCII 兜底名。 */
@@ -223,6 +230,8 @@ export function registerRecordAttachmentRoutes(
   app: FastifyInstance,
   deps: RecordAttachmentRoutesDeps,
 ): void {
+  registerSitePhotoRoutes(app, deps);
+
   async function runWithDb<T>(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -256,13 +265,18 @@ export function registerRecordAttachmentRoutes(
     scope: ProjectScope,
     attachmentId: string,
     viewerUserId: string,
+    canViewHistory: boolean,
   ): Promise<RecordAttachmentRecord | null> {
-    const file = await findRecordAttachmentById(db, scope, attachmentId);
-    if (file === null) return null;
+    const file = await findRecordAttachmentById(db, scope, attachmentId, { userId: viewerUserId, canReview: canViewHistory });
+    if (file === null) {
+      return canViewHistory ? findReturnedAttachment(db, scope, attachmentId) : null;
+    }
     if (file.claimedAt === null) {
       return file.uploadedByUserId === viewerUserId ? file : null;
     }
-    if (file.dailyRecordId === null) return null;
+    // 已转正且没有每日记录的文件，数据库限定只可挂在同项目周报或月报上。
+    // 下载和预览已通过 project.record.view 校验，与周月报详情权限一致。
+    if (file.dailyRecordId === null) return file.slot === 'record_file' ? file : null;
     const record = await findDailyRecordById(db, scope, file.dailyRecordId, viewerUserId);
     return record === null ? null : file;
   }
@@ -286,7 +300,9 @@ export function registerRecordAttachmentRoutes(
       }
 
       const loaded = await runWithDb(request, reply, async (db) => {
-        const file = await loadVisible(db, scope, params.id, access.userId);
+        const file = await loadVisible(
+          db, scope, params.id, access.userId, access.permissions.includes('project.approval.view'),
+        );
         if (file === null) return { kind: 'not-found' as const };
         try {
           return {
@@ -330,37 +346,37 @@ export function registerRecordAttachmentRoutes(
         return;
       }
 
-      const loaded = await runWithDb(request, reply, async (db) => {
-        const file = await loadVisible(db, scope, params.id, access.userId);
-        if (file === null) return { kind: 'not-found' as const };
-        if (!isEventAttachmentPreviewable(file.fileName)) {
-          return { kind: 'unsupported' as const };
-        }
-        try {
-          return {
-            kind: 'ok' as const,
-            file,
-            content: await readStoredFile(deps.fileStorageDir, file.storageKey),
-          };
-        } catch (error) {
-          deps.logger.warn(
-            { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-            'record attachment missing on disk',
-          );
-          return { kind: 'not-found' as const };
-        }
+      const lookup = () => runWithDb(request, reply, async (db) => {
+        const file = await loadVisible(
+          db, scope, params.id, access.userId, access.permissions.includes('project.approval.view'),
+        );
+        if (!file) return null;
+        return { ...file, extension: normalizeEventReplyFileExtension(file.fileName) ?? '' };
       });
-      if (loaded === undefined) return;
-      if (loaded.kind === 'not-found') {
-        sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录附件不存在');
+      const file = await lookup();
+      if (file === undefined) return;
+      const missing = () => sendError(reply, request.id, 404, ERROR_CODES.recordAttachmentNotFound, '记录附件不存在');
+      if (!file) return missing();
+      if (isOfficeDocument(file.extension)) {
+        await deps.previews.send(reply, file, lookup);
         return;
       }
-      if (loaded.kind === 'unsupported') {
+      if (!isEventAttachmentPreviewable(file.fileName)) {
         sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '该文件类型不支持预览');
         return;
       }
-      fileResponseHeaders(reply, loaded.file, 'inline', loaded.content.length);
-      reply.send(loaded.content);
+      let content: Buffer;
+      try {
+        content = await readStoredFile(deps.fileStorageDir, file.storageKey);
+      } catch (error) {
+        deps.logger.warn(
+          { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+          '记录附件读取失败',
+        );
+        return missing();
+      }
+      fileResponseHeaders(reply, file, 'inline', content.length);
+      reply.send(content);
     },
   );
 
@@ -486,6 +502,10 @@ export function registerRecordAttachmentRoutes(
               }
             }
           } catch (error) {
+            if (request.raw.aborted && error instanceof Error && 'code' in error && error.code === 'ECONNRESET') {
+              deps.logger.warn({ requestId: request.id }, '客户端已中断文件上传');
+              return;
+            }
             if (handleRecordAttachmentError(error, reply, request.id)) return;
             throw error;
           }
@@ -561,6 +581,10 @@ export function registerRecordAttachmentRoutes(
             return;
           }
           committed = true;
+          const extension = normalizeEventReplyFileExtension(originalName);
+          if (extension && isOfficeDocument(extension)) {
+            await deps.previews.prepare({ extension, storageKey, sha256: stagedFile.sha256 });
+          }
           reply.code(201).type('application/json; charset=utf-8').send(created);
         } catch (error) {
           if (handleRecordAttachmentError(error, reply, request.id)) return;

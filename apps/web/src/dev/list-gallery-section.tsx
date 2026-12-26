@@ -1,12 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react"
-import { Search } from "lucide-react"
+import { SearchField } from "@lanyun/ui"
 
 import { BatchBar, clampListPage, ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState, ListSortState } from "@/components/list"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogGroup, FormDialogValues } from "@/components/form-dialog"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -44,8 +43,8 @@ const formFields: FormDialogField[] = [
 function ListSection({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <section className="rounded-xl bg-card p-6 ring-1 ring-foreground/10">
-      <h2 className="text-base font-semibold text-foreground">{title}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      <h2 className="ly-headline font-semibold text-foreground">{title}</h2>
+      <p className="mt-1 ly-footnote text-muted-foreground">{hint}</p>
       <div className="mt-5">{children}</div>
     </section>
   )
@@ -105,7 +104,7 @@ export function ListGallerySection() {
     loadState === "ready" && total === 0 ? "empty" : loadState
 
   return (
-    <div id="list-templates" className="grid gap-5">
+    <div id="list-templates" className="grid grid-cols-1 gap-5">
       <ListSection
         title="列表页模板（F-11）"
         hint="ListPage 三态、分页、排序与勾选；BatchBar 批量操作；FormDialog 分组表单。数据均为（演示）。"
@@ -123,7 +122,7 @@ export function ListGallerySection() {
           <Button size="sm" variant="outline" onClick={() => setFormOpen(true)}>
             打开表单弹窗
           </Button>
-          <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="ml-auto flex items-center gap-2 ly-footnote text-muted-foreground">
             <input
               type="checkbox"
               className="size-3.5 accent-primary"
@@ -168,18 +167,14 @@ export function ListGallerySection() {
           onRetry={() => setLoadState("ready")}
           filters={
             <div className="flex flex-wrap gap-2">
-              <div className="relative min-w-[12rem] flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  className="pl-8"
-                  placeholder="搜索名称或编码（演示）"
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value)
-                    setPage(1)
-                  }}
-                />
-              </div>
+              <SearchField
+                placeholder="搜索名称或编码（演示）"
+                value={keyword}
+                onChange={(event) => {
+                  setKeyword(event.target.value)
+                  setPage(1)
+                }}
+              />
               <Select
                 value={statusFilter}
                 onValueChange={(value) => {

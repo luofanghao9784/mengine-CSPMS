@@ -1,8 +1,9 @@
 import type { NavConfig } from "@/components/shell/nav-config"
 
+import { canViewPlatform, type PlatformRole } from "./platform-roles"
 import { PERMISSION } from "./permission-codes"
 
-/** 公司工作区导航：6 项，分 3 组。 */
+/** 公司工作区导航：8 项，分 3 组。 */
 export const COMPANY_NAV_CONFIG: NavConfig = {
   groups: [
     {
@@ -11,10 +12,17 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
       items: [
         {
           id: "company-overview",
-          label: "项目总览",
+          label: "首页",
           icon: "layout-dashboard",
           path: "/company/overview",
           requires: PERMISSION.companyOverviewView,
+        },
+        {
+          id: "company-members",
+          label: "公司用户管理",
+          icon: "users",
+          path: "/company/members",
+          requires: PERMISSION.companyMemberView,
         },
         {
           id: "company-projects",
@@ -30,23 +38,30 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
       label: "组织与单位",
       items: [
         {
-          id: "company-members",
-          label: "公司成员",
-          icon: "users",
-          path: "/company/members",
-          requires: PERMISSION.companyMemberView,
+          id: "company-authority",
+          label: "主管部门管理",
+          icon: "landmark",
+          path: "/company/authority",
+          requires: PERMISSION.companyPartyView,
         },
         {
-          id: "company-parties",
-          label: "参建单位",
+          id: "company-owner",
+          label: "建设单位管理",
           icon: "building-2",
-          path: "/company/parties",
+          path: "/company/owner",
+          requires: PERMISSION.companyPartyView,
+        },
+        {
+          id: "company-contractor",
+          label: "施工单位管理",
+          icon: "hard-hat",
+          path: "/company/contractor",
           requires: PERMISSION.companyPartyView,
         },
         {
           id: "company-workers",
-          label: "施工人员",
-          icon: "hard-hat",
+          label: "施工人员管理",
+          icon: "contact-round",
           path: "/company/workers",
           requires: PERMISSION.companyWorkerView,
         },
@@ -54,11 +69,10 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
     },
     {
       id: "company-knowledge",
-      label: "知识",
       items: [
         {
           id: "company-knowledge",
-          label: "公司知识库",
+          label: "公司知识管理库",
           icon: "book-open",
           path: "/company/knowledge",
           requires: PERMISSION.companyKnowledgeView,
@@ -68,136 +82,46 @@ export const COMPANY_NAV_CONFIG: NavConfig = {
   ],
 }
 
-/**
- * F-86 平台工作区导航：视觉与公司级同一套 AppShell / token，仅换 IA。
- *
- * 分组与入口文案对齐立达平台级顶栏/侧栏（规格 §6.0）：功能入口一项不少，
- * 未实现的业务统一进受门闸保护的占位页（F-87～F-92 再逐个替换正文）。
- * 路径是本仓库的稳定路由，与立达原始路径的对照见 PR 说明。
- */
-export const PLATFORM_NAV_CONFIG: NavConfig = {
-  groups: [
-    {
-      id: "platform-home",
-      label: "首页",
-      items: [
-        {
-          id: "platform-home-users",
-          label: "用户信息统计",
-          icon: "bar-chart-3",
-          path: "/platform/home/users",
-        },
-        {
-          id: "platform-home-prices",
-          label: "价格统计",
-          icon: "badge-dollar-sign",
-          path: "/platform/home/prices",
-        },
-      ],
-    },
-    {
-      id: "platform-company",
-      label: "监理公司",
-      items: [
-        {
-          id: "platform-company-accounts",
-          label: "监理公司账户设置",
-          icon: "building-2",
-          path: "/platform/company/accounts",
-        },
-      ],
-    },
-    {
-      id: "platform-approvals",
-      label: "待审核项目",
-      items: [
-        {
-          id: "platform-approvals-new",
-          label: "新增项目申请",
-          icon: "file-check",
-          path: "/platform/approvals/new-project",
-        },
-        {
-          id: "platform-approvals-price",
-          label: "价格商议申请",
-          icon: "badge-dollar-sign",
-          path: "/platform/approvals/price-negotiation",
-        },
-        {
-          id: "platform-approvals-close",
-          label: "项目结束申请",
-          icon: "clipboard-list",
-          path: "/platform/approvals/project-close",
-        },
-      ],
-    },
-    {
-      id: "platform-authority",
-      label: "主管部门",
-      items: [
-        {
-          id: "platform-authority-province",
-          label: "省级账号管理",
-          icon: "landmark",
-          path: "/platform/authority/province",
-        },
-        {
-          id: "platform-authority-city",
-          label: "市级账号管理",
-          icon: "landmark",
-          path: "/platform/authority/city",
-        },
-        {
-          id: "platform-authority-district",
-          label: "区级账号管理",
-          icon: "landmark",
-          path: "/platform/authority/district",
-        },
-      ],
-    },
-    {
-      id: "platform-external",
-      label: "外部账号",
-      items: [
-        {
-          id: "platform-construction-accounts",
-          label: "建设单位账号设置",
-          icon: "building-2",
-          path: "/platform/construction/accounts",
-        },
-        {
-          id: "platform-build-accounts",
-          label: "施工单位账号设置",
-          icon: "hard-hat",
-          path: "/platform/build/accounts",
-        },
-      ],
-    },
-    {
-      id: "platform-system",
-      label: "全系统",
-      items: [
-        {
-          id: "platform-system-projects",
-          label: "全系统项目管理",
-          icon: "folder-kanban",
-          path: "/platform/projects",
-        },
-        {
-          id: "platform-system-users",
-          label: "全系统用户管理",
-          icon: "users",
-          path: "/platform/users",
-        },
-        {
-          id: "platform-system-knowledge",
-          label: "平台知识管理库",
-          icon: "book-open",
-          path: "/platform/knowledge",
-        },
-      ],
-    },
-  ],
+export function buildPlatformNav(organizationPath = "/platform/users", role?: PlatformRole): NavConfig {
+  const nav: NavConfig = {
+    groups: [
+      {
+        id: "platform-home",
+        items: [
+          { id: "platform-home-users", label: "平台概览", icon: "layout-dashboard", path: "/platform/home/users" },
+          { id: "platform-system", label: "系统管理", icon: "gauge", path: "/platform/system" },
+        ],
+      },
+      {
+        id: "platform-company",
+        label: "客户管理",
+        items: [
+          { id: "platform-company-accounts", label: "监理公司", icon: "building-2", path: "/platform/company/accounts" },
+          { id: "platform-system-users", label: "用户与组织", icon: "users", path: organizationPath },
+        ],
+      },
+      {
+        id: "platform-billing",
+        label: "收费管理",
+        items: [
+          { id: "platform-home-prices", label: "收费概览", icon: "bar-chart-3", path: "/platform/home/prices" },
+          { id: "platform-system-projects", label: "项目收费", icon: "hand-coins", path: "/platform/projects" },
+        ],
+      },
+      {
+        id: "platform-library",
+        label: "知识服务",
+        items: [
+          { id: "platform-system-knowledge", label: "知识库", icon: "book-open", path: "/platform/knowledge" },
+        ],
+      },
+    ],
+  }
+  const groups = nav.groups.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => canViewPlatform(role, item.path.slice("/platform/".length))),
+  }))
+  return { groups: groups.filter((group) => group.items.length > 0) }
 }
 
 /** 项目工作区导航：按 pid 生成路径，9 项分 3 组。 */
@@ -206,12 +130,12 @@ export function buildProjectNav(pid: string): NavConfig {
   return {
     groups: [
       {
-        id: "project-field",
-        label: "现场作业",
+        id: "project-workbench",
+        label: "工作台",
         items: [
           {
             id: "project-home",
-            label: "项目首页",
+            label: "首页",
             icon: "home",
             path: `${base}/home`,
             requires: PERMISSION.projectHomeView,
@@ -230,6 +154,12 @@ export function buildProjectNav(pid: string): NavConfig {
             path: `${base}/approvals`,
             requires: PERMISSION.projectApprovalView,
           },
+        ],
+      },
+      {
+        id: "project-field",
+        label: "现场管理",
+        items: [
           {
             id: "project-hazards",
             label: "危大管理",
@@ -248,7 +178,7 @@ export function buildProjectNav(pid: string): NavConfig {
       },
       {
         id: "project-archive",
-        label: "资料",
+        label: "资料与查询",
         items: [
           {
             id: "project-archive",
@@ -261,7 +191,7 @@ export function buildProjectNav(pid: string): NavConfig {
       },
       {
         id: "project-query",
-        label: "查询",
+        label: "资料与查询",
         items: [
           {
             id: "project-search",

@@ -6,14 +6,12 @@
  * 事件写入失败时单据状态与审批日志一起回滚。验收 10（回归）由原有集成用例保证。
  */
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
 import { createDb, type Db } from '../data/db.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { findProjectById } from '../data/projects.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
@@ -24,7 +22,6 @@ import {
   DEFAULT_FILE_STORAGE_DIR,
   type ApiEnv,
 } from '../env.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { loginToken, seedAccessFixture, type AccessFixture } from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
@@ -51,7 +48,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
 interface FormBody {
   readonly id: string;
@@ -126,6 +122,7 @@ interface EventDetail extends EventItem {
 }
 
 interface HomeBody {
+  readonly constructionProgress: { readonly constructedDays: number };
   readonly dailyWork: {
     readonly items: Array<{ readonly key: string; readonly value: string; readonly pending: boolean }>;
   };
@@ -184,37 +181,6 @@ function eventsPath(projectId: string, suffix = ''): string {
   return `/projects/${projectId}/events${suffix}`;
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: ProjectStatus,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到目标状态 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
-}
-
 async function withEventApp(
   database: DatabaseSuite,
   suffix: string,
@@ -242,9 +208,9 @@ async function withEventApp(
     if (adminA === null || adminB === null || chief === null) {
       throw new Error('测试夹具缺少公司成员');
     }
-    await advanceTo(db, tenantAId, fixture.tenantA.projectAId, adminA.id, 'in_progress');
-    await advanceTo(db, tenantAId, fixture.tenantA.projectBId, adminA.id, 'in_progress');
-    await advanceTo(db, tenantBId, fixture.tenantB.projectId, adminB.id, 'in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectAId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectBId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantBId), fixture.tenantB.projectId))?.status).toBe('in_progress');
     // 同一总监同时是项目甲、乙的总监：用于跨项目隔离（去掉 project_id 条件必须变红）。
     await addProjectMember(db, pScope(tenantAId, fixture.tenantA.projectBId), {
       tenantMemberId: chief.id,
@@ -653,6 +619,92 @@ describe('F-59 通知单即时审批与事件提醒', () => {
       });
     });
 
+    it('施工单位只可回复本单位通知，退回重提后旧回复不得被再次审批', async () => {
+      await withEventApp(database, 'event_reply', async (ctx) => {
+        const pid = ctx.fixture.tenantA.projectAId;
+        const { formId, eventId } = await approveNotice(ctx, pid, '2026-04-06');
+        const path = eventsPath(pid, `/${eventId}`);
+        const noticeQuery = `filter=notices&noticeId=${formId}`;
+        const completedQuery = `filter=completed_notices&noticeId=${formId}`;
+        const notices = await listEvents(ctx, ctx.tokens.chief, pid, noticeQuery);
+        expect(notices.body.items.map((item) => item.id)).toEqual([eventId]);
+        expect((await listEvents(ctx, ctx.tokens.chief, pid, `filter=notices&noticeId=${eventId}`)).body.total).toBe(0);
+        expect((await listEvents(ctx, ctx.tokens.extContractor, pid, noticeQuery)).statusCode).toBe(403);
+        const post = (token: string, url: string, payload: Record<string, unknown>) =>
+          ctx.handle.app.inject({ method: 'POST', url, headers: auth(token), payload });
+        const details = await ctx.handle.app.inject({ method: 'GET', url: path, headers: auth(ctx.tokens.chief) });
+        const recipients = details.json<{ recipients: { id: string }[] }>().recipients;
+        expect(recipients).toHaveLength(1);
+        const assign = { contractorId: recipients[0]?.id, dueDate: '2099-12-31' };
+        const expectAttachmentLocked = async () => {
+          const form = new FormData();
+          form.append('file', new Blob(['%PDF-1.4\n%%EOF'], { type: 'application/pdf' }), '测试-复查.pdf');
+          const body = new Response(form);
+          const response = await ctx.handle.app.inject({
+            method: 'POST',
+            url: path + '/attachments?kind=reply_file',
+            headers: { ...auth(ctx.tokens.chief), 'content-type': body.headers.get('content-type')! },
+            payload: Buffer.from(await body.arrayBuffer()),
+          });
+          expect(response.statusCode).toBe(409);
+          expect(response.json().code).toBe('EVENT_ATTACHMENT_CONFLICT');
+        };
+        const reply = (token: string) => post(token, `/projects/${pid}/rectifications/${eventId}/reply`,
+          { content: '测试-整改已落实' });
+        const review = (replyId: string, passed: boolean) => post(ctx.tokens.chief, path + '/handle',
+          { replyId, draft: false, passed, conclusion: passed ? '测试-通过' : '测试-补充整改' });
+        expect((await reply(ctx.tokens.extContractor)).statusCode).toBe(403);
+        expect((await post(ctx.tokens.extOwner, path + '/assign', assign)).statusCode).toBe(403);
+        expect((await post(ctx.tokens.chief, path + '/assign', assign)).statusCode).toBe(200);
+        await expectAttachmentLocked();
+        expect((await post(ctx.tokens.chief, path + '/assign', assign)).statusCode).toBe(409);
+        expect((await reply(ctx.tokens.extOwner)).statusCode).toBe(403);
+        expect((await reply(ctx.tokens.chief)).statusCode).toBe(403);
+        const first = await reply(ctx.tokens.extContractor);
+        expect(first.statusCode).toBe(200);
+        expect((await reply(ctx.tokens.extContractor)).statusCode).toBe(409);
+        const firstId = first.json<{ id: string }>().id;
+        expect((await review(firstId, false)).json().status).toBe(2);
+        expect((await listEvents(ctx, ctx.tokens.chief, pid, completedQuery)).body.total).toBe(0);
+        await expectAttachmentLocked();
+        const second = await reply(ctx.tokens.extContractor);
+        expect(second.statusCode).toBe(200);
+        const secondId = second.json<{ id: string }>().id;
+        expect((await review(firstId, true)).statusCode).toBe(409);
+        expect((await review(secondId, true)).json().status).toBe(1);
+        const completed = await listEvents(ctx, ctx.tokens.chief, pid, completedQuery);
+        expect(completed.body.items.map((item) => item.id)).toEqual([eventId]);
+        expect((await reply(ctx.tokens.extContractor)).statusCode).toBe(409);
+        const home = await ctx.handle.app.inject({
+          method: 'GET', url: `/projects/${pid}/home`, headers: auth(ctx.tokens.extContractor),
+        });
+        const tasks = home.json<{ rectifications: { id: string; replies: { passed: boolean }[] }[] }>().rectifications;
+        expect(tasks[0]?.id).toBe(eventId);
+        expect(tasks[0]?.replies.map((item) => item.passed)).toEqual([true, false]);
+
+        // 回复和复查记录在同一目录，审批历史应按整改轮次展示，最终复查排在两次回复之后。
+        const logs = await ctx.handle.app.inject({
+          method: 'GET', url: `/projects/${pid}/approvals/logs`, headers: auth(ctx.tokens.chief),
+        });
+        expect(logs.statusCode).toBe(200);
+        const { items } = logs.json<{
+          items: {
+            snapshot: { id: string; fields: [string, string][] } | null;
+            documents: { fileName: string }[];
+          }[];
+        }>();
+        const notice = items.find((item) => item.snapshot?.id === formId);
+        expect(notice?.snapshot?.fields).toContainEqual(['处理时间', NOTICE_FORM.processingTime]);
+        expect(notice?.snapshot?.fields.map(([label]) => label)).not.toContain('单据编号');
+        expect(notice?.documents.map((file) => file.fileName)).toEqual([
+          '监理通知单_2026-03-06.docx',
+          '施工单位整改回复_2026-03-06 第1次回复.docx',
+          '施工单位整改回复_2026-03-06 第2次回复.docx',
+          '监理通知单复查记录_2026-03-06.docx',
+        ]);
+      });
+    });
+
     it('验收4：暂存不改状态；保存「否」→未通过；再保存「是」→已完成；已完成再处理 409', async () => {
       await withEventApp(database, 'event_handle', async (ctx) => {
         const projectId = ctx.fixture.tenantA.projectAId;
@@ -773,6 +825,10 @@ describe('F-59 通知单即时审批与事件提醒', () => {
         );
         expect(handled.body.total).toBe(2);
         expect(handled.body.items.map((item) => item.status).sort()).toEqual([1, 2]);
+
+        const direct = await listEvents(ctx, ctx.tokens.inspector, projectId, 'filter=direct&page=1&pageSize=10');
+        expect(direct.body.total).toBe(2);
+        expect(direct.body.items.map((item) => item.id).sort()).toEqual([second.eventId, third.eventId].sort());
 
         const byDate = await listEvents(
           ctx,
@@ -943,11 +999,15 @@ describe('F-59 通知单即时审批与事件提醒', () => {
         });
         expect(home.statusCode).toBe(200);
         const body = home.json<HomeBody>();
+        expect(body.dailyWork.items.find((item) => item.key === 'safetyNotice')).toMatchObject({
+          notice: { pending: 1, approved: 2 },
+        });
         expect(body.dailyWork.items.map((item) => [item.key, item.value, item.pending])).toEqual([
-          ['log', '待接入', true],
-          ['safetyLog', '待接入', true],
+          ['log', `0/${body.constructionProgress.constructedDays}天`, false],
+          ['safetyLog', `0/${body.constructionProgress.constructedDays}天`, false],
           ['weekly', '0份', false],
           ['monthly', '0份', false],
+          ['periodic', '0份', false],
           ['qualityNotice', '0/0份', false],
           ['safetyNotice', '1/3份', false],
           ['specialCheck', '0次', false],

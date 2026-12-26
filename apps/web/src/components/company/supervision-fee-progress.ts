@@ -1,3 +1,4 @@
+import { formatMoney } from "@lanyun/ui"
 /**
  * 监理费进度款的显示与输入换算。
  *
@@ -36,12 +37,11 @@ export function supervisionFeeProgressInputValue(value: string | null): string {
   return fraction.length === 0 ? whole : `${whole}.${fraction}`
 }
 
-/** 已保存值 → 卡片显示文本：整数部分千分位，去掉多余末尾 0；null 显示 `0`。 */
+/** 展示金额保留两位小数；仅在显示层加货币符号，不改变编辑和提交的值。 */
 export function formatSupervisionFeeProgress(value: string | null): string {
-  if (value === null) return "0"
-  const { whole, fraction } = splitAmount(value.trim())
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/gu, ",")
-  return fraction.length === 0 ? grouped : `${grouped}.${fraction}`
+  if (value === null || value.trim() === "") return "—"
+  if (!INPUT_PATTERN.test(value.trim())) return value
+  return formatMoney(value.trim())
 }
 
 /** 两个已保存值是否等价：null 与 `0` / `0.00` 都视为 0。 */

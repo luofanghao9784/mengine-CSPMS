@@ -37,8 +37,8 @@ export function DecimalField({
         aria-invalid={invalid}
         onChange={(event) => onChange(event.target.value)}
       />
-      {currency ? <span className="shrink-0 text-xs text-muted-foreground">元</span> : null}
-      {percent ? <span className="shrink-0 text-xs text-muted-foreground">%</span> : null}
+      {currency ? <span className="shrink-0 ly-footnote text-muted-foreground">元</span> : null}
+      {percent ? <span className="shrink-0 ly-footnote text-muted-foreground">%</span> : null}
     </div>
   )
 }

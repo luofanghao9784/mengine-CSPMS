@@ -15,3 +15,9 @@ catalog:
 allowBuilds:
   '@prisma/engines': true
   prisma: true
+  # OpenUI 已包含编译产物，无需运行安装遥测。
+  '@openuidev/lang-core': false
+
+# 保留 CSPMS 的受控弹窗、键盘交互和读屏支持，样式使用岚云原包。
+patchedDependencies:
+  '@lanyun/ui@2.1.0': apps/web/vendor/lanyun-ui-2.1.0.patch

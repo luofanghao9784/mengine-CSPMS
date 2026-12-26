@@ -1,0 +1,18 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page">
+  <template is="siteBackdrop"/>
+  <view class="ly-cells">
+    <view class="ly-heading">
+      <text class="grow">{{label}}</text>
+      <view wx:if="{{filtered}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="showAll">查看本组全部</view>
+    </view>
+    <view wx:for="{{entries}}" wx:key="code" class="ly-cell" data-index="{{index}}" role="button" hover-class="pressed" hover-stay-time="80" bindtap="choose">
+      <image class="ly-glyph" src="/assets/{{theme}}/{{icon}}.png"/>
+      <view class="ly-cell__main">
+        <view class="ly-cell__title grow">{{item.label}}</view>
+        <view class="ly-chev"/>
+      </view>
+    </view>
+  </view>
+</view>
+<ly-feedback id="feedback"/>

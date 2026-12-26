@@ -15,9 +15,6 @@ const credentials = loadSeedCredentials()
 const PLACEHOLDER_TEMPORARY_PASSWORD = "（测试）一次性口令占位"
 const CONTACT_NEW_PASSWORD = "E2e-NewPass-123456"
 const DEMO_PROJECT_NAME = "测试-项目进行中（演示）"
-const DEMO_PROJECT_CODE = "DEMO-A-01"
-/** 项目候选可访问名按 PC-68 为「名称（编号）」。 */
-const DEMO_PROJECT_OPTION = `${DEMO_PROJECT_NAME}（${DEMO_PROJECT_CODE}）`
 const COMPANY_NAV = "主导航"
 
 function uniqueSuffix(): string {
@@ -182,18 +179,18 @@ test.describe("F-97-11 参建单位联系人账号", () => {
       await dialog.getByLabel("首联系人联系电话").fill(contactPhone)
 
       const linkedProject = dialog.getByRole("checkbox", {
-        name: `关联项目 ${DEMO_PROJECT_OPTION}`,
+        name: `关联项目 ${DEMO_PROJECT_NAME}`,
         exact: true,
       })
       await expect(linkedProject).toBeVisible()
       await linkedProject.check()
       const firstContactProject = dialog.getByRole("checkbox", {
-        name: `首联系人项目 ${DEMO_PROJECT_OPTION}`,
+        name: `首联系人项目 ${DEMO_PROJECT_NAME}`,
         exact: true,
       })
       await expect(firstContactProject).toBeVisible()
       await firstContactProject.check()
-      await expect(dialog.getByRole("checkbox", { name: "首联系人访问位 首页" })).toBeChecked()
+      await expect(dialog.getByRole("checkbox", { name: "首联系人访问权限 首页" })).toBeChecked()
 
       await dialog.getByRole("button", { name: "保存" }).click()
 
@@ -232,25 +229,29 @@ test.describe("F-97-11 参建单位联系人账号", () => {
         await contactPage.getByRole("button", { name: "修改密码" }).click()
 
         await expect(contactPage).toHaveURL(/\/projects\/[^/]+\/home$/)
-        await expect(
-          contactPage.getByRole("navigation", { name: COMPANY_NAV }).getByRole("link", {
-            name: "项目首页",
-          }),
-        ).toBeVisible()
-        await expect(contactPage.getByRole("link", { name: "参建单位" })).toHaveCount(0)
-        await expect(contactPage.getByRole("link", { name: "公司成员" })).toHaveCount(0)
-        await expect(contactPage.getByRole("link", { name: "项目总览" })).toHaveCount(0)
+        const navigation = contactPage.getByRole("navigation", { name: COMPANY_NAV })
+        const home = navigation.getByRole("link", { name: "首页", exact: true })
+        await expect(navigation.getByRole("link")).toHaveCount(1)
+        await expect(home).toBeVisible()
+        await expect(home).toHaveAttribute("href", new URL(contactPage.url()).pathname)
+        await expect(contactPage.getByRole("heading", { level: 1, name: "项目首页", exact: true })).toBeVisible()
+        for (const name of ["主管部门管理", "建设单位管理", "施工单位管理"]) {
+          await expect(contactPage.getByRole("link", { name })).toHaveCount(0)
+        }
+        await expect(contactPage.getByRole("link", { name: "公司用户管理" })).toHaveCount(0)
+        await expect(contactPage.getByRole("link", { name: "项目管理" })).toHaveCount(0)
 
         // 管理员停用联系人：外部账号刷新后回登录页。
-        await page.getByRole("textbox", { name: "按单位名称筛选" }).fill(unitName)
-        await page.getByRole("button", { name: "筛选", exact: true }).click()
+        await page.getByRole("searchbox", { name: "按单位名称筛选", exact: true }).fill(unitName)
+        await page.getByRole("button", { name: "查询", exact: true }).click()
         const unitRow = rowByName(page, unitName)
         await expect(unitRow).toBeVisible()
         await unitRow.getByRole("button", { name: "联系人", exact: true }).click()
 
         const accountRow = rowByName(page, contactName)
         await expect(accountRow).toBeVisible()
-        await accountRow.getByRole("button", { name: "停用", exact: true }).click()
+        await accountRow.getByRole("button", { name: "更多操作", exact: true }).click()
+        await page.getByRole("dialog", { name: "更多操作" }).getByRole("button", { name: "停用", exact: true }).click()
         const confirm = page.getByRole("dialog", { name: "停用联系人？" })
         await confirm.getByRole("button", { name: "确认停用" }).click()
         await expect(rowByName(page, contactName).getByText("停用", { exact: true })).toBeVisible()

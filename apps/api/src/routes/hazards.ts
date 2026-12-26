@@ -8,8 +8,10 @@
 
 import multipart from '@fastify/multipart';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { stagedText } from '../files/archive-text.ts';
 import { z } from 'zod';
 
+import { type OfficePreviews } from '../files/office-preview.ts';
 import '../session/session-types.ts';
 
 import {
@@ -35,6 +37,7 @@ import {
   type HazardProjectSummary,
   type HazardStatus,
 } from '../data/hazard-projects.ts';
+import { closeHazard, hazardWorkflow } from '../data/hazard-workflow.ts';
 import { findHazardUploadItem } from '../data/hazard-upload-items.ts';
 import {
   deleteHazardStagedUpload,
@@ -139,7 +142,7 @@ const hazardBodySchema = z
     status: statusSchema.default(0),
     attachments: z
       .array(attachmentSchema)
-      .max(5)
+      .max(8)
       .default([])
       .refine(
         (items) => new Set(items.map((item) => item.uploadItem)).size === items.length,
@@ -151,6 +154,7 @@ const hazardBodySchema = z
 const statusBodySchema = z.object({ status: statusSchema }).strict();
 
 export interface HazardRoutesDeps {
+  readonly previews: OfficePreviews;
   readonly db: Db | null;
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
@@ -242,6 +246,9 @@ function handleHazardError(error: unknown, reply: FastifyReply, requestId: strin
         '当前项目状态不允许编辑危大工程记录',
       );
       return true;
+    case HAZARD_ERROR_CODES.workflow:
+      sendError(reply, requestId, 409, ERROR_CODES.invalidRequest, error.message);
+      return true;
     case HAZARD_ERROR_CODES.invalidAttachment:
       sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, error.message);
       return true;
@@ -268,6 +275,7 @@ function presentSummary(row: HazardProjectSummary, index: number) {
     declarationDate: row.declarationDate,
     isSuperDanger: row.isSuperDanger,
     status: row.status,
+    closedAt: row.closedAt,
   };
 }
 
@@ -303,6 +311,7 @@ function presentDetail(record: HazardProjectRecord) {
     isPass: record.isPass,
     passingTime: record.passingTime,
     status: record.status,
+    closedAt: record.closedAt,
     attachments: record.attachments.map(presentAttachment),
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
@@ -437,6 +446,27 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
     },
   );
 
+  app.get('/projects/:pid/hazards/:hazardId/workflow', { config: { access: VIEW_ACCESS } }, async (request, reply) => {
+    const params = parseOrReply(hazardParamSchema, request.params, reply, request.id);
+    if (!params) return;
+    return runWithDb(request, reply, (db) => hazardWorkflow(db, projectScopeOf(request), params.hazardId));
+  });
+
+  app.post('/projects/:pid/hazards/:hazardId/close', { config: { access: MANAGE_ACCESS } }, async (request, reply) => {
+    const params = parseOrReply(hazardParamSchema, request.params, reply, request.id);
+    const body = parseOrReply(z.object({ note: z.string().trim().min(1).max(1000) }).strict(), request.body, reply, request.id);
+    if (!params || !body) return;
+    const actor = actorOf(request);
+    return runWithDb(request, reply, (db) => closeHazard(db, projectScopeOf(request), params.hazardId, body.note, {
+      actorUserId: actor, storageDir: deps.fileStorageDir, maxBytes: deps.fileMaxBytes,
+    }));
+  });
+
+  function actorOf(request: FastifyRequest): string {
+    if (!request.access) throw new Error('未取得当前用户');
+    return request.access.userId;
+  }
+
   function parsedInputOrReply(
     body: unknown,
     reply: FastifyReply,
@@ -478,7 +508,7 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
       if (input === undefined) return;
 
       const updated = await runWithDb(request, reply, async (db) =>
-        updateHazardProject(db, projectScopeOf(request), params.hazardId, input),
+        updateHazardProject(db, projectScopeOf(request), params.hazardId, input, actorOf(request)),
       );
       if (updated === undefined) return;
       reply.type('application/json; charset=utf-8').send(presentDetail(updated));
@@ -499,6 +529,7 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
           projectScopeOf(request),
           params.hazardId,
           body.status as HazardStatus,
+          actorOf(request),
         ),
       );
       if (updated === undefined) return;
@@ -639,11 +670,6 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
             sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '附件上传项不存在');
             return;
           }
-          if (uploadItem.folderCode === null) {
-            sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '该附件上传项待接入');
-            return;
-          }
-
           const fileNameValue = fields.get('fileName');
           const fileName = (
             fileNameValue === undefined ? defaultArchiveFileName(originalName) : fileNameValue
@@ -687,6 +713,7 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
                 mimeType: ARCHIVE_EXTENSION_MIME[extension],
                 sizeBytes: stagedFile.sizeBytes,
                 sha256: stagedFile.sha256,
+                contentText: await stagedText(extension, stagedFile),
                 storageKey,
                 // 我方口径：危大附件公开方式固定「内部」；立达口径未获取。
                 publication: 'internal',
@@ -724,6 +751,7 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
             return;
           }
           committed = true;
+          await deps.previews.prepare(created);
           reply
             .code(201)
             .type('application/json; charset=utf-8')

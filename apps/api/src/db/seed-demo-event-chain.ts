@@ -10,12 +10,12 @@ export function assertProjectStatusEventChain(
   targetStatus: ProjectStatus,
 ): void {
   expect(projectStatus).toBe(targetStatus);
-  if (targetStatus === 'pending_approval') {
-    expect(events).toHaveLength(0);
+  if (events.length === 0) {
+    expect(targetStatus).toBe('in_progress');
     return;
   }
   expect(events.length).toBeGreaterThan(0);
-  expect(events[0]!.fromStatus).toBe('pending_approval');
+  expect(events[0]!.fromStatus).toBe('in_progress');
   for (let index = 0; index < events.length - 1; index += 1) {
     expect(events[index]!.toStatus).toBe(events[index + 1]!.fromStatus);
   }

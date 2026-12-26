@@ -70,6 +70,7 @@ export const DAILY_RECORD_STATUSES = [
   'submitted',
   'approved',
   'returned',
+  'voided',
 ] as const;
 export type DailyRecordStatus = (typeof DAILY_RECORD_STATUSES)[number];
 

@@ -1,3 +1,5 @@
+import { formattingSchema } from '../data/formatting.ts';
+import { RECORD_ATTACHMENT_MAX_FILES, RecordAttachmentError } from '../data/record-attachments.ts';
 /**
  * F-57 监理月报接口（项目级）。
  *
@@ -45,9 +47,21 @@ const dateSchema = z
 
 const textSchema = z.string().trim().max(2000).nullish();
 
+const periodicFieldsSchema = z.object({
+  periodProgress: z.string().trim().max(2000).nullable().transform(normalizeText),
+  periodQuality: z.string().trim().max(2000).nullable().transform(normalizeText),
+  completedPayment: z.string().trim().max(2000).nullable().transform(normalizeText),
+  paymentControl: z.string().trim().max(2000).nullable().transform(normalizeText),
+  workStatistics: z.string().trim().max(2000).nullable().transform(normalizeText),
+}).strict();
+
 const createBodySchema = z
   .object({
     action: z.enum(['draft', 'submit']),
+    periodicFields: periodicFieldsSchema.optional(),
+    formatting: formattingSchema.optional(),
+    fileSections: z.record(z.string().max(64), z.array(z.string().uuid().toLowerCase()).min(1).max(RECORD_ATTACHMENT_MAX_FILES)).optional(),
+    fileIds: z.array(z.string().uuid()).max(RECORD_ATTACHMENT_MAX_FILES).optional(),
     periodStart: dateSchema,
     periodEnd: dateSchema,
     finishedProgress: textSchema,
@@ -70,6 +84,10 @@ const createBodySchema = z
 const patchBodySchema = z
   .object({
     action: z.enum(['draft', 'submit']).optional(),
+    periodicFields: periodicFieldsSchema.optional(),
+    formatting: formattingSchema.optional(),
+    fileSections: z.record(z.string().max(64), z.array(z.string().uuid().toLowerCase()).min(1).max(RECORD_ATTACHMENT_MAX_FILES)).optional(),
+    fileIds: z.array(z.string().uuid()).max(RECORD_ATTACHMENT_MAX_FILES).optional(),
     periodStart: dateSchema.optional(),
     periodEnd: dateSchema.optional(),
     finishedProgress: textSchema,
@@ -91,9 +109,11 @@ const patchBodySchema = z
 
 const listQuerySchema = z
   .object({
+    periodic: z.enum(['true', 'all']).optional(),
     from: dateSchema.optional(),
     to: dateSchema.optional(),
     status: z.enum(MONTHLY_REPORT_STATUSES).optional(),
+    view: z.enum(['reported', 'mineReturned']).optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
   })
@@ -184,7 +204,7 @@ function textPatchFrom(
   body: Partial<Record<keyof MonthlyReportTextFields, string | null | undefined>>,
 ): Partial<MonthlyReportTextFields> {
   const patch: { -readonly [K in keyof MonthlyReportTextFields]?: string | null } = {};
-  const keys = Object.keys(body) as (keyof MonthlyReportTextFields)[];
+  const keys = Object.keys(textFieldsFrom(body)) as (keyof MonthlyReportTextFields)[];
   for (const key of keys) {
     const value = body[key];
     if (value !== undefined) {
@@ -207,6 +227,10 @@ function handleMonthlyReportError(
   reply: FastifyReply,
   requestId: string,
 ): boolean {
+  if (error instanceof RecordAttachmentError) {
+    sendError(reply, requestId, 400, ERROR_CODES.recordAttachmentInvalid, error.message);
+    return true;
+  }
   if (!(error instanceof MonthlyReportError)) {
     return false;
   }
@@ -215,13 +239,13 @@ function handleMonthlyReportError(
       sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.projectNotWritable:
-      sendError(reply, requestId, 409, ERROR_CODES.projectNotWritable, '当前项目状态不允许填写月报');
+      sendError(reply, requestId, 409, ERROR_CODES.projectNotWritable, '当前项目状态不允许填写报告');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.notFound:
-      sendError(reply, requestId, 404, ERROR_CODES.notFound, '月报不存在');
+      sendError(reply, requestId, 404, ERROR_CODES.notFound, '报告不存在');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.locked:
-      sendError(reply, requestId, 409, ERROR_CODES.reportLocked, '月报已通过审批，不能修改');
+      sendError(reply, requestId, 409, ERROR_CODES.reportLocked, '报告已通过审批，不能修改');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.statusConflict:
       sendError(
@@ -229,7 +253,7 @@ function handleMonthlyReportError(
         requestId,
         409,
         ERROR_CODES.reportStatusConflict,
-        '已提交或已退回的月报不能改回暂存，请修改后保存',
+        '已提交或已退回的报告不能改回暂存，请修改后保存',
       );
       return true;
     case MONTHLY_REPORT_ERROR_CODES.forbidden:
@@ -237,13 +261,14 @@ function handleMonthlyReportError(
       return true;
     case MONTHLY_REPORT_ERROR_CODES.notDeletable:
       // 与周报同一错误码，保持删除规则口径一致。
-      sendError(reply, requestId, 409, ERROR_CODES.weeklyReportNotDeletable, '只能删除暂存状态的月报');
+      sendError(reply, requestId, 409, ERROR_CODES.weeklyReportNotDeletable, '只能删除暂存状态的报告');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.periodExists:
       // 与周报同一错误码，保持「同项目同周期唯一」口径一致。
-      sendError(reply, requestId, 409, ERROR_CODES.weeklyReportPeriodExists, '同项目同周期已有月报');
+      sendError(reply, requestId, 409, ERROR_CODES.weeklyReportPeriodExists, '该项目在此开始日期已有同类报告');
       return true;
     case MONTHLY_REPORT_ERROR_CODES.requiredMissing:
+    case MONTHLY_REPORT_ERROR_CODES.invalidFields:
     case MONTHLY_REPORT_ERROR_CODES.invalidPeriod:
       sendError(reply, requestId, 400, ERROR_CODES.invalidRequest, error.message);
       return true;
@@ -307,9 +332,12 @@ export function registerMonthlyReportRoutes(
       const result = await runWithDb(request, reply, async (db) => {
         const scope = projectScopeOf(request);
         return listMonthlyReports(db, scope, {
+          periodic: query.periodic === 'all' ? null : query.periodic === 'true',
           from: query.from,
           to: query.to,
           status: query.status,
+          reported: query.view === 'reported',
+          returnedTo: query.view === 'mineReturned' ? request.access?.userId : undefined,
           page: query.page,
           pageSize: query.pageSize,
         });
@@ -346,7 +374,7 @@ export function registerMonthlyReportRoutes(
         return;
       }
       if (result === null) {
-        sendError(reply, request.id, 404, ERROR_CODES.notFound, '月报不存在');
+        sendError(reply, request.id, 404, ERROR_CODES.notFound, '报告不存在');
         return;
       }
       reply
@@ -377,6 +405,10 @@ export function registerMonthlyReportRoutes(
       const created = await runWithDb(request, reply, async (db) => {
         const scope = projectScopeOf(request);
         return createMonthlyReport(db, scope, {
+          periodicFields: body.periodicFields,
+          formatting: body.formatting,
+          fileIds: body.fileIds,
+          fileSections: body.fileSections,
           periodStart: body.periodStart,
           periodEnd: body.periodEnd,
           status: body.action === 'submit' ? 'submitted' : 'draft',
@@ -420,6 +452,10 @@ export function registerMonthlyReportRoutes(
       const updated = await runWithDb(request, reply, async (db) => {
         const scope = projectScopeOf(request);
         return updateMonthlyReport(db, scope, params.mid, {
+          periodicFields: body.periodicFields,
+          formatting: body.formatting,
+          fileIds: body.fileIds,
+          fileSections: body.fileSections,
           periodStart: body.periodStart,
           periodEnd: body.periodEnd,
           action: body.action,

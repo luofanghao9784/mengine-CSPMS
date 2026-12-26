@@ -9,8 +9,6 @@ import { getApiActiveTenantId } from "./session-tenant"
 import { getToken } from "./token-store"
 
 export const COMPANY_PROJECT_STATUSES = [
-  "pending_approval",
-  "negotiating",
   "in_progress",
   "closing",
   "closed",
@@ -19,8 +17,6 @@ export const COMPANY_PROJECT_STATUSES = [
 export type CompanyProjectStatus = (typeof COMPANY_PROJECT_STATUSES)[number]
 
 export const COMPANY_PROJECT_STATUS_LABELS: Record<CompanyProjectStatus, string> = {
-  pending_approval: "待审批",
-  negotiating: "商议中",
   in_progress: "进行中",
   closing: "结束申请中",
   closed: "已结束",
@@ -39,19 +35,21 @@ export type CompanyProject = {
   startDate: string
   endDate: string | null
   memberCount: number
+  onSiteCount?: number
   workerCount: number
   chiefSupervisor: ChiefSupervisor | null
   /** F-96e：是否已有电子章；后端只返回布尔，不含存储键、大小、类型。 */
   hasSeal: boolean
   /** 当前请求者是否可把该项目批量结束（有权限且状态为进行中）。 */
   canClose: boolean
-  /** 当前请求者是否可删除该项目（有权限且状态为已结束）。 */
+  /** 仅有删除权限的主管理员可删除已结束且没有平台收费登记的项目。 */
   canDelete: boolean
+  deleteBlockedReason?: string
 }
 
 export type CompanyProjectSummary = Omit<
   CompanyProject,
-  "memberCount" | "workerCount" | "chiefSupervisor" | "hasSeal" | "canClose" | "canDelete"
+  "memberCount" | "workerCount" | "chiefSupervisor" | "hasSeal" | "canClose" | "canDelete" | "deleteBlockedReason"
 >
 
 /** 项目详情：`cost`（整数分）仅对持有 `company.project.manage` 的账号返回。 */
@@ -107,6 +105,7 @@ export type AddProjectStaffInput = {
 }
 
 export type UpdateProjectStaffPositionInput = {
+  destinationProjectId?: string
   position: ProjectStaffPosition
 }
 
@@ -115,6 +114,7 @@ export type CreateCompanyProjectInput = {
   startDate: string
   endDate?: string | null
   chiefMemberId?: string | null
+  staff?: AddProjectStaffInput[]
   /** 使用费用（整数分）；不填时省略或传 null。 */
   cost?: number | null
 }
@@ -210,6 +210,13 @@ export type UpdateSupervisionFeeProgress = (
   projectId: string,
   input: UpdateSupervisionFeeProgressInput,
 ) => Promise<ApiResult<SupervisionFeeProgressResult>>
+
+export function updateContractAmount(projectId: string, contractAmount: string | null) {
+  return apiRequest<{ contractAmount: string | null }>(
+    `/company/projects/${encodeURIComponent(projectId)}/contract-amount`,
+    { method: "PATCH", body: { contractAmount } },
+  )
+}
 
 export function updateSupervisionFeeProgress(
   projectId: string,

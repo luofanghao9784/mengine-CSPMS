@@ -117,8 +117,6 @@ async function advanceTo(
   target: ProjectStatus,
 ): Promise<void> {
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -330,7 +328,7 @@ describe('F-96g3 监理费进度款更新接口与总览读出', () => {
   registerDatabaseSuite('监理费进度款更新与总览', (database: DatabaseSuite) => {
     const { config } = database;
 
-    it('验收1：合法值保存后总览回读一致；上限按列定义；合同金额仍待接入', async () => {
+    it('验收1：合法值保存后总览回读一致；上限按列定义；未填的合同金额保持为空', async () => {
       const ctx = await setup(config, 'values');
       try {
         const { tenantAId, adminAToken, projectInProgressId, projectWithoutValueId } = ctx.fixture;
@@ -392,12 +390,46 @@ describe('F-96g3 监理费进度款更新接口与总览读出', () => {
         );
         expect(projectCard(adminBody, projectWithoutValueId)?.supervisionFeeProgress).toBeNull();
 
-        // 监理费进度款已接入：不再有待接入的 feeProgress 键；合同金额仍待接入。
+        // 监理费进度款已接入：不再有待接入的 feeProgress 键；未填的合同金额保持为空。
         const card = projectCard(adminBody, projectInProgressId);
         expect(card?.supervisionFeeProgress).toBe('999999999999.99');
         expect(card).not.toHaveProperty('feeProgress');
         expect(card?.contractAmount).toBeNull();
         expect(card?.pendingMetrics).not.toContain('feeProgress');
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('合同与进度款相互独立，汇总跨页、按项目可见范围筛选，并区分未填和零', async () => {
+      const ctx = await setup(config, 'contract');
+      try {
+        const { adminAToken, plainToken, tenantAId, projectInProgressId, projectWithoutValueId,
+          projectClosedId, tenantBProjectId } = ctx.fixture;
+        const save = (id: string, contractAmount: string | null, token = adminAToken) => ctx.app.inject({
+          method: 'PATCH', url: `/company/projects/${id}/contract-amount`,
+          headers: auth(token, tenantAId), payload: { contractAmount },
+        });
+        const totals = async (token: string, query = '') => {
+          const response = await ctx.app.inject({
+            method: 'GET', url: '/company/overview?pageSize=1' + query, headers: auth(token, tenantAId),
+          });
+          expect(response.statusCode).toBe(200);
+          return response.json<{ summary: { contractCount: number; contractTotal: string | null } }>().summary;
+        };
+        expect((await save(projectInProgressId, '5', plainToken)).statusCode).toBe(403);
+        expect((await save(tenantBProjectId, '1')).statusCode).toBe(404);
+        expect((await save(projectClosedId, '2')).statusCode).toBe(409);
+        expect((await save(projectInProgressId, '3.456')).statusCode).toBe(400);
+        expect((await save(projectInProgressId, '12.34')).statusCode).toBe(200);
+        expect((await save(projectWithoutValueId, '0')).statusCode).toBe(200);
+        expect(await totals(adminAToken)).toMatchObject({ contractTotal: '12.34', contractCount: 2 });
+        expect(await totals(plainToken)).toMatchObject({ contractTotal: '12.34', contractCount: 1 });
+        const onlyZero = '&q=' + encodeURIComponent('未填值');
+        expect(await totals(adminAToken, onlyZero)).toMatchObject({ contractTotal: '0.00', contractCount: 1 });
+        expect((await save(projectWithoutValueId, null)).statusCode).toBe(200);
+        expect(await totals(adminAToken, onlyZero)).toMatchObject({ contractTotal: null, contractCount: 0 });
+        expect(await storedFee(ctx.db, tenantAId, projectInProgressId)).toBeNull();
       } finally {
         await ctx.close();
       }

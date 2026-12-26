@@ -121,10 +121,15 @@ function truncateContent(value: string): string | null {
  * 对本批已通过的每日记录生成提醒事件；不在 5 类内、提醒时间为空或
  * 类别缺失的记录直接跳过。
  */
+export function hasReminderSource(group: string, subtype: string) {
+  return RULES[group + '/' + subtype] !== undefined;
+}
+
 export async function insertRecordReminderEvents(
   db: Db,
   scope: ProjectScope,
   recordIds: readonly string[],
+  correcting = false,
 ): Promise<number> {
   if (recordIds.length === 0) return 0;
 
@@ -135,6 +140,11 @@ export async function insertRecordReminderEvents(
     [scope.tenantId, scope.projectId, recordIds],
   );
 
+  if (correcting) {
+    await db.query(`UPDATE project_events SET ledger_void=true
+      WHERE tenant_id=$1 AND project_id=$2 AND source_record_id=ANY($3::uuid[])`,
+      [scope.tenantId, scope.projectId, recordIds]);
+  }
   let inserted = 0;
   for (const row of records.rows) {
     const rule = RULES[`${row.group_code}/${row.sub_type}`];
@@ -164,7 +174,9 @@ export async function insertRecordReminderEvents(
          $5 || ' ' || to_char(NOW() AT TIME ZONE 'Asia/Shanghai', 'YYYY.MM.DD'),
          $6, $7, $8, 0, $9, $10::timestamp AT TIME ZONE 'Asia/Shanghai'
        )
-       ON CONFLICT DO NOTHING`,
+       ${correcting ? `ON CONFLICT (tenant_id,source_record_id) WHERE source_record_id IS NOT NULL
+         DO UPDATE SET content=excluded.content, due_at=excluded.due_at, is_quality=excluded.is_quality,
+           is_safety=excluded.is_safety, ledger_void=false` : 'ON CONFLICT DO NOTHING'}`,
       [
         scope.tenantId,
         scope.projectId,

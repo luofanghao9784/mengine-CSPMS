@@ -236,6 +236,193 @@ describe('F-92 平台知识库', () => {
       }
     }
 
+    it('定向发文按公司隔离，回执绑定版本，换版和撤回后旧链接失效', async () => {
+      await withHarness('issue', async ({ app, db, fixture }) => {
+        const a = fixture.tenantA.tenantId;
+        const b = fixture.tenantB.tenantId;
+        const platformToken = await loginToken(app, fixture.users.platformAdmin.phone);
+        const platform = auth(platformToken);
+        const admin = auth(await loginToken(app, fixture.tenantA.ownerPhone), a);
+        const other = auth(await loginToken(app, fixture.users.otherTenantAdmin.phone), b);
+        const plain = auth(await loginToken(app, fixture.users.plainUser.phone), a);
+        const get = (url: string, headers = platform) => app.inject({ method: 'GET', url, headers });
+        const post = (url: string, headers = platform, payload: Record<string, unknown> = {}) =>
+          app.inject({ method: 'POST', url, headers, payload });
+        const created = await upload(app, {
+          token: platformToken, url: '/platform/knowledge/files', folderCode: 'kb276',
+        });
+        expect(created.statusCode).toBe(201);
+        const file = `/platform/knowledge/files/${created.body.id}`;
+        const issues = file + '/issues';
+        const inbox = '/company/knowledge/files';
+        const companyFiles = inbox + '?folder=platform-inbox';
+        const pending = '/platform/knowledge/files?folder=pending';
+        const overview = '/platform/home/overview';
+        expect((await get(pending, admin)).statusCode).toBe(403);
+        const revision = (await get(issues)).json().revision;
+        const payload = { latestId: null, revision, tenantIds: [a], replace: false };
+        expect((await get(issues, admin)).statusCode).toBe(403);
+        expect((await post(issues, admin, payload)).statusCode).toBe(403);
+        expect((await post(issues, platform, { ...payload, tenantIds: [] })).statusCode).toBe(400);
+        expect((await post(issues, platform, { ...payload, tenantIds: [a, randomUUID()] })).statusCode).toBe(409);
+        const racers = await Promise.all([post(issues, platform, payload), post(issues, platform, payload)]);
+        expect(racers.map((r) => r.statusCode).sort()).toEqual([201, 409]);
+        const first = racers.find((r) => r.statusCode === 201)!.json();
+        expect(first.version).toBe(1);
+        expect((await get(overview)).json().pending).toBe(1);
+        expect((await get(pending)).json().items[0].id).toBe(created.body.id);
+        const original = inbox + '/' + first.id;
+        expect((await get(companyFiles, admin)).json()).toMatchObject({
+          total: 1, items: [{ id: first.id, canDelete: false, receipt: { version: 1, readAt: null } }],
+        });
+        expect((await get(companyFiles, other)).json().total).toBe(0);
+        expect((await get(inbox + '/' + created.body.id, admin)).statusCode).toBe(404);
+        for (const suffix of ['', '/preview', '/download']) {
+          expect((await get(original + suffix, other)).statusCode).toBe(404);
+          expect((await get(`/projects/${fixture.tenantA.projectAId}/standards/files/${first.id}${suffix}`, admin)).statusCode).toBe(404);
+        }
+        expect((await get(original + '/preview', plain)).rawPayload).toEqual(PDF_CONTENT);
+        expect((await get(original + '/download', admin)).rawPayload).toEqual(PDF_CONTENT);
+        expect((await get(original, admin)).json().receipt.readAt).toBeNull();
+        expect((await post(original + '/acknowledge', plain)).statusCode).toBe(403);
+        expect((await post(original + '/acknowledge', other)).statusCode).toBe(404);
+        const acknowledged = await post(original + '/acknowledge', admin);
+        expect(acknowledged.statusCode).toBe(200);
+        expect((await get(overview)).json().pending).toBe(0);
+        expect((await get(pending)).json().total).toBe(0);
+        const readAt = acknowledged.json().receipt.readAt;
+        expect(new Date(readAt).toISOString()).toBe(readAt);
+        expect((await post(original + '/acknowledge', admin)).json().receipt.readAt).toBe(readAt);
+        expect((await get(issues)).json().versions[0].recipients).toMatchObject([{ tenantId: a, readAt }]);
+        expect((await app.inject({ method: 'DELETE', url: file, headers: platform })).statusCode).toBe(409);
+        const nextPdf = Buffer.from('%PDF-1.4\n测试-新版\n%%EOF\n');
+        const replace = (content: Buffer, headers = platform) => {
+          const body = buildMultipart([
+            ['tenantId', a], ['tenantId', b], ['latestId', first.id], ['revision', revision], ['replace', 'true'],
+          ], [{ name: '测试-新版.pdf', content }]);
+          return app.inject({ method: 'POST', url: file + '/revisions', headers: { ...headers, ...body.headers }, payload: body.payload });
+        };
+        expect((await replace(nextPdf, admin)).statusCode).toBe(403);
+        expect((await replace(Buffer.from('测试-无效文件'))).statusCode).toBe(400);
+        expect((await replace(PDF_CONTENT)).statusCode).toBe(409);
+        expect((await get(original + '/download', admin)).rawPayload).toEqual(PDF_CONTENT);
+        const changed = await replace(nextPdf);
+        expect(changed.statusCode).toBe(201);
+        expect(changed.json().version).toBe(2);
+        expect((await get(overview)).json().pending).toBe(1);
+        expect((await get(pending)).json().total).toBe(1);
+        const second = changed.json().id;
+        expect((await replace(nextPdf)).statusCode).toBe(409);
+        expect((await post(issues + '/' + first.id + '/withdraw')).statusCode).toBe(409);
+        for (const suffix of ['', '/preview', '/download']) {
+          expect((await get(original + suffix, admin)).statusCode).toBe(404);
+        }
+        expect((await post(original + '/acknowledge', admin)).statusCode).toBe(404);
+        for (const headers of [admin, other]) {
+          expect((await get(companyFiles, headers)).json()).toMatchObject({
+            total: 1, items: [{ id: second, receipt: { version: 2, readAt: null } }],
+          });
+          expect((await get(inbox + '/' + second + '/download', headers)).rawPayload).toEqual(nextPdf);
+        }
+        const withdrawal = issues + '/' + second + '/withdraw';
+        expect((await post(withdrawal, admin)).statusCode).toBe(403);
+        expect((await post(withdrawal)).statusCode).toBe(200);
+        expect((await get(companyFiles, admin)).json().total).toBe(0);
+        expect((await get(inbox + '/' + second + '/preview', other)).statusCode).toBe(404);
+        expect((await post(inbox + '/' + second + '/acknowledge', admin)).statusCode).toBe(404);
+        const archive = '/platform/knowledge/issues/' + first.id + '/download';
+        expect((await get(archive, admin)).statusCode).toBe(403);
+        expect((await get(archive)).rawPayload).toEqual(PDF_CONTENT);
+        const state = (await get(issues)).json();
+        expect(state.versions).toMatchObject([
+          { version: 2, endKind: 'withdrawn' },
+          { version: 1, endKind: 'replaced', recipients: [{ tenantId: a, readAt }] },
+        ]);
+        await db.query('UPDATE tenants SET is_active=false WHERE id=$1', [b]);
+        const resend = { ...payload, revision: state.revision, latestId: second };
+        expect((await post(issues, platform, { ...resend, tenantIds: [a, b] })).statusCode).toBe(409);
+        expect((await post(issues, platform, resend)).json().version).toBe(3);
+        expect((await get(companyFiles, admin)).json().items[0].receipt.readAt).toBeNull();
+      });
+    });
+
+    it('同版补发保留原回执，未确认公司按期跟进，确认、停用和撤回会移出待办', async () => {
+      await withHarness('delivery', async ({ app, db, fixture }) => {
+        const a = fixture.tenantA.tenantId;
+        const b = fixture.tenantB.tenantId;
+        const userId = fixture.users.platformAdmin.id;
+        const token = await loginToken(app, fixture.users.platformAdmin.phone);
+        const platform = auth(token);
+        const first = auth(await loginToken(app, fixture.tenantA.ownerPhone), a);
+        const second = auth(await loginToken(app, fixture.users.otherTenantAdmin.phone), b);
+        const get = (url: string, headers = platform) => app.inject({ method: 'GET', url, headers });
+        const post = (url: string, payload: Record<string,unknown>, headers = platform) =>
+          app.inject({ method: 'POST', url, headers, payload });
+        const root = '/platform/knowledge/files';
+        const created = await upload(app, { token, url: root, folderCode: 'kb276' });
+        const issues = root + '/' + created.body.id + '/issues';
+        const { revision,today } = (await get(issues)).json();
+        const publish = { latestId: null,revision,tenantIds: [a],replace: false };
+        expect((await post(issues,{ ...publish,dueOn: '2001-01-01' })).statusCode).toBe(409);
+        const { id } = (await post(issues,{ ...publish,dueOn: today })).json();
+        const delivery = issues + '/' + id + '/delivery';
+        const inbox = '/company/knowledge/files/' + id;
+        const overview = '/platform/home/overview';
+        expect((await get(inbox,first)).json().receipt).toMatchObject({ dueOn: today,overdue: false });
+        const readAt = (await post(inbox+'/acknowledge',{},first)).json().receipt.readAt;
+        expect(new Date(readAt).toISOString()).toBe(readAt);
+        const add = { action: 'supplement', tenantIds: [b], dueOn: '2099-01-01' };
+        const role = async (name: string) => db.query(
+          'UPDATE users SET platform_role=$2,platform_revision=gen_random_uuid() WHERE id=$1',[userId,name]);
+        await role('billing');
+        expect((await post(delivery,add)).statusCode).toBe(403);
+        expect((await get(root+'?folder=issued')).statusCode).toBe(403);
+        await role('knowledge');
+        expect((await post(delivery,add,first)).statusCode).toBe(403);
+        expect((await post(delivery,{ ...add,tenantIds: [a,b] })).statusCode).toBe(409);
+        expect((await get(inbox,second)).statusCode).toBe(404);
+        const added = await Promise.all([post(delivery,add),post(delivery,add)]);
+        expect(added.map((item) => item.statusCode).sort()).toEqual([200,409]);
+        expect((await get(inbox,first)).json().receipt).toMatchObject({ readAt,dueOn: today });
+        expect((await get(inbox,second)).json().receipt).toMatchObject({ readAt: null,version: 1,dueOn: add.dueOn });
+        expect((await get(root+'?folder=issued&tenantId='+a)).json().items[0].issue.confirmed).toBe(true);
+        expect((await get(root+'?folder=pending&tenantId='+a)).json().total).toBe(0);
+        const pendingB = (await get(root+'?folder=pending&tenantId='+b)).json();
+        expect(pendingB.total).toBe(1);
+        expect(pendingB.items[0].issue).toMatchObject({ dueOn: add.dueOn,reviewOn: null,confirmed: false });
+        const due = root+'?folder=follow';
+        expect((await get(due)).json().total).toBe(0);
+        await db.query("UPDATE platform_knowledge_recipients SET due_on=$2::date-1 WHERE issue_id=$1",[id,today]);
+        expect((await get(overview)).json()).toMatchObject({ pending: 1,receiptDue: 1 });
+        expect((await get(due)).json().total).toBe(1);
+        const follow = { action: 'follow',tenantId: b,revision: null,note: '测试-联系确认',reviewOn: '2099-01-01' };
+        expect((await post(delivery,{ ...follow,tenantId: a })).statusCode).toBe(409);
+        expect((await post(delivery,{ ...follow,reviewOn: today })).statusCode).toBe(409);
+        await db.query('UPDATE tenants SET is_active=false WHERE id=$1',[b]);
+        expect((await get(overview)).json().pending).toBe(0);
+        expect((await post(delivery,follow)).statusCode).toBe(409);
+        await db.query('UPDATE tenants SET is_active=true WHERE id=$1',[b]);
+        expect((await post(delivery,follow)).statusCode).toBe(200);
+        expect((await post(delivery,follow)).statusCode).toBe(409);
+        expect((await get(due)).json().total).toBe(0);
+        expect((await get(overview)).json().pending).toBe(1);
+        expect((await get(root+'?folder=pending')).json().items[0].issue.reviewOn).toBe(follow.reviewOn);
+        const history = (await get(issues)).json().versions;
+        expect(history).toHaveLength(1);
+        const sent = history[0].recipients.find((row: {tenantId: string}) => row.tenantId===b);
+        expect(sent.followups).toMatchObject([{ note: follow.note,reviewOn: follow.reviewOn }]);
+        expect((await get(inbox,second)).json().receipt.followups).toBeUndefined();
+        await db.query('UPDATE platform_knowledge_followups SET review_on=$1 WHERE id=$2',[today,sent.followups[0].id]);
+        expect((await get(due)).json().total).toBe(1);
+        expect((await post(inbox+'/acknowledge',{},second)).statusCode).toBe(200);
+        expect((await get(due)).json().total).toBe(0);
+        expect((await post(delivery,{ ...follow,revision: sent.followups[0].id })).statusCode).toBe(409);
+        expect((await post(issues+'/'+id+'/withdraw',{})).statusCode).toBe(200);
+        expect((await post(delivery,add)).statusCode).toBe(409);
+        expect((await get(root+'?folder=issued')).json().total).toBe(0);
+      });
+    });
+
     it('验收 1：平台管理员七目录、上传/列表/详情/预览/下载内容一致、删除与分表存放', async () => {
       await withHarness('platform_crud', async ({ app, db, fixture }) => {
         const token = await loginToken(app, fixture.users.platformAdmin.phone);

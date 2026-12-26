@@ -12,6 +12,7 @@ interface AuthSessionRow {
   expires_at: Date;
   revoked_at: Date | null;
   last_seen_at: Date | null;
+  is_wechat: boolean;
 }
 
 export interface AuthSessionRecord {
@@ -21,9 +22,10 @@ export interface AuthSessionRecord {
   readonly expiresAt: Date;
   readonly revokedAt: Date | null;
   readonly lastSeenAt: Date | null;
+  readonly isWechat: boolean;
 }
 
-const SESSION_COLUMNS = `id, user_id, created_at, expires_at, revoked_at, last_seen_at`;
+const SESSION_COLUMNS = `id, user_id, created_at, expires_at, revoked_at, last_seen_at, is_wechat`;
 
 function toAuthSessionRecord(row: AuthSessionRow): AuthSessionRecord {
   return {
@@ -33,6 +35,7 @@ function toAuthSessionRecord(row: AuthSessionRow): AuthSessionRecord {
     expiresAt: row.expires_at,
     revokedAt: row.revoked_at,
     lastSeenAt: row.last_seen_at,
+    isWechat: row.is_wechat,
   };
 }
 
@@ -41,6 +44,7 @@ export interface CreateAuthSessionInput {
   readonly id: string;
   readonly userId: string;
   readonly expiresAt: Date;
+  readonly isWechat?: boolean;
 }
 
 export async function createAuthSession(
@@ -48,10 +52,10 @@ export async function createAuthSession(
   input: CreateAuthSessionInput,
 ): Promise<AuthSessionRecord> {
   const result = await db.query<AuthSessionRow>(
-    `INSERT INTO auth_sessions (id, user_id, expires_at)
-     VALUES ($1, $2, $3)
+    `INSERT INTO auth_sessions (id, user_id, expires_at, is_wechat)
+     VALUES ($1, $2, $3, $4)
      RETURNING ${SESSION_COLUMNS}`,
-    [input.id, input.userId, input.expiresAt],
+    [input.id, input.userId, input.expiresAt, input.isWechat ?? false],
   );
   const row = result.rows[0];
   if (row === undefined) {

@@ -1,0 +1,15 @@
+.site-viewfinder {
+  height: min(42dvh, 25rem);
+  display: block;
+  width: 100%;
+  object-fit: contain;
+  background: var(--ly-glass-dark-solid);
+  border-radius: var(--ly-radius-md);
+}
+
+.site-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,4 +1,8 @@
+import { ActionMenu } from "@/components/business/action-menu"
+import { Grid } from "@lanyun/ui"
+import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { useEffect, useMemo, useState } from "react"
+import { listAllCompanyProjectOptions, formatCompanyProjectOption, type CompanyProjectOption } from "@/lib/api/company-project-options"
 import { Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -12,6 +16,7 @@ import {
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
 import {
+  OptionSelect,
   Select,
   SelectContent,
   SelectItem,
@@ -40,7 +45,7 @@ export type ProjectStaffApi = {
   updateProjectStaffPosition: (
     projectId: string,
     projectMemberId: string,
-    input: { position: ProjectStaffPosition },
+    input: { position: ProjectStaffPosition; destinationProjectId?: string },
   ) => Promise<ApiResult<ProjectStaffMember>>
   removeProjectStaffMember: (
     projectId: string,
@@ -111,6 +116,25 @@ export function ProjectStaffDialog({
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | undefined>()
   const [notice, setNotice] = useState<string | undefined>()
+  const [moving, setMoving] = useState<ProjectStaffMember | null>(null)
+  const movingId = moving?.id
+  const [destination, setDestination] = useState("")
+  const [targets, setTargets] = useState<readonly CompanyProjectOption[]>()
+  const [moveError, setMoveError] = useState("")
+  useEffect(() => {
+    if (!movingId || !open) return
+    let current = true
+    setTargets(undefined)
+    setMoveError("")
+    setDestination("")
+    void listAllCompanyProjectOptions(true).then((result) => {
+      if (!current) return
+      if (result.ok) setTargets(result.data.filter((item) => item.id !== projectId))
+      else setMoveError(result.error.message)
+    })
+    return () => { current = false }
+  }, [movingId, open, projectId])
+
   const [pendingRemove, setPendingRemove] = useState<ProjectStaffMember | null>(null)
 
   useEffect(() => {
@@ -123,6 +147,7 @@ export function ProjectStaffDialog({
     setCandidateId(null)
     setPosition(null)
     setPendingRemove(null)
+    setMoving(null)
     void api.listProjectStaff(projectId).then((result) => {
       if (!active) return
       if (!result.ok) {
@@ -168,6 +193,19 @@ export function ProjectStaffDialog({
       })),
     [],
   )
+
+  const staffForm = useFormDismiss({
+    open,
+    dirty: candidateId !== null || position !== null,
+    busy,
+    onClose: () => onOpenChange(false),
+  })
+  const moveForm = useFormDismiss({
+    open: open && moving !== null,
+    dirty: destination !== "" || moving?.position !== staff.find((member) => member.id === movingId)?.position,
+    busy,
+    onClose: () => setMoving(null),
+  })
 
   const runAdd = async () => {
     if (projectId === null || candidateId === null || position === null) {
@@ -217,6 +255,33 @@ export function ProjectStaffDialog({
     }
   }
 
+  const transfer = async () => {
+    const target = targets?.find((item) => item.id === destination)
+    if (!projectId || !moving || !target || busy) return
+    setBusy(true)
+    setMoveError("")
+    try {
+      const result = await api.updateProjectStaffPosition(projectId, moving.id, {
+        position: moving.position,
+        destinationProjectId: target.id,
+      })
+      if (!result.ok) {
+        setMoveError(result.error instanceof ApiError && result.error.code === "PROJECT_STAFF_ALREADY_EXISTS"
+          ? "该成员已在目标项目任职，原项目人员未变更"
+          : projectStaffErrorMessage(result.error))
+        return
+      }
+      setMoving(null)
+      setActionError(undefined)
+      setNotice(`已将「${moving.name}」调至「${target.name}」`)
+      setStaff((current) => current.filter((item) => item.id !== moving.id))
+      if (staff.length === 1) setLoadState("empty")
+      onMembershipChange?.()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const runRemove = async () => {
     const target = pendingRemove
     if (projectId === null || target === null) return
@@ -242,8 +307,8 @@ export function ProjectStaffDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-2xl">
+      <Dialog open={open} onOpenChange={(next) => { if (!next) staffForm.requestClose() }}>
+        <DialogContent kind="large-form">
           <DialogHeader>
             <DialogTitle>普通人员维护</DialogTitle>
             <DialogDescription>
@@ -256,23 +321,23 @@ export function ProjectStaffDialog({
             className="max-h-[min(60vh,28rem)] space-y-4 overflow-y-auto pr-1"
           >
             {actionError ? (
-              <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 ly-body text-destructive">
                 {actionError}
               </p>
             ) : null}
             {notice ? (
-              <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+              <p role="status" className="rounded-lg bg-tone-emerald-bg px-3 py-2 ly-body text-tone-emerald-fg">
                 {notice}
               </p>
             ) : null}
 
             {loadState === "loading" ? (
-              <p className="text-sm text-muted-foreground">正在加载在册人员…</p>
+              <p className="ly-body text-muted-foreground">正在加载在册人员…</p>
             ) : null}
 
             {loadState === "error" ? (
               <div className="space-y-2">
-                <p role="alert" className="text-sm text-destructive">
+                <p role="alert" className="ly-body text-destructive">
                   {loadError ?? "在册人员加载失败"}
                 </p>
                 <Button
@@ -286,7 +351,7 @@ export function ProjectStaffDialog({
             ) : null}
 
             {loadState === "empty" && staff.length === 0 ? (
-              <p className="text-sm text-muted-foreground">暂无在册普通人员。</p>
+              <p className="ly-body text-muted-foreground">暂无在册普通人员。</p>
             ) : null}
 
             {staff.length > 0 ? (
@@ -296,10 +361,10 @@ export function ProjectStaffDialog({
                     key={member.id}
                     className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
                   >
-                    <span className="text-sm font-medium">{member.name}</span>
-                    <div className="flex items-center gap-2">
+                    <span className="ly-body font-medium">{member.name}</span>
+                    <div className="flex flex-wrap items-center gap-2">
                       {readOnly ? (
-                        <span className="text-sm text-muted-foreground">
+                        <span className="ly-body text-muted-foreground">
                           {PROJECT_STAFF_POSITION_LABELS[member.position]}
                         </span>
                       ) : (
@@ -327,15 +392,21 @@ export function ProjectStaffDialog({
                               ))}
                             </SelectContent>
                           </Select>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            disabled={busy}
-                            aria-label={`移出 ${member.name}`}
-                            onClick={() => setPendingRemove(member)}
-                          >
-                            移出
-                          </Button>
+                          <ActionMenu>
+                            <Button size="sm" variant="outline" disabled={busy}
+                              aria-label={`调动 ${member.name}`} onClick={() => setMoving(member)}>
+                              调动
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={busy}
+                              aria-label={`移出 ${member.name}`}
+                              onClick={() => setPendingRemove(member)}
+                            >
+                              移出
+                            </Button>
+                          </ActionMenu>
                         </>
                       )}
                     </div>
@@ -345,12 +416,12 @@ export function ProjectStaffDialog({
             ) : null}
 
             {readOnly ? (
-              <p className="text-sm text-muted-foreground">项目已结束，普通人员只能查看，不能调整。</p>
+              <p className="ly-body text-muted-foreground">项目已结束，普通人员只能查看，不能调整。</p>
             ) : (
-              <fieldset className="space-y-2 rounded-lg border p-3">
-                <legend className="px-1 text-sm font-medium">添加人员</legend>
+              <fieldset className="cspms-form-section space-y-2">
+                <legend className="px-1 ly-body font-medium">添加人员</legend>
                 <div className="flex flex-wrap items-end gap-2">
-                  <div className="space-y-1">
+                  <div className="min-w-40 flex-1 space-y-1">
                     <Label htmlFor="staff-candidate">待添加人员</Label>
                     <Select<string>
                       value={candidateId}
@@ -360,7 +431,7 @@ export function ProjectStaffDialog({
                     >
                       <SelectTrigger
                         id="staff-candidate"
-                        className="w-56"
+                        className="w-full"
                         aria-label="待添加人员"
                       >
                         <SelectValue placeholder="请选择人员" />
@@ -374,7 +445,7 @@ export function ProjectStaffDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1">
+                  <div className="min-w-40 flex-1 space-y-1">
                     <Label htmlFor="staff-position">岗位</Label>
                     <Select<ProjectStaffPosition>
                       value={position}
@@ -382,7 +453,7 @@ export function ProjectStaffDialog({
                       disabled={busy}
                       onValueChange={(value) => setPosition(value)}
                     >
-                      <SelectTrigger id="staff-position" className="w-44" aria-label="岗位">
+                      <SelectTrigger id="staff-position" className="w-full" aria-label="岗位">
                         <SelectValue placeholder="请选择岗位" />
                       </SelectTrigger>
                       <SelectContent>
@@ -404,17 +475,60 @@ export function ProjectStaffDialog({
                   </Button>
                 </div>
                 {availableCandidates.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">暂无可添加的本公司在职内部员工。</p>
+                  <p className="ly-footnote text-muted-foreground">暂无可添加的本公司在职内部员工。</p>
                 ) : null}
               </fieldset>
             )}
           </div>
 
           <DialogFooter>
-            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button variant="outline" disabled={busy} onClick={staffForm.requestClose}>
               关闭
             </Button>
           </DialogFooter>
+          {staffForm.discardDialog}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={open && moving !== null} onOpenChange={(next) => { if (!next) moveForm.requestClose() }}>
+        <DialogContent kind="form">
+          <DialogHeader>
+            <DialogTitle>跨项目调动</DialogTitle>
+            <DialogDescription>
+              将「{moving?.name}」从「{project?.name}」调出，原项目权限随调动结束。需要兼任时请在目标项目直接添加人员。
+            </DialogDescription>
+          </DialogHeader>
+          <Grid min={212} className="cspms-field-grid cspms-form-section">
+            <label className="grid gap-1 ly-body">
+              调入项目
+              <OptionSelect
+                className="w-full" aria-label="调入项目"
+                value={destination} disabled={busy || !targets?.length}
+                onValueChange={(value) => { setDestination(value); setMoveError("") }}
+                options={[
+                  { value: "", label: targets?.length === 0 ? "暂无可调入的项目" : "请选择项目" },
+                  ...(targets ?? []).map((item) => ({ value: item.id, label: formatCompanyProjectOption(item) })),
+                ]}
+              />
+            </label>
+            <label className="grid gap-1 ly-body">
+              调入岗位
+              <OptionSelect
+                className="w-full" aria-label="调入岗位" disabled={busy}
+                value={moving?.position ?? ""} options={positionItems}
+                onValueChange={(value) => {
+                  const next = positionItems.find((item) => item.value === value)
+                  if (moving && next) setMoving({ ...moving, position: next.value })
+                }}
+              />
+            </label>
+          </Grid>
+          {moveError && <p role="alert" className="ly-body text-destructive">{moveError}</p>}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={moveForm.requestClose}>取消</Button>
+            <Button disabled={busy || !destination} onClick={() => void transfer()}>确认调动</Button>
+          </DialogFooter>
+          {moveForm.discardDialog}
         </DialogContent>
       </Dialog>
 
@@ -424,18 +538,18 @@ export function ProjectStaffDialog({
           if (!next) setPendingRemove(null)
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
-            <DialogTitle>确定要删除此人员吗？</DialogTitle>
+            <DialogTitle>从本项目移出人员？</DialogTitle>
             <DialogDescription>
-              确认将「{pendingRemove?.name ?? ""}」移出本项目的普通人员名单？移出后需重新添加才能恢复。
+              确认将「{pendingRemove?.name ?? ""}」移出本项目的普通人员名单？仅移出本项目，不删除公司账号。需要时可重新添加。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={() => setPendingRemove(null)}>
+            <Button variant="outline" disabled={busy} onClick={() => setPendingRemove(null)}>
               取消
             </Button>
-            <Button variant="destructive" disabled={busy} onClick={() => void runRemove()}>
+            <Button variant="default" disabled={busy} onClick={() => void runRemove()}>
               确认移出
             </Button>
           </DialogFooter>

@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 /**
  * F-73 农民工专项检查、外部检查表单专用上传前端用例。
  *
@@ -132,6 +133,7 @@ async function openAdd(
   group: string,
   subType: string,
 ) {
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: group }))
   await user.click(await screen.findByRole("tab", { name: subType }))
   await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -143,9 +145,11 @@ async function openDetail(
   group: string,
   subType: string,
 ) {
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: group }))
   await user.click(await screen.findByRole("tab", { name: subType }))
-  await user.click(await screen.findByRole("button", { name: "查看" }))
+  await screen.findByRole("button", { name: "更多操作" })
+  await user.click(openActions().getByRole("button", { name: "查看" }))
   return screen.findByRole("dialog", { name: "查看记录" })
 }
 

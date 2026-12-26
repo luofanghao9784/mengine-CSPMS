@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { Button } from "./button"
@@ -74,12 +74,16 @@ describe("Dialog 键盘操作与关闭", () => {
     // 弹窗打开时外部内容被标记为 inert / aria-hidden，所以这里直接按文本取节点，不能按 role 查。
     const outside = screen.getByText("页面里的其它按钮")
 
-    // Base UI 的焦点陷阱在首尾各放一个守卫节点；焦点落到守卫时浏览器会立刻把它送回弹窗内，
-    // 因此断言最终效果：弹窗内控件被轮转到，外部按钮始终拿不到焦点。
+    // Base UI 在下一帧设置初始焦点。先确认焦点确已进入弹窗，再检查 Tab 循环。
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+
+    // Base UI 的首尾守卫通过下一帧将焦点送回弹窗。每次确认焦点归位后再按 Tab。
     const visited = new Set<Element>()
     for (let step = 0; step < 8; step += 1) {
       await user.tab()
-      if (dialog.contains(document.activeElement)) visited.add(document.activeElement as Element)
+      expect(outside).not.toHaveFocus()
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+      visited.add(document.activeElement as Element)
       expect(outside).not.toHaveFocus()
     }
 

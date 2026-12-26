@@ -1,3 +1,5 @@
+import { buttonVariants } from "@/components/ui/button"
+import { Progress, formatNumber } from "@lanyun/ui"
 import {
   type CSSProperties,
   type MouseEvent,
@@ -25,7 +27,7 @@ import {
   OVERVIEW_PROJECT_STATUS_LABELS,
   type CompanyOverviewProject,
 } from "@/lib/api/company-overview"
-import type { UpdateSupervisionFeeProgress } from "@/lib/api/company-projects"
+import { updateContractAmount, type UpdateSupervisionFeeProgress } from "@/lib/api/company-projects"
 
 import { navigateToProjectHome } from "@/app/project-navigation"
 
@@ -54,9 +56,10 @@ export type OverviewProjectCardProps = {
   /** 持有 `company.project.manage` 的管理员才显示「点击修改」。 */
   canManage: boolean
   updateSupervisionFeeProgress: UpdateSupervisionFeeProgress
+  onAmountSaved?: () => void
 }
 
-function shouldUseInAppNavigation(event: MouseEvent<HTMLAnchorElement>): boolean {
+export function shouldUseInAppNavigation(event: MouseEvent<HTMLAnchorElement>): boolean {
   return (
     event.button === 0 &&
     !event.defaultPrevented &&
@@ -68,9 +71,6 @@ function shouldUseInAppNavigation(event: MouseEvent<HTMLAnchorElement>): boolean
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-
-/** 入场用 reveal，悬停等微交互仍走 slow；两个时长都从令牌取，不写毫秒。 */
-const REVEAL_DURATION = motionVars("reveal")["--motion-duration"]
 
 /**
  * 周期进度只按服务端给的开工天数 / 起止日期折算。
@@ -123,7 +123,7 @@ function ProgressRing({
       data-slot="overview-progress"
       data-progress-kind={kind}
       data-has-value={numeric === null ? "false" : "true"}
-      className="flex items-center gap-2.5 rounded-lg bg-muted p-2.5 dark:bg-white/[0.04]"
+      className="flex items-center gap-2 rounded-lg bg-muted p-2 dark:bg-white/[0.04]"
     >
       <div
         data-slot="overview-progress-ring"
@@ -138,8 +138,8 @@ function ProgressRing({
         >
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="#f98a53" />
-              <stop offset="1" stopColor="#bf4e00" />
+              <stop offset="0" stopColor="var(--ly-blue-bright)" />
+              <stop offset="1" stopColor="var(--ly-blue-action)" />
             </linearGradient>
           </defs>
           <circle
@@ -162,8 +162,8 @@ function ProgressRing({
               fill="none"
               strokeWidth={strokeWidth}
               strokeLinecap="round"
-              strokeDasharray={circumference.toFixed(2)}
-              strokeDashoffset={(circumference * (1 - clamped / 100)).toFixed(2)}
+              strokeDasharray={circumference}
+              strokeDashoffset={(circumference * (1 - clamped / 100))}
               transform={`rotate(-90 ${center} ${center})`}
             />
           )}
@@ -174,7 +174,7 @@ function ProgressRing({
           className={cn(
             "overview-progress-center absolute inset-0 flex items-center justify-center",
             numeric === null
-              ? "text-[12px] font-medium text-muted-foreground"
+              ? "ly-footnote font-medium text-muted-foreground"
               : "text-ink-900 dark:text-white",
           )}
         >
@@ -182,17 +182,17 @@ function ProgressRing({
             <span>未填</span>
           ) : (
             <>
-              <b className="text-[21px] leading-none font-semibold tracking-[-0.02em]">
+              <b className="ly-large-title leading-none font-semibold tracking-[-0.02em]">
                 {Math.round(clamped)}
               </b>
-              <small className="ml-px text-[11px] leading-none font-medium">%</small>
+              <small className="ml-px ly-caption leading-none font-medium">%</small>
             </>
           )}
         </span>
       </div>
       <div className="min-w-0">
-        <b className="block text-[13px] leading-[1.4] font-medium tnum">{label}</b>
-        <span className="text-[11px] leading-[1.4] text-muted-foreground">
+        <b className="block ly-body leading-[1.4] font-medium tnum">{label}</b>
+        <span className="ly-caption leading-[1.4] text-muted-foreground">
           {numeric === null ? "暂无进度数据" : "已完成比例"}
         </span>
       </div>
@@ -210,7 +210,7 @@ function MetricChip({
   return (
     <span
       className={cn(
-        "ml-1.5 rounded-full px-1.5 py-px text-[11px] font-medium",
+        "ml-1 rounded-full px-1 py-px ly-caption font-medium",
         tone === "bad" && "bg-tone-rose-bg text-tone-rose-fg",
         tone === "ok" && "bg-tone-emerald-bg text-tone-emerald-fg",
         tone === "neutral" && "bg-muted text-muted-foreground",
@@ -221,48 +221,27 @@ function MetricChip({
   )
 }
 
-function EmptyTrack() {
-  return (
-    <span
-      aria-hidden="true"
-      className="mt-1.5 block h-[3px] overflow-hidden rounded-[3px] bg-ink-200 dark:bg-white/[0.08]"
-    />
-  )
-}
-
-/**
- * 无数据来源的指标：版式与设计稿一致，数字位显示「—」，旁边标「待接入」。
- * 监理日志、安全日志、监理合同金额在仓库里没有对应字段/模块。
- */
-function PendingMetric({
+function LogMetric({
   metric,
-  label,
-  icon: Icon,
-  sub,
-  track,
+  project,
 }: {
-  metric: "supervisionLog" | "safetyLog" | "contractAmount"
-  label: string
-  icon: typeof NotebookPen
-  sub?: string
-  track: boolean
+  metric: "supervisionLog" | "safetyLog"
+  project: CompanyOverviewProject
 }) {
+  const Icon = metric === "supervisionLog" ? NotebookPen : ShieldCheck
+  const label = metric === "supervisionLog" ? "监理日志" : "安全日志"
+  const count = project[metric]
+  const days = project.daysSinceStart
   return (
-    <div
-      data-slot="overview-metric"
-      data-metric={metric}
-      className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
-    >
-      <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
-        <Icon aria-hidden="true" className="size-[13px] shrink-0" />
+    <div data-slot="overview-metric" data-metric={metric} className="rounded-lg border border-border px-2 py-2">
+      <span className="flex items-center gap-1 ly-footnote text-muted-foreground">
+        <Icon aria-hidden="true" className="size-[13px]" />
         {label}
-        {sub === undefined ? null : <em className="text-[11px] not-italic opacity-80">{sub}</em>}
       </span>
-      <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em]">
-        <span className="text-muted-foreground">—</span>
-        <MetricChip tone="neutral">待接入</MetricChip>
+      <div className="mt-1 ly-body-strong font-semibold tnum">{count}/{days}天</div>
+      <div aria-hidden="true" className="mt-1">
+        <Progress value={days ? Math.min(100, count / days * 100) : 0} />
       </div>
-      {track ? <EmptyTrack /> : null}
     </div>
   )
 }
@@ -272,19 +251,19 @@ function mutationErrorMessage(error: { readonly message: string }): string {
 }
 
 /**
- * 监理费进度款：真实值按千分位显示，管理员可在卡片内「点击修改」。
+ * 监理合同金额和进度款：真实值按千分位显示，管理员可在卡片内「点击修改」。
  * 显示与保存都用十进制字符串；输入非法时只给行内提示，不发请求。
  */
-function SupervisionFeeProgressMetric({
-  project,
-  canManage,
-  updateSupervisionFeeProgress,
-}: {
-  project: CompanyOverviewProject
-  canManage: boolean
-  updateSupervisionFeeProgress: UpdateSupervisionFeeProgress
+function ProjectAmountMetric({
+  project, canManage, updateSupervisionFeeProgress, onAmountSaved, contract = false,
+}: Pick<OverviewProjectCardProps, "project" | "canManage" | "updateSupervisionFeeProgress" | "onAmountSaved"> & {
+  contract?: boolean
 }) {
-  const [value, setValue] = useState<string | null>(project.supervisionFeeProgress)
+  const label = contract ? "监理合同金额" : "监理费进度款"
+  const Icon = contract ? Banknote : Wallet
+  const saved = contract ? project.contractAmount : project.supervisionFeeProgress
+  const [value, setValue] = useState(saved)
+  const validAmount = value === null || parseSupervisionFeeProgressInput(value).ok
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const [error, setError] = useState<string | undefined>()
@@ -293,13 +272,13 @@ function SupervisionFeeProgressMetric({
   const skipBlurRef = useRef(false)
 
   useEffect(() => {
-    setValue(project.supervisionFeeProgress)
-  }, [project.supervisionFeeProgress])
+    setValue(saved)
+  }, [saved])
 
   const beginEdit = () => {
     if (!canManage || savingRef.current) return
     skipBlurRef.current = false
-    setDraft(supervisionFeeProgressInputValue(value))
+    setDraft(value === null || !validAmount ? value ?? "" : supervisionFeeProgressInputValue(value))
     setError(undefined)
     setEditing(true)
   }
@@ -324,29 +303,32 @@ function SupervisionFeeProgressMetric({
       setError(parsed.message)
       return
     }
-    if (supervisionFeeProgressEquals(parsed.value, value)) {
+    const clearing = draft === "" && contract
+    const unchanged = value === null ? draft === "" : !clearing && validAmount && supervisionFeeProgressEquals(parsed.value, value)
+    if (unchanged || value === draft) {
       stopEditing()
       setDraft("")
       setError(undefined)
       return
     }
     const previous = value
-    // 空输入与 0 同形；当前非 0 时按 0 提交，不发 null。
+    // 已填写的进度款沿用原有清空归零规则，合同金额可清空为未填。
     const payload = parsed.value === "0" ? "0.00" : parsed.value
     savingRef.current = true
     setSaving(true)
     setError(undefined)
     try {
-      const result = await updateSupervisionFeeProgress(project.id, {
-        supervisionFeeProgress: payload,
-      })
+      const result = contract
+        ? await updateContractAmount(project.id, clearing ? null : payload)
+        : await updateSupervisionFeeProgress(project.id, { supervisionFeeProgress: payload })
       if (!result.ok) {
         setValue(previous)
         setError(mutationErrorMessage(result.error))
         stopEditing()
         return
       }
-      setValue(result.data.supervisionFeeProgress)
+      setValue("contractAmount" in result.data ? result.data.contractAmount : result.data.supervisionFeeProgress)
+      onAmountSaved?.()
       stopEditing()
       setDraft("")
       setError(undefined)
@@ -367,12 +349,12 @@ function SupervisionFeeProgressMetric({
   return (
     <div
       data-slot="overview-metric"
-      data-metric="feeProgress"
+      data-metric={contract ? "contractAmount" : "feeProgress"}
       role={canManage && !editing ? "button" : undefined}
       tabIndex={canManage && !editing ? 0 : undefined}
-      aria-label={canManage && !editing ? "修改监理费进度款" : undefined}
+      aria-label={canManage && !editing ? `修改${label}` : undefined}
       className={cn(
-        "rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]",
+        "rounded-lg border border-border px-2 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-accent",
         canManage && !editing ? "cursor-pointer" : undefined,
       )}
       onClick={() => {
@@ -385,25 +367,27 @@ function SupervisionFeeProgressMetric({
         }
       }}
     >
-      <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
-        <Wallet aria-hidden="true" className="size-[13px] shrink-0" />
-        监理费进度款
+      <span className="flex flex-wrap items-center gap-1 ly-footnote leading-[1.5] text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <Icon aria-hidden="true" className="size-[13px] shrink-0" />
+          {label}
+        </span>
         {canManage && !editing ? (
-          <em className="ml-auto text-[11px] not-italic text-brand-700 opacity-80 dark:text-brand-300">
-            点击修改
-          </em>
+          <span className={buttonVariants({ variant: "outline", size: "xs", className: "ml-auto text-foreground" })}>
+            {contract ? "修改合同" : "点击修改"}
+          </span>
         ) : null}
       </span>
       {editing ? (
-        <div className="mt-0.5">
+        <div className="mt-1">
           <Input
-            aria-label="监理费进度款"
+            aria-label={label}
             aria-invalid={error !== undefined}
             autoFocus
             inputMode="decimal"
             value={draft}
             disabled={saving}
-            className="h-7 border-brand-500 px-1.5 text-[13px] font-semibold tracking-[-0.01em] tnum dark:bg-ink-900/40"
+            className="h-7 border-brand-500 px-1 ly-body font-semibold tracking-[-0.01em] tnum dark:bg-ink-900/40"
             onChange={(event) => {
               setDraft(event.target.value)
               if (error !== undefined) setError(undefined)
@@ -427,15 +411,14 @@ function SupervisionFeeProgressMetric({
           />
         </div>
       ) : (
-        <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
-          <span data-slot="overview-fee-progress-value">
-            {formatSupervisionFeeProgress(value)}
+        <div className="mt-1 flex items-center ly-headline font-semibold tracking-[-0.01em] tnum">
+          <span data-slot={contract ? "overview-contract-value" : "overview-fee-progress-value"} className="break-all">
+            {value === null ? "未填" : validAmount ? formatSupervisionFeeProgress(value) : `${value}（未计入）`}
           </span>
-          <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">元</small>
         </div>
       )}
       {error === undefined ? null : (
-        <p role="alert" className="mt-1 text-[11px] leading-[1.4] text-destructive">
+        <p role="alert" className="mt-1 ly-caption leading-[1.4] text-destructive">
           {error}
         </p>
       )}
@@ -450,12 +433,13 @@ export function OverviewProjectCard({
   index,
   canManage,
   updateSupervisionFeeProgress,
+  onAmountSaved,
 }: OverviewProjectCardProps) {
   const statusLabel = OVERVIEW_PROJECT_STATUS_LABELS[project.status]
   const inProgress = project.status === "in_progress"
   const chief = project.chiefSupervisor
   const periodPercent = projectPeriodPercent(project)
-  const nonChiefPositions = project.positions.filter(
+  const nonChiefPositions = project.positions.slice(0, 8).filter(
     (position) => position.position !== "chief_supervisor",
   )
   const workerSparkline = buildSparkline(project.workers.trend, 84, 22)
@@ -463,28 +447,27 @@ export function OverviewProjectCard({
   return (
     <SpotlightCard
       data-slot="overview-project"
-      spotlightColor="rgba(229, 103, 26, 0.16)"
+      spotlightColor="var(--ly-blue-soft)"
       spotlightSize={280}
       disabled={reducedMotion}
       className={cn(
-        "overview-card group/card flex flex-col rounded-[11.2px] bg-white/[0.72] p-[18px] text-card-foreground backdrop-blur-[10px] dark:bg-[rgba(35,43,54,0.72)] dark:backdrop-blur-[10px]",
+        "overview-card group/card flex flex-col rounded-xl bg-card p-4 text-card-foreground",
         reducedMotion ? "" : "overview-enter",
       )}
       style={
         {
           ...motionVars("slow"),
-          "--overview-reveal": REVEAL_DURATION,
-          animationDelay: `${index * MOTION_STAGGER_MS}ms`,
+          animationDelay: `${Math.min(index, 2) * MOTION_STAGGER_MS}ms`,
         } as CSSProperties
       }
     >
-      <div className="flex items-start justify-between gap-2.5">
+      <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold leading-[1.4] tracking-[-0.01em]">
+          <h3 className="ly-headline font-semibold [overflow-wrap:anywhere]">
             <a
               href={`/projects/${project.id}/home`}
               data-slot="overview-project-link"
-              className="transition-colors hover:text-primary focus-visible:underline focus-visible:outline-none"
+              className="text-foreground hover:text-primary hover:underline focus-visible:underline"
               onClick={(event) => {
                 if (!shouldUseInAppNavigation(event)) return
                 event.preventDefault()
@@ -494,32 +477,31 @@ export function OverviewProjectCard({
               {project.name}
             </a>
           </h3>
-          <p className="mt-0.5 text-[12px] leading-[1.5] text-muted-foreground tnum">{project.code}</p>
         </div>
         <StatusTag
           status={statusLabel}
           className={cn(
-            "h-6 rounded-full px-[9px] ring-0",
+            "h-6 rounded-full px-2 ring-0",
             inProgress && !reducedMotion ? "overview-status-pulse" : undefined,
           )}
         />
       </div>
 
-      <div className="mt-3.5 mb-3 grid grid-cols-2 gap-2.5">
+      <div className="mt-3 mb-3 grid grid-cols-2 gap-2">
         <ProgressRing kind="construction" label="建设进度" value={project.constructionProgress} />
         <ProgressRing kind="investment" label="投资进度" value={project.investmentProgress} />
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-3.5 gap-y-2 text-[12px] leading-[1.5]">
-        <div className="col-span-2">
+      <dl className="overview-facts grid gap-3 ly-footnote">
+        <div className="col-span-full">
           <dt className="text-muted-foreground">项目周期</dt>
-          <dd className="mt-px text-[13px] font-medium tnum">
+          <dd className="mt-px ly-body font-medium tnum">
             {project.startDate} 至 {project.endDate ?? "未定"}
           </dd>
           <span
             data-slot="overview-period-track"
             aria-hidden="true"
-            className="mt-1.5 block h-1 overflow-hidden rounded bg-ink-200 dark:bg-white/[0.08]"
+            className="mt-1 block h-1 overflow-hidden rounded bg-ink-200 dark:bg-white/[0.08]"
           >
             {periodPercent === null ? null : (
               <span
@@ -531,8 +513,7 @@ export function OverviewProjectCard({
                 style={
                   {
                     width: `${periodPercent}%`,
-                    "--overview-width": `${periodPercent}%`,
-                    ...motionVars("reveal"),
+                    ...motionVars("slow"),
                   } as CSSProperties
                 }
               />
@@ -541,34 +522,34 @@ export function OverviewProjectCard({
         </div>
         <div>
           <dt className="text-muted-foreground">开工天数</dt>
-          <dd className="mt-px text-[13px] font-medium tnum">
-            {project.daysSinceStart > 0 ? `已开工 ${project.daysSinceStart} 天` : "尚未开工"}
+          <dd className="mt-px ly-body font-medium tnum">
+            {project.daysSinceStart > 0 ? `已开工 ${project.daysSinceStart} 天` : "0 天"}
           </dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">现场人员 / 参建单位</dt>
-          <dd className="mt-px text-[13px] font-medium tnum">
-            <span>{project.memberCount} 人</span>
-            <span aria-hidden="true"> · </span>
-            <span>{project.partyCount} 家</span>
-          </dd>
+          <dt className="text-muted-foreground">现场人员</dt>
+          <dd className="mt-px ly-body font-medium tnum">{project.memberCount} 人</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">参建单位</dt>
+          <dd className="mt-px ly-body font-medium tnum">{project.partyCount} 家</dd>
         </div>
       </dl>
 
-      <div className="mt-3.5 mb-3 flex items-center justify-between border-t border-border pt-3">
+      <div className="my-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <div className="flex min-w-0 items-center gap-2">
           {chief === null ? null : (
             <span
               aria-hidden="true"
-              className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-600 text-[12px] font-semibold text-white"
+              className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-brand-600 ly-footnote font-semibold text-white"
             >
               {initialOf(chief.displayName)}
             </span>
           )}
           <div className="min-w-0">
-            <p className="block text-[11px] leading-[1.2] text-muted-foreground">总监</p>
+            <p className="block ly-caption leading-[1.2] text-muted-foreground">总监</p>
             {/* 设计稿的姓名是行内 <b>，行盒被 14px 父级 strut 撑到 21px（14×1.5），这里显式对齐。 */}
-            <p className="truncate text-[13px] leading-[21px] font-medium">{chief?.displayName ?? "未指定"}</p>
+            <p className="ly-body leading-[21px] font-medium [overflow-wrap:anywhere]">{chief?.displayName ?? "未指定"}</p>
           </div>
         </div>
 
@@ -584,14 +565,14 @@ export function OverviewProjectCard({
                 <li
                   key={`${position.position}-${position.displayName}`}
                   data-tip={`${positionLabel} · ${position.displayName}`}
-                  className="group/pos relative flex size-[26px] items-center justify-center rounded-full bg-ink-100 text-[11px] font-medium text-ink-700 ring-2 ring-card transition-transform hover:z-10 hover:-translate-y-[3px] dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-900"
+                  className="group/pos relative flex size-[26px] items-center justify-center rounded-full bg-ink-100 ly-caption font-medium text-ink-700 ring-2 ring-card transition-transform hover:z-10 hover:-translate-y-[3px] dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-900"
                 >
                   <span aria-hidden="true">{initialOf(position.displayName)}</span>
                   <span className="sr-only">{positionLabel}</span>
                   <span className="sr-only">{position.displayName}</span>
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute bottom-[130%] left-1/2 z-10 hidden -translate-x-1/2 rounded-md bg-ink-900 px-2 py-1 text-[12px] font-normal whitespace-nowrap text-white shadow-lg group-hover/pos:block"
+                    className="pointer-events-none absolute bottom-[130%] left-1/2 z-10 hidden -translate-x-1/2 rounded-md bg-ink-900 px-2 py-1 ly-footnote font-normal whitespace-nowrap text-white shadow-lg group-hover/pos:block"
                   >
                     {positionLabel} · {position.displayName}
                   </span>
@@ -606,41 +587,61 @@ export function OverviewProjectCard({
         <div
           data-slot="overview-metric"
           data-metric="siteLocation"
-          className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+          className="col-span-2 flex items-center justify-between gap-2 rounded-lg border border-border px-2 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-accent"
         >
-          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-1 ly-footnote leading-[1.5] whitespace-nowrap text-muted-foreground">
             <MapPin aria-hidden="true" className="size-[13px] shrink-0" />
             建设地点
           </span>
           <span
-            className="min-w-0 truncate text-[13px] font-medium"
-            title={project.siteLocation ?? undefined}
+            className="min-w-0 text-right ly-body font-medium [overflow-wrap:anywhere]"
+            data-hint={project.siteLocation ?? undefined}
           >
             {project.siteLocation ?? "未填"}
           </span>
         </div>
 
-        <PendingMetric
-          metric="supervisionLog"
-          label="监理日志"
-          icon={NotebookPen}
-          sub="已填/应填"
-          track
-        />
-        <PendingMetric metric="safetyLog" label="安全日志" icon={ShieldCheck} sub="已填/应填" track />
+        {project.positions.some(person => person.recordCount !== undefined) && (
+          <details className="col-span-2 rounded-lg border border-border px-2 py-2 ly-footnote">
+            <summary className="cursor-pointer font-medium">现场人员填写明细（{project.positions.length} 人）</summary>
+            <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+              {project.positions.map((person, index) => (
+                <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span>{POSITION_LABELS[person.position] ?? person.position} · {person.displayName}</span>
+                  <span className="tnum text-muted-foreground">
+                    填写 {person.recordCount} 条 · {person.recordDays} 天
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-muted-foreground">按记录日期去重。项目总数还包含已离场人员的记录。</p>
+          </details>
+        )}
+        <LogMetric metric="supervisionLog" project={project} />
+        <LogMetric metric="safetyLog" project={project} />
+
+        <div
+          data-slot="overview-metric"
+          data-metric="recordTotal"
+          className="col-span-2 flex items-center justify-between rounded-lg border border-border px-2 py-2 ly-footnote text-muted-foreground"
+          title="按项目统计每日记录，包含已离场人员，不含暂存和作废记录"
+        >
+          <span>填写记录总条数</span>
+          <span className="tnum font-medium text-foreground">{formatNumber(project.recordTotal)}</span>
+        </div>
 
         <div
           data-slot="overview-metric"
           data-metric="hazards"
-          className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+          className="rounded-lg border border-border px-2 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-accent"
         >
-          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-1 ly-footnote leading-[1.5] whitespace-nowrap text-muted-foreground">
             <Siren aria-hidden="true" className="size-[13px] shrink-0" />
             危大工程
           </span>
-          <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
+          <div className="mt-1 flex items-center ly-headline font-semibold tracking-[-0.01em] tnum">
             {project.hazards.total}
-            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">项</small>
+            <small className="ml-1 ly-caption font-normal text-muted-foreground">项</small>
             {project.hazards.active > 0 ? (
               <MetricChip tone="bad">{project.hazards.active} 在施</MetricChip>
             ) : (
@@ -652,37 +653,44 @@ export function OverviewProjectCard({
         <div
           data-slot="overview-metric"
           data-metric="events"
-          className="rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+          className="rounded-lg border border-border px-2 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-accent"
         >
-          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-1 ly-footnote leading-[1.5] whitespace-nowrap text-muted-foreground">
             <Bell aria-hidden="true" className="size-[13px] shrink-0" />
             事件处理
           </span>
-          <div className="mt-0.5 flex items-center text-[14px] font-semibold tracking-[-0.01em] tnum">
+          <div className="mt-1 flex items-center ly-headline font-semibold tracking-[-0.01em] tnum">
             {project.events.handled}
-            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">已处理</small>
+            <small className="ml-1 ly-caption font-normal text-muted-foreground">已处理</small>
             {project.events.pending > 0 ? (
               <MetricChip tone="bad">{project.events.pending} 待办</MetricChip>
             ) : null}
           </div>
         </div>
 
-        <PendingMetric metric="contractAmount" label="监理合同金额" icon={Banknote} track={false} />
-        <SupervisionFeeProgressMetric
+        <ProjectAmountMetric
+          contract
           project={project}
           canManage={canManage}
           updateSupervisionFeeProgress={updateSupervisionFeeProgress}
+          onAmountSaved={onAmountSaved}
+        />
+        <ProjectAmountMetric
+          project={project}
+          canManage={canManage}
+          updateSupervisionFeeProgress={updateSupervisionFeeProgress}
+          onAmountSaved={onAmountSaved}
         />
 
         <div
           data-slot="overview-metric"
           data-metric="workers"
-          className="col-span-2 flex items-center justify-between gap-2.5 rounded-lg border border-border px-2.5 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-[rgba(229,103,26,0.08)]"
+          className="col-span-2 flex items-center justify-between gap-2 rounded-lg border border-border px-2 py-2 transition-colors hover:border-brand-500/40 hover:bg-brand-50 dark:hover:bg-accent"
         >
-          <span className="flex items-center gap-[5px] text-[12px] leading-[1.5] whitespace-nowrap text-muted-foreground">
+          <span className="flex items-center gap-1 ly-footnote leading-[1.5] whitespace-nowrap text-muted-foreground">
             <HardHat aria-hidden="true" className="size-[13px] shrink-0" />
             施工人数
-            <em className="text-[11px] not-italic opacity-80">近 12 周</em>
+            <em className="ly-caption not-italic opacity-80">近 12 周</em>
           </span>
           {workerSparkline === null ? null : (
             <svg
@@ -702,9 +710,9 @@ export function OverviewProjectCard({
               />
             </svg>
           )}
-          <span className="text-[14px] font-semibold tracking-[-0.01em] whitespace-nowrap tnum">
+          <span className="ly-headline font-semibold tracking-[-0.01em] whitespace-nowrap tnum">
             {project.workers.count}
-            <small className="ml-0.5 text-[11px] font-normal text-muted-foreground">人</small>
+            <small className="ml-1 ly-caption font-normal text-muted-foreground">人</small>
           </span>
         </div>
       </div>

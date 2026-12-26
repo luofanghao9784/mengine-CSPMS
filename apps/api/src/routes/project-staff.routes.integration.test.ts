@@ -132,8 +132,6 @@ async function advanceTo(
   target: ProjectStatus,
 ): Promise<void> {
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -513,6 +511,35 @@ describe('F-96b 项目普通人员接口', () => {
         });
         expect(afterRemoval.statusCode).toBe(404);
         expect(afterRemoval.json<{ code: string }>().code).toBe('PROJECT_NOT_FOUND');
+      } finally {
+        await ctx.close();
+      }
+    }, DATABASE_INTEGRATION_TIMEOUT_MS);
+
+    it('调动只变更指定员工，重复在册、跨公司、无权限和目标已结束时保留原岗位', async () => {
+      const ctx = await setup(config, 'transfer');
+      try {
+        const { ownerToken, plainToken, tenantAId, projectId, projectClosedId, tenantBProjectId } = ctx.fixture;
+        const target = await createProject(ctx.db, tScope(tenantAId), {
+          code: '测试-调入', name: '测试-人员调入项目', startDate: '2026-01-01',
+        });
+        const [original] = await getStaff(ctx, ownerToken);
+        const move = (destinationProjectId: string, token = ownerToken) => ctx.app.inject({
+          method: 'PATCH', url: staffMemberPath(projectId, original!.id),
+          headers: auth(token, tenantAId), payload: { position: 'safety_supervisor', destinationProjectId },
+        });
+        expect((await move(target.id, plainToken)).statusCode).toBe(403);
+        expect((await move(tenantBProjectId)).statusCode).toBe(404);
+        expect((await move(projectClosedId)).statusCode).toBe(409);
+        expect(await getStaff(ctx, ownerToken)).toEqual([original]);
+        expect((await move(target.id)).statusCode).toBe(200);
+        expect(await getStaff(ctx, ownerToken)).toEqual([]);
+        expect(await getStaff(ctx, ownerToken, target.id)).toMatchObject([
+          { tenantMemberId: original!.tenantMemberId, position: 'safety_supervisor' },
+        ]);
+        expect((await addStaffViaApi(ctx, original!.tenantMemberId, 'inspector')).statusCode).toBe(201);
+        expect((await move(target.id)).statusCode).toBe(409);
+        expect(await getStaff(ctx, ownerToken)).toMatchObject([{ id: original!.id, position: 'inspector' }]);
       } finally {
         await ctx.close();
       }

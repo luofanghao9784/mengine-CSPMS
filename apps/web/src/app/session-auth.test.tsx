@@ -199,7 +199,7 @@ describe("F-23 登录与守卫", () => {
     })
   })
 
-  it("平台管理员登录落到 /platform/home/users 并渲染占位页", async () => {
+  it("平台管理员登录落到 /platform/home/users 并渲染平台概览", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -220,7 +220,7 @@ describe("F-23 登录与守卫", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
-    expect(await screen.findByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "平台概览" })).toBeInTheDocument()
   })
 
   it("非平台账号深链 /platform/home/users 显示 403", async () => {

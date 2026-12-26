@@ -127,7 +127,7 @@ export function TableField({ field, rows, readOnly, onChange }: TableFieldProps)
   return (
     <div className="space-y-2" data-slot="record-table-field">
       {readOnly ? null : (
-        <div className="flex items-center justify-end gap-2">
+        <div data-slot="record-table-add" className="flex items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"
@@ -141,15 +141,15 @@ export function TableField({ field, rows, readOnly, onChange }: TableFieldProps)
         </div>
       )}
       {rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">暂无{field.label}明细。</p>
+        <p className="ly-footnote text-muted-foreground">暂无{field.label}明细。</p>
       ) : (
         <div className="space-y-2">
           {rows.map((row, index) => (
-            <div key={`${field.id}-${index}`} className="flex items-end gap-2">
+            <div key={`${field.id}-${index}`} className="flex flex-wrap items-end gap-2">
               {field.columns.map((column) => {
                 const cellId = `${field.id}-${index}-${column.id}`
                 return (
-                  <div key={column.id} className="min-w-0 flex-1 space-y-1">
+                  <div key={column.id} className="min-w-0 flex-1 basis-32 space-y-1">
                     <Label htmlFor={cellId}>{column.label}</Label>
                     <ColumnControl
                       column={column}

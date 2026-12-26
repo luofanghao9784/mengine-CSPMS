@@ -32,6 +32,15 @@ function collectNavRequires(): string[] {
 }
 
 describe("F-30b 菜单权限点与共享目录一致", () => {
+  it("项目资料只保留归档入口，上传权限不再生成独立菜单或默认落地页", () => {
+    const nav = buildProjectNav("demo-pid-test")
+    const group = nav.groups.find((item) => item.id === "project-archive")
+    expect(group?.items.map(({ label, path, requires }) => ({ label, path, requires }))).toEqual([
+      { label: "资料归档", path: "/projects/demo-pid-test/archive", requires: "project.archive.view" },
+    ])
+    expect(PROJECT_PAGES).not.toHaveProperty("upload")
+  })
+
   it("正向：菜单 requires 中的公司级权限点均存在于 TENANT_PERMISSION_CODES", () => {
     const tenantSet = new Set<string>(TENANT_PERMISSION_CODES)
     for (const code of MENU_TENANT_PERMISSION_CODES) {

@@ -103,7 +103,7 @@ export function CommandPalette({
     [close, onSelect],
   )
 
-  const confirm = useCallback(() => {
+  const runSelectedCommand = useCallback(() => {
     if (!selectedId || flatRows.length === 0) return
     const row = flatRows.find((entry) => entry.item.id === selectedId)
     if (!row) return
@@ -141,12 +141,12 @@ export function CommandPalette({
         moveSelection(-1)
       } else {
         event.preventDefault()
-        confirm()
+        runSelectedCommand()
       }
     }
     document.addEventListener("keydown", onKeyDown, true)
     return () => document.removeEventListener("keydown", onKeyDown, true)
-  }, [confirm, moveSelection, open])
+  }, [runSelectedCommand, moveSelection, open])
 
   const panelStyle = motionVars("normal") as CSSProperties
 
@@ -173,19 +173,20 @@ export function CommandPalette({
           )}
           style={panelStyle}
         >
-          <div className="flex h-12 items-center gap-3 border-b px-4">
+          <div className="cspms-command-search flex h-10 items-center gap-3 px-2">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
             <input
               ref={inputRef}
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              aria-label={placeholder}
               placeholder={placeholder}
               aria-controls={listId}
               aria-activedescendant={selectedId ? `cmdk-option-${selectedId}` : undefined}
               autoComplete="off"
               spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 bg-transparent ly-body outline-none placeholder:text-muted-foreground"
             />
             <Kbd>Esc</Kbd>
           </div>
@@ -200,12 +201,11 @@ export function CommandPalette({
               <EmptyState
                 className="py-10"
                 title="无匹配结果"
-                description="试试其它关键词（演示）"
               />
             ) : (
               filtered.map((group) => (
                 <div key={group.id} className="pb-1">
-                  <div className="px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
+                  <div className="px-2 py-1 ly-caption font-medium text-muted-foreground">
                     {group.label}
                   </div>
                   {group.items.map((item) => {
@@ -226,10 +226,15 @@ export function CommandPalette({
                           // 保住搜索框焦点，避免点击项后方向键被 Base UI 吞掉。
                           event.preventDefault()
                         }}
-                        onMouseEnter={() => setSelectedId(item.id)}
+                        onPointerMove={(event) => {
+                          // 列表随键盘选择滚动时，静止的鼠标不能抢走选中项。
+                          if (!selected && event.pointerType === "mouse" && (event.movementX || event.movementY)) {
+                            setSelectedId(item.id)
+                          }
+                        }}
                         onClick={() => selectItem(item)}
                         className={cn(
-                          "flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-left text-[13px]",
+                          "flex h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-left ly-body",
                           selected
                             ? "bg-muted text-foreground"
                             : "text-foreground/80",
@@ -257,7 +262,7 @@ export function CommandPalette({
                           ))}
                         </span>
                         {item.hint ? (
-                          <span className="text-xs text-muted-foreground">{item.hint}</span>
+                          <span className="ly-footnote text-muted-foreground">{item.hint}</span>
                         ) : null}
                         {selected ? (
                           <CornerDownLeft
@@ -273,7 +278,7 @@ export function CommandPalette({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t bg-muted/40 px-4 py-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between border-t bg-muted/40 px-4 py-2 ly-caption text-muted-foreground">
             <span className="flex flex-wrap items-center gap-3">
               <span>
                 <Kbd>↑</Kbd> <Kbd>↓</Kbd> 选择

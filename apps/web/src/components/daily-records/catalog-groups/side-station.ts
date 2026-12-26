@@ -99,7 +99,7 @@ const sideStationFields: RecordGroupDef["subTypes"][number]["fields"] = [
     id: "constructionStatus",
     label: "关键工序施工情况",
     type: "textarea",
-    required: true,
+    required: false,
     maxLength: LONG_TEXT_LIMIT,
     placeholder: "填写关键工序施工情况",
   },

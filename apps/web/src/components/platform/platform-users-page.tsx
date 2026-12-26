@@ -1,11 +1,15 @@
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { SearchField, Toolbar } from "@lanyun/ui"
+import { PageHelp } from "@/components/ui/popover"
+import { formatLocalDateTime } from "@/lib/local-date-time"
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
-import { Plus, RotateCcw, Trash2 } from "lucide-react"
+import { KeyRound, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
-import { ListPage, clampListPage } from "@/components/list"
+import { BatchBar, ListPage, clampListPage } from "@/components/list"
 import type { ListColumn } from "@/components/list"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   Dialog,
   DialogContent,
@@ -36,9 +40,7 @@ import {
 } from "./platform-user-action-dialogs"
 
 function formatCreatedAt(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString("zh-CN", { hour12: false })
+  return formatLocalDateTime(value)
 }
 
 function statusLabel(status: PlatformUserRow["status"]): string {
@@ -66,7 +68,7 @@ export interface PlatformUsersPageProps {
 /**
  * F-91-7 平台级「全系统用户管理」。
  *
- * 一行是一个公司内部员工成员关系：姓名/手机号/证件尾号属于全局账号，
+ * 一行是一个公司内部员工成员关系：姓名/手机号属于全局账号，
  * 角色与启用状态只属于该行公司。管理员/主管理员行只显示「重置密码」，
  * 不可勾选、不可编辑/停用/删除。一次性口令只保存在本组件内存 state，
  * 关闭展示即清空，不写 URL、浏览器存储、通知或日志。
@@ -77,10 +79,11 @@ export function PlatformUsersPage({
 }: PlatformUsersPageProps) {
   const api = useMemo(() => injectedApi ?? createPlatformUsersApi(), [injectedApi])
 
+  const [tenantId, setTenantId] = useState(() => new URLSearchParams(window.location.search).get("tenantId") ?? "")
   const [nameInput, setNameInput] = useState("")
   const [appliedName, setAppliedName] = useState("")
   const [page, setPage] = useState(1)
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "empty" | "error">("loading")
+  const [loadState, setLoadState] = useState<"loading" | "refreshing" | "ready" | "empty" | "error">("loading")
   const [rows, setRows] = useState<PlatformUserTableRow[]>([])
   const [total, setTotal] = useState(0)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
@@ -121,17 +124,25 @@ export function PlatformUsersPage({
 
   const [credential, setCredential] = useState<OneTimeCredentialState | null>(null)
 
-  const reload = () => {
+  // 换页或切换筛选条件时，不显示上一次查询的结果。
+  useEffect(() => {
+    setLoadState("loading")
+  }, [api, page, pageSize, appliedName, tenantId])
+
+  const reload = (keepRows = false) => {
+    setLoadState((current) => {
+      if (keepRows && (current === "ready" || current === "empty")) return "refreshing"
+      return "loading"
+    })
     setReloadKey((value) => value + 1)
   }
 
   useEffect(() => {
     let cancelled = false
-    setLoadState("loading")
     setLoadError(undefined)
     const run = async () => {
       try {
-        const result = await api.list({ page, pageSize, name: appliedName })
+        const result = await api.list({ page, pageSize, name: appliedName, ...(tenantId && { tenantId }) })
         if (cancelled) return
         if (!result.ok) {
           setLoadState("error")
@@ -173,7 +184,7 @@ export function PlatformUsersPage({
     return () => {
       cancelled = true
     }
-  }, [api, page, pageSize, appliedName, reloadKey])
+  }, [api, page, pageSize, appliedName, tenantId, reloadKey])
 
   const clearSelection = () => {
     setSelectedIds(new Set())
@@ -301,7 +312,7 @@ export function PlatformUsersPage({
         .filter((item) => !item.ok)
         .map((item) => ({
           memberId: item.memberId,
-          name: selectedRecords.get(item.memberId)?.name ?? item.memberId,
+          name: selectedRecords.get(item.memberId)?.name ?? "未找到用户",
           message: item.message ?? "删除失败",
         }))
       setBatchResult({ successCount: successes.length, failures })
@@ -389,10 +400,10 @@ export function PlatformUsersPage({
         id: "name",
         header: "姓名",
         render: (row) => (
-          <span className="flex items-center gap-2">
-            <span>{row.name}</span>
+          <span className="flex flex-wrap items-center gap-1">
+            <span className="font-semibold">{row.name}</span>
             {row.isOwner ? (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+              <span className="rounded bg-muted px-1 py-1 ly-caption text-muted-foreground">
                 主管理员
               </span>
             ) : null}
@@ -407,22 +418,22 @@ export function PlatformUsersPage({
         render: (row) => row.phoneMasked,
       },
       { id: "role", header: "角色", render: (row) => row.roleName },
-      { id: "tenant", header: "所属公司", render: (row) => row.tenantName },
+      { id: "tenant", header: "所属公司", className: "w-40", render: (row) => <span className="line-clamp-2" title={row.tenantName ?? undefined}>{row.tenantName || "—"}</span> },
       {
         id: "createdAt",
         header: "创建时间",
-        className: "whitespace-nowrap",
+        className: "whitespace-nowrap ly-num ly-r text-right",
         render: (row) => formatCreatedAt(row.createdAt),
       },
       {
         id: "actions",
         header: "操作",
-        className: "w-56",
+        className: "w-20",
         render: (row) => (
-          <div className="flex flex-wrap items-center gap-2">
+          <ActionMenu>
             {row.capabilities.canResetPassword ? (
               <Button
-                size="sm"
+                size="xs"
                 variant="outline"
                 aria-label={`重置密码 ${row.name}`}
                 onClick={() => {
@@ -432,12 +443,13 @@ export function PlatformUsersPage({
                   setPendingReset(row)
                 }}
               >
+                <KeyRound className="size-3.5" aria-hidden="true" />
                 重置密码
               </Button>
             ) : null}
             {row.capabilities.canEdit ? (
               <Button
-                size="sm"
+                size="xs"
                 variant="outline"
                 aria-label={`编辑 ${row.name}`}
                 onClick={() => {
@@ -447,73 +459,88 @@ export function PlatformUsersPage({
                   setEditOpen(true)
                 }}
               >
+                <Pencil className="size-3.5" aria-hidden="true" />
                 编辑
               </Button>
             ) : null}
             {row.capabilities.canDelete ? (
               <Button
-                size="sm"
-                variant="destructive"
+                size="xs"
+                variant="outline"
                 aria-label={`删除 ${row.name}`}
                 onClick={() => openDelete(row)}
               >
+                <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
                 删除
               </Button>
             ) : null}
-          </div>
+          </ActionMenu>
         ),
       },
     ]
 
+  const openCreate = () => {
+    setActionError(undefined)
+    setActionNotice(undefined)
+    setCreateOpen(true)
+  }
+
+  const clearCompany = () => {
+    setTenantId("")
+    window.history.replaceState(window.history.state, "", window.location.pathname)
+    clearSelection()
+    setPage(1)
+  }
+
+  const resetFilters = () => {
+    if (tenantId) clearCompany()
+    setNameInput("")
+    setAppliedName("")
+    clearSelection()
+    setPage(1)
+  }
+
   const toolbar = (
     <div className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-      <div className="flex flex-wrap items-center gap-3">
+      <Toolbar className="page-toolbar"
+        actions={<>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="刷新列表"
+            loading={loadState === "refreshing"}
+            onClick={() => {
+              clearSelection()
+              reload(true)
+            }}
+          >
+            <RotateCcw className="size-3.5" aria-hidden="true" />
+          </Button>
+          <PageHelp>跨公司查看与维护内部员工账号；姓名、手机号属于全局资料，角色与启用状态只作用于所属公司。</PageHelp>
+          <Button onClick={openCreate}>
+            <Plus aria-hidden="true" />
+            添加用户
+          </Button>
+        </>}
+      >
         <form className="flex items-center gap-2" onSubmit={applyFilter}>
-          <Input
+          <SearchField
             aria-label="姓名"
             placeholder="按姓名筛选"
             value={nameInput}
             onChange={(event) => setNameInput(event.target.value)}
             className="w-48"
           />
-          <Button type="submit" size="sm" variant="outline">
-            查询
-          </Button>
+          <FilterActions onReset={resetFilters} />
         </form>
-        <Button
-          onClick={() => {
-            setActionError(undefined)
-            setActionNotice(undefined)
-            setCreateOpen(true)
-          }}
-        >
-          <Plus aria-hidden="true" />
-          添加用户
-        </Button>
-        <Button
-          variant="destructive"
-          disabled={selectedIds.size === 0}
-          onClick={openBatchDelete}
-        >
-          <Trash2 className="size-3.5" aria-hidden="true" />
-          删除选中
-        </Button>
-        {selectedIds.size > 0 ? (
-          <Button variant="ghost" onClick={clearSelection}>
-            取消选择
-          </Button>
-        ) : null}
-        <span className="ml-auto text-xs text-muted-foreground">
-          {selectedIds.size > 0 ? `已选择 ${selectedIds.size} 个` : "勾选用户后可批量删除"}
-        </span>
-      </div>
+      </Toolbar>
       {actionNotice ? (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="ly-footnote text-muted-foreground">
           {actionNotice}
         </p>
       ) : null}
       {actionError ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
@@ -521,30 +548,34 @@ export function PlatformUsersPage({
   )
 
   return (
-    <div className="mx-auto max-w-[1080px] space-y-4">
-      <div className="flex items-center gap-2">
-        <h2 className="font-heading text-lg font-semibold">全系统用户管理</h2>
-        <Button
-          size="icon-sm"
-          variant="ghost"
-          aria-label="刷新列表"
-          onClick={() => {
-            clearSelection()
-            reload()
-          }}
-        >
-          <RotateCcw className="size-3.5" aria-hidden="true" />
-        </Button>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        跨公司查看与维护内部员工账号；姓名、手机号、身份证号属于全局资料，角色与启用状态只作用于所属公司。
-      </p>
-
+    <div className="cspms-page w-full space-y-4">
+      <h2 className="sr-only">全系统用户管理</h2>
       <ListPage
-        loadState={loadState}
+        primaryColumn="name"
+        loadState={loadState === "refreshing" ? "ready" : loadState}
         columns={columns}
         rows={rows}
         pagination={{ total, page, pageSize, onPageChange: handlePageChange }}
+        appliedFilters={{
+          onClear: resetFilters,
+          items: [
+            {
+              label: "所属公司",
+              value: tenantId ? rows[0]?.tenantName || "指定公司" : "",
+              remove: clearCompany,
+            },
+            {
+              label: "姓名",
+              value: appliedName,
+              remove: () => {
+                setNameInput("")
+                setAppliedName("")
+                clearSelection()
+                setPage(1)
+              },
+            },
+          ],
+        }}
         filters={toolbar}
         errorDescription={loadError}
         onRetry={reload}
@@ -554,6 +585,20 @@ export function PlatformUsersPage({
         isRowSelectable={rowSelectable}
         selectedIds={selectedIds}
         onSelectedIdsChange={handleSelectionChange}
+      />
+      <BatchBar
+        selectedIds={selectedIds}
+        onDeselectAll={clearSelection}
+        actions={[
+          {
+            id: "delete",
+            label: "删除选中",
+            visible: true,
+            eligibleCount: deletableSelectedIds.length,
+            disabledReason: deletableSelectedIds.length ? undefined : "所选对象不可删除",
+            onAction: openBatchDelete,
+          },
+        ]}
       />
 
       <PlatformUserCreateDialog
@@ -626,7 +671,7 @@ export function PlatformUsersPage({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>重置密码</DialogTitle>
             <DialogDescription>
@@ -634,13 +679,13 @@ export function PlatformUsersPage({
             </DialogDescription>
           </DialogHeader>
           {resetError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {resetError}
             </p>
           ) : null}
           <DialogFooter>
             <Button
-              variant="ghost"
+              variant="outline"
               disabled={resetBusy}
               onClick={() => {
                 setPendingReset(null)
@@ -649,8 +694,8 @@ export function PlatformUsersPage({
             >
               取消
             </Button>
-            <Button disabled={resetBusy} onClick={() => void confirmReset()}>
-              {resetBusy ? "重置中…" : "确认重置"}
+            <Button loading={resetBusy} onClick={() => void confirmReset()}>
+              确认重置
             </Button>
           </DialogFooter>
         </DialogContent>

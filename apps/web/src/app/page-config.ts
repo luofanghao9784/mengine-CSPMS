@@ -12,25 +12,30 @@ export interface PlatformPageDef {
   title: string
 }
 
-/**
- * F-86 平台占位页清单：key 为 `/platform/` 之后的完整子路径，
- * 标题与 `PLATFORM_NAV_CONFIG` 的菜单名一一对应。
- */
+/** 用户与组织沿用各类账号的原始入口，页内切换共用一个工作区标签。 */
+export const ORGANIZATION_SECTIONS = [
+  { value: "users", label: "内部员工" },
+  { value: "construction/accounts", label: "建设单位" },
+  { value: "build/accounts", label: "施工单位" },
+  { value: "authority/province", label: "省级" },
+  { value: "authority/city", label: "市级" },
+  { value: "authority/district", label: "区级" },
+  { value: "users/stats", label: "用户统计" },
+]
 export const PLATFORM_PAGES: Record<string, PlatformPageDef> = {
-  "home/users": { id: "platform-home-users", title: "用户信息统计" },
-  "home/prices": { id: "platform-home-prices", title: "价格统计" },
-  "company/accounts": { id: "platform-company-accounts", title: "监理公司账户设置" },
-  "approvals/new-project": { id: "platform-approvals-new", title: "新增项目申请" },
-  "approvals/price-negotiation": { id: "platform-approvals-price", title: "价格商议申请" },
-  "approvals/project-close": { id: "platform-approvals-close", title: "项目结束申请" },
+  "home/users": { id: "platform-home-users", title: "平台概览" },
+  "home/prices": { id: "platform-home-prices", title: "收费概览" },
+  "company/accounts": { id: "platform-company-accounts", title: "监理公司" },
   "authority/province": { id: "platform-authority-province", title: "省级账号管理" },
   "authority/city": { id: "platform-authority-city", title: "市级账号管理" },
   "authority/district": { id: "platform-authority-district", title: "区级账号管理" },
   "construction/accounts": { id: "platform-construction-accounts", title: "建设单位账号设置" },
   "build/accounts": { id: "platform-build-accounts", title: "施工单位账号设置" },
-  projects: { id: "platform-system-projects", title: "全系统项目管理" },
-  users: { id: "platform-system-users", title: "全系统用户管理" },
-  knowledge: { id: "platform-system-knowledge", title: "平台知识管理库" },
+  projects: { id: "platform-system-projects", title: "项目收费" },
+  users: { id: "platform-system-users", title: "用户与组织" },
+  "users/stats": { id: "platform-user-stats", title: "用户统计" },
+  system: { id: "platform-system", title: "系统管理" },
+  knowledge: { id: "platform-system-knowledge", title: "知识库" },
 }
 
 export const COMPANY_PAGES: Record<string, WorkspacePageDef> = {
@@ -48,6 +53,21 @@ export const COMPANY_PAGES: Record<string, WorkspacePageDef> = {
     id: "company-members",
     title: "公司成员",
     requires: PERMISSION.companyMemberView,
+  },
+  authority: {
+    id: "company-authority",
+    title: "主管部门管理",
+    requires: PERMISSION.companyPartyView,
+  },
+  owner: {
+    id: "company-owner",
+    title: "建设单位管理",
+    requires: PERMISSION.companyPartyView,
+  },
+  contractor: {
+    id: "company-contractor",
+    title: "施工单位管理",
+    requires: PERMISSION.companyPartyView,
   },
   parties: {
     id: "company-parties",

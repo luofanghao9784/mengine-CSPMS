@@ -1,9 +1,10 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ArchivePage, formatArchiveDateTime } from "./archive-page"
-import { createArchiveApi } from "./archive-api"
+import { archiveDisplayName, createArchiveApi } from "./archive-api"
 import { validateArchiveFile } from "./archive-upload-dialog"
 import type {
   ArchiveApi,
@@ -11,6 +12,13 @@ import type {
   ArchiveFolderList,
   ArchiveFilesList,
 } from "./types"
+
+it("旧版归档文件名用北京时间替代机器时间戳，保留业务自定义文件名", () => {
+  expect(archiveDisplayName("测试台账_1704067200000")).toBe("测试台账_2024-01-01 08时00分00秒")
+  expect(archiveDisplayName("测试台账_全部期间_1704067200000.xlsx")).toBe("测试台账_全部期间_2024-01-01 08时00分00秒.xlsx")
+  expect(archiveDisplayName("监理通知单_202412310956_1234abcd.docx")).toBe("监理通知单_2024-12-31 09时56分.docx")
+  expect(archiveDisplayName("测试合同_1704067200000.xlsx")).toBe("测试合同_1704067200000.xlsx")
+})
 
 const FULL_PERMISSIONS = new Set(["project.archive.view", "project.archive.upload"])
 const READONLY_PERMISSIONS = new Set(["project.archive.view"])
@@ -126,19 +134,20 @@ describe("ArchivePage 资料归档页", () => {
     expect(screen.queryByRole("button", { name: /^周检、专项、外部检查台账/ })).not.toBeInTheDocument()
 
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
-    const row = screen.getByText("演示-监理通知（测试）").closest("tr")
+    const row = screen.getByText("演示-监理通知（测试）.pdf").closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     const cells = within(row as HTMLElement)
-    expect(cells.getByText("11111111")).toBeInTheDocument()
+    expect(cells.queryByText("11111111")).not.toBeInTheDocument()
     expect(cells.getByText("测试-专监（演示）")).toBeInTheDocument()
-    expect(cells.getByText("2026-03-01 10:00")).toBeInTheDocument()
+    expect(cells.getByText("2026-03-01 10:00:00")).toBeInTheDocument()
     expect(cells.getByText("0")).toBeInTheDocument()
     expect(cells.getByText("公开")).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "下载 演示-监理通知（测试）" })).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "预览 演示-监理通知（测试）" })).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "删除 演示-监理通知（测试）" })).toBeInTheDocument()
+    const actions = openActions(cells)
+    expect(actions.getByRole("button", { name: "下载 演示-监理通知（测试）" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "预览 演示-监理通知（测试）" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除 演示-监理通知（测试）" })).toBeInTheDocument()
 
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: "展开目录 台账类" }))
@@ -156,17 +165,18 @@ describe("ArchivePage 资料归档页", () => {
     const harness = await renderPage(READONLY_PERMISSIONS, createApi([makeFile(), second]))
 
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
     expect(screen.queryByRole("button", { name: "上传资料" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "删除 演示-监理通知（测试）" })).not.toBeInTheDocument()
+    const row = screen.getByText("演示-监理通知（测试）.pdf").closest<HTMLElement>('[role="row"]')!
+    expect(openActions(within(row)).queryByRole("button", { name: "删除 演示-监理通知（测试）" })).not.toBeInTheDocument()
     expect(harness.listFiles).toHaveBeenCalled()
   })
 
   it("查询时间与重置会带上起止日期并回到第 1 页", async () => {
     const harness = await renderPage()
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
 
     fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-03-01" } })
@@ -193,6 +203,7 @@ describe("ArchivePage 资料归档页", () => {
         ({
           ok: true,
           status: 200,
+          headers: new Headers({ "X-Preview-Size": "816x1056" }),
           blob: async () => new Blob(["演示-文件内容（测试）"]),
         }) as Response,
     )
@@ -206,6 +217,7 @@ describe("ArchivePage 资料归档页", () => {
     expect(result.ok).toBe(true)
     const preview = await api.preview("pid-1", "file-1")
     expect(preview.ok).toBe(true)
+    expect(preview.ok && preview.pageSize).toEqual({ width: 816, height: 1056 })
     expect(fetchImpl).toHaveBeenCalledTimes(2)
     const firstCall = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     const secondCall = fetchImpl.mock.calls[1] as unknown as [string, RequestInit]
@@ -215,11 +227,11 @@ describe("ArchivePage 资料归档页", () => {
     expect(secondCall[0]).toContain("/projects/pid-1/archive/files/file-1/preview")
   })
 
-  it("上传弹窗：手动上传字段、客户端校验、关键字、待接入项禁用；提交用 FormData", async () => {
+  it("上传弹窗：手动上传字段、客户端校验、关键字、特定公开和智能上传入口可用；提交用 FormData", async () => {
     const harness = await renderPage()
     const user = userEvent.setup()
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
     await user.click(screen.getByRole("button", { name: "上传资料" }))
 
@@ -230,12 +242,12 @@ describe("ArchivePage 资料归档页", () => {
     expect(screen.getByText(/上传时间由系统记录/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("combobox", { name: "公开方式" }))
-    const specificOption = await screen.findByRole("option", { name: "特定（待接入）" })
-    expect(specificOption).toHaveAttribute("aria-disabled", "true")
+    const specificOption = await screen.findByRole("option", { name: "特定" })
+    expect(specificOption).not.toHaveAttribute("aria-disabled", "true")
     await user.keyboard("{Escape}")
 
     await user.click(screen.getByRole("tab", { name: "智能上传" }))
-    expect(screen.getByText(/智能上传（待接入）/)).toBeInTheDocument()
+    expect(screen.getByText(/按文件名和正文推荐目录，确认后才会归档/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "确认上传" })).toBeDisabled()
 
     await user.click(screen.getByRole("tab", { name: "手动上传" }))
@@ -274,9 +286,9 @@ describe("ArchivePage 资料归档页", () => {
     const harness = await renderPage()
     const user = userEvent.setup()
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "删除 演示-监理通知（测试）" }))
+    await user.click(openActions().getByRole("button", { name: "删除 演示-监理通知（测试）" }))
     expect(screen.getByRole("dialog")).toBeInTheDocument()
     expect(screen.getByText(/删除后无法恢复/)).toBeInTheDocument()
 
@@ -289,7 +301,33 @@ describe("ArchivePage 资料归档页", () => {
     })
   })
 
-  it("勾选与全选当前页后批量下载，成功后清空选择；无选择时按钮禁用", async () => {
+  it.each(["docx", "xlsx"])("%s 预览按响应类型展示 PDF，不按原文件后缀当作正文", async (extension) => {
+    const file = makeFile({ extension, originalName: `测试-归档.${extension}` })
+    const harness = createApi([file])
+    const blob = new Blob(["%PDF-1.7"], { type: "application/pdf" })
+    harness.preview.mockResolvedValue({ ok: true, blob })
+    const create = vi.fn(() => "blob:office-test")
+    const revoke = vi.fn()
+    vi.stubGlobal("URL", class extends URL {
+      static override createObjectURL = create
+      static override revokeObjectURL = revoke
+    })
+    try {
+      const user = userEvent.setup()
+      await renderPage(FULL_PERMISSIONS, harness)
+      await screen.findByRole("button", { name: "更多操作" })
+      await user.click(openActions().getByRole("button", { name: `预览 ${file.fileName}` }))
+      expect(await screen.findByTitle(file.fileName)).toHaveAttribute("src", "blob:office-test")
+      expect(create).toHaveBeenCalledWith(blob)
+      expect(harness.download).not.toHaveBeenCalled()
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:office-test"))
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("勾选与全选当前页后批量下载，成功后清空选择；无选择时隐藏批量栏", async () => {
     const createObjectURL = vi.fn(() => "blob:演示-归档（测试）")
     const revokeObjectURL = vi.fn()
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL })
@@ -302,15 +340,14 @@ describe("ArchivePage 资料归档页", () => {
     })
     const harness = await renderPage(FULL_PERMISSIONS, createApi([makeFile(), second]))
     await waitFor(() => {
-      expect(screen.getByText("演示-旁站记录（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-旁站记录（测试）.pdf")).toBeInTheDocument()
     })
 
-    const batchButton = screen.getByRole("button", { name: /^批量下载/ })
-    expect(batchButton).toBeDisabled()
+    expect(screen.queryByRole("button", { name: /^批量下载/ })).not.toBeInTheDocument()
 
     await userEvent
       .setup()
-      .click(screen.getByRole("checkbox", { name: "选择 11111111-2222-4333-8444-555555555555" }))
+      .click(screen.getByRole("checkbox", { name: "选择 演示-监理通知（测试）" }))
     const enabledButton = screen.getByRole("button", { name: "批量下载（1）" })
     expect(enabledButton).toBeEnabled()
     await userEvent.setup().click(enabledButton)
@@ -323,7 +360,7 @@ describe("ArchivePage 资料归档页", () => {
     expect(createObjectURL).toHaveBeenCalled()
     expect(revokeObjectURL).toHaveBeenCalled()
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /^批量下载/ })).toBeDisabled()
+      expect(screen.queryByRole("button", { name: /^批量下载/ })).not.toBeInTheDocument()
     })
 
     await userEvent.setup().click(screen.getByRole("checkbox", { name: "全选当前页" }))
@@ -343,11 +380,36 @@ describe("ArchivePage 资料归档页", () => {
     })
   })
 
+  it("在归档大类打开上传面板时，默认路径限定在该大类，智能查重后仍须手动确认", async () => {
+    const harness = createApi()
+    const analyze = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { folderCode: "f255", keywords: ["测试"], source: "文件名", sameName: 1, sameContent: 2 },
+    })
+    const user = userEvent.setup()
+    await renderPage(FULL_PERMISSIONS, { ...harness, api: { ...harness.api, analyze } })
+    await user.click(await screen.findByRole("button", { name: /^台账类/ }))
+    await user.click(screen.getByRole("button", { name: "上传资料" }))
+    expect(screen.getByRole("combobox", { name: "归档路径 第 2 级" })).toHaveTextContent("周检、专项、外部检查台账")
+    await user.click(screen.getByRole("tab", { name: "智能上传" }))
+    const file = new File(["%PDF-1.4 测试"], "测试-检查.pdf", { type: "application/pdf" })
+    fireEvent.change(screen.getByLabelText("选择文件"), { target: { files: [file] } })
+    expect(await screen.findByText(/已有 1 份同名资料、2 份相同内容/)).toBeInTheDocument()
+    expect(analyze).toHaveBeenCalledWith("demo-pid-001", file)
+    expect(harness.upload).not.toHaveBeenCalled()
+    expect(screen.getByLabelText("关键词 1")).toHaveValue("测试")
+    await user.click(screen.getByRole("button", { name: "确认上传" }))
+    expect(harness.upload).toHaveBeenCalledTimes(1)
+    const formData = harness.upload.mock.calls[0]?.[1] as FormData
+    expect(formData.get("folderCode")).toBe("f255")
+    expect(formData.getAll("keywords")).toEqual(["测试"])
+  })
+
   it("上传归档路径是级联选择，选项来自目录树，且只能选到叶子", async () => {
     const harness = await renderPage()
     const user = userEvent.setup()
     await waitFor(() => {
-      expect(screen.getByText("演示-监理通知（测试）")).toBeInTheDocument()
+      expect(screen.getByText("演示-监理通知（测试）.pdf")).toBeInTheDocument()
     })
     await user.click(screen.getByRole("button", { name: "上传资料" }))
 

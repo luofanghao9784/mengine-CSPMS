@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "新增每日记录",
+  "usingComponents": {
+    "ly-select": "/components/ly-select/index",
+    "ly-date": "/components/ly-date/index",
+    "ly-switch": "/components/ly-switch/index"
+  }
+}

@@ -19,8 +19,8 @@ function StatusTag({ status, tone, shape = "md", className }: StatusTagProps) {
       data-slot="status-tag"
       data-tone={resolvedTone}
       className={cn(
-        "inline-flex h-5 shrink-0 items-center gap-1.5 px-1.5 text-xs leading-none font-medium whitespace-nowrap ring-1 ring-inset",
-        shape === "full" ? "rounded-full px-2" : "rounded-[5px]",
+        "inline-flex h-5 shrink-0 items-center gap-1 px-1 text-xs leading-none font-medium whitespace-nowrap ring-1 ring-inset",
+        shape === "full" ? "rounded-full px-2" : "rounded-sm",
         toneClass[resolvedTone],
         className
       )}

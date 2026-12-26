@@ -33,9 +33,9 @@ export function ErrorPage({
       data-code={code}
       className="mx-auto flex max-w-md flex-col items-center px-6 py-20 text-center"
     >
-      <p className="font-mono text-4xl font-semibold tabular-nums text-muted-foreground">{code}</p>
-      <h2 className="mt-4 text-lg font-semibold text-foreground">{title}</h2>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>
+      <p className="ly-display font-semibold tabular-nums text-muted-foreground">{code}</p>
+      <h2 className="mt-4 ly-title font-semibold text-foreground">{title}</h2>
+      <p className="mt-2 ly-body leading-6 text-muted-foreground">{description}</p>
       <Button type="button" variant="outline" size="sm" className="mt-6" onClick={handleBack}>
         <ArrowLeft aria-hidden="true" className="size-4" />
         {backLabel}
@@ -49,7 +49,7 @@ export function ForbiddenPage({ backPath }: { backPath?: string }) {
     <ErrorPage
       code={403}
       title="没有访问权限"
-      description="当前账号无法打开此页面。如需访问，请联系公司管理员（演示说明）。"
+      description="如需访问，请联系公司管理员。"
       backPath={backPath}
     />
   )
@@ -60,7 +60,7 @@ export function NotFoundPage() {
     <ErrorPage
       code={404}
       title="页面不存在"
-      description="地址可能有误，或该功能尚未开放。请检查链接后重试（演示）。"
+      description="请检查链接后重试。"
       backLabel="返回上一页"
     />
   )

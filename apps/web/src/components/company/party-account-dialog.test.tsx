@@ -97,7 +97,7 @@ describe("联系人开户/编辑弹窗", () => {
     expect(within(dialog).getByRole("checkbox", { name: "资料归档" })).not.toBeChecked()
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "项目 演示项目-甲（测试）",
       }),
     ).toBeInTheDocument()
     // 单位只关联甲项目，乙项目不在候选内。
@@ -129,12 +129,12 @@ describe("联系人开户/编辑弹窗", () => {
     const dialog = screen.getByRole("dialog", { name: "新增联系人" })
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "项目 演示项目-甲（测试）",
       }),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByRole("checkbox", {
-        name: "项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+        name: "项目 演示项目-乙（测试）",
       }),
     ).toBeInTheDocument()
   })
@@ -216,7 +216,7 @@ describe("联系人开户/编辑弹窗", () => {
     // 原已关联甲项目，取消勾选后只该带项目。
     await user.click(
       await within(dialog).findByRole("checkbox", {
-        name: "项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "项目 演示项目-甲（测试）",
       }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))

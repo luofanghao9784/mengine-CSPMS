@@ -48,6 +48,7 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
+const OVERVIEW_URL = '/platform/home/overview';
 const USER_STATS_URL = '/platform/home/user-stats';
 const PRICE_STATS_URL = '/platform/home/price-stats';
 
@@ -119,7 +120,7 @@ describe('F-87 平台首页统计接口', () => {
         await handle.app.ready();
         try {
           const fixture = await seedAccessFixture(db);
-          const urls = [USER_STATS_URL, PRICE_STATS_URL] as const;
+          const urls = [OVERVIEW_URL, USER_STATS_URL, PRICE_STATS_URL] as const;
 
           for (const endpoint of urls) {
             const anonymous = await handle.app.inject({ method: 'GET', url: endpoint });
@@ -323,6 +324,43 @@ describe('F-87 平台首页统计接口', () => {
           expect(secondPageBody.pageSize).toBe(2);
           expect(secondPageBody.items.length).toBeLessThanOrEqual(2);
           expect(secondPageBody.items[0]?.id).not.toBe(priceStats.items[0]?.id);
+
+          const readStats = async () => {
+            const result = await handle.app.inject({ method: 'GET', url: USER_STATS_URL, headers });
+            expect(result.statusCode).toBe(200);
+            return result.json<UserStatsBody>();
+          };
+          const tenantId = fixture.tenantA.tenantId;
+          const company = (stats: UserStatsBody) => stats.usage.byTenant.find((row) => row.tenantId === tenantId)!;
+          expect(company(userStats)).toMatchObject({ staffCount: 8, contactCount: 3, activeUserCount: 11 });
+          await db.query('UPDATE tenants SET is_active=false WHERE id=$1', [tenantId]);
+          const dashboard = await handle.app.inject({ method: 'GET', url: OVERVIEW_URL, headers });
+          expect(dashboard.statusCode).toBe(200);
+          const overview = dashboard.json();
+          const activeCustomers = await handle.app.inject({ method: 'GET', url: '/platform/tenants?state=active', headers });
+          const serving = await handle.app.inject({ method: 'GET', url: PRICE_STATS_URL + '?status=serving', headers });
+          expect(overview.companies).toBe(2);
+          const page2 = await handle.app.inject({ method: 'GET', url: OVERVIEW_URL + '?page=2', headers });
+          expect(page2.json()).toMatchObject({ page: 2, pageSize: 5, customers: [], companies: 2, projects: overview.projects });
+          const invalid = await handle.app.inject({ method: 'GET', url: OVERVIEW_URL + '?page=0', headers });
+          expect(invalid.statusCode).toBe(400);
+          expect(activeCustomers.json().total).toBe(overview.companies);
+          expect(overview.customers.map((row: { id: string }) => row.id).sort()).toEqual([fixture.tenantB.tenantId, fixture.tenantC.tenantId].sort());
+          expect(serving.json().total).toBe(overview.projects);
+          expect(overview.trend).toHaveLength(6);
+          expect(Number(overview.trend[5].net)).toBe(0);
+          const inactive = await readStats();
+          expect(company(inactive)).toMatchObject({ userCount: 11, activeUserCount: 0 });
+          // 跨公司用户仍有一家可用公司，只扣除本公司独有的可用账号。
+          expect(inactive.usage.activeUserCount).toBe(userStats.usage.activeUserCount - 10);
+          await db.query('UPDATE tenant_members SET is_active=false WHERE user_id=$1', [fixture.users.plainUser.id]);
+          await db.query('UPDATE tenants SET is_active=true WHERE id=$1', [tenantId]);
+          expect(company(await readStats()).activeUserCount).toBe(10);
+          await db.query(`UPDATE tenant_members SET is_active=false, deleted_at=now() WHERE tenant_id=$1 AND kind='external'`, [tenantId]);
+          await db.query('UPDATE parties SET is_active=false, deleted_at=now() WHERE tenant_id=$1', [tenantId]);
+          const removed = await readStats();
+          expect(removed.accountCounts).toMatchObject({ ownerUnit: 0, authorityUnit: 0, contractorUnit: 0 });
+          expect(company(removed)).toMatchObject({ userCount: 8, contactCount: 0, activeUserCount: 7 });
         } finally {
           await handle.app.close();
           await handle.database.close();

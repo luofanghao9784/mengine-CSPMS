@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { openActions } from "@/test/open-actions"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
+import { navigateTo } from "@/components/shell/shell-state"
 import { EventsPage } from "./events-page"
 import type { EventSourceForm, EventsApi, ProjectEventDetail, ProjectEventItem } from "./types"
 
@@ -158,15 +160,40 @@ describe("F-59 事件提醒页", () => {
 
     expect(await screen.findByText("通知单 2026.11.28")).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "事件名称" })).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "类别" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "类别（更改即保存）" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "事件内容" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "原文件" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "回复文件" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "处理是否通过" })).toBeInTheDocument()
     expect(screen.getAllByText("—")).toHaveLength(2)
-    expect(screen.getByText("未处理")).toBeInTheDocument()
+    expect(screen.getByRole("cell", { name: "未处理" })).toBeInTheDocument()
     expect(screen.getByText("已完成")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "查看" })).toHaveLength(2)
+  })
+
+  it("事件页内从待办切换阶段，清掉原日期并同步选中项和列表请求", async () => {
+    const original = window.location.href
+    const path = `/projects/${PROJECT_ID}/events`
+    window.history.replaceState({}, "", path + "?filter=open&date=2026-11-28")
+    try {
+      const harness = createApi([makeEvent()])
+      render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={harness.api} />)
+      await screen.findByText("通知单 2026.11.28")
+      for (const [filter, label] of [["waiting", "待施工回复"], ["review", "待监理复查"]] as const) {
+        act(() => navigateTo(path + "?filter=" + filter))
+        expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true")
+        expect(screen.getByLabelText("查询时间：")).toHaveValue("")
+        await waitFor(() => {
+          expect(harness.list).toHaveBeenLastCalledWith(
+            PROJECT_ID,
+            expect.objectContaining({ filter, page: 1, pageSize: 10 }),
+          )
+        })
+        expect(harness.list.mock.calls.at(-1)?.[1]).not.toHaveProperty("date")
+      }
+    } finally {
+      window.history.replaceState({}, "", original)
+    }
   })
 
   it("类别勾改直接调用接口并回显；筛选与时间查询、重置参数正确", async () => {
@@ -190,9 +217,8 @@ describe("F-59 事件提醒页", () => {
     })
     expect(quality).toBeChecked()
 
-    await user.click(screen.getByRole("combobox", { name: "筛选类型：" }))
-    await user.click(await screen.findByRole("option", { name: "未处理" }))
-    await user.click(screen.getByRole("button", { name: "查询" }))
+    await user.click(screen.getByRole("button", { name: "未处理" }))
+    expect(screen.getByRole("button", { name: "未处理" })).toHaveAttribute("aria-pressed", "true")
     await waitFor(() => {
       expect(harness.list).toHaveBeenLastCalledWith(
         PROJECT_ID,
@@ -260,6 +286,26 @@ describe("F-59 事件提醒页", () => {
     })
   })
 
+  it("详情把三种查看方式收进菜单，选中预览后保留事件详情和预览弹窗", async () => {
+    const user = userEvent.setup()
+    const detail = makeDetail({ recordId: "test-record" })
+    const harness = createApi([detail], detail)
+    const permissions = new Set([...VIEW_PERMISSIONS, "project.record.view", "project.approval.view"])
+    render(<EventsPage projectId={PROJECT_ID} permissions={permissions} api={harness.api} />)
+    await user.click(await screen.findByRole("button", { name: "查看" }))
+    const dialog = await screen.findByRole("dialog", { name: "事件详情" })
+    const more = await within(dialog).findByRole("button", { name: "更多操作" })
+    expect(within(dialog).queryByRole("button", { name: "预览" })).not.toBeInTheDocument()
+    await user.click(more)
+    const menu = within(screen.getByRole("dialog", { name: "更多操作" }))
+    expect(menu.getAllByRole("button").map(button => button.textContent)).toEqual(["预览", "原始记录", "审批记录"])
+    await user.click(menu.getByRole("button", { name: "预览" }))
+    expect(await screen.findByRole("dialog", { name: "预览" })).toBeVisible()
+    expect(more).toHaveAttribute("aria-expanded", "false")
+    await user.keyboard("{Escape}")
+    expect(await screen.findByRole("dialog", { name: "事件详情" })).toBeVisible()
+  })
+
   it("记录来源：原文件显示「—」，提交时间/处理时间取事件字段，详情无预览", async () => {
     const user = userEvent.setup()
     const item = makeEvent({
@@ -287,6 +333,18 @@ describe("F-59 事件提醒页", () => {
     expect(within(dialog).queryByRole("button", { name: "预览" })).not.toBeInTheDocument()
   })
 
+  it("有管理权限也不能编辑或预览压缩包，直接显示下载", async () => {
+    const item = makeEvent({
+      replyFiles: [{ id: "test-zip", fileName: "测试回复.zip" }],
+    })
+    render(<EventsPage projectId={PROJECT_ID} permissions={MANAGE_PERMISSIONS} api={createApi([item]).api} />)
+
+    const file = await screen.findByText("测试回复.zip")
+    const actions = within(file.closest("li")!)
+    expect(actions.getByRole("button", { name: "下载 测试回复.zip" })).toBeInTheDocument()
+    expect(actions.queryByRole("button", { name: "更多操作" })).not.toBeInTheDocument()
+  })
+
   it("列表回复文件列显示文件名，点击按接口下载", async () => {
     const user = userEvent.setup()
     const createObjectURL = vi.fn(() => "blob:演示-回复（测试）")
@@ -302,7 +360,7 @@ describe("F-59 事件提醒页", () => {
     await screen.findByText("通知单 2026.11.28")
     expect(screen.queryByText("待接入")).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: /演示回复（测试）\.pdf/ }))
+    await user.click(openActions().getByRole("button", { name: "下载 演示回复（测试）.pdf" }))
     await waitFor(() => {
       expect(harness.downloadAttachment).toHaveBeenCalledWith(
         PROJECT_ID,
@@ -361,7 +419,7 @@ describe("F-59 事件提醒页", () => {
     expect(await within(dialog).findByText("演示回复（测试）.pdf")).toBeInTheDocument()
 
     await user.click(
-      within(dialog).getByRole("button", { name: "删除回复文件 演示回复（测试）.pdf" }),
+      openActions(within(dialog)).getByRole("button", { name: "删除回复文件 演示回复（测试）.pdf" }),
     )
     const confirm = await screen.findByRole("dialog", { name: "删除附件" })
     await user.click(within(confirm).getByRole("button", { name: "删除" }))
@@ -404,6 +462,7 @@ describe("F-59 事件提醒页", () => {
     await user.click(screen.getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "事件详情" })
     expect(await within(dialog).findByText("演示复查未通过（测试）")).toBeInTheDocument()
+    expect(within(dialog).queryByRole("button", { name: "更多操作" })).not.toBeInTheDocument()
     expect(within(dialog).getByRole("button", { name: "预览" })).toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()

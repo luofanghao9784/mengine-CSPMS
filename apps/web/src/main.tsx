@@ -1,6 +1,9 @@
+import { Feedback } from "@lanyun/ui"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import App from "./App"
+import { mountHints } from "./components/ui/hints"
+import { MOTION_DURATION_MS, MOTION_EASING } from "./components/motion/tokens"
 import { isDevGalleryRoute } from "./lib/dev-gallery-route"
 import "./index.css"
 
@@ -10,6 +13,11 @@ if (!rootElement) {
   throw new Error("找不到 #root 挂载节点")
 }
 
+document.documentElement.style.setProperty("--ly-duration", `${MOTION_DURATION_MS.fast}ms`)
+document.documentElement.style.setProperty("--ly-ease", MOTION_EASING)
+document.documentElement.style.setProperty("--cspms-normal", `${MOTION_DURATION_MS.normal}ms`)
+const unmountHints = mountHints(document)
+if (import.meta.hot) import.meta.hot.dispose(unmountHints)
 const root = createRoot(rootElement)
 
 /**
@@ -29,6 +37,7 @@ if (import.meta.env.DEV && isDevGalleryRoute(window.location.pathname)) {
   root.render(
     <StrictMode>
       <App />
+      <Feedback />
     </StrictMode>
   )
 }

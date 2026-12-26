@@ -1,7 +1,9 @@
+import { archiveDisplayName } from "@/components/archive/archive-api"
+import { Button, IconButton, Loader } from "@lanyun/ui"
 import { useEffect, useId, useRef, useState } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import { Plus, Trash2 } from "lucide-react"
+import { ImagePlus, Trash2, X } from "lucide-react"
 
 import type {
   DailyRecordsBlobResult,
@@ -9,8 +11,6 @@ import type {
   NoticeContactFormImage,
 } from "./types"
 
-/** 我方上限：单据图片最多 9 张（立达不限张数）。 */
-export const RECORD_IMAGE_MAX_COUNT = 9
 
 function formatFileSize(sizeBytes: number): string {
   if (sizeBytes < 1024) return `${sizeBytes} B`
@@ -18,13 +18,15 @@ function formatFileSize(sizeBytes: number): string {
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function ImageCard({
+export function ImageCard({
   image,
+  compact,
   editable,
   preview,
   onRemove,
 }: {
   readonly image: NoticeContactFormImage
+  readonly compact?: boolean
   readonly editable: boolean
   readonly preview?: (imageId: string) => Promise<DailyRecordsBlobResult>
   readonly onRemove: (imageId: string) => void
@@ -54,32 +56,42 @@ function ImageCard({
     }
   }, [image.id, preview])
 
+  const fileName = archiveDisplayName(image.fileName)
   return (
-    <figure className="w-24 space-y-1">
+    <figure className={compact ? "record-thumbnail" : "w-24 space-y-1"}>
       <button
         type="button"
         className="block aspect-square w-full overflow-hidden rounded-md ring-1 ring-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={`查看大图 ${image.fileName}`}
+        aria-label={`查看大图 ${fileName}`}
         disabled={url === undefined}
         onClick={() => setOpen(true)}
       >
         {url === undefined ? (
-          <span className="flex size-full items-center justify-center bg-muted px-1 text-center text-xs text-muted-foreground">
-            {loadError ?? "加载中…"}
+          <span className="flex size-full items-center justify-center px-1 text-center ly-footnote text-muted-foreground">
+            {loadError ?? <Loader size="sm" />}
           </span>
         ) : (
-          <img src={url} alt={image.fileName} className="size-full object-cover" />
+          <img src={url} alt={fileName} className="size-full object-cover" />
         )}
       </button>
-      <figcaption className="truncate text-xs text-muted-foreground" title={image.fileName}>
-        {image.fileName}
-      </figcaption>
-      <p className="text-xs text-muted-foreground">{formatFileSize(image.sizeBytes)}</p>
-      {editable ? (
+      {!compact && (
+        <>
+          <figcaption className="truncate ly-footnote text-muted-foreground" data-hint={fileName}>
+            {fileName}
+          </figcaption>
+          <p className="ly-footnote text-muted-foreground">{formatFileSize(image.sizeBytes)}</p>
+        </>
+      )}
+      {compact && editable && (
+        <IconButton className="record-thumbnail-remove" type="button" size="sm" label={`移除 ${fileName}`} onClick={() => onRemove(image.id)}>
+          <X size={14} strokeWidth={1.6} aria-hidden />
+        </IconButton>
+      )}
+      {!compact && editable ? (
         <button
           type="button"
-          className="inline-flex items-center gap-1 text-xs text-destructive"
-          aria-label={`移除 ${image.fileName}`}
+          className="inline-flex items-center gap-1 ly-footnote text-destructive"
+          aria-label={`移除 ${fileName}`}
           onClick={() => onRemove(image.id)}
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
@@ -87,13 +99,13 @@ function ImageCard({
         </button>
       ) : null}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-3xl">
+        <DialogContent kind="detail">
           <DialogHeader>
-            <DialogTitle>{image.fileName}</DialogTitle>
+            <DialogTitle>{fileName}</DialogTitle>
             <DialogDescription>图片预览</DialogDescription>
           </DialogHeader>
           {url === undefined ? null : (
-            <img src={url} alt={image.fileName} className="max-h-[70vh] w-full object-contain" />
+            <img src={url} alt={fileName} className="max-h-[70vh] w-full object-contain" />
           )}
         </DialogContent>
       </Dialog>
@@ -102,12 +114,13 @@ function ImageCard({
 }
 
 export interface NoticeImageWallProps {
+  readonly camera?: React.ReactNode
   readonly images: readonly NoticeContactFormImage[]
   /** 已审批、无编辑权限、查看详情时为 false：只显示缩略图与大图。 */
   readonly editable: boolean
   /** F-73 表单专用上传的图片字段可传自己的标签（含末尾冒号）；缺省与 F-64 单据图片一致。 */
   readonly label?: string
-  /** F-73 表单专用上传的图片字段可传自己的上限；缺省沿用单据图片上限 9 张。 */
+  /** F-73 表单专用上传的图片字段可传自己的上限；缺省不限制图片张数。 */
   readonly max?: number
   readonly upload?: (file: File) => Promise<DailyRecordsResult<NoticeContactFormImage>>
   readonly preview?: (imageId: string) => Promise<DailyRecordsBlobResult>
@@ -117,10 +130,11 @@ export interface NoticeImageWallProps {
 
 /** 立达 lxtzDanJu 的「上传图片：」图片卡片墙；选择后立即上传到暂存。 */
 export function NoticeImageWall({
+  camera,
   images,
   editable,
   label = "上传图片：",
-  max = RECORD_IMAGE_MAX_COUNT,
+  max = Number.POSITIVE_INFINITY,
   upload,
   preview,
   onUploaded,
@@ -184,19 +198,22 @@ export function NoticeImageWall({
             }}
           />
         ) : null}
-        <Label htmlFor={canUpload ? inputId : undefined} className="text-sm font-medium">
+        <Label htmlFor={canUpload ? inputId : undefined}
+          className={canUpload && label === "上传图片：" ? "sr-only" : camera ? "w-full ly-body font-medium" : "ly-body font-medium"}>
           {label}
         </Label>
-        <button
-          type="button"
-          aria-label="添加图片"
-          className="inline-flex size-16 items-center justify-center rounded-md border border-dashed text-muted-foreground transition-colors duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:border-primary hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-          disabled={!canUpload || uploading || atLimit}
-          hidden={!canUpload}
-          onClick={() => inputRef.current?.click()}
-        >
-          <Plus className="size-5" aria-hidden="true" />
-        </button>
+        {camera}
+        {canUpload && (
+          <Button
+            variant="outline"
+            aria-label="添加图片"
+            icon={<ImagePlus aria-hidden />}
+            disabled={uploading || atLimit}
+            onClick={() => inputRef.current?.click()}
+          >
+            上传图片
+          </Button>
+        )}
         {images.map((image) => (
           <ImageCard
             key={image.id}
@@ -207,10 +224,10 @@ export function NoticeImageWall({
           />
         ))}
       </div>
-      {atLimit ? <p className="text-xs text-muted-foreground">最多 {max} 张</p> : null}
-      {uploading ? <p className="text-xs text-muted-foreground">图片上传中…</p> : null}
+      {atLimit ? <p className="ly-footnote text-muted-foreground">最多 {max} 张</p> : null}
+      {uploading ? <p className="ly-footnote text-muted-foreground">图片上传中…</p> : null}
       {error !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           {error}
         </p>
       ) : null}

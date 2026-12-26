@@ -40,16 +40,21 @@ function meetingBaseFields(): readonly RecordFieldDef[] {
       maxLength: TEXT_LIMIT,
       placeholder: "填写姓名",
     },
-    {
-      id: "content",
-      label: "会议内容",
-      type: "textarea",
-      required: true,
-      maxLength: LONG_TEXT_LIMIT,
-      placeholder: "填写会议内容",
-    },
   ]
 }
+
+const meetingContent: RecordFieldDef = {
+  id: "content",
+  label: "会议内容",
+  type: "textarea",
+  required: false,
+  maxLength: LONG_TEXT_LIMIT,
+}
+
+const reminderFields: RecordFieldDef[] = [
+  { id: "reminderContent", label: "需提醒事件内容", type: "textarea", required: false, maxLength: LONG_TEXT_LIMIT },
+  { id: "reminderTime", label: "提醒时间设置", type: "datetime", required: false },
+]
 
 export const meetingGroup: RecordGroupDef = {
   code: "meeting",
@@ -60,7 +65,6 @@ export const meetingGroup: RecordGroupDef = {
       code: "first_site",
       label: "第一次工地会议",
       fields: [
-        ...meetingBaseFields(),
         {
           id: "topic",
           label: "会议主题",
@@ -69,13 +73,14 @@ export const meetingGroup: RecordGroupDef = {
           maxLength: TEXT_LIMIT,
           placeholder: "填写会议主题",
         },
+        ...meetingBaseFields(),
+        meetingContent,
       ],
     },
     {
       code: "regular",
       label: "监理例会",
       fields: [
-        ...meetingBaseFields(),
         {
           id: "meetingName",
           label: "会议名称",
@@ -91,13 +96,15 @@ export const meetingGroup: RecordGroupDef = {
           required: true,
           min: 1,
         },
+        ...meetingBaseFields(),
+        ...reminderFields,
+        meetingContent,
       ],
     },
     {
       code: "topic",
       label: "专题会议",
       fields: [
-        ...meetingBaseFields(),
         {
           id: "topic",
           label: "会议主题",
@@ -113,6 +120,9 @@ export const meetingGroup: RecordGroupDef = {
           required: true,
           options: MEETING_CATEGORY_OPTIONS,
         },
+        ...meetingBaseFields(),
+        ...reminderFields,
+        meetingContent,
       ],
     },
   ],

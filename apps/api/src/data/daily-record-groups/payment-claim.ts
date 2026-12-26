@@ -57,12 +57,14 @@ const paymentFields = {
   paymentRatio: percentField(),
   payableAmount: decimalField().optional(),
   actualPaidAmount: decimalField(),
-  supervisorOpinion: textField(),
+  supervisorOpinion: textField().optional(),
 };
 
 const constructionPaymentSchema = z
   .object({
     ...paymentFields,
+    contractFileId: z.string().uuid().optional(),
+    notes: optionalTextField(),
   })
   .strict();
 
@@ -75,6 +77,7 @@ const otherPaymentSchema = z
 
 const investmentAdviceSchema = z
   .object({
+    number: optionalTextField(),
     reason: textField(),
     amount: decimalField().optional(),
     advice: longTextField(),

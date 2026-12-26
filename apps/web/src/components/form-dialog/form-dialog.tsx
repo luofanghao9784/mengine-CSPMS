@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useFormDismiss } from "./use-form-dismiss"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -9,15 +10,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { DateInput, Input } from "@/components/ui/input"
+import { FormGroup, FormRow, Grid, Select } from "@lanyun/ui"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "cn"
 
@@ -47,11 +41,14 @@ export type FormDialogProps = {
   onFieldChange: (fieldId: string, value: string) => void
   dirty: boolean
   onCancel: () => void
-  onDraft: (values: FormDialogValues) => void
+  /** 仅在支持保存草稿时提供。 */
+  onDraft?: (values: FormDialogValues) => void | Promise<unknown>
   onSave: (values: FormDialogValues) => void | boolean | Promise<void | boolean>
-  /** 查看模式：字段只读，底部只保留关闭按钮。 */
+  /** 整单提交失败时，错误与操作留在同一个可见区域。 */
+  submitError?: string
+  /** 查看模式：字段只读，从标题栏关闭。 */
   readOnly?: boolean
-  /** 隐藏「暂存」按钮（如编辑已提交/已退回记录时只能保存），默认显示。 */
+  /** 隐藏「暂存」按钮（如编辑已提交/已退回记录时只能保存），有暂存回调时默认显示。 */
   hideDraftAction?: boolean
   /** 禁用暂存与保存（如危大工程下拉为空时不允许保存），默认不启用。 */
   disableSubmit?: boolean
@@ -109,6 +106,7 @@ function FormDialog({
   onCancel,
   onDraft,
   onSave,
+  submitError,
   readOnly = false,
   hideDraftAction = false,
   disableSubmit = false,
@@ -120,9 +118,11 @@ function FormDialog({
   className,
 }: FormDialogProps) {
   const formId = useId()
+  const large = fields.length > 6 || groups.length > 2 || className?.includes("record-entry")
   const [errors, setErrors] = useState<FormDialogFieldErrors>({})
-  const [discardOpen, setDiscardOpen] = useState(false)
   const sessionRef = useRef(0)
+  const [saving, setSaving] = useState(false)
+  const [drafting, setDrafting] = useState(false)
 
   useLayoutEffect(() => {
     // 开关状态切换或组件卸载时，作废上一次会话的保存结果。
@@ -133,8 +133,9 @@ function FormDialog({
 
   useEffect(() => {
     if (!open) {
+      setSaving(false)
+      setDrafting(false)
       setErrors({})
-      setDiscardOpen(false)
     }
   }, [open])
 
@@ -152,56 +153,52 @@ function FormDialog({
     })
   }, [fields, open, values])
 
-  // 进入提交中状态时，若放弃确认还开着，直接收起，避免在请求完成前误确认放弃。
-  useEffect(() => {
-    if (preventDismiss) setDiscardOpen(false)
-  }, [preventDismiss])
-
-  const requestClose = useCallback(() => {
-    if (preventDismiss) return
-    if (dirty) {
-      setDiscardOpen(true)
-      return
-    }
-    onCancel()
-    onOpenChange(false)
-  }, [dirty, onCancel, onOpenChange, preventDismiss])
-
-  const handleOpenChange = (next: boolean) => {
-    if (!next) {
-      if (preventDismiss) return
-      if (dirty) {
-        setDiscardOpen(true)
-        return
-      }
+  const { requestClose, discardDialog } = useFormDismiss({
+    open,
+    dirty,
+    busy: preventDismiss || drafting,
+    onClose: () => {
       onCancel()
       onOpenChange(false)
-      return
-    }
-    onOpenChange(next)
-  }
+    },
+  })
 
   const handleSave = () => {
+    if (saving || drafting || disableSubmit) return
     void (async () => {
       const session = sessionRef.current
       const nextErrors = validateFormDialogFields(fields, values)
       setErrors(nextErrors)
-      if (formDialogHasErrors(nextErrors)) return
-      const keepOpen = await onSave(values)
-      if (sessionRef.current !== session || keepOpen === false) return
-      onOpenChange(false)
+      if (formDialogHasErrors(nextErrors)) {
+        requestAnimationFrame(() => {
+          if (sessionRef.current === session) {
+            const panel = document.getElementById(formId)
+            const field = panel?.querySelector<HTMLElement>('[aria-invalid="true"]')
+            field?.focus()
+            field?.closest(".cspms-form-cell")?.scrollIntoView?.({ block: "nearest" })
+          }
+        })
+        return
+      }
+      setSaving(true)
+      try {
+        const keepOpen = await onSave(values)
+        if (sessionRef.current === session && keepOpen !== false) onOpenChange(false)
+      } finally {
+        if (sessionRef.current === session) setSaving(false)
+      }
     })()
   }
 
-  const handleDraft = () => {
-    onDraft(values)
-  }
-
-  const confirmDiscard = () => {
-    if (preventDismiss) return
-    setDiscardOpen(false)
-    onCancel()
-    onOpenChange(false)
+  const handleDraft = async () => {
+    if (!onDraft || drafting || saving || disableSubmit) return
+    const session = sessionRef.current
+    setDrafting(true)
+    try {
+      await onDraft(values)
+    } finally {
+      if (sessionRef.current === session) setDrafting(false)
+    }
   }
 
   const fieldsByGroup = groups.map((group) => ({
@@ -211,8 +208,14 @@ function FormDialog({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className={cn("sm:max-w-lg", className)} aria-describedby={description ? `${formId}-desc` : undefined}>
+      <Dialog open={open} onOpenChange={(next) => next ? onOpenChange(true) : requestClose()}>
+        <DialogContent
+          id={formId}
+          kind={readOnly ? "detail" : large ? "large-form" : "form"}
+          showCloseButton={readOnly && !preventDismiss}
+          className={cn("cspms-form", className)}
+          aria-describedby={description ? `${formId}-desc` : undefined}
+        >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description ? (
@@ -222,141 +225,112 @@ function FormDialog({
             ) : null}
           </DialogHeader>
 
-          <div className="max-h-[min(60vh,28rem)] space-y-6 overflow-y-auto pr-1">
+          <div className="cspms-fields">
             {fieldsByGroup.map(({ group, fields: groupFields }) => (
-              <fieldset key={group.id} className="space-y-3">
-                <legend className="text-sm font-medium text-foreground">{group.title}</legend>
-                {group.description ? (
-                  <p className="text-xs text-muted-foreground">{group.description}</p>
-                ) : null}
-                {groupFields.map((field) => {
-                  const error = errors[field.id]
-                  const fieldId = `${formId}-${field.id}`
-                  return (
-                    <div key={field.id} className="space-y-1.5">
-                      <Label htmlFor={fieldId}>
-                        {field.label}
-                        {field.required ? (
-                          <span className="text-destructive" aria-hidden="true">
-                            {" "}
-                            *
-                          </span>
-                        ) : null}
-                      </Label>
-                      {renderField?.(field, {
-                        fieldId,
-                        readOnly,
-                        invalid: Boolean(error),
-                      }) ?? (field.type === "textarea" ? (
-                        <Textarea
-                          id={fieldId}
-                          value={values[field.id] ?? ""}
-                          placeholder={field.placeholder}
-                          disabled={readOnly}
-                          aria-invalid={Boolean(error)}
-                          aria-describedby={error ? `${fieldId}-error` : undefined}
-                          onChange={(event) => onFieldChange(field.id, event.target.value)}
-                        />
-                      ) : field.type === "select" ? (
-                        <Select<string>
-                          value={values[field.id] ?? ""}
-                          items={(field.options ?? []).map((option) => ({
-                            value: option.value,
-                            label: option.label,
-                          }))}
-                          onValueChange={(value) => {
-                            onFieldChange(field.id, value ?? "")
-                          }}
+              <FormGroup key={group.id} title={group.title} note={group.description}>
+                <Grid min={group.columns === 3 ? 216 : 240} gap="lg" className="cspms-field-grid cspms-form-rows p-3">
+                  {groupFields.map((field) => {
+                    const error = errors[field.id]
+                    const fieldId = `${formId}-${field.id}`
+                    const fullWidth = groupFields.length === 1 || field.fullWidth ||
+                      field.type === "textarea" || field.type === "password"
+                    // 窄屏输入区只能容纳约 10 个字符，较长的填写规则单独占一行。
+                    const longHint = (field.placeholder?.length ?? 0) > 10
+                    return (
+                      <div
+                        key={field.id}
+                        className={cn("cspms-form-cell", fullWidth && "col-span-full")}
+                        data-long-hint={longHint || undefined}
+                      >
+                        <FormRow
+                          label={field.label}
+                          htmlFor={fieldId}
+                          required={field.required}
+                          error={error && <span id={`${fieldId}-error`} role="alert">{error}</span>}
                         >
-                          <SelectTrigger
-                            id={fieldId}
-                            className="w-full"
-                            disabled={readOnly}
-                            aria-invalid={Boolean(error)}
-                            aria-describedby={error ? `${fieldId}-error` : undefined}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {(field.options ?? []).map((option) => (
-                              <SelectItem key={option.value} value={option.value}>
-                                {option.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      ) : (
-                        <Input
-                          id={fieldId}
-                          type={
-                            field.type === "password"
-                              ? "password"
-                              : field.type === "date"
-                                ? "date"
-                                : "text"
-                          }
-                          value={values[field.id] ?? ""}
-                          placeholder={field.placeholder}
-                          autoComplete={field.type === "password" ? "new-password" : undefined}
-                          disabled={readOnly}
-                          aria-invalid={Boolean(error)}
-                          aria-describedby={error ? `${fieldId}-error` : undefined}
-                          onChange={(event) => onFieldChange(field.id, event.target.value)}
-                        />
-                      ))}
-                      {error ? (
-                        <p id={`${fieldId}-error`} className="text-xs text-destructive" role="alert">
-                          {error}
-                        </p>
-                      ) : null}
-                    </div>
-                  )
-                })}
-              </fieldset>
+                          {renderField?.(field, {
+                            fieldId,
+                            readOnly,
+                            invalid: Boolean(error),
+                          }) ?? (field.type === "textarea" ? (
+                            <Textarea
+                              id={fieldId}
+                              value={values[field.id] ?? ""}
+                              placeholder={field.placeholder}
+                              disabled={readOnly}
+                              aria-required={field.required}
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={error ? `${fieldId}-error` : undefined}
+                              onChange={(event) => onFieldChange(field.id, event.target.value)}
+                            />
+                          ) : field.type === "select" ? (
+                            <Select
+                              inline
+                              variant="field"
+                              id={fieldId}
+                              disabled={readOnly}
+                              invalid={Boolean(error)}
+                              describedBy={error ? `${fieldId}-error` : undefined}
+                              value={values[field.id] ?? ""}
+                              options={[...(field.options ?? [])]}
+                              onChange={(value) => onFieldChange(field.id, value)}
+                            />
+                          ) : field.type === "date" ? (
+                            <DateInput
+                              required={field.required}
+                              id={fieldId}
+                              value={values[field.id] ?? ""}
+                              disabled={readOnly}
+                              aria-required={field.required}
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={error ? `${fieldId}-error` : undefined}
+                              onValueChange={(date) => onFieldChange(field.id, date)}
+                            />
+                          ) : (
+                            <Input
+                              id={fieldId}
+                              type={field.type === "password" ? "password" : "text"}
+                              value={values[field.id] ?? ""}
+                              placeholder={field.placeholder}
+                              autoComplete={field.type === "password" ? "new-password" : undefined}
+                              disabled={readOnly}
+                              aria-required={field.required}
+                              aria-invalid={Boolean(error)}
+                              aria-describedby={error ? `${fieldId}-error` : undefined}
+                              onChange={(event) => onFieldChange(field.id, event.target.value)}
+                            />
+                          ))}
+                        </FormRow>
+                      </div>
+                    )
+                  })}
+                </Grid>
+              </FormGroup>
             ))}
             {children}
+            {readOnly && submitError && <p role="alert" className="ly-footnote text-destructive">{submitError}</p>}
           </div>
 
-          <DialogFooter>
-            {readOnly ? (
-              <Button variant="ghost" type="button" onClick={requestClose}>
-                关闭
+          {!readOnly && (
+            <DialogFooter>
+              {submitError && <p role="alert" className="form-submit-error ly-footnote text-destructive">{submitError}</p>}
+              <Button variant="outline" type="button" disabled={preventDismiss || drafting} onClick={requestClose}>
+                {cancelLabel}
               </Button>
-            ) : (
-              <>
-                <Button variant="ghost" type="button" onClick={requestClose}>
-                  {cancelLabel}
+              {hideDraftAction || !onDraft ? null : (
+                <Button variant="outline" type="button" onClick={handleDraft} loading={drafting} disabled={disableSubmit || saving}>
+                  暂存
                 </Button>
-                {hideDraftAction ? null : (
-                  <Button variant="outline" type="button" onClick={handleDraft} disabled={disableSubmit}>
-                    暂存
-                  </Button>
-                )}
-                <Button type="button" onClick={handleSave} disabled={disableSubmit}>
-                  {saveLabel}
-                </Button>
-              </>
-            )}
-          </DialogFooter>
+              )}
+              <Button type="button" onClick={handleSave} loading={saving} disabled={disableSubmit || drafting}>
+                {saveLabel}
+              </Button>
+            </DialogFooter>
+          )}
         </DialogContent>
       </Dialog>
 
-      <Dialog open={discardOpen && !preventDismiss} onOpenChange={setDiscardOpen}>
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>放弃未保存的修改？</DialogTitle>
-            <DialogDescription>关闭后，尚未保存的修改将丢失。</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDiscardOpen(false)}>
-              继续编辑
-            </Button>
-            <Button variant="destructive" onClick={confirmDiscard}>
-              放弃修改
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {discardDialog}
     </>
   )
 }

@@ -24,7 +24,6 @@ const BASE_DETAIL: PlatformUserDetail = {
     canDelete: true,
     canResetPassword: true,
   },
-  idCardLast6: "123456",
   updatedAt: "2026-01-01T09:00:00.000Z",
   companyCount: 1,
 }
@@ -301,9 +300,9 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
     expect(secondUpdatePayload(harness.update)).not.toHaveProperty("phone")
   })
 
-  it("刷新数据：身份证后 6 位两边都改时点名，保留服务端值后请求不带 idCardLast6", async () => {
+  it("刷新数据：旧身份证字段不回填、不影响更名，也不随修改提交", async () => {
     const user = userEvent.setup()
-    const refreshed: PlatformUserDetail = {
+    const refreshed = {
       ...BASE_DETAIL,
       idCardLast6: "111222",
       updatedAt: "2026-01-02T09:00:00.000Z",
@@ -322,30 +321,26 @@ describe("PlatformUserEditDialog 编辑冲突", () => {
 
     const nameInput = screen.getByLabelText(/真实姓名/u)
     await user.clear(nameInput)
-    await user.type(nameInput, "测试-改尾号并改名（测试）")
-    const idCardInput = screen.getByLabelText("身份证后 6 位")
-    await user.clear(idCardInput)
-    await user.type(idCardInput, "654321")
+    await user.type(nameInput, "测试-更名（测试）")
+    expect(screen.queryByLabelText(/身份证/u)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(
       await screen.findByText("资料已被其他操作修改，请刷新数据后重试"),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: "刷新数据" }))
-    expect(
-      await screen.findByText(
-        "以下字段已被其他人修改，请确认保留服务端值后再保存：身份证后 6 位",
-      ),
-    ).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: "保留服务端的身份证后 6 位" }))
-    expect(screen.getByLabelText("身份证后 6 位")).toHaveValue("111222")
+    expect(await screen.findByText("已刷新为最新资料，请确认后重新保存。")).toBeInTheDocument()
+    expect(screen.queryByText(/身份证|清空尾号/u)).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue("111222")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("platform-user-edit-conflicts")).not.toBeInTheDocument()
+    expect(nameInput).toHaveValue("测试-更名（测试）")
 
     await user.click(screen.getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(2)
     })
     expect(secondUpdatePayload(harness.update)).toEqual({
-      name: "测试-改尾号并改名（测试）",
+      name: "测试-更名（测试）",
       updatedAt: refreshed.updatedAt,
       rowSnapshot: { roleCode: "company_user", active: true },
     })

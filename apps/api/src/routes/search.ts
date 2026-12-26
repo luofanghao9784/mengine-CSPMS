@@ -1,9 +1,4 @@
-/**
- * F-46 全域搜索（项目资料范围）。
- *
- * 路由权限点 `project.search.use`；搜索范围当前只有本项目 `document_files`。
- * 「公司知识库」「平台知识库」下一批随公司知识库一起做，本接口不涉及。
- */
+/** 全域搜索需要搜索权限，检索公司和平台知识库还须有规范查询权限。 */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -11,7 +6,8 @@ import { z } from 'zod';
 import '../session/session-types.ts';
 
 import { archiveFolderNameOf } from '../data/archive-catalog.ts';
-import { ARCHIVE_VISIBILITY } from '../data/archive-files.ts';
+import { knowledgeFolderName } from '../data/knowledge-catalog.ts';
+import { archiveViewer } from '../data/archive-files.ts';
 import {
   searchArchiveFiles,
   SEARCH_MAX_TERMS,
@@ -28,6 +24,7 @@ const projectParamSchema = z.object({ pid: z.string().uuid() });
 
 const searchQuerySchema = z
   .object({
+    scope: z.enum(['all', 'project', 'company', 'platform']).default('project'),
     q: z.string().trim().min(1).max(50),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
@@ -70,9 +67,6 @@ function projectScopeOf(request: FastifyRequest): ProjectScope {
   return scope;
 }
 
-function canSeeInternal(request: FastifyRequest): boolean {
-  return request.access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission) ?? false;
-}
 
 export function registerSearchRoutes(app: FastifyInstance, deps: SearchRoutesDeps): void {
   app.get(
@@ -90,6 +84,13 @@ export function registerSearchRoutes(app: FastifyInstance, deps: SearchRoutesDep
         return;
       }
 
+      const canReadKnowledge = request.access?.permissions.includes('project.standard.view');
+      const selected = query.data.scope;
+      if ((selected === 'company' || selected === 'platform') && !canReadKnowledge) {
+        sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权查看知识库');
+        return;
+      }
+      const scope = selected === 'all' && !canReadKnowledge ? 'project' : selected;
       const terms = splitSearchTerms(query.data.q);
       if (terms.length > SEARCH_MAX_TERMS) {
         sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '检索词最多 5 个');
@@ -104,17 +105,24 @@ export function registerSearchRoutes(app: FastifyInstance, deps: SearchRoutesDep
         const result = await searchArchiveFiles(
           deps.db,
           projectScopeOf(request),
-          { terms, page: query.data.page, pageSize: query.data.pageSize },
-          canSeeInternal(request),
+          {
+            terms, scope, page: query.data.page, pageSize: query.data.pageSize,
+            searchContent: request.access?.permissions.includes('project.archive.view') ?? false,
+          },
+          archiveViewer(request.access),
         );
         reply.type('application/json; charset=utf-8').send({
           items: result.items.map((item) => ({
             id: item.id,
+            source: item.source,
             fileName: item.fileName,
             extension: item.extension,
             folderCode: item.folderCode,
-            folderName: archiveFolderNameOf(item.folderCode),
+            folderName: item.source === 'project'
+              ? archiveFolderNameOf(item.folderCode)
+              : knowledgeFolderName(item.folderCode),
             publication: item.publication,
+            excerpt: item.excerpt,
             uploadedByName: item.uploadedByName,
             uploadedAt: item.createdAt,
             downloadCount: item.downloadCount,

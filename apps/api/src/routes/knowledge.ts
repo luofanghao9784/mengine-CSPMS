@@ -10,6 +10,7 @@
  * 公开方式只做展示、查看和上传时的选择，可见性语义立达未获取（我方口径），不参与过滤。
  */
 
+import { isOfficeDocument, type OfficePreviews } from '../files/office-preview.ts';
 import { rm } from 'node:fs/promises';
 
 import multipart from '@fastify/multipart';
@@ -43,6 +44,7 @@ import {
   type KnowledgeFileRecord,
   type KnowledgePublication,
 } from '../data/knowledge-files.ts';
+import { INBOX, acknowledgeIssue, inboxCounts, inboxFiles, receivedIssue } from '../data/knowledge-issues.ts';
 import {
   countPlatformKnowledgeFilesInFolder,
   findPlatformKnowledgeFileById,
@@ -108,6 +110,7 @@ const listQuerySchema = z
   });
 
 export interface KnowledgeRoutesDeps {
+  readonly previews: OfficePreviews;
   readonly db: Db | null;
   readonly logger: AppLogger;
   readonly fileStorageDir: string;
@@ -171,16 +174,18 @@ function projectScopeOfRequest(request: FastifyRequest): ProjectScope {
 }
 
 /**
- * 公司端只读命中平台下发文件：只有 kb270 下的平台文件对公司可见。
+ * 国标在公司和项目内共享。定向发文仅在公司端按接收单位和有效版本读取。
  * 平台文件 id 不在公司 `document_files` 中，先查公司再查平台，避免跨表混用。
  */
 async function findPlatformKnowledgeFileForCompany(
   db: Db,
+  request: FastifyRequest,
   fileId: string,
 ): Promise<PlatformKnowledgeFileRecord | null> {
   const file = await findPlatformKnowledgeFileById(db, fileId);
-  if (file === null || file.folderCode !== KNOWLEDGE_PLATFORM_FOLDER_CODE) return null;
-  return file;
+  if (file?.folderCode === KNOWLEDGE_PLATFORM_FOLDER_CODE) return file;
+  if (request.access?.projectId !== undefined) return null;
+  return receivedIssue(db, knowledgeTenantScope(request), fileId);
 }
 
 function statusCodeOf(error: unknown): number | undefined {
@@ -252,7 +257,8 @@ function presentKnowledgeFile(
   return {
     id: file.id,
     folderCode: file.folderCode,
-    folderName: knowledgeFolderName(file.folderCode) ?? file.folderCode,
+    folderName: file.folderCode === INBOX ? '平台来文' : knowledgeFolderName(file.folderCode) ?? file.folderCode,
+    receipt: 'receipt' in file ? file.receipt : undefined,
     fileName: file.fileName,
     originalName: file.originalName,
     extension: file.extension,
@@ -284,7 +290,7 @@ function asciiFallbackName(file: PresentableKnowledgeFile): string {
     })
     .join('')
     .trim();
-  return sanitized.length > 0 ? sanitized : `knowledge-${file.id.slice(0, 8)}.${file.extension}`;
+  return sanitized.length > 0 ? sanitized : `knowledge.${file.extension}`;
 }
 
 function contentDisposition(disposition: 'attachment' | 'inline', file: PresentableKnowledgeFile): string {
@@ -374,32 +380,41 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     const result = await runWithDb(request, reply, async (db) => ({
       counts: await listKnowledgeFolderCounts(db, knowledgeTenantScope(request)),
       platformCount: await countPlatformKnowledgeFilesInFolder(db, KNOWLEDGE_PLATFORM_FOLDER_CODE),
+      inbox: request.access?.projectId ? null : await inboxCounts(db, knowledgeTenantScope(request)),
     }));
     if (result === undefined) return;
     const countByCode = new Map(result.counts.map((item) => [item.folderCode, item.count]));
     reply.type('application/json; charset=utf-8').send({
-      folders: KNOWLEDGE_FOLDERS.map((folder) => ({
-        code: folder.code,
-        name: folder.name,
-        count:
-          folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE
-            ? result.platformCount
-            : (countByCode.get(folder.code) ?? 0),
-        readOnly: folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE,
-      })),
+      folders: [
+        ...(result.inbox?.count ? [{ code: INBOX, name: '平台来文', readOnly: true, ...result.inbox }] : []),
+        ...KNOWLEDGE_FOLDERS.map((folder) => ({
+          code: folder.code,
+          name: folder.name,
+          count:
+            folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE
+              ? result.platformCount
+              : (countByCode.get(folder.code) ?? 0),
+          readOnly: folder.code === KNOWLEDGE_PLATFORM_FOLDER_CODE,
+        })),
+      ],
     });
   }
 
   async function sendFiles(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const query = parseOrReply(listQuerySchema, request.query, reply, request.id);
     if (query === undefined) return;
-    if (!isKnowledgeFolderCode(query.folder)) {
+    const inbox = query.folder === INBOX && !request.access?.projectId;
+    if (!inbox && !isKnowledgeFolderCode(query.folder)) {
       sendError(reply, request.id, 400, ERROR_CODES.invalidRequest, '归档目录不存在');
       return;
     }
     const result = await runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
       const canManage = await tenantCanManageKnowledge(db, request);
+      if (inbox) {
+        const listed = await inboxFiles(db, scope, query);
+        return { listed, canManage: false, platform: true as const };
+      }
       if (query.folder === KNOWLEDGE_PLATFORM_FOLDER_CODE) {
         const listed = await listPlatformKnowledgeFiles(db, {
           folderCodes: [query.folder],
@@ -448,7 +463,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         const canManage = await tenantCanManageKnowledge(db, request);
         return { kind: 'ok' as const, file, canManage, platform: false as const };
       }
-      const platformFile = await findPlatformKnowledgeFileForCompany(db, fileId);
+      const platformFile = await findPlatformKnowledgeFileForCompany(db, request, fileId);
       if (platformFile !== null) {
         return { kind: 'ok' as const, file: platformFile, canManage: false, platform: true as const };
       }
@@ -473,7 +488,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
       const scope = knowledgeTenantScope(request);
       const companyFile = await findKnowledgeFileById(db, scope, fileId);
       const platformFile =
-        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, fileId) : null;
+        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, request, fileId) : null;
       const file = companyFile ?? platformFile;
       if (file === null) return { kind: 'not-found' as const };
       let content: Buffer;
@@ -486,7 +501,14 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
         );
         return { kind: 'not-found' as const };
       }
-      if (platformFile !== null) {
+      if (platformFile?.receipt) {
+        const updated = await db.query(
+          `UPDATE platform_knowledge_recipients r SET download_count=download_count+1
+           FROM platform_knowledge_issues i WHERE r.issue_id=$1 AND r.tenant_id=$2 AND i.id=r.issue_id AND i.ended_at IS NULL`,
+          [file.id, scope.tenantId],
+        );
+        if (!updated.rowCount) return { kind: 'not-found' as const };
+      } else if (platformFile !== null) {
         await incrementPlatformKnowledgeDownloadCount(db, file.id);
       } else {
         await incrementKnowledgeDownloadCount(db, scope, file.id);
@@ -498,6 +520,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
       sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return;
     }
+    if (loaded.file.folderCode === INBOX) reply.header('Cache-Control', 'private, no-store');
     fileResponseHeaders(reply, loaded.file, 'attachment', loaded.content.length);
     reply.send(loaded.content);
   }
@@ -507,37 +530,41 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
     reply: FastifyReply,
     fileId: string,
   ): Promise<void> {
-    const loaded = await runWithDb(request, reply, async (db) => {
+    const lookup = () => runWithDb(request, reply, async (db) => {
       const scope = knowledgeTenantScope(request);
       const companyFile = await findKnowledgeFileById(db, scope, fileId);
       const platformFile =
-        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, fileId) : null;
-      const file = companyFile ?? platformFile;
-      if (file === null) return { kind: 'not-found' as const };
-      if (!isArchivePreviewable(file.extension)) return { kind: 'unsupported' as const };
-      let content: Buffer;
-      try {
-        content = await readStoredFile(deps.fileStorageDir, file.storageKey);
-      } catch (error) {
-        deps.logger.warn(
-          { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
-          'knowledge file missing on disk',
-        );
-        return { kind: 'not-found' as const };
-      }
-      return { kind: 'ok' as const, file, content };
+        companyFile === null ? await findPlatformKnowledgeFileForCompany(db, request, fileId) : null;
+      return companyFile ?? platformFile;
     });
-    if (loaded === undefined) return;
-    if (loaded.kind === 'not-found') {
+    const file = await lookup();
+    if (file === undefined) return;
+    if (!file) {
       sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
       return;
     }
-    if (loaded.kind === 'unsupported') {
+    if (file.folderCode === INBOX) reply.header('Cache-Control', 'private, no-store');
+    if (isOfficeDocument(file.extension)) {
+      await deps.previews.send(reply, file, lookup);
+      return;
+    }
+    if (!isArchivePreviewable(file.extension)) {
       sendError(reply, request.id, 400, ERROR_CODES.previewNotSupported, '该文件类型不支持预览');
       return;
     }
-    fileResponseHeaders(reply, loaded.file, 'inline', loaded.content.length);
-    reply.send(loaded.content);
+    let content: Buffer;
+    try {
+      content = await readStoredFile(deps.fileStorageDir, file.storageKey);
+    } catch (error) {
+      deps.logger.warn(
+        { requestId: request.id, errorName: error instanceof Error ? error.name : 'unknown' },
+        'knowledge file missing on disk',
+      );
+      sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '文件不存在');
+      return;
+    }
+    fileResponseHeaders(reply, file, 'inline', content.length);
+    reply.send(content);
   }
 
   function removeStoredFile(request: FastifyRequest, reply: FastifyReply, storageKey: string): void {
@@ -607,6 +634,23 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
       const params = parseOrReply(companyFileParamSchema, request.params, reply, request.id);
       if (params === undefined) return;
       await sendPreview(request, reply, params.fileId);
+    },
+  );
+
+  app.post(
+    `${COMPANY_PATH}/files/:fileId/acknowledge`,
+    { config: { access: { permission: 'company.knowledge.manage', scope: 'tenant' } } },
+    async (request, reply) => {
+      const params = parseOrReply(companyFileParamSchema, request.params, reply, request.id);
+      if (!params) return;
+      const file = await runWithDb(request, reply, (db) =>
+        acknowledgeIssue(db, knowledgeTenantScope(request), params.fileId, request.access!.userId));
+      if (file === undefined) return;
+      if (file === null) {
+        sendError(reply, request.id, 404, ERROR_CODES.fileNotFound, '该版本已失效或无权查看');
+        return;
+      }
+      reply.send(presentKnowledgeFile(file, request, false, false));
     },
   );
 
@@ -908,6 +952,7 @@ export function registerKnowledgeRoutes(app: FastifyInstance, deps: KnowledgeRou
           return;
         }
         committed = true;
+        await deps.previews.prepare(created);
         reply
           .code(201)
           .type('application/json; charset=utf-8')

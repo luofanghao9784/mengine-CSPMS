@@ -80,7 +80,7 @@ interface Fixture {
   readonly inactiveMemberId: string;
   readonly externalMemberId: string;
   readonly externalToken: string;
-  readonly projectPendingId: string;
+  readonly projectAlphaId: string;
   readonly projectInProgressId: string;
   readonly projectClosedId: string;
   readonly tenantBProjectId: string;
@@ -108,8 +108,6 @@ async function advanceTo(
   target: ProjectStatus,
 ): Promise<void> {
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -244,7 +242,7 @@ async function setup(
     partyId: externalParty.id,
   });
 
-  const projectPending = await createProject(db, tScope(tenantA.id), {
+  const projectAlpha = await createProject(db, tScope(tenantA.id), {
     code: `测试-A-甲-${suffix}`,
     name: '演示项目-甲（测试）',
     startDate: '2026-01-01',
@@ -266,15 +264,15 @@ async function setup(
     position: 'external',
   });
 
-  await addProjectMember(db, pScope(tenantA.id, projectPending.id), {
+  await addProjectMember(db, pScope(tenantA.id, projectAlpha.id), {
     tenantMemberId: staffMember.id,
     position: 'chief_supervisor',
   });
-  await addProjectMember(db, pScope(tenantA.id, projectPending.id), {
+  await addProjectMember(db, pScope(tenantA.id, projectAlpha.id), {
     tenantMemberId: plainMember.id,
     position: 'prof_supervisor',
   });
-  await addProjectMember(db, pScope(tenantA.id, projectPending.id), {
+  await addProjectMember(db, pScope(tenantA.id, projectAlpha.id), {
     tenantMemberId: readonlyMember.id,
     position: 'inspector',
   });
@@ -320,7 +318,7 @@ async function setup(
       inactiveMemberId: inactiveMember.id,
       externalMemberId: externalMember.id,
       externalToken,
-      projectPendingId: projectPending.id,
+      projectAlphaId: projectAlpha.id,
       projectInProgressId: projectInProgress.id,
       projectClosedId: projectClosed.id,
       tenantBProjectId: tenantBProject.id,
@@ -381,7 +379,7 @@ function projectInsertConflicts(base: Db, failures: number): Db {
 
 /**
  * 仅包装交给应用的数据库：事务外预读项目（findProjectById）返回旧状态后，
- * 真实库里把该项目按转换表走「closing → closed → pending_approval」，
+ * 真实库里把该项目按转换表走「closing → closed → in_progress」，
  * 模拟预读与事务内行锁之间项目被确认结束又重新开启。
  * 测试夹具仍使用真实连接，避免影响准备数据。
  */
@@ -483,10 +481,10 @@ describe('F-33 公司项目管理接口', () => {
         );
         expect(filtered.total).toBe(1);
         expect(filtered.items[0]).toMatchObject({
-          id: ctx.fixture.projectPendingId,
+          id: ctx.fixture.projectAlphaId,
           code: `测试-A-甲-list`,
           name: '演示项目-甲（测试）',
-          status: 'pending_approval',
+          status: 'in_progress',
           startDate: '2026-01-01',
           endDate: null,
           memberCount: 3,
@@ -545,11 +543,11 @@ describe('F-33 公司项目管理接口', () => {
 
         const plain = await listBody(ctx.app, ctx.fixture.plainToken, ctx.fixture.tenantAId, '?pageSize=50');
         expect(plain.total).toBe(1);
-        expect(plain.items[0]?.id).toBe(ctx.fixture.projectPendingId);
+        expect(plain.items[0]?.id).toBe(ctx.fixture.projectAlphaId);
 
         const readonly = await listBody(ctx.app, ctx.fixture.readonlyToken, ctx.fixture.tenantAId, '?pageSize=50');
         expect(readonly.total).toBe(1);
-        expect(readonly.items[0]?.id).toBe(ctx.fixture.projectPendingId);
+        expect(readonly.items[0]?.id).toBe(ctx.fixture.projectAlphaId);
 
         const headers = auth(ctx.fixture.readonlyToken, ctx.fixture.tenantAId);
         const create = await ctx.app.inject({
@@ -563,7 +561,7 @@ describe('F-33 公司项目管理接口', () => {
 
         const patch = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
           payload: { name: '演示项目-只读改名（测试）' },
         });
@@ -571,9 +569,9 @@ describe('F-33 公司项目管理接口', () => {
 
         const transition = await ctx.app.inject({
           method: 'POST',
-          url: `${projectPath(ctx.fixture.projectPendingId)}/transitions`,
+          url: `${projectPath(ctx.fixture.projectAlphaId)}/transitions`,
           headers,
-          payload: { to: 'negotiating' },
+          payload: { to: 'closing' },
         });
         expect(transition.statusCode).toBe(403);
 
@@ -588,7 +586,7 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收3：新建项目 201、待审批、编号唯一；别家/停用成员做总监被拒', async () => {
+    it('验收3：公司管理员新建项目 201、直接进行中、编号唯一；别家/停用成员做总监被拒', async () => {
       const ctx = await setup(config, 'create');
       try {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
@@ -605,7 +603,8 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(first.statusCode).toBe(201);
         const firstBody = first.json<{ id: string; code: string; status: string }>();
-        expect(firstBody.status).toBe('pending_approval');
+        expect(firstBody.status).toBe('in_progress');
+        expect(await listProjectStatusEvents(ctx.db, pScope(ctx.fixture.tenantAId, firstBody.id))).toEqual([]);
         expect(firstBody.code).toMatch(/^PRJ-\d{8}-[0-9A-F]{8}$/u);
 
         const second = await ctx.app.inject({
@@ -626,6 +625,7 @@ describe('F-33 公司项目管理接口', () => {
         expect(created.total).toBe(1);
         expect(created.items[0]).toMatchObject({
           id: firstBody.id,
+          status: 'in_progress',
           chiefSupervisor: { memberId: ctx.fixture.staffMemberId, displayName: '测试-总监甲（演示）' },
           memberCount: 1,
         });
@@ -673,7 +673,7 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(response.statusCode).toBe(201);
         expect(response.json<{ status: string; code: string }>()).toMatchObject({
-          status: 'pending_approval',
+          status: 'in_progress',
         });
         expect(response.json<{ code: string }>().code).toMatch(/^PRJ-\d{8}-[0-9A-F]{8}$/u);
       } finally {
@@ -695,7 +695,7 @@ describe('F-33 公司项目管理接口', () => {
         expect(response.statusCode).toBe(409);
         expect(response.json()).toMatchObject({
           code: 'PROJECT_CODE_CONFLICT',
-          message: '项目编号生成冲突，请重试',
+          message: '项目创建冲突，请重试',
         });
 
         const list = await listBody(
@@ -716,7 +716,7 @@ describe('F-33 公司项目管理接口', () => {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
         const updated = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
           payload: {
             name: '演示项目-甲改名（测试）',
@@ -727,7 +727,7 @@ describe('F-33 公司项目管理接口', () => {
         });
         expect(updated.statusCode).toBe(200);
         expect(updated.json()).toMatchObject({
-          id: ctx.fixture.projectPendingId,
+          id: ctx.fixture.projectAlphaId,
           name: '演示项目-甲改名（测试）',
           startDate: '2026-01-15',
           endDate: '2026-09-30',
@@ -747,7 +747,7 @@ describe('F-33 公司项目管理接口', () => {
 
         const badRange = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
           payload: { startDate: '2026-10-01' },
         });
@@ -821,55 +821,52 @@ describe('F-33 公司项目管理接口', () => {
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收5：立项审批公司侧 403；合法流转写事件；非法转换 409；重新启动按转换表执行', async () => {
+    it('验收5：拒绝已移除的状态，公司可申请结束，重新启动直接进行中', async () => {
       const ctx = await setup(config, 'transition');
       try {
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
 
         const illegal = await ctx.app.inject({
           method: 'POST',
-          url: `${projectPath(ctx.fixture.projectPendingId)}/transitions`,
+          url: `${projectPath(ctx.fixture.projectAlphaId)}/transitions`,
           headers,
           payload: { to: 'closed' },
         });
         expect(illegal.statusCode).toBe(409);
         expect(illegal.json()).toMatchObject({ code: 'TRANSITION_NOT_ALLOWED' });
 
-        const legal = await ctx.app.inject({
+        const projectId = ctx.fixture.projectAlphaId;
+        for (const to of ['pending_approval', 'negotiating']) {
+          const retired = await ctx.app.inject({
+            method: 'POST',
+            url: `${projectPath(projectId)}/transitions`,
+            headers,
+            payload: { to },
+          });
+          expect(retired.statusCode).toBe(400);
+          expect(retired.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+        }
+        const scope = pScope(ctx.fixture.tenantAId, projectId);
+        expect(await listProjectStatusEvents(ctx.db, scope)).toEqual([]);
+        expect((await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), projectId))?.status).toBe('in_progress');
+
+        const close = await ctx.app.inject({
           method: 'POST',
-          url: `${projectPath(ctx.fixture.projectPendingId)}/transitions`,
+          url: `${projectPath(projectId)}/transitions`,
           headers,
-          payload: { to: 'negotiating', reason: '测试-通过立项（演示）' },
+          payload: { to: 'closing', reason: '测试-申请结束（演示）' },
         });
-        // F-89（PC-6）：立项审批收口到平台，公司管理员不再能执行这两步审批。
-        expect(legal.statusCode).toBe(403);
-        expect(legal.json()).toMatchObject({ code: 'FORBIDDEN' });
-        expect(
-          (await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId))
-            ?.status,
-        ).toBe('pending_approval');
-
-        // 同一转换仍走转换表与状态流转服务（平台接口见 F-89 平台集成用例）。
-        const transitioned = await transitionProjectStatus(ctx.db, tScope(ctx.fixture.tenantAId), {
-          projectId: ctx.fixture.projectPendingId,
-          toStatus: 'negotiating',
-          actorMemberId: ctx.fixture.adminAMemberId,
-          actorPermissions: ALL_TENANT_PERMISSIONS,
-          expectedFromStatus: 'pending_approval',
-          reason: '测试-平台审批通过立项（演示）',
+        expect(close.statusCode).toBe(200);
+        expect(close.json()).toMatchObject({
+          project: { status: 'closing' },
+          event: { fromStatus: 'in_progress', toStatus: 'closing', actorMemberId: ctx.fixture.adminAMemberId },
         });
-        expect(transitioned.project.status).toBe('negotiating');
-        expect(transitioned.event).toMatchObject({
-          fromStatus: 'pending_approval',
-          toStatus: 'negotiating',
-          reason: '测试-平台审批通过立项（演示）',
-        });
-
-        const events = await listProjectStatusEvents(ctx.db, pScope(ctx.fixture.tenantAId, ctx.fixture.projectPendingId));
+        const events = await listProjectStatusEvents(ctx.db, scope);
         expect(events).toHaveLength(1);
-        expect(events[0]).toMatchObject({ fromStatus: 'pending_approval', toStatus: 'negotiating' });
+        expect(events[0]).toMatchObject({
+          fromStatus: 'in_progress', toStatus: 'closing', reason: '测试-申请结束（演示）',
+        });
 
-        // C3：对已结束项目再次发起「结束」，沿用 409 与错误码，只把 message 对齐立达。
         const alreadyClosed = await ctx.app.inject({
           method: 'POST',
           url: `${projectPath(ctx.fixture.projectClosedId)}/transitions`,
@@ -889,20 +886,23 @@ describe('F-33 公司项目管理接口', () => {
           method: 'POST',
           url: `${projectPath(ctx.fixture.projectClosedId)}/transitions`,
           headers,
-          payload: { to: 'pending_approval', reason: '测试-重新启动（演示）' },
+          payload: { to: 'in_progress', reason: '测试-重新启动（演示）' },
         });
         expect(restart.statusCode).toBe(200);
-        expect(restart.json()).toMatchObject({ project: { status: 'pending_approval' } });
+        expect(restart.json()).toMatchObject({
+          project: { status: 'in_progress' },
+          event: { fromStatus: 'closed', toStatus: 'in_progress', actorMemberId: ctx.fixture.adminAMemberId },
+        });
         const reset = await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectClosedId);
-        expect(reset?.status).toBe('pending_approval');
+        expect(reset?.status).toBe('in_progress');
       } finally {
         await ctx.close();
       }
     }, DATABASE_INTEGRATION_TIMEOUT_MS);
 
-    it('验收5b：预读后状态被改为待审批时，公司侧驳回结束返回 409 且不写事件', async () => {
+    it('验收5b：预读后状态变回进行中时，公司侧驳回结束返回 409 且不写事件', async () => {
       const ctx = await setup(config, 'stale_transition', {
-        wrapAppDb: (db) => projectStatusChangesAfterPreRead(db, 'pending_approval'),
+        wrapAppDb: (db) => projectStatusChangesAfterPreRead(db, 'in_progress'),
       });
       try {
         const tenantScope = tScope(ctx.fixture.tenantAId);
@@ -919,10 +919,10 @@ describe('F-33 公司项目管理接口', () => {
           ctx.db,
           pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId),
         );
-        expect(eventsBefore).toHaveLength(3);
+        expect(eventsBefore).toHaveLength(1);
 
-        // 路由预读时仍是 closing；随后（事务外）项目被确认结束再重新开启成 pending_approval。
-        // 修复前的行为会按 pending_approval → in_progress 写成立项同意，绕过平台审批。
+        // 路由预读时仍是 closing；随后（事务外）项目被确认结束又重新开启。
+        // 本次驳回结束不能覆盖重新开启后的状态。
         const response = await ctx.app.inject({
           method: 'POST',
           url: `${projectPath(ctx.fixture.projectInProgressId)}/transitions`,
@@ -937,7 +937,7 @@ describe('F-33 公司项目管理接口', () => {
           tenantScope,
           ctx.fixture.projectInProgressId,
         );
-        expect(after?.status).toBe('pending_approval');
+        expect(after?.status).toBe('in_progress');
         const eventsAfter = await listProjectStatusEvents(
           ctx.db,
           pScope(ctx.fixture.tenantAId, ctx.fixture.projectInProgressId),
@@ -956,6 +956,7 @@ describe('F-33 公司项目管理接口', () => {
     it('验收6：批量结束逐个返回结果；超过 50 个 400', async () => {
       const ctx = await setup(config, 'batch');
       try {
+        await advanceTo(ctx.db, ctx.fixture.tenantAId, ctx.fixture.projectAlphaId, ctx.fixture.adminAMemberId, 'closing');
         const headers = auth(ctx.fixture.adminAToken, ctx.fixture.tenantAId);
         const response = await ctx.app.inject({
           method: 'POST',
@@ -964,7 +965,7 @@ describe('F-33 公司项目管理接口', () => {
           payload: {
             ids: [
               ctx.fixture.projectInProgressId,
-              ctx.fixture.projectPendingId,
+              ctx.fixture.projectAlphaId,
               ctx.fixture.projectClosedId,
             ],
           },
@@ -975,7 +976,7 @@ describe('F-33 公司项目管理接口', () => {
         }>();
         expect(body.results).toHaveLength(3);
         const ok = body.results.find((item) => item.id === ctx.fixture.projectInProgressId);
-        const failed = body.results.find((item) => item.id === ctx.fixture.projectPendingId);
+        const failed = body.results.find((item) => item.id === ctx.fixture.projectAlphaId);
         const alreadyClosed = body.results.find(
           (item) => item.id === ctx.fixture.projectClosedId,
         );
@@ -1024,7 +1025,7 @@ describe('F-33 公司项目管理接口', () => {
 
         const notClosed = await ctx.app.inject({
           method: 'DELETE',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
         });
         expect(notClosed.statusCode).toBe(409);
@@ -1033,17 +1034,17 @@ describe('F-33 公司项目管理接口', () => {
           message: '仅已结束的项目可删除',
         });
         expect(
-          await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectPendingId),
+          await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectAlphaId),
         ).not.toBeNull();
 
         const pendingDetail = await ctx.app.inject({
           method: 'GET',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
         });
         expect(pendingDetail.statusCode).toBe(200);
         expect(pendingDetail.json<ProjectDetailBody>()).toMatchObject({
-          status: 'pending_approval',
+          status: 'in_progress',
           canDelete: false,
         });
       } finally {
@@ -1071,7 +1072,7 @@ describe('F-33 公司项目管理接口', () => {
           method: 'POST',
           url: `${projectPath(ctx.fixture.tenantBProjectId)}/transitions`,
           headers: tenantAHeaders,
-          payload: { to: 'negotiating' },
+          payload: { to: 'closing' },
         });
         expect(crossTransition.statusCode).toBe(404);
 
@@ -1084,7 +1085,7 @@ describe('F-33 公司项目管理接口', () => {
 
         const unchanged = await findProjectById(ctx.db, tScope(ctx.fixture.tenantBId), ctx.fixture.tenantBProjectId);
         expect(unchanged?.name).toBe('演示项目-乙公司（测试）');
-        expect(unchanged?.status).toBe('pending_approval');
+        expect(unchanged?.status).toBe('in_progress');
 
         const wrongTenant = await ctx.app.inject({
           method: 'PATCH',
@@ -1214,7 +1215,7 @@ describe('F-33 公司项目管理接口', () => {
 
         const patch = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(ctx.fixture.projectPendingId),
+          url: projectPath(ctx.fixture.projectAlphaId),
           headers,
           payload: { name: '演示项目-外部改名（测试）' },
         });
@@ -1222,9 +1223,9 @@ describe('F-33 公司项目管理接口', () => {
 
         const transition = await ctx.app.inject({
           method: 'POST',
-          url: `${projectPath(ctx.fixture.projectPendingId)}/transitions`,
+          url: `${projectPath(ctx.fixture.projectAlphaId)}/transitions`,
           headers,
-          payload: { to: 'negotiating' },
+          payload: { to: 'closing' },
         });
         expect(transition.statusCode).toBe(403);
 
@@ -1246,10 +1247,10 @@ describe('F-33 公司项目管理接口', () => {
         const unchanged = await findProjectById(
           ctx.db,
           tScope(ctx.fixture.tenantAId),
-          ctx.fixture.projectPendingId,
+          ctx.fixture.projectAlphaId,
         );
         expect(unchanged?.name).toBe('演示项目-甲（测试）');
-        expect(unchanged?.status).toBe('pending_approval');
+        expect(unchanged?.status).toBe('in_progress');
         expect(
           await findProjectById(ctx.db, tScope(ctx.fixture.tenantAId), ctx.fixture.projectClosedId),
         ).not.toBeNull();
@@ -1272,7 +1273,7 @@ describe('F-33 公司项目管理接口', () => {
         const {
           tenantAId,
           tenantBId,
-          projectPendingId,
+          projectAlphaId,
           projectInProgressId,
           projectClosedId,
           tenantBProjectId,
@@ -1283,9 +1284,9 @@ describe('F-33 公司项目管理接口', () => {
           staff2MemberId,
         } = ctx.fixture;
 
-        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲一（测试）');
-        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲二（测试）');
-        await insertWorker(ctx.db, tenantAId, projectPendingId, '测试-工人甲三（测试）');
+        await insertWorker(ctx.db, tenantAId, projectAlphaId, '测试-工人甲一（测试）');
+        await insertWorker(ctx.db, tenantAId, projectAlphaId, '测试-工人甲二（测试）');
+        await insertWorker(ctx.db, tenantAId, projectAlphaId, '测试-工人甲三（测试）');
         await insertWorker(ctx.db, tenantAId, projectInProgressId, '测试-工人甲四（测试）');
         // 他租户项目、本公司其他项目、未分配项目的工人都不计入「甲」项目。
         await insertWorker(ctx.db, tenantBId, tenantBProjectId, '测试-工人乙一（测试）');
@@ -1294,16 +1295,16 @@ describe('F-33 公司项目管理接口', () => {
         const headers = auth(adminAToken, tenantAId);
         const response = await ctx.app.inject({
           method: 'GET',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
         });
         expect(response.statusCode).toBe(200);
         const body = response.json<ProjectDetailBody>();
         expect(body).toMatchObject({
-          id: projectPendingId,
+          id: projectAlphaId,
           code: '测试-A-甲-detail',
           name: '演示项目-甲（测试）',
-          status: 'pending_approval',
+          status: 'in_progress',
           startDate: '2026-01-01',
           endDate: null,
           memberCount: 3,
@@ -1347,7 +1348,7 @@ describe('F-33 公司项目管理接口', () => {
         );
         expect(listed.total).toBe(1);
         expect(listed.items[0]).toMatchObject({
-          id: projectPendingId,
+          id: projectAlphaId,
           memberCount: body.memberCount,
           workerCount: body.workerCount,
         });
@@ -1396,7 +1397,7 @@ describe('F-33 公司项目管理接口', () => {
           id: createdRecord.id,
           code: createdRecord.code,
           name: '演示项目-甲新建回读（测试）',
-          status: 'pending_approval',
+          status: 'in_progress',
           startDate: '2026-06-01',
           endDate: '2026-12-31',
           memberCount: 1,
@@ -1418,7 +1419,7 @@ describe('F-33 公司项目管理接口', () => {
         // 编辑后详情回读与库中字段一致。
         const patched = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
           payload: {
             name: '演示项目-甲详情回读（测试）',
@@ -1431,14 +1432,14 @@ describe('F-33 公司项目管理接口', () => {
 
         const after = await ctx.app.inject({
           method: 'GET',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
         });
         expect(after.statusCode).toBe(200);
         const afterBody = after.json<ProjectDetailBody>();
         expect(afterBody).toMatchObject({
           name: '演示项目-甲详情回读（测试）',
-          status: 'pending_approval',
+          status: 'in_progress',
           startDate: '2026-01-15',
           endDate: '2026-09-30',
           memberCount: 3,
@@ -1452,7 +1453,7 @@ describe('F-33 公司项目管理接口', () => {
           ['测试-总监乙（演示）', '测试-普通用户（演示）', '测试-只读用户（演示）'].sort(),
         );
 
-        const stored = await findProjectById(ctx.db, tScope(tenantAId), projectPendingId);
+        const stored = await findProjectById(ctx.db, tScope(tenantAId), projectAlphaId);
         if (stored === null) throw new Error('详情回读时项目不存在');
         expect(afterBody).toMatchObject({
           name: stored.name,
@@ -1473,7 +1474,7 @@ describe('F-33 公司项目管理接口', () => {
         const {
           tenantAId,
           tenantBId,
-          projectPendingId,
+          projectAlphaId,
           plainToken,
           readonlyToken,
           externalToken,
@@ -1493,7 +1494,7 @@ describe('F-33 公司项目管理接口', () => {
           kind: 'staff',
           roleId: await findRoleIdByCode(ctx.db, 'company_special'),
         });
-        await addProjectMember(ctx.db, pScope(tenantAId, projectPendingId), {
+        await addProjectMember(ctx.db, pScope(tenantAId, projectAlphaId), {
           tenantMemberId: specialMember.id,
           position: 'inspector',
         });
@@ -1529,6 +1530,11 @@ describe('F-33 公司项目管理接口', () => {
         expect(createdDetail.statusCode).toBe(200);
         expect(createdDetail.json<ProjectDetailBody>().cost).toBe(29);
         expect(await storedCost(createdId)).toBe('0.29');
+        const effective = await ctx.db.query<{ approved_cost: string | null; cost: string; apply_cost: string }>(
+          'SELECT cost::text, apply_cost::text, approved_cost::text FROM projects WHERE tenant_id = $1 AND id = $2',
+          [tenantAId, createdId],
+        );
+        expect(effective.rows[0]).toEqual({ cost: '0.29', apply_cost: '0.29', approved_cost: null });
 
         const createdLarge = await ctx.app.inject({
           method: 'POST',
@@ -1565,54 +1571,54 @@ describe('F-33 公司项目管理接口', () => {
         // 编辑改费用：回读新值。
         const patched = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
           payload: { cost: 123450 },
         });
         expect(patched.statusCode).toBe(200);
         expect(
-          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectAlphaId)).json<ProjectDetailBody>()
             .cost,
         ).toBe(123450);
-        expect(await storedCost(projectPendingId)).toBe('1234.50');
+        expect(await storedCost(projectAlphaId)).toBe('1234.50');
 
         // 有意不同于立达：PATCH 不带 cost 时保留已有费用，不清零。
         const renameOnly = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
           payload: { name: '演示项目-只改名不清费用（测试）' },
         });
         expect(renameOnly.statusCode).toBe(200);
-        expect(await storedCost(projectPendingId)).toBe('1234.50');
+        expect(await storedCost(projectAlphaId)).toBe('1234.50');
         expect(
-          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectAlphaId)).json<ProjectDetailBody>()
             .cost,
         ).toBe(123450);
 
         // 显式 null 才清空；0 是合法值，不等于未填。
         const cleared = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
           payload: { cost: null },
         });
         expect(cleared.statusCode).toBe(200);
-        expect(await storedCost(projectPendingId)).toBeNull();
-        const clearedDetail = await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId);
+        expect(await storedCost(projectAlphaId)).toBeNull();
+        const clearedDetail = await getDetail(ctx.fixture.adminAToken, tenantAId, projectAlphaId);
         expect(clearedDetail.json<ProjectDetailBody>()).toHaveProperty('cost');
         expect(clearedDetail.json<ProjectDetailBody>().cost).toBeNull();
 
         const zeroed = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers,
           payload: { cost: 0 },
         });
         expect(zeroed.statusCode).toBe(200);
-        expect(await storedCost(projectPendingId)).toBe('0.00');
+        expect(await storedCost(projectAlphaId)).toBe('0.00');
         expect(
-          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectPendingId)).json<ProjectDetailBody>()
+          (await getDetail(ctx.fixture.adminAToken, tenantAId, projectAlphaId)).json<ProjectDetailBody>()
             .cost,
         ).toBe(0);
 
@@ -1621,7 +1627,7 @@ describe('F-33 公司项目管理接口', () => {
         for (const cost of invalidCosts) {
           const invalid = await ctx.app.inject({
             method: 'PATCH',
-            url: projectPath(projectPendingId),
+            url: projectPath(projectAlphaId),
             headers,
             payload: { cost },
           });
@@ -1639,7 +1645,7 @@ describe('F-33 公司项目管理接口', () => {
           payload: { name: '演示项目-费用非法新建（测试）', startDate: '2026-07-04', cost: -1 },
         });
         expect(invalidCreate.statusCode).toBe(400);
-        expect(await storedCost(projectPendingId)).toBe('0.00');
+        expect(await storedCost(projectAlphaId)).toBe('0.00');
         const logText = logLines.join('').toLowerCase();
         expect(logText).not.toContain('stack');
         expect(logText).not.toContain('select');
@@ -1670,6 +1676,14 @@ describe('F-33 公司项目管理接口', () => {
           secondAdminMember.id,
         );
         const secondAdminToken = await loginToken(ctx.app, secondAdminUser.phone);
+        const secondAdminCreate = await ctx.app.inject({
+          method: 'POST',
+          url: '/company/projects',
+          headers: auth(secondAdminToken, tenantAId),
+          payload: { name: '测试-普通公司管理员新建（演示）', startDate: '2026-07-01' },
+        });
+        expect(secondAdminCreate.statusCode).toBe(201);
+        expect(secondAdminCreate.json()).toMatchObject({ status: 'in_progress' });
         const secondAdminPatch = await ctx.app.inject({
           method: 'PATCH',
           url: projectPath(createdLargeId),
@@ -1685,14 +1699,22 @@ describe('F-33 公司项目管理接口', () => {
 
         // 权限双向：非管理员详情无 cost 键；特殊/普通/只读/外部写费用 403；未登录 401。
         for (const token of [plainToken, readonlyToken, specialToken]) {
-          const detail = await getDetail(token, tenantAId, projectPendingId);
+          const detail = await getDetail(token, tenantAId, projectAlphaId);
           expect(detail.statusCode).toBe(200);
           expect(detail.json()).not.toHaveProperty('cost');
         }
         for (const token of [plainToken, readonlyToken, specialToken, externalToken]) {
+          const create = await ctx.app.inject({
+            method: 'POST',
+            url: '/company/projects',
+            headers: auth(token, tenantAId),
+            payload: { name: '测试-非管理员禁止新建（演示）', startDate: '2026-07-01' },
+          });
+          expect(create.statusCode).toBe(403);
+          expect(create.json()).toMatchObject({ code: 'FORBIDDEN' });
           const denied = await ctx.app.inject({
             method: 'PATCH',
-            url: projectPath(projectPendingId),
+            url: projectPath(projectAlphaId),
             headers: auth(token, tenantAId),
             payload: { cost: 1 },
           });
@@ -1701,7 +1723,7 @@ describe('F-33 公司项目管理接口', () => {
         }
         const unauthenticated = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers: { 'x-tenant-id': tenantAId },
           payload: { cost: 1 },
         });
@@ -1711,7 +1733,7 @@ describe('F-33 公司项目管理接口', () => {
         // 他公司项目 404；用别家租户头 403。
         const crossTenant = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers: auth(adminBToken, tenantBId),
           payload: { cost: 1 },
         });
@@ -1719,12 +1741,12 @@ describe('F-33 公司项目管理接口', () => {
         expect(crossTenant.json()).toMatchObject({ code: 'PROJECT_NOT_FOUND' });
         const wrongTenant = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers: auth(ctx.fixture.adminAToken, tenantBId),
           payload: { cost: 1 },
         });
         expect(wrongTenant.statusCode).toBe(403);
-        expect(await storedCost(projectPendingId)).toBe('0.00');
+        expect(await storedCost(projectAlphaId)).toBe('0.00');
 
         // 停用用户已发令牌立即 401，费用不变。
         const plainUser = await ctx.db.query<{ user_id: string }>(
@@ -1736,13 +1758,13 @@ describe('F-33 公司项目管理接口', () => {
         await setUserActive(ctx.db, plainUserId, false);
         const stopped = await ctx.app.inject({
           method: 'PATCH',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers: auth(plainToken, tenantAId),
           payload: { cost: 1 },
         });
         expect(stopped.statusCode).toBe(401);
         expect(stopped.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
-        expect(await storedCost(projectPendingId)).toBe('0.00');
+        expect(await storedCost(projectAlphaId)).toBe('0.00');
       } finally {
         await ctx.close();
       }
@@ -1754,7 +1776,7 @@ describe('F-33 公司项目管理接口', () => {
         const {
           tenantAId,
           tenantBId,
-          projectPendingId,
+          projectAlphaId,
           projectInProgressId,
           projectClosedId,
           tenantBProjectId,
@@ -1819,41 +1841,41 @@ describe('F-33 公司项目管理接口', () => {
           });
 
         // 主管理员与非主管理员都可见本公司全部项目。
-        expect((await getDetail(adminAToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(adminAToken, tenantAId, projectAlphaId)).statusCode).toBe(200);
         expect((await getDetail(secondAdminToken, tenantAId, projectInProgressId)).statusCode).toBe(200);
         expect((await getDetail(secondAdminToken, tenantAId, projectClosedId)).statusCode).toBe(200);
 
         // 特殊、普通、只读只见自己所属项目，非所属 404。
         expect((await getDetail(specialToken, tenantAId, projectInProgressId)).statusCode).toBe(200);
-        const specialDenied = await getDetail(specialToken, tenantAId, projectPendingId);
+        const specialDenied = await getDetail(specialToken, tenantAId, projectAlphaId);
         expect(specialDenied.statusCode).toBe(404);
         expect(specialDenied.json()).toMatchObject({ code: 'PROJECT_NOT_FOUND' });
 
-        expect((await getDetail(plainToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(plainToken, tenantAId, projectAlphaId)).statusCode).toBe(200);
         expect((await getDetail(plainToken, tenantAId, projectInProgressId)).statusCode).toBe(404);
-        expect((await getDetail(readonlyToken, tenantAId, projectPendingId)).statusCode).toBe(200);
+        expect((await getDetail(readonlyToken, tenantAId, projectAlphaId)).statusCode).toBe(200);
         expect((await getDetail(readonlyToken, tenantAId, projectClosedId)).statusCode).toBe(404);
 
         // 不存在、他公司项目一律 404。
         expect((await getDetail(adminAToken, tenantAId, randomUUID())).statusCode).toBe(404);
         expect((await getDetail(adminAToken, tenantAId, tenantBProjectId)).statusCode).toBe(404);
-        expect((await getDetail(adminBToken, tenantBId, projectPendingId)).statusCode).toBe(404);
+        expect((await getDetail(adminBToken, tenantBId, projectAlphaId)).statusCode).toBe(404);
 
         // 用别家租户头访问本公司项目：403。
-        expect((await getDetail(adminAToken, tenantBId, projectPendingId)).statusCode).toBe(403);
+        expect((await getDetail(adminAToken, tenantBId, projectAlphaId)).statusCode).toBe(403);
 
         // 外部单位账号、未登录。
-        const external = await getDetail(externalToken, tenantAId, projectPendingId);
+        const external = await getDetail(externalToken, tenantAId, projectAlphaId);
         expect(external.statusCode).toBe(403);
         expect(external.json()).toMatchObject({ code: 'FORBIDDEN' });
 
-        const unauthenticated = await getDetail(null, tenantAId, projectPendingId);
+        const unauthenticated = await getDetail(null, tenantAId, projectAlphaId);
         expect(unauthenticated.statusCode).toBe(401);
         expect(unauthenticated.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
 
         // 停用用户已发令牌立即 401。
         await setUserActive(ctx.db, secondAdminUser.id, false);
-        const stopped = await getDetail(secondAdminToken, tenantAId, projectPendingId);
+        const stopped = await getDetail(secondAdminToken, tenantAId, projectAlphaId);
         expect(stopped.statusCode).toBe(401);
         expect(stopped.json()).toMatchObject({ code: 'UNAUTHENTICATED' });
       } finally {
@@ -1864,14 +1886,14 @@ describe('F-33 公司项目管理接口', () => {
     it('验收13：列表与详情的 canClose/canDelete 随角色与项目状态变化', async () => {
       const ctx = await setup(config, 'capabilities');
       try {
-        const { tenantAId, adminAToken, readonlyToken, projectPendingId, projectInProgressId, projectClosedId } =
+        const { tenantAId, adminAToken, readonlyToken, projectAlphaId, projectInProgressId, projectClosedId } =
           ctx.fixture;
 
         const adminList = await listBody(ctx.app, adminAToken, tenantAId, '?page=1&pageSize=50');
         const adminItems = new Map(adminList.items.map((item) => [item.id as string, item]));
-        expect(adminItems.get(projectPendingId)).toMatchObject({
-          status: 'pending_approval',
-          canClose: false,
+        expect(adminItems.get(projectAlphaId)).toMatchObject({
+          status: 'in_progress',
+          canClose: true,
           canDelete: false,
         });
         expect(adminItems.get(projectInProgressId)).toMatchObject({
@@ -1917,7 +1939,7 @@ describe('F-33 公司项目管理接口', () => {
         );
         const readonlyDetail = await ctx.app.inject({
           method: 'GET',
-          url: projectPath(projectPendingId),
+          url: projectPath(projectAlphaId),
           headers: auth(readonlyToken, tenantAId),
         });
         expect(readonlyDetail.statusCode).toBe(200);
@@ -1937,7 +1959,7 @@ describe('F-33 公司项目管理接口', () => {
           tenantAId,
           tenantBId,
           adminAToken,
-          projectPendingId,
+          projectClosedId,
           projectInProgressId,
           tenantBProjectId,
         } = ctx.fixture;
@@ -1945,7 +1967,7 @@ describe('F-33 公司项目管理接口', () => {
           method: 'POST',
           url: '/company/projects/batch-close',
           headers: auth(adminAToken, tenantAId),
-          payload: { ids: [projectInProgressId, projectPendingId, tenantBProjectId] },
+          payload: { ids: [projectInProgressId, projectClosedId, tenantBProjectId] },
         });
         expect(response.statusCode).toBe(200);
         const body = response.json<{
@@ -1956,7 +1978,7 @@ describe('F-33 公司项目管理接口', () => {
           ok: true,
           status: 'closing',
         });
-        expect(body.results.find((item) => item.id === projectPendingId)).toMatchObject({
+        expect(body.results.find((item) => item.id === projectClosedId)).toMatchObject({
           ok: false,
           code: 'TRANSITION_NOT_ALLOWED',
         });
@@ -1969,12 +1991,12 @@ describe('F-33 公司项目管理接口', () => {
         expect(
           (await findProjectById(ctx.db, tScope(tenantAId), projectInProgressId))?.status,
         ).toBe('closing');
-        expect((await findProjectById(ctx.db, tScope(tenantAId), projectPendingId))?.status).toBe(
-          'pending_approval',
+        expect((await findProjectById(ctx.db, tScope(tenantAId), projectClosedId))?.status).toBe(
+          'closed',
         );
         // 他公司项目不受本租户批量操作影响。
         expect((await findProjectById(ctx.db, tScope(tenantBId), tenantBProjectId))?.status).toBe(
-          'pending_approval',
+          'in_progress',
         );
       } finally {
         await ctx.close();

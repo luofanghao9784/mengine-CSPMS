@@ -1,0 +1,31 @@
+<root-portal wx:if="{{toasts.length}}">
+  <view class="ly-portal ly-toaster {{raised ? 'raised' : ''}} {{typing ? 'typing' : ''}}" role="region" aria-label="通知" aria-live="polite">
+    <view wx:for="{{toasts}}" wx:key="id" role="status"
+      class="ly-toast {{item.tone}} {{item.description ? 'two-line' : ''}} {{item.leaving ? 'leaving' : ''}}">
+      <view wx:if="{{item.tone !== 'neutral'}}" class="ly-toast__icon" aria-hidden="true">
+        <view wx:if="{{item.tone === 'success'}}" class="check-mark"/>
+        <text wx:else>!</text>
+      </view>
+      <view class="ly-toast__text">
+        <view>{{item.message}}</view>
+        <view wx:if="{{item.description}}" class="ly-toast__detail">{{item.description}}</view>
+      </view>
+    </view>
+  </view>
+</root-portal>
+<root-portal wx:if="{{open}}">
+  <view class="ly-portal">
+    <view class="ly-backdrop">
+      <view class="scrim" catchtap="cancel" catchtouchmove="preventScroll"/>
+      <view class="ly-alert" role="alertdialog" aria-modal="true" aria-label="{{title}}">
+        <view wx:if="{{danger}}" class="ly-alert__icon" aria-hidden="true">!</view>
+        <view class="ly-alert__title">{{title}}</view>
+        <scroll-view wx:if="{{content}}" class="ly-alert__body" scroll-y>{{content}}</scroll-view>
+        <view class="ly-alert__actions">
+          <button class="ly-btn {{danger ? 'danger-text' : ''}}" bindtap="accept">{{confirmText}}</button>
+          <button class="ly-btn secondary" bindtap="cancel">{{cancelText}}</button>
+        </view>
+      </view>
+    </view>
+  </view>
+</root-portal>

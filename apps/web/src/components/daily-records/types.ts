@@ -1,6 +1,8 @@
+import { type Formatting } from "@/components/daily-records/rich-field"
 import type { DailyRecordStatus } from "./catalog"
 
 export interface DailyRecordItem {
+  formatting?: Formatting
   readonly id: string
   readonly groupCode: string
   readonly subType: string
@@ -35,6 +37,7 @@ export type NoticeContactFormKind = "contact_form" | "notice"
 export type NoticeContactFormApprovalStatus = "pending" | "approved" | "rejected"
 
 export interface NoticeContactFormValues {
+  formatting?: Formatting
   readonly processingTime: string
   readonly recipient: string | null
   readonly cc: string | null
@@ -87,6 +90,7 @@ export interface DailyRecordsListParams {
   readonly from?: string
   readonly to?: string
   readonly status?: DailyRecordStatus
+  readonly view?: "reported" | "mineReturned"
   readonly page: number
   readonly pageSize: number
 }
@@ -94,6 +98,8 @@ export interface DailyRecordsListParams {
 export type DailyRecordAction = "draft" | "submit"
 
 export interface DailyRecordWriteInput {
+  readonly expectedUpdatedAt?: string
+  formatting?: Formatting
   readonly groupCode: string
   readonly subType: string
   readonly recordDate: string

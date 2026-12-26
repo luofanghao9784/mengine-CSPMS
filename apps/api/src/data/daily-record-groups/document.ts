@@ -25,6 +25,7 @@ const contactSheetSchema = z
     subject: textField(),
     content: longTextField(),
     notes: optionalTextField(),
+    replyRequired: booleanField({ optional: true }),
     replied: booleanField(),
     replyStatus: optionalTextField(),
   })
@@ -32,6 +33,7 @@ const contactSheetSchema = z
 
 const designChangeSchema = z
   .object({
+    amount: decimalField().optional(),
     issuer: textField(),
     recipient: textField(),
     subject: textField(),

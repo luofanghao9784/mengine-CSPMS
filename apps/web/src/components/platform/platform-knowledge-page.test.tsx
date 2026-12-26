@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -108,15 +109,15 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
       expect(screen.getByRole("button", { name: new RegExp(`^${folder.name}`) })).toBeInTheDocument()
     }
 
-    const row = (await screen.findByText("演示-平台国标（测试）")).closest("tr")
+    const row = (await screen.findByText("演示-平台国标（测试）")).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     const headers = within(screen.getByRole("table"))
       .getAllByRole("columnheader")
       .map((item) => item.textContent)
-    expect(headers).toEqual(["ID", "文件名", "上传人员", "上传时间", "下载量", "文件类型", "原件", "操作"])
+    expect(headers).toEqual(["文件名", "文件类型", "上传人员", "上传时间", "下载量", "操作"])
 
     const cells = within(row as HTMLElement)
-    expect(cells.getByText("11111111-2222-4333-8444-555555555555")).toBeInTheDocument()
+    expect(cells.queryByText("11111111-2222-4333-8444-555555555555")).not.toBeInTheDocument()
     expect(cells.getByText("测试-平台管理员（演示）")).toBeInTheDocument()
     expect(cells.getByText("2026-03-01 10:00")).toBeInTheDocument()
     expect(cells.getByText("0")).toBeInTheDocument()
@@ -127,28 +128,28 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     Object.defineProperty(URL, "createObjectURL", { value: createObjectUrl, configurable: true })
     Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectUrl, configurable: true })
 
-    fireEvent.click(cells.getByRole("button", { name: "下载 演示-平台国标（测试）" }))
+    fireEvent.click(openActions(cells).getByRole("button", { name: "下载 演示-平台国标（测试）" }))
     await waitFor(() => expect(harness.download).toHaveBeenCalledWith("11111111-2222-4333-8444-555555555555"))
     expect(createObjectUrl).toHaveBeenCalledTimes(1)
 
-    const refreshedRow = (await screen.findByText("演示-平台国标（测试）")).closest("tr")
+    const refreshedRow = (await screen.findByText("演示-平台国标（测试）")).closest<HTMLElement>('[role="row"]')
     expect(refreshedRow).not.toBeNull()
     fireEvent.click(
-      within(refreshedRow as HTMLElement).getByRole("button", { name: "查看 演示-平台国标（测试）" }),
+      openActions(within(refreshedRow as HTMLElement)).getByRole("button", { name: "查看 演示-平台国标（测试）" }),
     )
     const detail = await screen.findByRole("dialog", { name: "文件查看" })
     expect(within(detail).getByText("普通")).toBeInTheDocument()
     expect(harness.detail).toHaveBeenCalledWith("11111111-2222-4333-8444-555555555555")
-    fireEvent.click(within(detail).getByRole("button", { name: "预览文件" }))
+    fireEvent.click(openActions(within(detail)).getByRole("button", { name: "预览文件" }))
     await waitFor(() => expect(harness.preview).toHaveBeenCalledWith("11111111-2222-4333-8444-555555555555"))
     const user = userEvent.setup()
-    await user.click(within(detail).getByRole("button", { name: "Close" }))
+    await user.click(within(detail).getByRole("button", { name: "关闭面板" }))
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "文件查看" })).not.toBeInTheDocument())
 
-    const deleteRow = (await screen.findByText("演示-平台国标（测试）")).closest("tr")
+    const deleteRow = (await screen.findByText("演示-平台国标（测试）")).closest<HTMLElement>('[role="row"]')
     expect(deleteRow).not.toBeNull()
     fireEvent.click(
-      within(deleteRow as HTMLElement).getByRole("button", { name: "删除 演示-平台国标（测试）" }),
+      openActions(within(deleteRow as HTMLElement)).getByRole("button", { name: "删除 演示-平台国标（测试）" }),
     )
     expect(await screen.findByText("确定删除文件「演示-平台国标（测试）」吗？")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "确定删除" }))
@@ -158,7 +159,7 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     await waitFor(() => expect(harness.remove).not.toHaveBeenCalled())
 
     fireEvent.click(
-      within((await screen.findByText("演示-平台国标（测试）")).closest("tr") as HTMLElement).getByRole(
+      openActions(within((await screen.findByText("演示-平台国标（测试）")).closest<HTMLElement>('[role="row"]') as HTMLElement)).getByRole(
         "button",
         { name: "删除 演示-平台国标（测试）" },
       ),
@@ -173,11 +174,11 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     await screen.findByRole("button", { name: /^平台知识库（国标）/ })
 
     const timeForm = screen.getByRole("form", { name: "平台知识库查询" })
-    const searchForm = screen.getByRole("form", { name: "平台知识库文件名搜索" })
+    expect(screen.queryByRole("form", { name: "平台知识库文件名搜索" })).not.toBeInTheDocument()
     fireEvent.change(within(timeForm).getByLabelText("开始日期"), { target: { value: "2026-03-01" } })
     fireEvent.change(within(timeForm).getByLabelText("结束日期"), { target: { value: "2026-03-02" } })
-    fireEvent.change(within(searchForm).getByLabelText("文件名"), { target: { value: "国标" } })
-    fireEvent.click(within(searchForm).getByRole("button", { name: "搜索" }))
+    fireEvent.change(within(timeForm).getByLabelText("文件名"), { target: { value: "国标" } })
+    fireEvent.click(within(timeForm).getByRole("button", { name: "查询" }))
 
     await waitFor(() => {
       expect(harness.listFiles).toHaveBeenLastCalledWith(
@@ -215,9 +216,8 @@ describe("PlatformKnowledgePage 平台知识管理库", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
-    expect(dialog).toHaveTextContent(
-      "上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。",
-    )
+    expect(within(dialog).getByText("每次上传一个文件，上传时间由系统记录。")).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/前端|后端/)
     const fileInput = within(dialog).getByLabelText("文件")
     expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
     expect(within(dialog).getByLabelText("文件名")).toBeInTheDocument()

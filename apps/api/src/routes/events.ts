@@ -21,6 +21,7 @@ import {
   listProjectEvents,
   updateProjectEventType,
 } from '../data/events.ts';
+import { assignNotice, listRecipients, RectificationError, submitRectification } from '../data/rectifications.ts';
 import { findUserById } from '../data/users.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -45,6 +46,7 @@ const listQuerySchema = z
       .string()
       .refine(isIsoDate, '日期须为合法的 YYYY-MM-DD')
       .optional(),
+    noticeId: z.string().uuid().optional(),
     filter: z.enum(PROJECT_EVENT_FILTERS).default('all'),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
@@ -58,6 +60,7 @@ const typeBodySchema = z
 const handleBodySchema = z
   .object({
     conclusion: z.string().trim().max(2000),
+    replyId: z.string().uuid().optional(),
     passed: z.boolean().optional(),
     draft: z.boolean(),
   })
@@ -73,6 +76,8 @@ const handleBodySchema = z
   });
 
 export interface EventRoutesDeps {
+  readonly fileStorageDir: string;
+  readonly fileMaxBytes: number;
   readonly db: Db | null;
   readonly logger: AppLogger;
 }
@@ -138,6 +143,11 @@ function handleEventError(
   reply: FastifyReply,
   requestId: string,
 ): boolean {
+  if (error instanceof RectificationError) {
+    const code = error.status === 403 ? ERROR_CODES.forbidden : ERROR_CODES.invalidRequest;
+    sendError(reply, requestId, error.status, code, error.message);
+    return true;
+  }
   if (!(error instanceof EventError)) {
     return false;
   }
@@ -199,6 +209,7 @@ export function registerEventRoutes(app: FastifyInstance, deps: EventRoutesDeps)
         listProjectEvents(db, context.scope, {
           ...(query.date === undefined ? {} : { date: query.date }),
           filter: query.filter,
+          ...(query.noticeId ? { noticeId: query.noticeId } : {}),
           page: query.page,
           pageSize: query.pageSize,
         }));
@@ -230,7 +241,9 @@ export function registerEventRoutes(app: FastifyInstance, deps: EventRoutesDeps)
         const event = await findProjectEventById(db, context.scope, params.id);
         if (event === null) return null;
         const user = await findUserById(db, context.userId);
-        return { event, currentUserName: user?.displayName ?? '' };
+        const recipients = event.sourceKind === 'notice' && !event.contractor && event.status !== 1
+          && request.access?.permissions.includes('project.event.manage') ? await listRecipients(db, context.scope) : [];
+        return { event, recipients, currentUserName: user?.displayName ?? '' };
       });
       if (result === undefined) return;
       if (result === null) {
@@ -240,6 +253,7 @@ export function registerEventRoutes(app: FastifyInstance, deps: EventRoutesDeps)
       reply.type('application/json; charset=utf-8').send({
         ...result.event,
         currentUserName: result.currentUserName,
+        recipients: result.recipients,
       });
     },
   );
@@ -291,11 +305,41 @@ export function registerEventRoutes(app: FastifyInstance, deps: EventRoutesDeps)
           conclusion: body.conclusion,
           ...(body.passed === undefined ? {} : { passed: body.passed }),
           draft: body.draft,
+          ...(body.replyId ? { replyId: body.replyId } : {}),
           actorUserId: context.userId,
+          storageDir: deps.fileStorageDir,
+          maxBytes: deps.fileMaxBytes,
         }));
       if (result === undefined) return;
 
       reply.type('application/json; charset=utf-8').send(result);
     },
   );
+
+  app.post('/projects/:pid/events/:id/assign', {
+    config: { access: { permission: 'project.event.manage', scope: 'project', projectParam: 'pid' } },
+  }, async (request, reply) => {
+    const params = parseOrReply(eventParamSchema, request.params, reply, request.id);
+    const body = parseOrReply(z.object({
+      contractorId: z.string().uuid(), dueDate: z.string().refine(isIsoDate),
+    }).strict(), request.body, reply, request.id);
+    const context = requestContextOf(request, reply);
+    if (!params || !body || !context) return;
+    return runWithDb(request, reply, (db) =>
+      assignNotice(db, context.scope, params.id, context.userId, body.contractorId, body.dueDate));
+  });
+
+  // 仅凭首页权限不能回复，仓储在事务内再次核实账号与派单单位的关系。
+  app.post('/projects/:pid/rectifications/:id/reply', {
+    config: { access: { permission: 'project.home.view', scope: 'project', projectParam: 'pid' } },
+  }, async (request, reply) => {
+    const params = parseOrReply(eventParamSchema, request.params, reply, request.id);
+    const body = parseOrReply(z.object({ content: z.string().trim().min(1).max(2000) }).strict(),
+      request.body, reply, request.id);
+    const context = requestContextOf(request, reply);
+    if (!params || !body || !context) return;
+    return runWithDb(request, reply, (db) => submitRectification(db, context.scope, params.id, body.content, {
+      actorUserId: context.userId, storageDir: deps.fileStorageDir, maxBytes: deps.fileMaxBytes,
+    }));
+  });
 }

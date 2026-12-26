@@ -1,4 +1,5 @@
 import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
+import { WORKER_ON_SITE } from './construction-workers.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import type { PartyListItem, PartyRecord, PartyType } from './types.ts';
@@ -24,6 +25,7 @@ interface PartyListRow extends PartyRow {
   project_ids: string[] | null;
   project_count: number;
   worker_count: number;
+  on_site_count: number;
   account_status: 'opened' | 'unopened';
 }
 
@@ -97,6 +99,8 @@ function partyListColumns(hasRegionCodes: boolean): string {
     SELECT count(*)::int FROM construction_workers cw
     WHERE cw.tenant_id = p.tenant_id AND cw.party_id = p.id
   ), 0) AS worker_count,
+  (SELECT count(*)::int FROM construction_workers w
+   WHERE w.tenant_id = p.tenant_id AND w.party_id = p.id AND ${WORKER_ON_SITE}) AS on_site_count,
   CASE WHEN EXISTS (
     SELECT 1 FROM tenant_members tm
     WHERE tm.tenant_id = p.tenant_id AND tm.party_id = p.id
@@ -128,6 +132,7 @@ function toPartyListItem(row: PartyListRow): PartyListItem {
     projectIds: row.project_ids ?? [],
     projectCount: row.project_count,
     workerCount: row.worker_count,
+    onSiteCount: row.on_site_count,
     accountStatus: row.account_status,
   };
 }

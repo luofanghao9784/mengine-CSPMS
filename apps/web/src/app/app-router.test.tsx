@@ -56,25 +56,23 @@ function demoOverviewResult(overrides: DemoOverviewOverrides = {}): ApiResult<Co
         id: overrides.tenantId ?? "demo-tenant-01",
         name: overrides.tenantName ?? "测试-监理公司（演示）",
       },
-      counts: { negotiating: 1, inProgress: 1, closing: 0, total: 2 },
+      counts: { inProgress: 2, closing: 0, total: 2 },
       trend: {
         points: [
           {
             date: "2026-07-01",
-            negotiating: 0,
             inProgress: 1,
             closing: 0,
             total: 1,
           },
           {
             date: "2026-07-08",
-            negotiating: 1,
-            inProgress: 1,
+            inProgress: 2,
             closing: 0,
             total: 2,
           },
         ],
-        delta: { negotiating: 1, inProgress: 0, closing: 0, total: 1 },
+        delta: { inProgress: 1, closing: 0, total: 1 },
       },
       projects: [
         {
@@ -93,6 +91,7 @@ function demoOverviewResult(overrides: DemoOverviewOverrides = {}): ApiResult<Co
           positions: [{ position: "chief_supervisor", displayName: "测试-总监（演示）" }],
           partyCount: 1,
           pendingMetrics: [...OVERVIEW_METRIC_KEYS],
+          recordTotal: 0,
           siteLocation: null,
           constructionProgress: null,
           investmentProgress: null,
@@ -102,8 +101,8 @@ function demoOverviewResult(overrides: DemoOverviewOverrides = {}): ApiResult<Co
             count: 0,
             trend: Array.from({ length: 12 }, () => 0),
           },
-          supervisionLog: null,
-          safetyLog: null,
+          supervisionLog: 0,
+          safetyLog: 0,
           contractAmount: null,
           supervisionFeeProgress:
             overrides.supervisionFeeProgress === undefined
@@ -494,11 +493,8 @@ const platformPartyRoutes = [
   { path: "/platform/build/accounts", label: "施工单位", type: "contractor" },
 ]
 
-const noopLoginSuccess = () => {}
-
 function SessionRoutedApp({ initialPathname }: { readonly initialPathname: string }) {
-  const callbacks = useMemo(() => ({ onLoginSuccess: noopLoginSuccess }), [])
-  const accessSource = useSessionAccessSource(callbacks)
+  const accessSource = useSessionAccessSource()
   return <AppRouter accessSource={accessSource} initialPathname={initialPathname} />
 }
 
@@ -776,10 +772,12 @@ describe("匿名访问来源", () => {
 })
 
 describe("unknown 访问来源", () => {
-  it("受保护路径显示骨架而不是 403", () => {
-    window.history.pushState({}, "", "/company/overview")
-    render(<AppRouter accessSource={unknownAccessSource} initialPathname="/company/overview" />)
+  it.each(["/company/overview", "/company/members", "/platform/projects", "/projects/demo-001/records"])("恢复会话时 %s 仅显示加载标志", (path) => {
+    window.history.pushState({}, "", path)
+    render(<AppRouter accessSource={unknownAccessSource} initialPathname={path} />)
     expect(document.querySelector('[aria-busy="true"]')).toBeTruthy()
+    expect(screen.getByRole("status", { name: "加载中" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="table-skeleton"], .ly-skeleton')).toBeNull()
     expect(screen.queryByText("403")).not.toBeInTheDocument()
   })
 })
@@ -787,7 +785,7 @@ describe("unknown 访问来源", () => {
 describe("公司管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
 
-  it("深链公司成员页渲染成员管理页面", () => {
+  it("深链公司成员页渲染成员管理页面", async () => {
     window.history.pushState({}, "", "/company/members")
     render(
       <AppRouter
@@ -796,11 +794,11 @@ describe("公司管理员（演示）", () => {
         companyMembersApi={demoMembersApi()}
       />,
     )
-    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
     expect(screen.getByLabelText("员工姓名")).toBeInTheDocument()
   })
 
-  it("侧栏 6 项可见", () => {
+  it("侧栏 8 项可见", () => {
     window.history.pushState({}, "", "/company/overview")
     render(
       <AppRouter
@@ -810,7 +808,7 @@ describe("公司管理员（演示）", () => {
       />,
     )
     const links = within(rail()).getAllByRole("link")
-    expect(links).toHaveLength(6)
+    expect(links).toHaveLength(8)
   })
 
   it("顶栏面包屑取页面配置标题，角色徽标取当前公司真实角色", async () => {
@@ -842,7 +840,8 @@ describe("公司管理员（演示）", () => {
       expect(window.location.pathname).toBe("/company/overview")
     })
     expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
-    expect(within(screen.getByRole("main")).getByText("测试-监理公司（演示）")).toBeInTheDocument()
+    expect(within(rail()).getByRole("button", { name: "当前公司：测试-监理公司（演示），切换公司" })).toBeInTheDocument()
+    expect(within(screen.getByRole("main")).queryByText("测试-监理公司（演示）")).not.toBeInTheDocument()
   })
 
   it("同路径切换公司：卡片、监理费进度款与编辑入口一起切换", async () => {
@@ -879,29 +878,29 @@ describe("公司管理员（演示）", () => {
     )
 
     expect(await screen.findByText("测试-甲公司项目（演示）")).toBeInTheDocument()
-    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("¥1,234,567.50")).toBeInTheDocument()
     expect(screen.getByText("点击修改")).toBeInTheDocument()
 
     // 甲 → 乙：路径仍是 /company/overview。
-    await user.click(within(rail()).getByRole("button", { name: "测试-监理公司（演示）" }))
+    await user.click(within(rail()).getByRole("button", { name: "当前公司：测试-监理公司（演示），切换公司" }))
     await user.click(await screen.findByRole("option", { name: "测试-第二公司（演示）" }))
 
     expect(await screen.findByText("测试-乙公司项目（演示）")).toBeInTheDocument()
     expect(window.location.pathname).toBe("/company/overview")
     expect(screen.queryByText("测试-甲公司项目（演示）")).not.toBeInTheDocument()
-    expect(screen.getByText("7,654,321.5")).toBeInTheDocument()
+    expect(screen.getByText("¥7,654,321.50")).toBeInTheDocument()
     // 乙公司没有 company.project.manage：数据与权限必须同时切到乙。
     expect(screen.queryByText("点击修改")).not.toBeInTheDocument()
     expect(list).toHaveBeenCalledTimes(2)
 
     // 再切回甲：反向用例，编辑入口随甲公司的权限恢复。
-    await user.click(within(rail()).getByRole("button", { name: "测试-第二公司（演示）" }))
+    await user.click(within(rail()).getByRole("button", { name: "当前公司：测试-第二公司（演示），切换公司" }))
     await user.click(await screen.findByRole("option", { name: "测试-监理公司（演示）" }))
 
     expect(await screen.findByText("测试-甲公司项目（演示）")).toBeInTheDocument()
     expect(window.location.pathname).toBe("/company/overview")
     expect(screen.queryByText("测试-乙公司项目（演示）")).not.toBeInTheDocument()
-    expect(screen.getByText("1,234,567.5")).toBeInTheDocument()
+    expect(screen.getByText("¥1,234,567.50")).toBeInTheDocument()
     expect(screen.getByText("点击修改")).toBeInTheDocument()
     expect(list).toHaveBeenCalledTimes(3)
   })
@@ -910,7 +909,21 @@ describe("公司管理员（演示）", () => {
 describe("平台管理员（演示）", () => {
   const source = createDemoAccessSource(DEMO_PLATFORM_ADMIN)
 
-  it("用户信息统计页渲染立达 1:1 平台导航，并复用公司级品牌壳与 248 侧栏", async () => {
+  it("平台侧栏收敛为六个入口，概览可下钻，用户统计和三级主管部门保留在用户与组织", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/platform/home/overview")) {
+        return jsonResponse({
+          asOf: "2026-03-05 10:00", page: 1, pageSize: 5, companies: 2, projects: 3, review: 1, overdue: 1, missing: 0, pending: 1,
+          customerTotal: 2,
+          usage: { active: 1, projects: 2, users: 4, new: 2, activated: 1, open: 1, review: 0, unactivated: 1 },
+          overdueAmount: "200.10", trend: [{ month: "2026-03", approved: "0", net: "0" }], customers: [],
+        })
+      }
+      return jsonResponse({ items: [], total: 0, page: 1, pageSize: 10 })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    setToken("test-platform-overview", false)
+    const user = userEvent.setup()
     window.history.pushState({}, "", "/platform/home/users")
     render(
       <AppRouter
@@ -920,25 +933,47 @@ describe("平台管理员（演示）", () => {
       />,
     )
 
-    expect(screen.getByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "平台概览" })).toBeInTheDocument()
     const links = within(rail()).getAllByRole("link")
-    expect(links).toHaveLength(14)
-    expect(within(rail()).getByRole("link", { name: "用户信息统计" })).toHaveAttribute(
+    expect(links.map((link) => link.textContent)).toEqual([
+      "平台概览", "监理公司", "用户与组织", "收费概览", "项目收费", "知识库",
+    ])
+    expect(within(rail()).queryByRole("link", { name: "新增项目申请" })).not.toBeInTheDocument()
+    const approvalLinks = links
+      .map((link) => link.getAttribute("href"))
+      .filter((href) => href?.startsWith("/platform/approvals/"))
+    expect(approvalLinks).toEqual([])
+    expect(within(rail()).queryByText("待审核项目")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "通知" })).not.toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "项目收费" })).toHaveAttribute("href", "/platform/projects")
+    expect(within(rail()).getByRole("link", { name: "平台概览" })).toHaveAttribute(
       "href",
       "/platform/home/users",
     )
-    expect(within(rail()).getByRole("link", { name: "省级账号管理" })).toHaveAttribute(
-      "href",
-      "/platform/authority/province",
-    )
-    expect(within(rail()).getByRole("link", { name: "市级账号管理" })).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "区级账号管理" })).toBeInTheDocument()
-    expect(within(rail()).getByText("梦擎监理管理系统")).toBeInTheDocument()
-    expect(within(rail()).getByText("Mengine CSPMS")).toBeInTheDocument()
-    expect(rail().style.width).toBe("248px")
-    expect(document.querySelector('[data-slot="shell-brand-zh"]')).not.toBeNull()
-    expect(document.querySelector('[data-slot="shell-brand-en"]')).not.toBeNull()
-    expect(await screen.findByText("总平台账号")).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "用户与组织" })).toHaveAttribute("href", "/platform/users")
+    expect(await screen.findByText("¥200.10")).toBeInTheDocument()
+    expect(screen.getByText("新客激活率")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /待跟进客户/u }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("view=open"))).toBe(true))
+    await user.click(screen.getByRole("button", { name: /待核价项目/u }))
+    await waitFor(() => expect(window.location.search).toBe("?billing=review"))
+    await user.click(within(rail()).getByRole("link", { name: "用户与组织" }))
+    await user.click(await screen.findByRole("tab", { name: "主管部门" }))
+    expect(window.location.pathname).toBe("/platform/users/authority/province")
+    await user.click(await screen.findByLabelText("部门级别"))
+    for (const label of ["省级", "市级", "区级"]) {
+      expect(await screen.findByRole("option", { name: label })).toBeInTheDocument()
+    }
+    await user.click(screen.getByRole("option", { name: "区级" }))
+    expect(window.location.pathname).toBe("/platform/users/authority/district")
+    await user.click(screen.getByRole("tab", { name: "用户统计" }))
+    expect(await screen.findByRole("heading", { level: 2, name: "用户信息统计" })).toBeInTheDocument()
+    expect(within(rail()).getByText("岚云监理管理系统")).toBeInTheDocument()
+    expect(within(rail()).getByText("Lanyun CSPMS")).toBeInTheDocument()
+    expect(rail().style.width).toBe("232px")
+    expect(document.querySelector('.ly-brand__name > b')).not.toBeNull()
+    expect(document.querySelector('.ly-brand__name > small[data-latin]')).not.toBeNull()
+    expect(await screen.findByText("单位总数")).toBeInTheDocument()
   })
 
   it("价格统计页按平台门闸渲染项目价目列表", async () => {
@@ -951,11 +986,12 @@ describe("平台管理员（演示）", () => {
       />,
     )
 
-    expect(screen.getByRole("heading", { level: 2, name: "价格统计" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "价格统计" })).toBeInTheDocument()
     expect(
-      await screen.findByRole("columnheader", { name: "项目编号" }),
+      await screen.findByRole("columnheader", { name: "项目名称" }),
     ).toBeInTheDocument()
-    expect(await screen.findByText("P-01")).toBeInTheDocument()
+    expect(await screen.findByText("测试-监理项目甲（演示）")).toBeInTheDocument()
+    expect(screen.queryByText("P-01")).not.toBeInTheDocument()
   })
 
   it("/platform 与 /platform/home 重定向到 /platform/home/users", async () => {
@@ -1039,18 +1075,18 @@ describe("平台管理员（演示）", () => {
     }
   })
 
-  it("审批队列与全系统项目页按 section 渲染真实页面，不再走占位页", async () => {
-    window.history.pushState({}, "", "/platform/approvals/new-project")
-    const queueView = render(
-      <AppRouter accessSource={source} initialPathname="/platform/approvals/new-project" />,
-    )
-    expect(screen.getByRole("heading", { level: 2, name: "新增项目申请" })).toBeInTheDocument()
-    expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
-    queueView.unmount()
+  it.each(["new-project", "price-negotiation", "project-close"])("平台原有审批链接 %s 已下线", (queue) => {
+    const path = `/platform/approvals/${queue}`
+    window.history.pushState({}, "", path)
+    render(<AppRouter accessSource={source} initialPathname={path} />)
+    expect(screen.getByRole("heading", { level: 2, name: "页面不存在" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "审核" })).not.toBeInTheDocument()
+  })
 
+  it("平台项目链接打开项目收费", async () => {
     window.history.pushState({}, "", "/platform/projects")
     render(<AppRouter accessSource={source} initialPathname="/platform/projects" />)
-    expect(screen.getByRole("heading", { level: 2, name: "全系统项目管理" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "项目收费" })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
     await waitFor(() => {
       expect(window.location.pathname).toBe("/platform/projects")
@@ -1065,8 +1101,9 @@ describe("平台管理员（演示）", () => {
     render(<AppRouter accessSource={source} initialPathname={path} />)
 
     expect(window.location.pathname).toBe(path)
-    expect(within(rail()).getByRole("link", { name: `${label}账号设置` })).toHaveAttribute("href", path)
-    expect(screen.getByRole("heading", { level: 2, name: label })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "用户与组织" })).toHaveAttribute("href", path)
+    expect(await screen.findByRole("tab", { name: label })).toHaveAttribute("aria-selected", "true")
+    expect(await screen.findByRole("heading", { level: 2, name: label })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="platform-placeholder"]')).toBeNull()
     expect(await screen.findByText("暂无数据")).toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
@@ -1113,13 +1150,19 @@ describe("非平台用户访问平台分区", () => {
     }
   })
 
-  it("公司管理员深链 /platform/projects 与审批队列均为 403", () => {
+  it("公司管理员不能打开平台收费页，旧审批链接均为 404", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
-    for (const path of ["/platform/projects", "/platform/approvals/new-project"]) {
+    for (const [path, code] of [
+      ["/platform/projects", "403"],
+      ["/platform/approvals/new-project", "404"],
+      ["/platform/approvals/price-negotiation", "404"],
+      ["/platform/approvals/project-close", "404"],
+    ] as const) {
       window.history.pushState({}, "", path)
       const view = render(<AppRouter accessSource={source} initialPathname={path} />)
-      expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
-      expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
+      const name = code === "403" ? "没有访问权限" : "页面不存在"
+      expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument()
+      expect(document.querySelector(`[data-slot="error-page"][data-code="${code}"]`)).toBeTruthy()
       view.unmount()
     }
   })
@@ -1236,7 +1279,7 @@ describe("外部联系人（演示）", () => {
     render(<AppRouter accessSource={source} initialPathname="/projects/demo-pid-001/home" />)
     const links = within(rail()).getAllByRole("link")
     expect(links).toHaveLength(1)
-    expect(within(rail()).getByRole("link", { name: "项目首页" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "首页" })).toBeInTheDocument()
   })
 
   it("无 project.approval.view 时深链审批页为 403", () => {
@@ -1255,7 +1298,7 @@ describe("外部联系人（演示）", () => {
 })
 
 describe("双向权限：company.member.view", () => {
-  it("有权限：菜单链接可点且页面可进入", () => {
+  it("有权限：菜单链接可点且页面可进入", async () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/company/members")
     render(
@@ -1265,9 +1308,9 @@ describe("双向权限：company.member.view", () => {
         companyMembersApi={demoMembersApi()}
       />,
     )
-    const link = within(rail()).getByRole("link", { name: "公司成员" })
+    const link = within(rail()).getByRole("link", { name: "公司用户管理" })
     expect(link).toHaveAttribute("href", "/company/members")
-    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
     expect(screen.queryByRole("heading", { level: 2, name: "没有访问权限" })).not.toBeInTheDocument()
   })
 
@@ -1275,14 +1318,14 @@ describe("双向权限：company.member.view", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_USER)
     window.history.pushState({}, "", "/company/members")
     render(<AppRouter accessSource={source} initialPathname="/company/members" />)
-    expect(within(rail()).queryByRole("link", { name: "公司成员" })).not.toBeInTheDocument()
+    expect(within(rail()).queryByRole("link", { name: "公司用户管理" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
   })
 })
 
 describe("双向权限：project.approval.view", () => {
-  it("有权限：菜单可见且可进入审批页", () => {
+  it("有权限：菜单可见且可进入审批页", async () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/projects/demo-pid-001/approvals")
     render(
@@ -1294,8 +1337,8 @@ describe("双向权限：project.approval.view", () => {
     )
     const link = within(rail()).getByRole("link", { name: "总监审批" })
     expect(link).toHaveAttribute("href", "/projects/demo-pid-001/approvals")
-    expect(screen.getByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: "每日记录-批量审批" })).toHaveAttribute(
+    expect(await screen.findByRole("heading", { level: 2, name: "总监审批" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "每日记录审批" })).toHaveAttribute(
       "aria-selected",
       "true",
     )
@@ -1359,21 +1402,21 @@ describe("菜单导航与历史", () => {
     )
 
     expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-current", "page")
+    expect(within(rail()).getByRole("link", { name: "首页" })).toHaveAttribute("aria-current", "page")
 
-    await user.click(within(rail()).getByRole("link", { name: "公司成员" }))
+    await user.click(within(rail()).getByRole("link", { name: "公司用户管理" }))
 
     expect(window.location.pathname).toBe("/company/members")
-    expect(screen.getByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "公司成员" })).toHaveAttribute("aria-current", "page")
-    expect(within(rail()).getByRole("link", { name: "项目总览" })).not.toHaveAttribute("aria-current")
+    expect(await screen.findByRole("heading", { level: 2, name: "公司成员" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "公司用户管理" })).toHaveAttribute("aria-current", "page")
+    expect(within(rail()).getByRole("link", { name: "首页" })).not.toHaveAttribute("aria-current")
 
     window.history.back()
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
     expect(await screen.findByRole("heading", { level: 2, name: "项目总览" })).toBeInTheDocument()
-    expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute("aria-current", "page")
+    expect(within(rail()).getByRole("link", { name: "首页" })).toHaveAttribute("aria-current", "page")
   })
 })
 
@@ -1388,9 +1431,12 @@ describe("深链项目 records", () => {
         dailyRecordsApi={demoDailyRecordsApi()}
       />,
     )
-    expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     expect(screen.getByRole("tab", { name: "施工情况" })).toHaveAttribute("aria-selected", "true")
     expect(screen.getByRole("tab", { name: /巡视检查/u })).toBeInTheDocument()
+    await user.keyboard("{Escape}")
     expect(screen.getByRole("tab", { name: "施工环境情况" })).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
       "href",
@@ -1411,7 +1457,7 @@ describe("深链项目 records", () => {
         weeklyReportsApi={demoWeeklyReportsApi()}
       />,
     )
-    expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
 
     await user.click(screen.getByRole("link", { name: "监理周报" }))
 
@@ -1433,10 +1479,10 @@ describe("深链项目 records", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "监理周报" })).toBeInTheDocument()
     expect(within(rail()).getByRole("link", { name: "每日记录" })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("button", { name: "返回每日记录" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "写周报" })).not.toBeInTheDocument()
   })
 
-  it("有创建权限的成员看到添加记录按钮", async () => {
+  it("有创建权限的成员看到写周报按钮", async () => {
     const source = createDemoAccessSource({
       ...DEMO_COMPANY_ADMIN,
       projectPermissionsById: {
@@ -1458,7 +1504,48 @@ describe("深链项目 records", () => {
       />,
     )
     expect(await screen.findByRole("heading", { level: 2, name: "监理周报" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "写周报" })).toBeInTheDocument()
+  })
+
+  it("切回项目时同步办结和重启，待办查询失败时仍保持只读", async () => {
+    const path = "/projects/demo-pid-001/records/weekly"
+    const source = createDemoAccessSource({
+      ...DEMO_COMPANY_ADMIN,
+      projectPermissionsById: {
+        "demo-pid-001": ["project.home.view", "project.record.view", "project.record.create"],
+      },
+    })
+    let status = "closing"
+    const fetchTasks = vi.fn(async () => status === "offline"
+      ? jsonResponse({ code: "UNAVAILABLE", message: "测试-暂时不可用" }, 503)
+      : jsonResponse({ projectStatus: status, records: [] }))
+    vi.stubGlobal("fetch", fetchTasks)
+    setToken("test-project-status", false)
+    window.history.pushState({}, "", path)
+    render(<AppRouter accessSource={source} initialPathname={path} weeklyReportsApi={demoWeeklyReportsApi()} />)
+
+    const addButton = () => screen.queryByRole("button", { name: "写周报" })
+    const refresh = async (next: string) => {
+      status = next
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+    }
+    await screen.findByRole("button", { name: "项目待办 0 项" })
+    expect(addButton()).toBeInTheDocument()
+    await refresh("closed")
+    expect(screen.getByText(/当前项目仅可查阅记录/)).toBeInTheDocument()
+    expect(addButton()).not.toBeInTheDocument()
+    await refresh("offline")
+    expect(screen.getByRole("button", { name: "项目待办" })).toBeInTheDocument()
+    expect(addButton()).not.toBeInTheDocument()
+    await refresh("closed")
+    expect(screen.getByRole("button", { name: "项目待办 0 项" })).toBeInTheDocument()
+    expect(addButton()).not.toBeInTheDocument()
+    await refresh("in_progress")
+    expect(screen.queryByText(/当前项目仅可查阅记录/)).not.toBeInTheDocument()
+    expect(addButton()).toBeInTheDocument()
+    expect(window.location.pathname).toBe(path)
   })
 
   it("没有 record.view 的外部成员深链 403", () => {
@@ -1497,7 +1584,7 @@ describe("深链项目 records", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "监理月报" })).toBeInTheDocument()
     expect(within(rail()).getByRole("link", { name: "每日记录" })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("button", { name: "返回每日记录" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "写月报" })).not.toBeInTheDocument()
   })
 })
 
@@ -1518,7 +1605,7 @@ describe("深链项目 hazards", () => {
     ).toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "状态 1" })).toHaveTextContent("未进行")
     // 演示公司管理员只有 hazard.view，不应看到添加记录。
-    expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "新增危大工程" })).not.toBeInTheDocument()
   })
 })
 
@@ -1551,7 +1638,7 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     const source = createDemoAccessSource(DEMO_COMPANY_ADMIN)
     window.history.pushState({}, "", "/company/parties")
     render(<AppRouter accessSource={source} initialPathname="/company/parties" />)
-    expect(screen.getByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "主管部门" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "建设单位" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "施工单位" })).toBeInTheDocument()
@@ -1594,17 +1681,17 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     // 不含乙公司专属项目。
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "首联系人项目 测试-监理项目甲（演示）（PRJ-DEMO-A1）",
+        name: "首联系人项目 测试-监理项目甲（演示）",
       }),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByRole("checkbox", {
-        name: "首联系人项目 测试-监理项目乙（演示）（PRJ-DEMO-B1）",
+        name: "首联系人项目 测试-监理项目乙（演示）",
       }),
     ).toBeInTheDocument()
     expect(
       within(dialog).getByRole("checkbox", {
-        name: "首联系人项目 测试-已结束项目（演示）（PRJ-DEMO-C1）",
+        name: "首联系人项目 测试-已结束项目（演示）",
       }),
     ).toBeInTheDocument()
     expect(
@@ -1620,7 +1707,7 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
     dialog = await screen.findByRole("dialog", { name: "新增建设单位" })
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 测试-监理项目甲（演示）（PRJ-DEMO-A1）",
+        name: "关联项目 测试-监理项目甲（演示）",
       }),
     ).toBeInTheDocument()
     expect(
@@ -1631,20 +1718,20 @@ describe("双向权限：company.party.view（参建单位页面）", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "取消" }))
     // 切到乙公司：页面按公司重挂，候选只剩乙公司项目。
-    await user.click(within(rail()).getByRole("button", { name: "测试-监理公司（演示）" }))
+    await user.click(within(rail()).getByRole("button", { name: "当前公司：测试-监理公司（演示），切换公司" }))
     await user.click(await screen.findByRole("option", { name: "测试-第二公司（演示）" }))
-    // 切公司会落到公司首页，再从侧栏回到参建单位页。
+    // 切公司会落到公司首页，再从侧栏回到主管部门管理页。
     await waitFor(() => {
       expect(window.location.pathname).toBe("/company/overview")
     })
-    await user.click(within(rail()).getByRole("link", { name: "参建单位" }))
-    expect(await screen.findByRole("heading", { level: 2, name: "参建单位" })).toBeInTheDocument()
-    await user.click(screen.getByRole("button", { name: /新增参建单位/ }))
+    await user.click(within(rail()).getByRole("link", { name: "主管部门管理" }))
+    expect(await screen.findByRole("heading", { level: 2, name: "主管部门管理" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /新增主管部门/ }))
     dialog = await screen.findByRole("dialog", { name: "新增主管部门" })
 
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "首联系人项目 测试-乙公司专属项目（演示）（PRJ-DEMO-T2）",
+        name: "首联系人项目 测试-乙公司专属项目（演示）",
       }),
     ).toBeInTheDocument()
     expect(
@@ -1671,7 +1758,7 @@ describe("双向权限：company.overview.view（公司首页）", () => {
         companyOverviewApi={demoOverviewApi()}
       />,
     )
-    expect(within(rail()).getByRole("link", { name: "项目总览" })).toHaveAttribute(
+    expect(within(rail()).getByRole("link", { name: "首页" })).toHaveAttribute(
       "href",
       "/company/overview",
     )
@@ -1684,7 +1771,7 @@ describe("双向权限：company.overview.view（公司首页）", () => {
     const source = createDemoAccessSource(DEMO_EXT_CONTRACTOR)
     window.history.pushState({}, "", "/company/overview")
     render(<AppRouter accessSource={source} initialPathname="/company/overview" />)
-    expect(within(rail()).queryByRole("link", { name: "项目总览" })).not.toBeInTheDocument()
+    expect(within(rail()).queryByRole("link", { name: "首页" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "没有访问权限" })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="error-page"][data-code="403"]')).toBeTruthy()
   })

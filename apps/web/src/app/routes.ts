@@ -1,6 +1,6 @@
 import { normalizePath } from "@/components/shell/shell-state"
 
-import { PLATFORM_PAGES } from "./page-config"
+import { ORGANIZATION_SECTIONS, PLATFORM_PAGES } from "./page-config"
 
 /** 项目 ID 允许小写字母、数字与连字符，长度 3–48。 */
 export const PROJECT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$/u
@@ -10,6 +10,9 @@ const COMPANY_SECTIONS = new Set([
   "projects",
   "members",
   "parties",
+  "authority",
+  "owner",
+  "contractor",
   "workers",
   "knowledge",
 ])
@@ -38,9 +41,9 @@ export type RouteMatch =
   | { kind: "login" }
   | { kind: "redirect"; to: string }
   | { kind: "company"; section: string }
-  | { kind: "platform"; section: string }
+  | { kind: "platform"; section: string; customerId?: string }
   | { kind: "projects-list" }
-  | { kind: "project"; pid: string; section: string; page?: "weekly" | "monthly" }
+  | { kind: "project"; pid: string; section: string; page?: "weekly" | "monthly" | "periodic" }
   | { kind: "forbidden" }
   | { kind: "not-found" }
 
@@ -84,6 +87,16 @@ export function matchRoute(pathname: string): RouteMatch {
     if (rest.length === 0) return { kind: "redirect", to: "/platform/home/users" }
     const sub = rest.join("/")
     if (sub === "home") return { kind: "redirect", to: "/platform/home/users" }
+    if (rest.length === 3 && rest[0] === "company" && rest[1] === "accounts" &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(rest[2]!)) {
+      return { kind: "platform", section: "company/accounts", customerId: rest[2] }
+    }
+    if (sub.startsWith("users/") && !PLATFORM_PATHS.has(sub)) {
+      const section = sub.slice("users/".length)
+      if (!section.startsWith("users") && ORGANIZATION_SECTIONS.some((item) => item.value === section)) {
+        return { kind: "platform", section }
+      }
+    }
     if (PLATFORM_PATHS.has(sub)) {
       return { kind: "platform", section: sub }
     }
@@ -96,14 +109,15 @@ export function matchRoute(pathname: string): RouteMatch {
     if (pid === undefined || !isValidProjectId(pid)) return { kind: "not-found" }
     if (extra.length > 0) return { kind: "not-found" }
     if (section === undefined) return { kind: "redirect", to: `/projects/${pid}/home` }
-    // 每日记录下的「监理周报」「监理月报」子页面；其他三级路径仍视为不存在。
+    // 每日记录下的「监理周报」「监理月报」「监理期报」子页面；其他三级路径仍视为不存在。
     if (section === "records" && sub === "weekly") {
       return { kind: "project", pid, section, page: "weekly" }
     }
-    if (section === "records" && sub === "monthly") {
-      return { kind: "project", pid, section, page: "monthly" }
+    if (section === "records" && (sub === "monthly" || sub === "periodic")) {
+      return { kind: "project", pid, section, page: sub }
     }
     if (sub !== undefined) return { kind: "not-found" }
+    if (section === "upload") return { kind: "redirect", to: `/projects/${pid}/archive` }
     if (PROJECT_SECTIONS.has(section)) return { kind: "project", pid, section }
     return { kind: "not-found" }
   }

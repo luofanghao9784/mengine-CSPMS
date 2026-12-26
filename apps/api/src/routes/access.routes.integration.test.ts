@@ -16,7 +16,8 @@ import { buildApp } from '../app.ts';
 import { tokenServiceConfigFrom } from '../auth/config.ts';
 import { createTokenService } from '../auth/token.ts';
 import { createDb } from '../data/db.ts';
-import { setProjectMemberActive } from '../data/project-members.ts';
+import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
+import { addProjectMember, setProjectMemberActive } from '../data/project-members.ts';
 import { setTenantMemberActive } from '../data/tenant-members.ts';
 import { deactivateUser, setUserActive } from '../data/users.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
@@ -135,6 +136,90 @@ function stripRequestId(body: Record<string, unknown>): Record<string, unknown> 
 describe('F-18b 访问接口', () => {
   registerDatabaseSuite('me 与项目 access', (database: DatabaseSuite) => {
     const { config } = database;
+
+    it('小程序总监兼岗按公司限于负责项目，电脑端、其他成员和管理员保留原授权', async () => {
+      const schema = `${config.schema}_wechat`;
+      const url = await migrateFreshSchema(config.migrationUrl, schema);
+      const db = createDb(url);
+      const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+      await handle.app.ready();
+      try {
+        const { tenantA, users, members } = await seedAccessFixture(db);
+        const { tenantId, projectAId, projectBId } = tenantA;
+        const staff = await findActiveTenantMemberForUser(db, users.chief.id, tenantId);
+        if (!staff) throw new Error('缺少测试总监');
+        await addProjectMember(db, pScope(tenantId, projectBId), {
+          tenantMemberId: staff.id,
+          position: 'prof_supervisor',
+        });
+
+        async function wechatLogin(phone: string) {
+          const response = await handle.app.inject({
+            method: 'POST',
+            url: '/auth/login',
+            payload: { phone, password: ACCESS_TEST_PASSWORD, wechat: true },
+          });
+          expect(response.statusCode).toBe(200);
+          return response.json<{ token: string }>().token;
+        }
+        function get(token: string, path: string) {
+          return handle.app.inject({
+            method: 'GET',
+            url: path,
+            headers: { authorization: `Bearer ${token}`, 'x-tenant-id': tenantId },
+          });
+        }
+        async function projectIds(token: string) {
+          const response = await get(token, '/auth/me');
+          expect(response.statusCode).toBe(200);
+          return response.json<{ projects: { projectId: string }[] }>().projects.map((p) => p.projectId).sort();
+        }
+
+        const wechat = await wechatLogin(users.chief.phone);
+        const web = await loginToken(handle.app, users.chief.phone);
+        const both = [projectAId, projectBId].sort();
+        expect(await projectIds(wechat)).toEqual([projectAId]);
+        expect(await projectIds(web)).toEqual(both);
+        for (const section of ['access', 'home']) {
+          expect((await get(wechat, `/projects/${projectAId}/${section}`)).statusCode).toBe(200);
+          expect((await get(wechat, `/projects/${projectBId}/${section}`)).statusCode).toBe(403);
+          expect((await get(web, `/projects/${projectBId}/${section}`)).statusCode).toBe(200);
+        }
+
+        expect((await get(wechat, `/company/projects/${projectAId}`)).statusCode).toBe(200);
+        expect((await get(wechat, `/company/projects/${projectBId}`)).statusCode).toBe(403);
+        expect((await get(wechat, '/company/projects')).statusCode).toBe(403);
+        expect((await get(web, '/company/projects')).statusCode).toBe(200);
+
+        const owner = await findActiveTenantMemberForUser(db, tenantA.ownerUserId, tenantId);
+        if (!owner) throw new Error('缺少测试管理员');
+        await addProjectMember(db, pScope(tenantId, projectBId), {
+          tenantMemberId: owner.id,
+          position: 'chief_supervisor',
+        });
+        const admin = await wechatLogin(tenantA.ownerPhone);
+        expect(await projectIds(admin)).toEqual(both);
+        expect((await get(admin, '/company/projects')).statusCode).toBe(200);
+        const readOnly = await get(admin, `/projects/${projectAId}/access`);
+        expect(readOnly.statusCode).toBe(200);
+        expect(readOnly.json().permissions).toEqual(projectReadOnlyPermissions());
+        const engineer = await wechatLogin(users.plainUser.phone);
+        expect(await projectIds(engineer)).toEqual([projectAId]);
+        expect((await get(engineer, `/projects/${projectBId}/access`)).statusCode).toBe(403);
+
+        await setProjectMemberActive(db, pScope(tenantId, projectAId), members.chiefProjectMemberId, false);
+        expect(await projectIds(wechat)).toEqual([projectBId]);
+        expect((await get(wechat, `/projects/${projectAId}/home`)).statusCode).toBe(403);
+        const reassigned = await get(wechat, `/projects/${projectBId}/access`);
+        expect(reassigned.json().role).toBe('prof_supervisor');
+        expect(reassigned.json().permissions).not.toContain('project.approval.decide');
+      } finally {
+        await handle.app.close();
+        await handle.database.close();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
 
     it(
       '双向权限：/auth/me 有效令牌 200 / 无令牌 401',

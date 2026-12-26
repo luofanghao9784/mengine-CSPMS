@@ -61,7 +61,7 @@ const PERIOD_FIELDS = [
     id: "checkUnit",
     label: "检查单位",
     type: "text",
-    required: true,
+    required: false,
     maxLength: TEXT_LIMIT,
     placeholder: "填写检查单位",
   },
@@ -69,7 +69,7 @@ const PERIOD_FIELDS = [
     id: "inspectors",
     label: "检查人员",
     type: "text",
-    required: true,
+    required: false,
     maxLength: TEXT_LIMIT,
     placeholder: "填写姓名，多人用顿号分隔",
   },
@@ -106,8 +106,8 @@ const PERIOD_FIELDS = [
 
 /** F-73 外部检查专用上传（立达键名与标签；前端不需要归档目录 id）。 */
 const EXTERNAL_UPLOADS: readonly RecordUploadFieldDef[] = [
-  { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: 9 },
-  { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: 9 },
+  { code: "external_check_record", label: "上传外部检查记录", kind: "image", max: Number.POSITIVE_INFINITY },
+  { code: "sign_in_photos", label: "上传检查签到表及人员照片", kind: "image", max: Number.POSITIVE_INFINITY },
 ]
 
 /** F-73 农民工专项检查专用上传（立达键名与标签；四项都只留在记录里，不归档）。 */
@@ -185,7 +185,7 @@ export const checkGroup: RecordGroupDef = {
           id: "record",
           label: "外部检查记录",
           type: "textarea",
-          required: true,
+          required: false,
           maxLength: LONG_TEXT_LIMIT,
           placeholder: "填写检查内容及问题",
         },

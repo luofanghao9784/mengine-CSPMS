@@ -12,6 +12,7 @@
 import { redactIdCard, redactPhone } from '@mengine/shared';
 
 import type { ProjectScope } from '../permissions/scope.ts';
+import { DAILY_RECORD_WRITABLE_PROJECT_STATUSES } from './daily-records-catalog.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 
@@ -154,13 +155,13 @@ export async function listQualificationPersonnel(
   const counted = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM qualification_personnel
-     WHERE tenant_id = $1 AND project_id = $2`,
+     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2`,
     [scope.tenantId, scope.projectId],
   );
 
   const rows = await db.query<QualificationPersonnelRow>(
     `${PERSONNEL_SELECT}
-     WHERE p.tenant_id = $1 AND p.project_id = $2
+     WHERE NOT p.ledger_void AND p.tenant_id = $1 AND p.project_id = $2
      ORDER BY p.created_at ASC, p.id ASC
      LIMIT $3 OFFSET $4`,
     [scope.tenantId, scope.projectId, query.pageSize, (query.page - 1) * query.pageSize],
@@ -181,7 +182,7 @@ export async function findQualificationPersonnelById(
 ): Promise<QualificationPersonnelRecord | null> {
   const result = await db.query<QualificationPersonnelRow>(
     `${PERSONNEL_SELECT}
-     WHERE p.tenant_id = $1 AND p.project_id = $2 AND p.id = $3`,
+     WHERE NOT p.ledger_void AND p.tenant_id = $1 AND p.project_id = $2 AND p.id = $3`,
     [scope.tenantId, scope.projectId, personnelId],
   );
   const row = result.rows[0];
@@ -197,9 +198,10 @@ export async function updateQualificationPersonnel(
   actor: QualificationPersonnelActor,
 ): Promise<QualificationPersonnelRecord> {
   return db.transaction(async (tx) => {
+    await lockPersonnelProject(tx, scope);
     const locked = await tx.query<QualificationPersonnelRow>(
       `${PERSONNEL_SELECT}
-       WHERE p.tenant_id = $1 AND p.project_id = $2 AND p.id = $3
+       WHERE NOT p.ledger_void AND p.tenant_id = $1 AND p.project_id = $2 AND p.id = $3
        FOR UPDATE OF p`,
       [scope.tenantId, scope.projectId, personnelId],
     );
@@ -260,9 +262,10 @@ export async function batchDeleteQualificationPersonnel(
   }
 
   return db.transaction(async (tx) => {
+    await lockPersonnelProject(tx, scope);
     const locked = await tx.query<QualificationPersonnelRow>(
       `${PERSONNEL_SELECT}
-       WHERE p.tenant_id = $1 AND p.project_id = $2 AND p.id = ANY($3::uuid[])
+       WHERE NOT p.ledger_void AND p.tenant_id = $1 AND p.project_id = $2 AND p.id = ANY($3::uuid[])
        FOR UPDATE OF p`,
       [scope.tenantId, scope.projectId, uniqueIds],
     );
@@ -285,6 +288,39 @@ function optionalText(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
+}
+
+/**
+ * 报审表按整表保存。历史证件只在同一份报审表内、前后能唯一对应时保留，
+ * 不按行号补值，避免删行或排序后把证件带给另一人。
+ */
+export function preservePersonnelIdCards(
+  previous: unknown,
+  content: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  if (!Array.isArray(previous) || !Array.isArray(content.personnel)) return content;
+  type Person = Record<string, string | undefined>;
+  const before: Person[] = previous;
+  const after: Person[] = content.personnel;
+  if (!before.some(person => person.idCard)) return content;
+
+  function samePerson(original: Person, edited: Person): boolean {
+    if (original.name !== edited.name) return false;
+    if (original.certificateNo && edited.certificateNo) {
+      return original.certificateNo === edited.certificateNo;
+    }
+    return (original.phone ?? '') === (edited.phone ?? '');
+  }
+
+  const personnel = after.map(person => {
+    if (person.idCard !== undefined) return person;
+    const matches = before.filter(row => samePerson(row, person));
+    const original = matches[0];
+    if (matches.length !== 1 || !original?.idCard) return person;
+    if (after.some(row => row !== person && samePerson(original, row))) return person;
+    return { ...person, idCard: original.idCard };
+  });
+  return { ...content, personnel };
 }
 
 /**
@@ -329,5 +365,17 @@ export async function syncQualificationPersonnelFromReview(
         optionalText(row['validUntil']),
       ],
     );
+  }
+}
+/** 与办结操作串行，避免在校验和人员写入之间发生状态切换。 */
+async function lockPersonnelProject(tx: Db, scope: ProjectScope): Promise<void> {
+  const project = await tx.query(
+    `SELECT id FROM projects
+     WHERE tenant_id = $1 AND id = $2 AND status::text = ANY($3::text[])
+     FOR UPDATE`,
+    [scope.tenantId, scope.projectId, DAILY_RECORD_WRITABLE_PROJECT_STATUSES],
+  );
+  if (!project.rowCount) {
+    throw new DataError(DATA_ERROR_CODES.projectNotWritable, '当前项目状态不允许变更施工人员');
   }
 }

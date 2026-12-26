@@ -11,7 +11,7 @@ import {
 } from './credentials-path.ts';
 
 const FAKE_REPO = path.join(os.tmpdir(), 'mengine-fake-repo-P1');
-const OUTSIDE_DIR = path.join(os.tmpdir(), 'mengine-outside-creds-P1');
+const OUTSIDE_DIR = path.join(fs.realpathSync.native(os.tmpdir()), 'mengine-outside-creds-P1');
 
 function prepareFakeRepo(): void {
   fs.rmSync(FAKE_REPO, { recursive: true, force: true });

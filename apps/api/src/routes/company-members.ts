@@ -11,6 +11,7 @@ import {
 import '../session/session-types.ts';
 
 import { passwordHashPolicyFrom } from '../auth/config.ts';
+import { MAX_PASSWORD_CHARS } from '../auth/constants.ts';
 import { hashPassword } from '../auth/password.ts';
 import {
   deleteCompanyMember,
@@ -77,7 +78,11 @@ const listQuerySchema = z.object({
   status: z.enum(['active', 'inactive']).optional(),
 });
 
+const idCardLast6Schema = z.union([z.string().trim().regex(/^[0-9]{6}$/u), z.null()]);
+
 const createBodySchema = z.object({
+  initialPassword: z.string().min(8).max(MAX_PASSWORD_CHARS).refine(value => value.trim().length >= 8).optional(),
+  idCardLast6: idCardLast6Schema.optional(),
   phone: phoneSchema,
   name: z.string().trim().min(1).max(50),
   roleCode: z.enum(MEMBER_ROLE_CODES),
@@ -92,8 +97,6 @@ const roleBodySchema = z.object({
 const batchDeleteBodySchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(50),
 });
-
-const idCardLast6Schema = z.union([z.string().trim().regex(/^[0-9]{6}$/u), z.null()]);
 
 const updateProfileBodySchema = z
   .object({
@@ -1098,17 +1101,20 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
 
         const outcome = await deps.db.transaction(async (tx) => {
           let user = await findUserByPhone(tx, input.phone);
+          const createdNewUser = user === null;
           let temporaryPassword: string | null = null;
           if (user === null) {
-            // F-94：初始口令由系统生成，只在本次响应里展示一次；首次登录强制改密。
-            temporaryPassword = generateOneTimePassword();
+            // 自定义口令仅用于新账号，不在响应中回显，不修改已存在账号。
+            const password = input.initialPassword ?? generateOneTimePassword();
+            if (input.initialPassword === undefined) temporaryPassword = password;
             const passwordHash = await hashPassword(
-              temporaryPassword,
+              password,
               passwordHashPolicyFrom(deps.env),
             );
             user = await createUser(tx, {
               phone: input.phone,
               displayName: input.name,
+              idCardLast6: input.idCardLast6 ?? null,
               passwordHash,
               mustChangePassword: true,
             });
@@ -1144,7 +1150,7 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
           if (member === null) {
             throw new DataError(DATA_ERROR_CODES.memberNotFound, '成员不存在');
           }
-          return { kind: 'created', member, temporaryPassword } as const;
+          return { kind: 'created', member, temporaryPassword, custom: input.initialPassword !== undefined && createdNewUser } as const;
         });
 
         reply
@@ -1155,7 +1161,7 @@ export function registerCompanyMemberRoutes(app: FastifyInstance, deps: CompanyM
               isOwner: actor.isOwner,
               canManage: true,
             }),
-            // 仅在「新建用户」时返回一次；已存在电话只追加成员关系，不重置原密码。
+            ...(outcome.custom ? { customCredentialSet: true } : {}),
             ...(outcome.temporaryPassword === null
               ? {}
               : { temporaryPassword: outcome.temporaryPassword }),

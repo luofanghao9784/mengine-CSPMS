@@ -76,8 +76,6 @@ async function advanceTo(
   target: 'in_progress' | 'closing',
 ): Promise<void> {
   const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
   ] as const;
   for (const step of chain) {

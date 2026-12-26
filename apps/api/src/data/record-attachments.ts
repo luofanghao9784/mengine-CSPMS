@@ -43,14 +43,8 @@ export const RECORD_FORM_SLOT_OF_KIND = {
   image: RECORD_FORM_IMAGE_SLOT,
 } as const;
 
-/** 我方口径：单据图片最多 9 张（立达不限张数）。 */
-export const RECORD_ATTACHMENT_MAX_IMAGES = 9;
-
 /** 立达口径：尾部上传文件最多 3 个。 */
 export const RECORD_ATTACHMENT_MAX_FILES = 3;
-
-/** 我方口径：记录尾部图片最多 9 张（立达不限张数）。 */
-export const RECORD_ATTACHMENT_MAX_RECORD_IMAGES = 9;
 
 /** 暂存超过 24 小时未转正即视为孤儿（我方口径，同 F-52）。 */
 export const RECORD_ATTACHMENT_STAGING_TTL_HOURS = 24;
@@ -59,6 +53,7 @@ export const RECORD_ATTACHMENT_ERROR_CODES = {
   notFound: 'RECORD_ATTACHMENT_NOT_FOUND',
   invalid: 'RECORD_ATTACHMENT_INVALID',
   limitExceeded: 'RECORD_ATTACHMENT_LIMIT_EXCEEDED',
+  projectNotWritable: 'PROJECT_NOT_WRITABLE',
   conflict: 'RECORD_ATTACHMENT_CONFLICT',
 } as const;
 
@@ -143,10 +138,10 @@ interface AttachmentRow {
   claimed_at: Date | null;
 }
 
-const ATTACHMENT_SELECT = `SELECT id, tenant_id, project_id, daily_record_id, notice_contact_form_id,
+const ATTACHMENT_COLUMNS = `SELECT id, tenant_id, project_id, daily_record_id, notice_contact_form_id,
                                    slot, field_code, file_name, storage_key, size_bytes, sha256, mime_type,
-                                   uploaded_by_user_id, created_at, claimed_at
-                            FROM record_attachments`;
+                                   uploaded_by_user_id, created_at, claimed_at`;
+const ATTACHMENT_SELECT = `${ATTACHMENT_COLUMNS} FROM record_attachments`;
 
 function toSummary(row: AttachmentRow): RecordAttachmentSummary {
   return {
@@ -194,7 +189,10 @@ export async function createRecordAttachment(
       `INSERT INTO record_attachments
          (tenant_id, project_id, slot, file_name, storage_key, size_bytes, sha256,
           mime_type, uploaded_by_user_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       SELECT tenant_id, id, $3, $4, $5, $6, $7, $8, $9
+       FROM projects
+       WHERE tenant_id = $1 AND id = $2 AND status <> 'closed'
+       FOR SHARE
        RETURNING id, tenant_id, project_id, daily_record_id, notice_contact_form_id,
                  slot, field_code, file_name, storage_key, size_bytes, sha256, mime_type,
                  uploaded_by_user_id, created_at, claimed_at`,
@@ -212,7 +210,7 @@ export async function createRecordAttachment(
     );
     const row = inserted.rows[0];
     if (row === undefined) {
-      throw new RecordAttachmentError(RECORD_ATTACHMENT_ERROR_CODES.notFound, '记录附件不存在');
+      throw new RecordAttachmentError(RECORD_ATTACHMENT_ERROR_CODES.projectNotWritable, '项目已办结，不能上传记录附件');
     }
     return toSummary(row);
   } catch (error) {
@@ -265,15 +263,33 @@ export async function deleteStagedRecordAttachment(
 }
 
 /** 下载/预览用：必须属于本租户、本项目（可见性由路由再按所属记录判断）。 */
-export async function findRecordAttachmentById(
+export async function findReturnedAttachment(
   db: Db,
   scope: ProjectScope,
   attachmentId: string,
 ): Promise<RecordAttachmentRecord | null> {
   const result = await db.query<AttachmentRow>(
-    `${ATTACHMENT_SELECT}
+    `${ATTACHMENT_COLUMNS} FROM approval_attachment_history
      WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
     [scope.tenantId, scope.projectId, attachmentId],
+  );
+  const row = result.rows[0];
+  return row === undefined ? null : toRecord(row);
+}
+
+export async function findRecordAttachmentById(
+  db: Db,
+  scope: ProjectScope,
+  attachmentId: string,
+  viewer?: { userId: string; canReview: boolean },
+): Promise<RecordAttachmentRecord | null> {
+  const result = await db.query<AttachmentRow>(
+    `${ATTACHMENT_SELECT}
+     WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+       AND (payment_inactive IS NULL OR uploaded_by_user_id=$4 OR $5::boolean OR EXISTS (
+         SELECT 1 FROM payment_changes c WHERE c.id=record_attachments.payment_inactive AND c.status='approved'
+       ))`,
+    [scope.tenantId, scope.projectId, attachmentId, viewer?.userId, viewer?.canReview ?? false],
   );
   const row = result.rows[0];
   return row === undefined ? null : toRecord(row);
@@ -327,7 +343,7 @@ export async function listRecordTailAttachments(
      FROM record_attachments ra
      LEFT JOIN document_files df ON df.source_record_attachment_id = ra.id
      WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
-       AND ra.slot IN ($4, $5)
+       AND ra.payment_inactive IS NULL AND ra.payment_inactive IS NULL AND ra.slot IN ($4, $5)
        AND ra.claimed_at IS NOT NULL
      ORDER BY ra.created_at ASC, ra.id ASC`,
     [scope.tenantId, scope.projectId, recordId, RECORD_TAIL_FILE_SLOT, RECORD_TAIL_IMAGE_SLOT],
@@ -511,7 +527,7 @@ export async function syncRecordTailAttachments(
       actorUserId,
       RECORD_TAIL_IMAGE_SLOT,
       input.imageIds,
-      RECORD_ATTACHMENT_MAX_RECORD_IMAGES,
+      Number.POSITIVE_INFINITY,
       '图片',
     );
   return { claimedFileIds, claimedImageIds };
@@ -552,7 +568,7 @@ export async function listRecordFormUploads(
      FROM record_attachments ra
      LEFT JOIN document_files df ON df.source_record_attachment_id = ra.id
      WHERE ra.tenant_id = $1 AND ra.project_id = $2 AND ra.daily_record_id = $3
-       AND ra.slot IN ($4, $5)
+       AND ra.payment_inactive IS NULL AND ra.slot IN ($4, $5)
        AND ra.claimed_at IS NOT NULL
      ORDER BY ra.created_at ASC, ra.id ASC`,
     [scope.tenantId, scope.projectId, recordId, RECORD_FORM_FILE_SLOT, RECORD_FORM_IMAGE_SLOT],
@@ -662,4 +678,46 @@ export async function takeAllExpiredRecordAttachments(
     );
     return deleted.rows.map((row) => row.storage_key);
   });
+}
+
+type ReportAttachmentColumn = 'weekly_report_id' | 'monthly_report_id';
+
+/** 在列表与详情使用同一投影，不返回存储路径。 */
+export function reportFilesSql(column: ReportAttachmentColumn, alias: 'wr' | 'mr'): string {
+  return `COALESCE((
+    SELECT json_agg(json_build_object(
+      'id', a.id, 'fileName', a.file_name, 'sizeBytes', a.size_bytes, 'createdAt', a.created_at
+    ) ORDER BY a.created_at, a.id)
+    FROM record_attachments a
+    WHERE a.tenant_id = ${alias}.tenant_id AND a.project_id = ${alias}.project_id
+      AND a.${column} = ${alias}.id
+  ), '[]'::json) AS files`;
+}
+
+/** 只接受本人暂存文件或已属于本报表的附件，和报表保存共用事务。 */
+export async function syncReportFiles(
+  tx: Db,
+  scope: ProjectScope,
+  column: ReportAttachmentColumn,
+  reportId: string,
+  actorUserId: string,
+  fileIds: readonly string[] | undefined,
+): Promise<void> {
+  if (fileIds === undefined) return;
+  const updated = await tx.query(
+    `UPDATE record_attachments
+     SET ${column} = $3, claimed_at = COALESCE(claimed_at, NOW())
+     WHERE tenant_id = $1 AND project_id = $2 AND slot = 'record_file'
+       AND id = ANY($4::uuid[])
+       AND (${column} = $3 OR (claimed_at IS NULL AND uploaded_by_user_id = $5))`,
+    [scope.tenantId, scope.projectId, reportId, fileIds, actorUserId],
+  );
+  if (updated.rowCount !== fileIds.length) {
+    throw new RecordAttachmentError(RECORD_ATTACHMENT_ERROR_CODES.invalid, '报告附件无效，请检查后重新上传');
+  }
+  await tx.query(
+    `DELETE FROM record_attachments
+     WHERE tenant_id = $1 AND project_id = $2 AND ${column} = $3 AND NOT (id = ANY($4::uuid[]))`,
+    [scope.tenantId, scope.projectId, reportId, fileIds],
+  );
 }

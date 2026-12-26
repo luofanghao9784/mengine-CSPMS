@@ -6,6 +6,7 @@ export interface TextFieldProps {
   readonly label: string
   readonly value: string
   readonly readOnly: boolean
+  readonly required?: boolean
   readonly multiline?: boolean
   readonly placeholder?: string
   readonly maxLength?: number
@@ -20,6 +21,7 @@ export function TextField({
   label,
   value,
   readOnly,
+  required,
   multiline = false,
   placeholder,
   maxLength,
@@ -37,6 +39,7 @@ export function TextField({
         maxLength={maxLength}
         disabled={readOnly}
         aria-invalid={invalid}
+        aria-required={required}
         onChange={(event) => onChange(event.target.value)}
       />
     )
@@ -52,6 +55,7 @@ export function TextField({
         maxLength={maxLength}
         disabled={readOnly}
         aria-invalid={invalid}
+        aria-required={required}
         list={suggestions !== undefined && suggestions.length > 0 ? listId : undefined}
         onChange={(event) => onChange(event.target.value)}
       />

@@ -22,6 +22,7 @@ import {
   navigateToProjectHome,
   projectEntryNotice,
 } from "./project-navigation"
+import { useShellSidebar } from "@/components/shell/shell-sidebar-context"
 import { usePathname } from "@/components/shell/shell-state"
 
 export interface WorkspaceCommandHostProps {
@@ -31,6 +32,7 @@ export interface WorkspaceCommandHostProps {
 /** 顶栏命令面板触发器 + ⌘K 工作区切换命令（F-30b）。 */
 export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps) {
   const pathname = usePathname()
+  const { beforeLeave } = useShellSidebar()
   const [open, setOpen] = useState(false)
   const [navigationNotice, setNavigationNotice] = useState<string | null>(null)
   const workspace = accessSource.workspace
@@ -50,7 +52,6 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
 
   const handleSelect = useCallback(
     async (item: CommandPaletteItem) => {
-      setOpen(false)
       setNavigationNotice(null)
       try {
         if (item.id === WORKSPACE_RETURN_COMPANY_ITEM_ID) {
@@ -91,16 +92,15 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         aria-label="搜索与切换"
         aria-keyshortcuts="Control+K Meta+K"
         onClick={() => setOpen(true)}
-        className="hidden h-9 w-[320px] justify-start gap-2 rounded-[6.4px] border-border bg-card px-2.5 text-muted-foreground shadow-none hover:border-ink-300 hover:bg-card hover:text-foreground focus-visible:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/25 lg:inline-flex dark:bg-ink-900/40"
+        className="hidden h-9 w-[320px] justify-start gap-2 rounded-md border-border bg-card px-2 text-muted-foreground shadow-none hover:border-ink-300 hover:bg-card hover:text-foreground focus-visible:border-brand-500 focus-visible:ring-2 focus-visible:ring-brand-500/25 lg:inline-flex dark:bg-ink-900/40"
       >
         <Search aria-hidden="true" className="size-4 shrink-0" />
-        {/* 设计稿用浏览器默认占位色 #757575，浅色/深色一致 */}
-        <span className="min-w-0 flex-1 truncate text-left text-[13px] font-normal text-[#757575]">
+        <span className="min-w-0 flex-1 truncate text-left ly-body font-normal text-muted-foreground">
           搜索项目、切换项目…
         </span>
         <kbd
           aria-hidden="true"
-          className="rounded-[4px] border border-border bg-muted px-1.5 py-px font-sans text-[11px] leading-[1.5] font-normal text-muted-foreground"
+          className="rounded-sm border border-border bg-muted px-1 py-px font-sans ly-caption leading-[1.5] font-normal text-muted-foreground"
         >
           ⌘K
         </kbd>
@@ -110,12 +110,13 @@ export function WorkspaceCommandHost({ accessSource }: WorkspaceCommandHostProps
         onOpenChange={setOpen}
         groups={groups}
         onSelect={(item) => {
-          void handleSelect(item)
+          setOpen(false)
+          beforeLeave(() => void handleSelect(item))
         }}
         placeholder="切换到项目…"
       />
       {navigationNotice !== null && (
-        <p role="status" className="ml-2 max-w-[260px] text-xs leading-5 text-muted-foreground">
+        <p role="status" className="ml-2 max-w-[260px] ly-footnote leading-5 text-muted-foreground">
           {navigationNotice}
         </p>
       )}

@@ -9,8 +9,8 @@ export const DEMO_TENANT_B_NAME = '测试-监理公司乙（演示）';
 
 export const DEMO_PROJECT_CODES = {
   inProgress: 'DEMO-A-01',
-  negotiating: 'DEMO-A-02',
-  pendingApproval: 'DEMO-A-03',
+  second: 'DEMO-A-02',
+  third: 'DEMO-A-03',
   closing: 'DEMO-A-04',
   closed: 'DEMO-A-05',
   tenantBInProgress: 'DEMO-B-01',
@@ -29,14 +29,14 @@ export const DEMO_TENANT_A_PROJECTS: readonly DemoProjectSeedDef[] = [
     targetStatus: 'in_progress',
   },
   {
-    code: DEMO_PROJECT_CODES.negotiating,
-    name: '测试-项目商议中（演示）',
-    targetStatus: 'negotiating',
+    code: DEMO_PROJECT_CODES.second,
+    name: '测试-项目二（演示）',
+    targetStatus: 'in_progress',
   },
   {
-    code: DEMO_PROJECT_CODES.pendingApproval,
-    name: '测试-项目待审批（演示）',
-    targetStatus: 'pending_approval',
+    code: DEMO_PROJECT_CODES.third,
+    name: '测试-项目三（演示）',
+    targetStatus: 'in_progress',
   },
   {
     code: DEMO_PROJECT_CODES.closing,

@@ -1,5 +1,15 @@
+import { FolderDirectory } from "@/components/business/folder-directory"
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { DetailGrid } from "@/components/business/detail-grid"
+import { OfficeEditButton } from "@/components/archive/office-editor"
+import { openBlobPreview } from "@/lib/open-blob-preview"
+import { Page, SearchField, Section, Tag, Toolbar } from "@lanyun/ui"
+import { DateRangeFilter, dateRangeLabel } from "@/components/list/date-range-filter"
+import { PageHelp } from "@/components/ui/popover"
+import { FilePreview, isOfficeDocument } from "@/components/archive/archive-preview"
 import { useEffect, useMemo, useState, type FormEvent } from "react"
-import { Download, Eye, FileText, Folder, RotateCcw, Search, Trash2, Upload } from "lucide-react"
+import { Download, Eye, FileText, Folder, Trash2, Upload } from "lucide-react"
 
 import { ListPage } from "@/components/list"
 import type { ListColumn, ListLoadState } from "@/components/list"
@@ -13,7 +23,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
 import { defaultKnowledgeApi } from "./knowledge-api"
@@ -29,6 +38,34 @@ import {
 const PAGE_SIZE = 10
 const COMPANY_MANAGE_PERMISSION = "company.knowledge.manage"
 const PROJECT_UPLOAD_PERMISSION = "project.archive.upload"
+
+export function KnowledgeFileDetail({ file }: { file: KnowledgeFileItem }) {
+  if (file.receipt) {
+    return (
+      <Section title={file.fileName} meta={`第 ${file.receipt.version} 版`} className="break-all">
+        <DetailGrid items={[
+          { label: "文件", value: file.originalName, wide: true },
+          { label: "发文人", value: file.uploadedByName },
+          { label: "发文时间", value: formatKnowledgeDateTime(file.uploadedAt) },
+          ...(file.receipt.dueOn ? [{ label: "确认截止", value: file.receipt.dueOn }] : []),
+          { label: "公司回执", value: file.receipt.readAt
+            ? `${file.receipt.readerName} · ${formatKnowledgeDateTime(file.receipt.readAt)} 已读` : "未确认", wide: true },
+        ]} />
+      </Section>
+    )
+  }
+  return (
+    <Section title={file.fileName} meta={file.extension.toUpperCase()} className="[overflow-wrap:anywhere]">
+      <DetailGrid items={[
+        { label: "公开方式", value: <Badge variant="secondary">{KNOWLEDGE_PUBLICATION_LABELS[file.publication] ?? file.publication}</Badge> },
+        { label: "上传人", value: file.uploadedByName },
+        { label: "创建时间", value: formatKnowledgeDateTime(file.uploadedAt) },
+        { label: "下载量", value: file.downloadCount },
+        { label: "关键词", value: file.keywords.join("、"), wide: true },
+      ]} />
+    </Section>
+  )
+}
 
 export function formatKnowledgeDateTime(value: string): string {
   const date = new Date(value)
@@ -91,7 +128,10 @@ export function KnowledgePage({
 
   const [folders, setFolders] = useState<readonly KnowledgeFolderNode[]>([])
   const [foldersError, setFoldersError] = useState<string | undefined>()
+  const [folderSearch, setFolderSearch] = useState("")
   const [activeFolder, setActiveFolder] = useState("")
+  const inbox = isCompany && activeFolder === "platform-inbox"
+  const [acknowledging, setAcknowledging] = useState(false)
   const [files, setFiles] = useState<readonly KnowledgeFileItem[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
@@ -118,7 +158,7 @@ export function KnowledgePage({
         setFolders(result.data.folders)
         setFoldersError(undefined)
         setActiveFolder((current) =>
-          current.length > 0 ? current : (result.data.folders[0]?.code ?? ""),
+          result.data.folders.some((item) => item.code === current) ? current : (result.data.folders[0]?.code ?? ""),
         )
       } else {
         setFoldersError(result.error.message)
@@ -183,14 +223,19 @@ export function KnowledgePage({
     setPage(1)
   }
 
+  function reportFileError(file: KnowledgeFileItem, message: string) {
+    setActionError(message)
+    if (file.receipt) {
+      setDetail((current) => current?.id === file.id ? null : current)
+      setRefreshToken((value) => value + 1)
+    }
+  }
+
   const handleDownload = async (file: KnowledgeFileItem) => {
     setActionError(undefined)
     const result = await api.download(scope, file.id)
-    if (!result.ok) {
-      setActionError(result.error.message)
-      return
-    }
-    saveBlob(result.blob, `${file.fileName}.${file.extension}`)
+    if (!result.ok) return reportFileError(file, result.error.message)
+    saveBlob(result.blob, file.receipt ? file.originalName : `${file.fileName}.${file.extension}`)
     setDetail((current) =>
       current !== null && current.id === file.id
         ? { ...current, downloadCount: current.downloadCount + 1 }
@@ -202,13 +247,8 @@ export function KnowledgePage({
   const handlePreview = async (file: KnowledgeFileItem) => {
     setActionError(undefined)
     const result = await api.preview(scope, file.id)
-    if (!result.ok) {
-      setActionError(result.error.message)
-      return
-    }
-    const url = URL.createObjectURL(result.blob)
-    window.open(url, "_blank", "noopener,noreferrer")
-    window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    if (!result.ok) return reportFileError(file, result.error.message)
+    openBlobPreview(result.blob)
   }
 
   const handleView = async (file: KnowledgeFileItem) => {
@@ -216,13 +256,24 @@ export function KnowledgePage({
     setDetailLoading(true)
     try {
       const result = await api.detail(scope, file.id)
-      if (!result.ok) {
-        setActionError(result.error.message)
-        return
-      }
+      if (!result.ok) return reportFileError(file, result.error.message)
       setDetail(result.data)
     } finally {
       setDetailLoading(false)
+    }
+  }
+
+  async function acknowledge() {
+    if (!detail?.receipt || !isCompany || !canUpload || !api.acknowledge || acknowledging) return
+    setAcknowledging(true)
+    setActionError(undefined)
+    try {
+      const result = await api.acknowledge(detail.id)
+      if (!result.ok) setActionError(result.error.message)
+      setDetail(null)
+      setRefreshToken((value) => value + 1)
+    } finally {
+      setAcknowledging(false)
     }
   }
 
@@ -257,22 +308,12 @@ export function KnowledgePage({
       header: "文件名",
       render: (row) => (
         <div className="flex items-center gap-2">
-          <FileText aria-hidden="true" className="size-4 text-muted-foreground" />
-          <span className="font-medium">{row.fileName}</span>
+          <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          <span className="line-clamp-2 min-w-0 font-medium" title={row.fileName}>{row.fileName}</span>
+          {row.receipt && <span className="ly-footnote text-muted-foreground">第 {row.receipt.version} 版
+            {row.receipt.dueOn && !row.receipt.readAt && ` · ${row.receipt.dueOn} 截止`}</span>}
         </div>
       ),
-    },
-    { id: "uploader", header: "上传人员", render: (row) => row.uploadedByName },
-    {
-      id: "uploadedAt",
-      header: "上传时间",
-      render: (row) => <span className="tnum">{formatKnowledgeDateTime(row.uploadedAt)}</span>,
-    },
-    {
-      id: "downloadCount",
-      header: "下载量",
-      className: "w-20",
-      render: (row) => <span className="tnum">{row.downloadCount}</span>,
     },
     {
       id: "extension",
@@ -280,86 +321,109 @@ export function KnowledgePage({
       className: "w-24",
       render: (row) => <span className="uppercase">{row.extension}</span>,
     },
+    { id: "uploader", header: inbox ? "发文人" : "上传人员", render: (row) => row.uploadedByName },
     {
-      id: "download",
-      header: isCompany ? "原件" : "下载",
-      className: "w-24",
-      render: (row) => (
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={`下载 ${row.fileName}`}
-          onClick={() => void handleDownload(row)}
-        >
-          <Download aria-hidden="true" />
-          下载
-        </Button>
-      ),
+      id: "uploadedAt",
+      header: inbox ? "发文时间" : "上传时间",
+      className: "ly-num ly-r text-right",
+      render: (row) => <span className="tnum">{formatKnowledgeDateTime(row.uploadedAt)}</span>,
+    },
+    {
+      id: "downloadCount",
+      header: inbox ? "公司回执" : "下载量",
+      className: "w-20",
+      render: (row) => row.receipt
+        ? <Tag tone={row.receipt.readAt ? "green" : row.receipt.overdue ? "red" : "amber"}>
+            {row.receipt.readAt ? "已读" : row.receipt.overdue ? "已逾期" : "待确认"}
+          </Tag>
+        : <span className="tnum">{row.downloadCount}</span>,
     },
     {
       id: "actions",
       header: "操作",
-      className: "w-44",
+      className: "w-20",
       render: (row) => (
-        <div className="flex items-center gap-1">
+        <ActionMenu keepMounted>
+          {row.canDelete && <OfficeEditButton compact path={isCompany ? "/company/office" : "/projects/" + projectId + "/office/knowledge"} fileId={row.id}
+            name={row.fileName + "." + row.extension} onSaved={() => setRefreshToken(value => value + 1)} />}
+          {isOfficeDocument(row.extension) && <FilePreview file={row} load={(id) => api.preview(scope, id)} />}
           <Button
-            size="sm"
-            variant="ghost"
+            size="xs"
+            variant="outline"
+            aria-label={`下载 ${row.fileName}`}
+            onClick={() => void handleDownload(row)}
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            下载
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
             aria-label={`查看 ${row.fileName}`}
             onClick={() => void handleView(row)}
           >
-            <Eye aria-hidden="true" />
+            <Eye className="size-3.5" aria-hidden="true" />
             查看
           </Button>
           {row.canDelete ? (
             <Button
-              size="sm"
-              variant="ghost"
+              size="xs"
+              variant="outline"
               aria-label={`删除 ${row.fileName}`}
               onClick={() => openDelete(row)}
             >
-              <Trash2 aria-hidden="true" />
+              <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
               删除
             </Button>
           ) : null}
-        </div>
+        </ActionMenu>
       ),
     },
   ]
 
   const title = isCompany ? "公司知识库" : "规范查询"
   const description = isCompany
-    ? "公司知识库与项目规范查询共用同一套目录与文件，按目录查看和下载。"
-    : "项目规范查询与公司知识库共用同一套目录与文件，上传固定归入「项目上报文件」。"
+    ? "平台来文由公司管理员确认已读。其余目录与项目规范查询共享。"
+    : "此处可查看公司共享文件，上传的文件归入「项目上报文件」。"
 
+  const visibleFolders = isCompany ? folders : folders.filter((folder) =>
+    folder.name.toLowerCase().includes(folderSearch.trim().toLowerCase()),
+  )
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <p className="text-xs text-muted-foreground">{description}</p>
-        </div>
-      </header>
+    <Page bg="surface" layout="fill">
+      <h2 className="sr-only">{title}</h2>
 
       {actionError ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-[240px_minmax(0,1fr)]">
-        <aside aria-label="知识库目录" className="rounded-xl bg-card p-2 ring-1 ring-foreground/10">
+      <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+        <FolderDirectory
+          label="知识库目录"
+          current={foldersError ? undefined : folders.find((folder) => folder.code === activeFolder)}
+          className="rounded-xl bg-card p-2 ring-1 ring-foreground/10"
+        >
           {foldersError ? (
-            <p role="alert" className="px-2 py-3 text-xs text-destructive">
+            <p role="alert" className="px-2 py-3 ly-footnote text-destructive">
               目录加载失败：{foldersError}
             </p>
           ) : null}
-          {folders.map((folder) => {
+          {!isCompany && (
+            <SearchField aria-label="搜索规范目录" placeholder="搜索规范目录" className="mb-2 w-full"
+              value={folderSearch} onChange={(event) => setFolderSearch(event.target.value)} />
+          )}
+          {!isCompany && folderSearch.trim() && !visibleFolders.length && (
+            <p role="status" className="ly-footnote">没有匹配的目录</p>
+          )}
+          {visibleFolders.map((folder) => {
             const active = folder.code === activeFolder
             return (
               <button
                 key={folder.code}
                 type="button"
+                data-folder-choice=""
                 aria-current={active ? "page" : undefined}
                 className={`flex h-9 w-full items-center gap-2 rounded-lg pr-2 text-left text-sm transition-colors duration-150 ${
                   active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted"
@@ -371,70 +435,76 @@ export function KnowledgePage({
               >
                 <Folder aria-hidden="true" className="ml-2 size-4 shrink-0" />
                 <span className="truncate">{folder.name}</span>
-                <span className="tnum ml-auto text-xs">{folder.count}</span>
+                <span className="tnum ml-auto ly-footnote">{folder.unread ? `${folder.unread} 待确认` : folder.count}</span>
               </button>
             )
           })}
-        </aside>
+        </FolderDirectory>
 
         <div className="min-w-0">
           <ListPage
+            primaryColumn="fileName"
             loadState={loadState}
             columns={columns}
             rows={[...files]}
+            onRowOpen={handleView}
             pagination={{ page, pageSize: PAGE_SIZE, total, onPageChange: setPage }}
             emptyTitle="暂无数据"
             emptyDescription="当前目录与查询条件下没有知识库文件。"
             onRetry={() => setRefreshToken((value) => value + 1)}
+            appliedFilters={{
+              onClear: handleReset,
+              items: [
+                {
+                  label: "日期",
+                  value: dateRangeLabel(applied.from, applied.to),
+                  remove: () => {
+                    setFrom("")
+                    setTo("")
+                    setApplied({ ...applied, from: "", to: "" })
+                    setPage(1)
+                  },
+                },
+                {
+                  label: "文件名",
+                  value: applied.keyword,
+                  remove: () => {
+                    setKeyword("")
+                    setApplied({ ...applied, keyword: "" })
+                    setPage(1)
+                  },
+                },
+              ],
+            }}
             filters={
               <form
                 aria-label="知识库查询"
-                className="flex flex-wrap items-end gap-3 rounded-xl bg-card p-3 ring-1 ring-foreground/10"
+                className="min-w-0"
                 onSubmit={handleQuery}
               >
-                <span className="pb-2 text-xs font-medium text-muted-foreground">查询时间：</span>
-                <div className="space-y-1">
-                  <Label htmlFor="knowledge-from">开始日期</Label>
-                  <Input
-                    id="knowledge-from"
-                    type="date"
-                    value={from}
-                    onChange={(event) => setFrom(event.target.value)}
-                  />
-                </div>
-                <span className="pb-2 text-xs text-muted-foreground">～</span>
-                <div className="space-y-1">
-                  <Label htmlFor="knowledge-to">结束日期</Label>
-                  <Input
-                    id="knowledge-to"
-                    type="date"
-                    value={to}
-                    onChange={(event) => setTo(event.target.value)}
-                  />
-                </div>
-                <div className="min-w-48 flex-1 space-y-1">
-                  <Label htmlFor="knowledge-keyword">文件名</Label>
-                  <Input
-                    id="knowledge-keyword"
-                    placeholder="输入文件名搜索"
-                    value={keyword}
-                    onChange={(event) => setKeyword(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm">
-                  <Search aria-hidden="true" />
-                  搜索
-                </Button>
-                <Button type="button" size="sm" variant="outline" onClick={handleReset}>
-                  <RotateCcw aria-hidden="true" />
-                  重置
-                </Button>
-                {canUpload ? (
-                  <Button type="button" size="sm" onClick={() => setUploadOpen(true)}>
-                    <Upload aria-hidden="true" />
-                    上传
-                  </Button>
-                ) : null}
+                <Toolbar className="page-toolbar"
+                  actions={<>
+                    <PageHelp>{description}</PageHelp>
+                    {canUpload && !inbox ? (
+                      <Button type="button" size="sm" onClick={() => setUploadOpen(true)}>
+                        <Upload aria-hidden="true" />
+                        上传
+                      </Button>
+                    ) : null}
+                  </>}
+                >
+                  <DateRangeFilter id="knowledge" from={from} to={to} setFrom={setFrom} setTo={setTo} />
+                  <div className="min-w-48 flex-1 space-y-1">
+                    <Label htmlFor="knowledge-keyword">文件名</Label>
+                    <SearchField aria-label={undefined}
+                      id="knowledge-keyword"
+                      placeholder="输入文件名搜索"
+                      value={keyword}
+                      onChange={(event) => setKeyword(event.target.value)}
+                    />
+                  </div>
+                  <FilterActions onReset={handleReset} />
+                </Toolbar>
               </form>
             }
           />
@@ -455,45 +525,52 @@ export function KnowledgePage({
         }}
       />
 
-      <Dialog open={detail !== null} onOpenChange={(open) => (open ? undefined : setDetail(null))}>
-        <DialogContent className="sm:max-w-lg">
+      <Dialog open={detail !== null} onOpenChange={(open) => { if (!open && !acknowledging) setDetail(null) }}>
+        <DialogContent kind="detail" closeLabel="关闭面板">
           <DialogHeader>
             <DialogTitle>文件查看</DialogTitle>
-            <DialogDescription>{detail?.fileName ?? ""}</DialogDescription>
           </DialogHeader>
           {detailLoading ? (
-            <p className="text-xs text-muted-foreground">加载中…</p>
+            <p className="ly-footnote text-muted-foreground">加载中…</p>
           ) : detail !== null ? (
-            <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">文件名</dt>
-              <dd>{detail.fileName}</dd>
-              <dt className="text-muted-foreground">公开方式</dt>
-              <dd>
-                <Badge variant="secondary">{KNOWLEDGE_PUBLICATION_LABELS[detail.publication]}</Badge>
-              </dd>
-              <dt className="text-muted-foreground">上传人</dt>
-              <dd>{detail.uploadedByName}</dd>
-              <dt className="text-muted-foreground">创建时间</dt>
-              <dd className="tnum">{formatKnowledgeDateTime(detail.uploadedAt)}</dd>
-              <dt className="text-muted-foreground">下载量</dt>
-              <dd className="tnum">{detail.downloadCount}</dd>
-              <dt className="text-muted-foreground">关键词</dt>
-              <dd>{detail.keywords.length > 0 ? detail.keywords.join("、") : "—"}</dd>
-            </dl>
+            <KnowledgeFileDetail file={detail} />
           ) : null}
-          <DialogFooter>
-            {detail !== null && (detail.extension === "pdf" || detail.extension === "jpg") ? (
-              <Button variant="outline" type="button" onClick={() => void handlePreview(detail)}>
-                <Eye aria-hidden="true" />
-                预览文件
-              </Button>
-            ) : null}
-            {detail !== null ? (
-              <Button type="button" onClick={() => void handleDownload(detail)}>
-                <Download aria-hidden="true" />
-                下载文件
-              </Button>
-            ) : null}
+          <DialogFooter className="flex-wrap">
+            {detail?.receipt ? (
+              <>
+                {isOfficeDocument(detail.extension) && (
+                  <FilePreview file={detail} buttonLabel="预览文件" load={(id) => api.preview(scope, id)} />
+                )}
+                {(detail.extension === "pdf" || detail.extension === "jpg") && (
+                  <Button variant="outline" onClick={() => void handlePreview(detail)}>预览文件</Button>
+                )}
+                <Button variant="outline" onClick={() => void handleDownload(detail)}>下载文件</Button>
+                {isCompany && canUpload && !detail.receipt.readAt && api.acknowledge && (
+                  <Button loading={acknowledging} onClick={() => void acknowledge()}>确认已读</Button>
+                )}
+              </>
+            ) : <ActionMenu keepMounted>
+              {detail && detail.canDelete && isOfficeDocument(detail.extension) && <OfficeEditButton path={isCompany ? "/company/office" : "/projects/" + projectId + "/office/knowledge"} fileId={detail.id}
+                name={detail.fileName + "." + detail.extension} onSaved={() => {
+                  setRefreshToken(value => value + 1)
+                  void handleView(detail)
+                }} />}
+              {detail && isOfficeDocument(detail.extension) && (
+                <FilePreview file={detail} buttonLabel="预览文件" load={(id) => api.preview(scope, id)} />
+              )}
+              {detail !== null && (detail.extension === "pdf" || detail.extension === "jpg") ? (
+                <Button variant="outline" type="button" onClick={() => void handlePreview(detail)}>
+                  <Eye aria-hidden="true" />
+                  预览文件
+                </Button>
+              ) : null}
+              {detail !== null ? (
+                <Button type="button" onClick={() => void handleDownload(detail)}>
+                  <Download aria-hidden="true" />
+                  下载文件
+                </Button>
+              ) : null}
+            </ActionMenu>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -507,7 +584,7 @@ export function KnowledgePage({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>删除文件</DialogTitle>
             <DialogDescription>
@@ -520,7 +597,7 @@ export function KnowledgePage({
             {deleteStage === 1 ? (
               <>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   type="button"
                   onClick={() => {
                     setDeleteTarget(null)
@@ -529,14 +606,14 @@ export function KnowledgePage({
                 >
                   取消
                 </Button>
-                <Button variant="destructive" type="button" onClick={() => setDeleteStage(2)}>
+                <Button variant="default" type="button" onClick={() => setDeleteStage(2)}>
                   确定删除
                 </Button>
               </>
             ) : (
               <>
                 <Button
-                  variant="ghost"
+                  variant="outline"
                   type="button"
                   onClick={() => {
                     setDeleteTarget(null)
@@ -546,7 +623,7 @@ export function KnowledgePage({
                   再想想
                 </Button>
                 <Button
-                  variant="destructive"
+                  variant="default"
                   type="button"
                   disabled={deleting}
                   onClick={() => void handleDelete()}
@@ -558,6 +635,6 @@ export function KnowledgePage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </Page>
   )
 }

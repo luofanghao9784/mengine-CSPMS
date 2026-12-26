@@ -26,7 +26,7 @@ describe("F-41 前端每日记录分组注册表", () => {
       ["planConformity", "textarea", false],
       ["testingSampling", "textarea", false],
       ["otherWork", "textarea", false],
-      ["constructionStatus", "textarea", true],
+      ["constructionStatus", "textarea", false],
       ["issues", "textarea", true],
       ["rectification", "textarea", false],
     ])
@@ -74,6 +74,9 @@ describe("F-41 前端每日记录分组注册表", () => {
       ["applicantUnit", "text", true],
       ["acceptor", "text", true],
       ["entryDate", "date", true],
+      ["acceptanceDate", "date", false],
+      ["usagePart", "text", false],
+      ["annualInspectionUntil", "date", false],
       ["nextCheckDate", "date", false],
       ["exitDate", "date", false],
       ["conclusion", "select", true],
@@ -168,16 +171,19 @@ describe("F-41 前端每日记录分组注册表", () => {
       "topic",
     ])
 
-    const common = ["meetingAt", "location", "host", "recorder", "content"]
+    const common = ["meetingAt", "location", "host", "recorder"]
     expect(
       findRecordSubType("meeting", "first_site")?.fields.map((field) => field.id),
-    ).toEqual([...common, "topic"])
+    ).toEqual(["topic", ...common, "content"])
 
     const regular = findRecordSubType("meeting", "regular")
     expect(regular?.fields.map((field) => field.id)).toEqual([
-      ...common,
       "meetingName",
       "session",
+      ...common,
+      "reminderContent",
+      "reminderTime",
+      "content",
     ])
     expect(regular?.fields.find((field) => field.id === "session")).toMatchObject({
       type: "integer",
@@ -186,7 +192,7 @@ describe("F-41 前端每日记录分组注册表", () => {
     })
 
     const topic = findRecordSubType("meeting", "topic")
-    expect(topic?.fields.map((field) => field.id)).toEqual([...common, "topic", "category"])
+    expect(topic?.fields.map((field) => field.id)).toEqual(["topic", "category", ...common, "reminderContent", "reminderTime", "content"])
     expect(topic?.fields.find((field) => field.id === "category")).toMatchObject({
       type: "select",
       options: [

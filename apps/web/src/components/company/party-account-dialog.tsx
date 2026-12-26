@@ -1,3 +1,5 @@
+import { Grid } from "@lanyun/ui"
+import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -153,12 +155,19 @@ export function PartyAccountDialog({
     }
   }, [loadProjects, open])
 
+  const initialName = mode === "edit" ? account?.name : mode === "backfill" ? legacyContact?.name : ""
+  const { requestClose, discardDialog } = useFormDismiss({
+    open,
+    dirty: name !== (initialName ?? "") || phone !== "" || accessTouched || projectsTouched,
+    busy: pending,
+    onClose,
+  })
   const showAccess = hasAccessField(partyType)
   const candidates = candidateProjects(partyType, companyProjects, partyProjects)
 
   useEffect(() => {
     if (!open) return
-    setName(mode === "edit" ? (account?.name ?? "") : mode === "backfill" ? (legacyContact?.name ?? "") : "")
+    setName(initialName ?? "")
     setPhone("")
     setAccessBits(mode === "edit" ? bitsFromAccess(account?.partyAccess) : 1)
     setAccessTouched(false)
@@ -168,7 +177,7 @@ export function PartyAccountDialog({
     setProjectsTouched(false)
     setPending(false)
     setError(undefined)
-  }, [account, legacyContact?.name, mode, open])
+  }, [account, initialName, mode, open])
 
   const toggleAccess = (bit: number, checked: boolean) => {
     setAccessTouched(true)
@@ -288,10 +297,10 @@ export function PartyAccountDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !pending) onClose()
+        if (!next) requestClose()
       }}
     >
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent kind="form">
         <DialogHeader>
           <DialogTitle>{TITLES[mode]}</DialogTitle>
           <DialogDescription>
@@ -299,53 +308,55 @@ export function PartyAccountDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form className="space-y-4" onSubmit={(event) => void submit(event)} noValidate>
+        <form id={formId} className="space-y-3" onSubmit={(event) => void submit(event)} noValidate>
           {error !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {error}
             </p>
           ) : null}
 
-          <div className="space-y-1.5">
-            <Label htmlFor={`${formId}-name`}>姓名</Label>
-            <Input
-              id={`${formId}-name`}
-              value={name}
-              maxLength={50}
-              disabled={pending}
-              onChange={(event) => {
-                setName(event.target.value)
-                setError(undefined)
-              }}
-            />
-          </div>
+          <Grid min={218} className="cspms-form-section cspms-field-grid">
+            <div className="space-y-1">
+              <Label data-required htmlFor={`${formId}-name`}>姓名</Label>
+              <Input
+                id={`${formId}-name`}
+                value={name}
+                maxLength={50}
+                disabled={pending}
+                onChange={(event) => {
+                  setName(event.target.value)
+                  setError(undefined)
+                }}
+              />
+            </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor={`${formId}-phone`}>
-              {mode === "edit" ? "联系电话（留空则不修改）" : "联系电话"}
-            </Label>
-            <Input
-              id={`${formId}-phone`}
-              value={phone}
-              inputMode="tel"
-              autoComplete="off"
-              placeholder={
-                mode === "edit" ? (account?.phoneMasked ?? "脱敏号码不回填") : "如：19900001234"
-              }
-              disabled={pending}
-              onChange={(event) => {
-                setPhone(event.target.value)
-                setError(undefined)
-              }}
-            />
-          </div>
+            <div className="space-y-1">
+              <Label data-required={mode !== "edit" || undefined} htmlFor={`${formId}-phone`}>
+                {mode === "edit" ? "联系电话（留空则不修改）" : "联系电话"}
+              </Label>
+              <Input
+                id={`${formId}-phone`}
+                value={phone}
+                inputMode="tel"
+                autoComplete="off"
+                placeholder={
+                  mode === "edit" ? (account?.phoneMasked ?? "脱敏号码不回填") : "如：19900001234"
+                }
+                disabled={pending}
+                onChange={(event) => {
+                  setPhone(event.target.value)
+                  setError(undefined)
+                }}
+              />
+            </div>
+          </Grid>
 
           {showAccess ? (
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-foreground">访问位</legend>
+            <fieldset className="cspms-form-section space-y-2">
+              <legend className="ly-body font-medium text-foreground">访问权限</legend>
               <div className="flex flex-wrap gap-4">
                 {ACCESS_OPTIONS.map((option) => (
-                  <label key={option.bit} className="flex items-center gap-2 text-sm">
+                  <label key={option.bit} className="flex items-center gap-2 ly-body">
                     <Checkbox
                       aria-label={option.label}
                       checked={(accessBits & option.bit) !== 0}
@@ -359,13 +370,13 @@ export function PartyAccountDialog({
             </fieldset>
           ) : null}
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-foreground">项目</legend>
+          <fieldset className="cspms-form-section space-y-2">
+            <legend className="ly-body font-medium text-foreground">项目</legend>
             <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border border-input p-2">
               {projectsState === "loading" ? (
-                <p className="text-xs text-muted-foreground">正在加载当前公司项目…</p>
+                <p className="ly-footnote text-muted-foreground">正在加载当前公司项目…</p>
               ) : projectsState === "error" ? (
-                <div role="alert" className="space-y-2 text-xs text-destructive">
+                <div role="alert" className="space-y-2 ly-footnote text-destructive">
                   <p>{projectsError ?? "当前公司项目加载失败，请稍后重试。"}</p>
                   <Button
                     type="button"
@@ -377,10 +388,10 @@ export function PartyAccountDialog({
                   </Button>
                 </div>
               ) : candidates.length === 0 ? (
-                <p className="text-xs text-muted-foreground">当前没有可选项目。</p>
+                <p className="ly-footnote text-muted-foreground">当前没有可选项目。</p>
               ) : (
                 candidates.map((project) => (
-                  <label key={project.id} className="flex items-center gap-2 text-sm">
+                  <label key={project.id} className="flex items-center gap-2 ly-body">
                     <Checkbox
                       aria-label={`项目 ${formatCompanyProjectOption(project)}`}
                       checked={selectedProjectIds.includes(project.id)}
@@ -392,18 +403,19 @@ export function PartyAccountDialog({
                 ))
               )}
             </div>
-            <p className="text-xs text-muted-foreground">可不选项目；未选时账号登录后没有项目菜单。</p>
+            <p className="ly-footnote text-muted-foreground">可不选项目；未选时账号登录后没有项目菜单。</p>
           </fieldset>
 
-          <DialogFooter>
-            <Button type="button" variant="ghost" disabled={pending} onClick={onClose}>
-              取消
-            </Button>
-            <Button type="submit" disabled={pending || projectsState !== "ready"}>
-              {pending ? "提交中…" : "保存"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={pending} onClick={requestClose}>
+            取消
+          </Button>
+          <Button form={formId} loading={pending} type="submit" disabled={pending || projectsState !== "ready"}>
+            保存
+          </Button>
+        </DialogFooter>
+        {discardDialog}
       </DialogContent>
     </Dialog>
   )

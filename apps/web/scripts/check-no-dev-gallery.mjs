@@ -1,5 +1,5 @@
 /**
- * 构建产物检查：`/components` 开发示例页不得进入生产构建。
+ * 构建产物检查：开发示例页和本地模拟登录不得进入生产构建。
  *
  * 在 `apps/web` 的 build 脚本最后一步执行（vite build 之后）。发现示例页标记就退出 1。
  * 只依赖 Node 内置模块。
@@ -33,6 +33,9 @@ export const GALLERY_MARKERS = [
   "工作区与路由（F-30a）",
   "access-source-demo",
   "DEMO_COMPANY_ADMIN",
+  "模拟账号一键登录",
+  "local-demo-login",
+  "/__local-demo/",
 ]
 
 /** 返回命中的标记列表；空数组表示干净。 */
@@ -68,7 +71,7 @@ function runEntry() {
     return
   }
   if (result.hits.length > 0) {
-    process.stderr.write("构建产物里出现了开发用示例页，请检查 src/main.tsx 的条件分支：\n")
+    process.stderr.write("构建产物里出现了开发专用入口，请检查开发环境条件分支：\n")
     for (const hit of result.hits) {
       process.stderr.write(`  - ${hit.file}: ${hit.markers.join("、")}\n`)
     }
@@ -76,7 +79,7 @@ function runEntry() {
     return
   }
   process.stdout.write(
-    `已检查 ${result.bundleCount} 个 JS 产物，未发现 /components 示例页标记。\n`
+    `已检查 ${result.bundleCount} 个 JS 产物，未发现 /components 示例页标记或本地模拟登录入口。\n`
   )
 }
 

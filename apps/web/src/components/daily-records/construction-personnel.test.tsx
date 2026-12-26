@@ -27,7 +27,6 @@ function makeItem(overrides: Partial<ConstructionPersonnelItem> = {}): Construct
     position: "木工（测试）",
     name: "测试-人员甲（演示）",
     phone: "19900001111",
-    idCard: "11010119900101001X",
     certName: "岗位证书（测试）",
     certNo: "TES-P-001（测试）",
     validUntil: "2027-12-31",
@@ -77,13 +76,14 @@ async function openPersonnelTab(
     />,
   )
   const user = userEvent.setup()
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: "审查审核" }))
   await user.click(screen.getByRole("tab", { name: "施工人员管理" }))
   return { user, harness }
 }
 
 describe("F-58 施工人员管理页签", () => {
-  it("人员资格审查表格为立达 7 列，身份证号在电话号码之后", () => {
+  it("人员资格审查表格保留岗位、姓名、电话和证书信息", () => {
     const subType = reviewGroup.subTypes.find((item) => item.code === "personnel_qualification")
     const table = subType?.fields.find((field) => field.type === "table")
     if (table?.type !== "table") throw new Error("人员资格审查应有进场人员信息表")
@@ -91,7 +91,6 @@ describe("F-58 施工人员管理页签", () => {
       "岗位名称",
       "姓名",
       "电话号码",
-      "身份证号",
       "证书名称",
       "证书编号",
       "证书有效期限",
@@ -105,13 +104,14 @@ describe("F-58 施工人员管理页签", () => {
       .map((tab) => tab.textContent)
     expect(tabs).toEqual(["公司资质审查", "人员资格审查", "施工人员管理", "非危大施工方案审查"])
     expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "批量删除" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "批量删除" })).not.toBeInTheDocument()
   })
 
-  it("列表列与立达一致，序号按列表顺序生成；0 与空值分开显示", async () => {
+  it("施工人员列表不显示身份证号，电话号码为空时显示占位符", async () => {
+    const previous = { ...makeItem(), idCard: "测试-旧证件" }
     const harness = createPersonnelApi([
-      makeItem(),
-      makeItem({ id: "p-002", name: "测试-人员乙（演示）", phone: null, idCard: null }),
+      previous,
+      makeItem({ id: "p-002", name: "测试-人员乙（演示）", phone: null }),
     ])
     await openPersonnelTab(FULL_PERMISSIONS, harness)
 
@@ -121,7 +121,6 @@ describe("F-58 施工人员管理页签", () => {
       "岗位名称",
       "姓名",
       "电话号码",
-      "身份证号",
       "证书名称",
       "证书编号",
       "有效期",
@@ -130,15 +129,16 @@ describe("F-58 施工人员管理页签", () => {
     ]) {
       expect(screen.getByRole("columnheader", { name: header })).toBeInTheDocument()
     }
-    const first = screen.getByText("测试-人员甲（演示）").closest("tr")
+    const first = screen.getByText("测试-人员甲（演示）").closest<HTMLElement>('[role="row"]')
     expect(first).not.toBeNull()
     expect(within(first as HTMLElement).getByText("19900001111")).toBeInTheDocument()
-    expect(within(first as HTMLElement).getByText("11010119900101001X")).toBeInTheDocument()
-    const second = screen.getByText("测试-人员乙（演示）").closest("tr")
-    expect(within(second as HTMLElement).getAllByText("—")).toHaveLength(2)
+    expect(screen.queryByRole("columnheader", { name: "身份证号" })).not.toBeInTheDocument()
+    expect(within(first as HTMLElement).queryByText("测试-旧证件")).not.toBeInTheDocument()
+    const second = screen.getByText("测试-人员乙（演示）").closest<HTMLElement>('[role="row"]')
+    expect(within(second as HTMLElement).getAllByText("—")).toHaveLength(1)
   })
 
-  it("修改记录：字段逐字、处理情况与离场时间回显，身份证号存大写", async () => {
+  it("修改记录：保存处理情况与离场时间，不收集身份证号", async () => {
     const { user, harness } = await openPersonnelTab()
     await screen.findByText("测试-人员甲（演示）")
     await user.click(screen.getByRole("button", { name: "修改" }))
@@ -148,7 +148,6 @@ describe("F-58 施工人员管理页签", () => {
       "岗位名称",
       "姓名",
       "电话号码",
-      "身份证号",
       "证书名称",
       "证书编号",
       "有效期至",
@@ -160,43 +159,37 @@ describe("F-58 施工人员管理页签", () => {
     expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
     expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
 
+    expect(within(dialog).queryByLabelText(/身份证/)).not.toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText("处理情况"), {
       target: { value: "已离场（测试）" },
     })
     fireEvent.change(within(dialog).getByLabelText("离场时间"), {
       target: { value: "2026-12-01" },
     })
-    fireEvent.change(within(dialog).getByLabelText("身份证号"), {
-      target: { value: "11010119900101002x" },
-    })
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
     })
+    expect(harness.update.mock.calls[0]?.[2]).not.toHaveProperty("idCard")
     expect(harness.update).toHaveBeenCalledWith(
       "demo-pid-001",
       "p-001",
       expect.objectContaining({
         handlingStatus: "已离场（测试）",
         leaveTime: "2026-12-01",
-        idCard: "11010119900101002X",
       }),
     )
   })
 
-  it("非法身份证号在前端拦截，不发请求", async () => {
+  it("清空必填姓名时拦截保存，不发请求", async () => {
     const { user, harness } = await openPersonnelTab()
     await screen.findByText("测试-人员甲（演示）")
     await user.click(screen.getByRole("button", { name: "修改" }))
     const dialog = await screen.findByRole("dialog", { name: "修改记录" })
-    fireEvent.change(within(dialog).getByLabelText("身份证号"), {
-      target: { value: "12345" },
-    })
+    await user.clear(within(dialog).getByLabelText(/^姓名/))
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "身份证号须为 15 位数字或 17 位数字加数字/X",
-    )
+    expect(within(dialog).getByText("请填写此项")).toBeInTheDocument()
     expect(harness.update).not.toHaveBeenCalled()
   })
 
@@ -207,7 +200,7 @@ describe("F-58 施工人员管理页签", () => {
     ])
     const { user } = await openPersonnelTab(FULL_PERMISSIONS, harness)
     await screen.findByText("测试-人员甲（演示）")
-    await user.click(screen.getByRole("checkbox", { name: "选择 p-001" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-人员甲（演示）" }))
     await user.click(screen.getByRole("button", { name: "批量删除" }))
     const dialog = await screen.findByRole("dialog", { name: "批量删除" })
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
@@ -232,6 +225,8 @@ describe("F-58 施工人员管理页签", () => {
     )
     await screen.findByText("测试-人员甲（演示）")
     expect(screen.queryByRole("button", { name: "修改" })).not.toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-人员甲（演示）" })).toHaveAttribute("aria-disabled", "true")
+    expect(screen.getByRole("checkbox", { name: "全选当前页" })).toHaveAttribute("aria-disabled", "true")
   })
 
   it("空状态文案与来源说明", async () => {

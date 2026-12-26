@@ -1,8 +1,9 @@
+import { openActions } from "@/test/open-actions"
 /**
  * F-70 每日记录公共尾部按立达逐表单显隐。
  *
  * 覆盖验收表 1～6、9 的前端部分与 10：
- * 投资建议书、外部检查、农民工专项检查、报验、总结五种例外，其余子表单四项全有，
+ * 投资建议书、外部检查、农民工专项检查、报验、总结五种例外，新记录不再手填水印，
  * 以及历史记录里已有的尾部内容在只读视图仍显示、编辑表单不显示且不随保存提交。
  */
 
@@ -69,6 +70,7 @@ function createHarness(items: DailyRecordItem[], detail?: DailyRecordItem): ApiH
         data: { items, total: items.length, page: 1, pageSize: 10 },
       }),
       get: vi.fn().mockResolvedValue({ ok: true, data: detail ?? items[0] ?? makeRow() }),
+      uploadRecordTailAttachment: vi.fn(),
       create,
       update,
       batchDelete: vi.fn().mockResolvedValue({ ok: true, data: null }),
@@ -94,6 +96,7 @@ async function openSubTypeForm(
   group: string,
   subType: string,
 ) {
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: group }))
   await user.click(await screen.findByRole("tab", { name: subType }))
   await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -102,16 +105,21 @@ async function openSubTypeForm(
 
 function expectTailItems(
   dialog: HTMLElement,
-  expected: { readonly noticeForm: boolean; readonly files: boolean; readonly watermark: boolean; readonly images: boolean },
+  expected: { readonly noticeForm: boolean; readonly files: boolean; readonly images: boolean },
 ): void {
   const notice = within(dialog).queryAllByText("工作联系单 / 通知单").length > 0
-  const files = within(dialog).queryAllByText("上传文件：").length > 0
-  const images = within(dialog).queryAllByText("上传图片：").length > 0
-  const watermark = within(dialog).queryAllByText("水印内容：").length > 0
+  const attachments = within(dialog).queryByRole("group", { name: "附件" })
   expect(notice).toBe(expected.noticeForm)
-  expect(files).toBe(expected.files)
-  expect(images).toBe(expected.images)
-  expect(watermark).toBe(expected.watermark)
+  expect(within(dialog).queryByLabelText("水印内容")).not.toBeInTheDocument()
+  if (!expected.files && !expected.images) {
+    expect(attachments).not.toBeInTheDocument()
+    return
+  }
+  const input = attachments?.querySelector('input[type="file"]')
+  const types = input?.getAttribute("accept")?.split(",")
+  expect(types?.includes(".pdf")).toBe(expected.files)
+  expect(types?.includes(".png") || types?.includes("image/png")).toBe(expected.images)
+  expect(input).toHaveAttribute("multiple")
 }
 
 afterEach(() => {
@@ -127,11 +135,10 @@ describe("F-70 公共尾部按子表单显隐", () => {
       noticeForm: false,
       files: false,
       images: false,
-      watermark: false,
     })
   })
 
-  it("验收2：外部检查只有联系单/通知单与水印内容", async () => {
+  it("验收2：外部检查只保留专用照片栏与联系单/通知单，不留空附件栏", async () => {
     const user = userEvent.setup()
     await renderPage(createHarness([]))
     const dialog = await openSubTypeForm(user, "检查", "外部检查")
@@ -139,7 +146,6 @@ describe("F-70 公共尾部按子表单显隐", () => {
       noticeForm: true,
       files: false,
       images: false,
-      watermark: true,
     })
   })
 
@@ -151,7 +157,6 @@ describe("F-70 公共尾部按子表单显隐", () => {
       noticeForm: false,
       files: false,
       images: false,
-      watermark: false,
     })
   })
 
@@ -163,7 +168,6 @@ describe("F-70 公共尾部按子表单显隐", () => {
       noticeForm: true,
       files: true,
       images: false,
-      watermark: true,
     })
   })
 
@@ -175,11 +179,10 @@ describe("F-70 公共尾部按子表单显隐", () => {
       noticeForm: false,
       files: true,
       images: true,
-      watermark: true,
     })
   })
 
-  it("验收6：施工情况、巡视检查、旁站、会议情况四个分组四项都在", async () => {
+  it("验收6：施工情况、巡视检查、旁站、会议情况四个分组合并上传入口，保留文件和图片两类附件", async () => {
     const user = userEvent.setup()
     const cases = [
       { group: "施工情况", subType: "施工环境情况" },
@@ -194,7 +197,6 @@ describe("F-70 公共尾部按子表单显隐", () => {
         noticeForm: true,
         files: true,
         images: true,
-        watermark: true,
       })
       await user.click(within(dialog).getByRole("button", { name: "取消" }))
       await waitFor(() => {
@@ -235,7 +237,7 @@ describe("F-70 公共尾部按子表单显隐", () => {
     await renderPage(harness)
 
     await screen.findByText("演示投资建议事由（测试）")
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const detailDialog = await screen.findByRole("dialog", { name: "查看记录" })
     expect(within(detailDialog).getByText("通知单")).toBeInTheDocument()
     expect(within(detailDialog).getByText("演示通知单事由（测试）")).toBeInTheDocument()
@@ -243,18 +245,17 @@ describe("F-70 公共尾部按子表单显隐", () => {
     expect(within(detailDialog).getByText("演示历史水印（测试）")).toBeInTheDocument()
     await user.click(within(detailDialog).getByRole("button", { name: "关闭" }))
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const editDialog = await screen.findByRole("dialog", { name: "编辑记录" })
     expectTailItems(editDialog, {
       noticeForm: false,
       files: false,
       images: false,
-      watermark: false,
     })
     fireEvent.change(within(editDialog).getByLabelText(/填写日期/u), {
       target: { value: "2026-03-02" },
     })
-    await user.click(within(editDialog).getByRole("button", { name: "保存" }))
+    await user.click(within(editDialog).getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
     })

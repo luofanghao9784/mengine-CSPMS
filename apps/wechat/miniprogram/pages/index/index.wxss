@@ -1,0 +1,57 @@
+@import "../records/records.wxss";
+
+.site-cover {
+  opacity: 0.14;
+}
+.project {
+  min-height: var(--ly-touch);
+  display: flex;
+  align-items: center;
+  font-size: 17px;
+  font-weight: 600;
+}
+.project-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.down {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  margin: 0 4px 4px 9px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+}
+button.ly-btn.add {
+  flex: none;
+  height: 30px;
+  min-height: 30px;
+  min-width: 60px;
+  padding: 0 12px;
+  border-radius: 15px;
+  font-size: 13px;
+  line-height: 18px;
+}
+button.ly-btn.add:after {
+  position: absolute;
+  inset: -7px 0;
+  width: 100%;
+  height: 44px;
+  transform: none;
+}
+.add image {
+  width: 16px;
+  height: 16px;
+}
+.status-filter {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  border-radius: var(--ly-radius-lg);
+  background: var(--ly-ios-tile-over);
+  box-shadow: var(--ly-ios-shadow-tile);
+  backdrop-filter: blur(22px) saturate(1.8);
+}

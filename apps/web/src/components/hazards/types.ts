@@ -32,6 +32,7 @@ export interface HazardTypeList {
 }
 
 export interface HazardSummary {
+  readonly closedAt?: string | null
   readonly id: string
   readonly index: number
   readonly category: number
@@ -155,19 +156,18 @@ export interface HazardUploadItemDef {
   readonly key: string
   /** 立达弹窗上传项名称。 */
   readonly label: string
-  /** 立达目录未获取时为 false，界面显示「待接入」并禁用。 */
-  readonly enabled: boolean
 }
 
-/** 立达危大弹窗 7 个上传项（顺序同立达）。 */
+/** 危大工程归档材料。 */
 export const HAZARD_UPLOAD_ITEMS: readonly HazardUploadItemDef[] = [
-  { key: "construction_plan", label: "专项施工方案上传", enabled: true },
-  { key: "supervision_implementation_rules", label: "监理实施细则上传", enabled: true },
-  { key: "supervision_review_comments", label: "监理审核意见上传", enabled: true },
-  { key: "super_danger_review_conclusion", label: "超危大审查结论上传", enabled: true },
-  { key: "expert_review", label: "专家论证意见", enabled: true },
-  { key: "owner_review", label: "业主审核上传", enabled: false },
-  { key: "conclusion_of_the_critical_review", label: "危大工程结论", enabled: false },
+  { key: "construction_plan", label: "专项施工方案上传" },
+  { key: "supervision_implementation_rules", label: "监理实施细则上传" },
+  { key: "supervision_review_comments", label: "监理审核意见上传" },
+  { key: "super_danger_review_conclusion", label: "超危大审查结论上传" },
+  { key: "expert_review", label: "专家论证意见" },
+  { key: "owner_review", label: "业主审核上传" },
+  { key: "briefing", label: "施工单位两级交底记录" },
+  { key: "conclusion_of_the_critical_review", label: "危大工程结论" },
 ]
 
 export function hazardUploadItemLabel(key: string): string {

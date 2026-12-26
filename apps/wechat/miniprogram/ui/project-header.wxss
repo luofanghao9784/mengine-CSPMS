@@ -1,0 +1,26 @@
+/* 背景随页面内容滚动，短页面也铺满屏幕。 */
+.site-backdrop {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  min-height: 100vh;
+  z-index: -1;
+  pointer-events: none;
+}
+.site-cover {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 72%;
+  max-width: 290px;
+  height: 116px;
+  opacity: 0.52;
+  -webkit-mask-image: radial-gradient(ellipse 78% 95% at 100% 5%, #000 20%, transparent 100%);
+}
+@media (prefers-color-scheme: dark) {
+  .site-cover {
+    opacity: 0.3;
+  }
+}

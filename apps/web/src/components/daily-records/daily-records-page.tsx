@@ -1,12 +1,28 @@
+import { SuccessFeedback } from "@/components/business/success-feedback"
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { useCompactDetail } from "@/components/business/use-compact-detail"
+import { FilterSelect } from "@/components/list/filter-select"
+import { Button as LanyunButton, SearchField, Segmented, Stack, Toolbar } from "@lanyun/ui"
+import { SiteCamera } from "./site-photos/camera"
+import { fillFromScene, initialScene, photoDefinition } from "./site-photos/scenes"
+import type { RecordPhotos } from "./site-photos/photos"
+import { ChangeReason, PaymentChanges, VoidPayment, requestChange } from "./payment-changes"
+import { ContractFileSelect } from "./contract-file-select"
+import { Popover, PopoverContent, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@/components/ui/popover"
+import { ChevronDown } from "lucide-react"
+import { DateRangeFilter, dateRangeLabel } from "@/components/list/date-range-filter"
+import { RichField, formatPayload, type Formatting } from "@/components/daily-records/rich-field"
+import { navigateTo } from "@/components/shell/shell-state"
+import { useProjectTaskRefresh } from "@/components/project-home/project-tasks"
+import "./record-layout.css"
+
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
-  CalendarDays,
+  Camera,
   Eye,
-  FileText,
-  NotebookPen,
   Pencil,
   Plus,
-  Search,
   Trash2,
 } from "lucide-react"
 
@@ -16,16 +32,9 @@ import type { FormDialogField, FormDialogValues } from "@/components/form-dialog
 import type { ListColumn, ListLoadState } from "@/components/list"
 import { StatusTag } from "@/components/business/status-tag"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { RecordSummary } from "./record-content-view"
+import { ReportNavigation } from "./report-navigation"
 import {
   Dialog,
   DialogContent,
@@ -34,9 +43,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { navigateTo } from "@/components/shell/shell-state"
-import { WeatherPrompt } from "@/components/project-home/weather-prompt"
-import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { Tone } from "@/lib/status-tones"
 
 import {
@@ -49,6 +55,7 @@ import {
   localDateInUtc8,
   recordGroupLabel,
   recordStatusLabel,
+  submissionLabel,
   recordTailCapability,
   recordUploadFields,
   type DailyRecordStatus,
@@ -58,12 +65,12 @@ import {
   type RecordSpecialTabDef,
   type RecordSubTypeDef,
 } from "./catalog"
+import { initialReportView, type ReportView } from "./report-view-filter"
 import { createDailyRecordsApi } from "./daily-records-api"
 import { ConstructionPersonnelPanel } from "./construction-personnel-panel"
 import type { ConstructionPersonnelApi } from "./construction-personnel-types"
 import {
   NoticeContactFormSection,
-  NoticeContactFormsView,
   createEmptyNoticeContactFormDrafts,
   draftToWriteInput,
   isNoticeContactFormDecided,
@@ -72,11 +79,11 @@ import {
   type NoticeContactFormDrafts,
   type NoticeContactFormImageApi,
   type NoticeContactFormStatuses,
+  type NoticeFieldError,
 } from "./notice-contact-forms"
-import { RecordContentView } from "./record-content-view"
+import { RecordDetail } from "./record-detail"
 import {
   RecordFormUploadsSection,
-  RecordFormUploadsView,
   createEmptyRecordFormUploadsDraft,
   recordFormUploadsDraftFromRecord,
   recordFormUploadsWriteInput,
@@ -86,13 +93,14 @@ import {
 } from "./record-form-uploads"
 import {
   RecordTailUploadsSection,
-  RecordTailUploadsView,
   createEmptyRecordTailDraft,
   recordTailDraftFromRecord,
   recordTailWriteInput,
   validateRecordTailDraft,
-  type RecordTailAttachmentApi,
+  recordAttachmentApi,
   type RecordTailAttachmentsDraft,
+  type RecordTailAttachmentDraft,
+  RECORD_TAIL_FILE_MAX_COUNT,
 } from "./record-tail-uploads"
 import {
   collectRecordContent,
@@ -112,18 +120,26 @@ const CONTRACTOR_FIELD_IDS: ReadonlySet<string> = new Set([
   "inspectionUnit",
 ])
 
+function hasLedger(group: string, subType?: string) {
+  return !!subType && group !== "construction" && group !== "other"
+    && subType !== "parallel" && subType !== "other_payment"
+}
+
 const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "all", label: "全部状态" },
+  { value: "reported", label: "已填报（不含暂存）" },
+  { value: "mineReturned", label: "退回给我的" },
   { value: "draft", label: RECORD_STATUS_META.draft.label },
   { value: "submitted", label: RECORD_STATUS_META.submitted.label },
   { value: "approved", label: RECORD_STATUS_META.approved.label },
   { value: "returned", label: RECORD_STATUS_META.returned.label },
+  { value: "voided", label: RECORD_STATUS_META.voided.label },
 ]
 
 interface AppliedFilters {
   readonly from: string
   readonly to: string
-  readonly status: "all" | DailyRecordStatus
+  readonly status: ReportView | DailyRecordStatus
 }
 
 const EMPTY_FILTERS: AppliedFilters = { from: "", to: "", status: "all" }
@@ -154,7 +170,7 @@ function canEditRecord(
   canUpdateOwn: boolean,
   canUpdateAny: boolean,
 ): boolean {
-  if (row.status === "approved") return false
+  if (row.status === "approved" || row.status === "voided") return false
   const ownSimple = row.createdByMe && (row.status === "draft" || row.status === "returned")
   return ownSimple ? canUpdateOwn : canUpdateAny
 }
@@ -177,7 +193,7 @@ const RECORD_DATE_DEF: RecordDateFieldDef = {
 
 const RECORD_DATE_FIELD: FormDialogField = {
   id: "recordDate",
-  groupId: "basic",
+  groupId: "content",
   label: "填写日期",
   required: true,
   type: "date",
@@ -214,62 +230,16 @@ function toFormField(field: RecordFieldDef): FormDialogField {
   }
 }
 
-function fieldsFor(subType: RecordSubTypeDef): FormDialogField[] {
-  return [RECORD_DATE_FIELD, ...subType.fields.map(toFormField)]
-}
-
-function ReportNavigation({
-  projectId,
-  onNavigate,
-}: {
-  readonly projectId: string
-  readonly onNavigate: (path: string) => void
-}) {
-  const weeklyPath = `/projects/${projectId}/records/weekly`
-  return (
-    <nav aria-label="记录类型" className="space-y-1 rounded-xl bg-card p-2 ring-1 ring-foreground/10">
-      <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">记录</p>
-      <span
-        aria-current="page"
-        className="flex h-9 items-center gap-2 rounded-lg bg-muted px-3 text-sm font-medium"
-      >
-        <NotebookPen aria-hidden="true" className="size-4" />
-        每日记录
-      </span>
-      <a
-        href={weeklyPath}
-        className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-        onClick={(event) => {
-          event.preventDefault()
-          onNavigate(weeklyPath)
-        }}
-      >
-        <CalendarDays aria-hidden="true" className="size-4" />
-        监理周报
-      </a>
-      <a
-        href={`/projects/${projectId}/records/monthly`}
-        className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
-        onClick={(event) => {
-          event.preventDefault()
-          onNavigate(`/projects/${projectId}/records/monthly`)
-        }}
-      >
-        <CalendarDays aria-hidden="true" className="size-4" />
-        监理月报
-      </a>
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
-        className="flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-sm text-muted-foreground opacity-60"
-      >
-        <FileText aria-hidden="true" className="size-4" />
-        监理期报
-        <span className="ml-auto text-[11px]">待接入</span>
-      </button>
-    </nav>
-  )
+function fieldsFor(subType: RecordSubTypeDef, values: FormDialogValues): FormDialogField[] {
+  const fields = subType.fields.map(toFormField)
+  if (values.weatherOk === "false") {
+    const reason = fields.find((field) => field.id === "impactReason")
+    if (reason) {
+      reason.required = true
+      reason.requiredMessage = "天气影响施工时必须填写影响原因"
+    }
+  }
+  return [RECORD_DATE_FIELD, ...fields]
 }
 
 function GroupTabs({
@@ -277,36 +247,78 @@ function GroupTabs({
   onChange,
 }: {
   readonly activeCode: string
-  readonly onChange: (group: RecordGroupDef) => void
+  readonly onChange: (group: RecordGroupDef, entry?: RecordTabEntry) => void
 }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const term = query.trim()
+  const groups = DAILY_RECORD_GROUPS.filter((group) => group.label.includes(term))
+  const matches = term ? DAILY_RECORD_GROUPS.filter((group) => group.enabled).flatMap((group) =>
+    buildTabEntries(group).filter((entry) => entry.label.includes(term) && entry.label !== group.label)
+      .map((entry) => ({ group, entry })),
+  ) : []
   return (
-    <div
-      role="tablist"
-      aria-label="每日记录分组"
-      className="flex flex-wrap gap-1 rounded-xl bg-muted p-1"
-    >
-      {DAILY_RECORD_GROUPS.map((group) => {
-        const active = group.enabled && group.code === activeCode
-        return (
-          <Button
-            key={group.code}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            variant={active ? "default" : "ghost"}
-            size="sm"
-            disabled={!group.enabled}
-            className="gap-1 aria-disabled:opacity-60"
-            onClick={() => {
-              if (group.enabled) onChange(group)
-            }}
-          >
-            {group.label}
-            {!group.enabled ? <span className="text-[11px] font-normal">待接入</span> : null}
-          </Button>
-        )
-      })}
-    </div>
+    <Popover open={open} onOpenChange={(next) => {
+      setOpen(next)
+      setQuery("")
+    }}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" />} aria-label="选择记录分组">
+        <span className="truncate">{recordGroupLabel(activeCode)}</span>
+        <ChevronDown aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverPositioner align="start">
+          <PopoverContent aria-label="选择记录分组" className="grid max-h-[min(70dvh,var(--available-height))] grid-rows-[auto_minmax(0,1fr)] gap-1 p-3">
+            <SearchField className="w-full" aria-label="搜索记录分组" placeholder="搜索分组或表单" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <div className="overflow-y-auto overscroll-contain">
+              <div
+                role="tablist"
+                aria-orientation="vertical"
+                aria-label="每日记录分组"
+                className="record-categories grid gap-1"
+              >
+                {groups.map((group) => {
+                  const active = group.enabled && group.code === activeCode
+                  return (
+                    <Button
+                      key={group.code}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      variant="ghost"
+                      size="sm"
+                      disabled={!group.enabled}
+                      className="justify-start gap-1"
+                      onClick={() => {
+                        onChange(group)
+                        setOpen(false)
+                      }}
+                    >
+                      {group.label}
+                      {!group.enabled ? <span className="ly-caption font-normal">待接入</span> : null}
+                    </Button>
+                  )
+                })}
+              </div>
+              {matches.length > 0 && (
+                <Stack gap="xs" aria-label="匹配的表单" role="group">
+                  {matches.map(({ group, entry }) => (
+                    <LanyunButton key={`${group.code}-${entry.code}`} variant="secondary"
+                      onClick={() => {
+                        onChange(group, entry)
+                        setOpen(false)
+                      }}>
+                      {group.label} · {entry.label}
+                    </LanyunButton>
+                  ))}
+                </Stack>
+              )}
+              {!groups.length && !matches.length && <p role="status">没有匹配的分组或表单</p>}
+            </div>
+          </PopoverContent>
+        </PopoverPositioner>
+      </PopoverPortal>
+    </Popover>
   )
 }
 
@@ -315,14 +327,13 @@ function statusTone(status: DailyRecordStatus): Tone {
 }
 
 export interface DailyRecordsPageProps {
+  readonly ledgerCorrection?: { row: DailyRecordItem; close: (submitted: boolean) => void }
   readonly projectId: string
   readonly permissions: ReadonlySet<string>
   readonly api?: DailyRecordsApi
   readonly pageSize?: number
   /** 审查审核「施工人员管理」数据源；不传走默认接口。 */
   readonly personnelApi?: ConstructionPersonnelApi
-  /** 本日天气提醒复用的项目首页数据源；不传走默认接口。 */
-  readonly weatherApi?: ProjectHomeApi
   /** F-56 联系单/通知单预览用工程名称；不传时从记录行回退。 */
   readonly projectName?: string
 }
@@ -354,10 +365,10 @@ function buildTabEntries(group: RecordGroupDef): RecordTabEntry[] {
 export function DailyRecordsPage({
   projectId,
   permissions,
+  ledgerCorrection,
   api: injectedApi,
   pageSize = 10,
   personnelApi,
-  weatherApi,
   projectName,
 }: DailyRecordsPageProps) {
   const api = useMemo(() => injectedApi ?? createDailyRecordsApi(), [injectedApi])
@@ -387,26 +398,7 @@ export function DailyRecordsPage({
     }
   }, [api, projectId])
 
-  /** F-65 记录尾部附件：与 F-64 共用上传/删除/预览接口，下载单独取 blob。 */
-  const tailAttachmentApi = useMemo<RecordTailAttachmentApi>(() => {
-    const upload = api.uploadRecordTailAttachment
-    const remove = api.deleteRecordAttachment
-    const preview = api.previewRecordAttachment
-    const download = api.downloadRecordAttachment
-    return {
-      ...(upload === undefined
-        ? {}
-        : {
-          uploadFile: (file: File) => upload(projectId, "record_file", file),
-          uploadImage: (file: File) => upload(projectId, "record_image", file),
-        }),
-      ...(remove === undefined ? {} : { remove: (id: string) => remove(projectId, id) }),
-      ...(preview === undefined ? {} : { preview: (id: string) => preview(projectId, id) }),
-      ...(download === undefined
-        ? {}
-        : { download: (id: string) => download(projectId, id) }),
-    }
-  }, [api, projectId])
+  const tailAttachmentApi = useMemo(() => recordAttachmentApi(api, projectId), [api, projectId])
 
   /** F-71 表单专用上传：上传接口按字段类型选 form_file / form_image，其余复用。 */
   const formUploadApi = useMemo<RecordFormUploadApi>(() => {
@@ -415,6 +407,7 @@ export function DailyRecordsPage({
     const preview = api.previewRecordAttachment
     const download = api.downloadRecordAttachment
     return {
+      projectId,
       ...(upload === undefined
         ? {}
         : {
@@ -428,30 +421,50 @@ export function DailyRecordsPage({
         : { download: (id: string) => download(projectId, id) }),
     }
   }, [api, projectId])
-  const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>([])
+  const canCreate = permissions.has("project.record.create")
+  const canCapture = canCreate && permissions.has("project.record.view")
+  const [cameraEntry] = useState(() =>
+    canCapture && !ledgerCorrection && new URLSearchParams(window.location.search).get("camera") === "1"
+  )
+  const [cameraField, setCameraField] = useState<string>()
+  const [camera, setCamera] = useState<"new" | "form" | null>(cameraEntry ? "new" : null)
+  useEffect(() => {
+    if (!cameraEntry) return
+    const url = new URL(window.location.href)
+    url.searchParams.delete("camera")
+    window.history.replaceState(window.history.state, "", url)
+  }, [cameraEntry])
+  const [hazardOptions, setHazardOptions] = useState<readonly HazardOption[]>()
+  const [hazardLoadError, setHazardLoadError] = useState(false)
   const [contractorNames, setContractorNames] = useState<readonly string[]>([])
   const [unitOptions, setUnitOptions] = useState<readonly string[]>([])
 
   useEffect(() => {
+    if (!canCreate) return
     const loadHazardOptions = api.hazardOptions
-    if (loadHazardOptions === undefined) return
+    if (loadHazardOptions === undefined) {
+      setHazardLoadError(true)
+      return
+    }
     let cancelled = false
     const run = async () => {
       try {
         const result = await loadHazardOptions(projectId)
         if (cancelled) return
-        setHazardOptions(result.ok ? result.data : [])
+        setHazardLoadError(!result.ok)
+        setHazardOptions(result.ok ? result.data : undefined)
       } catch {
-        if (!cancelled) setHazardOptions([])
+        if (!cancelled) setHazardLoadError(true)
       }
     }
     void run()
     return () => {
       cancelled = true
     }
-  }, [api, projectId])
+  }, [api, canCreate, projectId])
 
   useEffect(() => {
+    if (!canCreate) return
     const loadContractors = api.contractorOptions
     if (loadContractors === undefined) return
     let cancelled = false
@@ -468,9 +481,10 @@ export function DailyRecordsPage({
     return () => {
       cancelled = true
     }
-  }, [api, projectId])
+  }, [api, canCreate, projectId])
 
   useEffect(() => {
+    if (!canCreate) return
     const loadUnits = api.unitOptions
     if (loadUnits === undefined) {
       setUnitOptions(contractorNames)
@@ -490,15 +504,36 @@ export function DailyRecordsPage({
     return () => {
       cancelled = true
     }
-  }, [api, projectId, contractorNames])
+  }, [api, canCreate, projectId, contractorNames])
 
-  const canCreate = permissions.has("project.record.create")
   const canUpdateOwn = permissions.has("project.record.update_own")
   const canUpdateAny = permissions.has("project.record.update_any")
+  const [voidTarget, setVoidTarget] = useState<DailyRecordItem | null>(null)
+  const [changeReason, setChangeReason] = useState("")
   const canDeleteAny = canUpdateOwn || canUpdateAny
 
-  const [groupCode, setGroupCode] = useState(DEFAULT_GROUP_CODE)
-  const [subType, setSubType] = useState(DEFAULT_SUB_TYPE)
+  const [hazardEntry] = useState(() => {
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get("hazard")
+    const group = query.get("group")
+    if (!canCreate || !id || !group) return null
+    const definition = findRecordSubType(group, "hazard")
+    return definition ? { id, group, definition } : null
+  })
+  const [entry] = useState(() => {
+    if (ledgerCorrection) {
+      const { groupCode: group, subType } = ledgerCorrection.row
+      const definition = findRecordSubType(group, subType)
+      return definition ? { group, definition } : null
+    }
+    if (hazardEntry) return hazardEntry
+    const query = new URLSearchParams(window.location.search)
+    const group = query.get("group") ?? ""
+    const definition = findRecordSubType(group, query.get("subType") ?? "")
+    return definition && findRecordGroup(group)?.enabled ? { group, definition } : null
+  })
+  const [groupCode, setGroupCode] = useState(entry?.group ?? DEFAULT_GROUP_CODE)
+  const [subType, setSubType] = useState(entry?.definition.code ?? DEFAULT_SUB_TYPE)
   const [specialTabCode, setSpecialTabCode] = useState<string | null>(null)
   const activeGroup = findRecordGroup(groupCode)
   const activeSubTypes = activeGroup?.subTypes ?? []
@@ -507,10 +542,13 @@ export function DailyRecordsPage({
     (tab) => tab.code === specialTabCode,
   )
 
+  const compact = useCompactDetail(true)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [fromInput, setFromInput] = useState("")
   const [toInput, setToInput] = useState("")
-  const [statusInput, setStatusInput] = useState<"all" | DailyRecordStatus>("all")
-  const [applied, setApplied] = useState<AppliedFilters>(EMPTY_FILTERS)
+  const [entryView] = useState(initialReportView)
+  const [statusInput, setStatusInput] = useState<ReportView | DailyRecordStatus>(entryView)
+  const [applied, setApplied] = useState<AppliedFilters>({ ...EMPTY_FILTERS, status: statusInput })
   const [filterError, setFilterError] = useState<string | undefined>(undefined)
   const [page, setPage] = useState(1)
 
@@ -518,17 +556,26 @@ export function DailyRecordsPage({
   const [rows, setRows] = useState<DailyRecordItem[]>([])
   const [total, setTotal] = useState(0)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
+  const [writeNotice, setWriteNotice] = useState("")
   const [actionError, setActionError] = useState<string | undefined>(undefined)
   const [reloadKey, setReloadKey] = useState(0)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
-  const [formOpen, setFormOpen] = useState(false)
-  const [formSubType, setFormSubType] = useState<RecordSubTypeDef | null>(null)
+  // 从危大工程跳转时，等可填报清单返回后再打开表单。手动打开和关闭优先。
+  const [manualFormOpen, setFormOpen] = useState<boolean>()
+  const checkHazardEntry = hazardEntry !== null && manualFormOpen === undefined
+  const formOpen = manualFormOpen ?? (
+    checkHazardEntry && !hazardLoadError && !!hazardOptions?.some((item) => item.id === hazardEntry.id)
+  )
+  const [formSubType, setFormSubType] = useState<RecordSubTypeDef | null>(hazardEntry?.definition ?? null)
   const [editing, setEditing] = useState<DailyRecordItem | null>(null)
-  const [formValues, setFormValues] = useState<FormDialogValues>({})
+  const [formatting, setFormatting] = useState<Formatting>({})
+  const [formValues, setFormValues] = useState<FormDialogValues>(() => hazardEntry
+    ? { ...createEmptyValues(hazardEntry.definition, localDateInUtc8()), hazardId: hazardEntry.id }
+    : {})
   const [arrayRows, setArrayRows] = useState<Record<string, RecordTableRow[]>>({})
   const [formDirty, setFormDirty] = useState(false)
-  const [formError, setFormError] = useState<string | undefined>(undefined)
+  const [formError, setFormError] = useState<string | NoticeFieldError>()
   const [formBusy, setFormBusy] = useState(false)
   const [contactFormDrafts, setContactFormDrafts] = useState<NoticeContactFormDrafts>(
     createEmptyNoticeContactFormDrafts,
@@ -542,12 +589,22 @@ export function DailyRecordsPage({
   const [deleteTarget, setDeleteTarget] = useState<DailyRecordItem | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
 
+  const refreshTasks = useProjectTaskRefresh()
   const reload = useCallback(() => {
     setReloadKey((value) => value + 1)
-  }, [])
+    refreshTasks?.()
+  }, [refreshTasks])
 
   useEffect(() => {
-    if (activeSubType === undefined || activeSpecialTab !== undefined) return
+    const refresh = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === projectId) reload()
+    }
+    window.addEventListener("daily-records-changed", refresh)
+    return () => window.removeEventListener("daily-records-changed", refresh)
+  }, [projectId, reload])
+
+  useEffect(() => {
+    if (ledgerCorrection || activeSubType === undefined || activeSpecialTab !== undefined) return
     let cancelled = false
     setLoadState("loading")
     setLoadError(undefined)
@@ -559,7 +616,9 @@ export function DailyRecordsPage({
           subType: activeSubType.code,
           ...(applied.from.length > 0 ? { from: applied.from } : {}),
           ...(applied.to.length > 0 ? { to: applied.to } : {}),
-          ...(applied.status !== "all" ? { status: applied.status } : {}),
+          ...(applied.status === "reported" || applied.status === "mineReturned"
+            ? { view: applied.status }
+            : applied.status === "all" ? {} : { status: applied.status }),
           page,
           pageSize,
         })
@@ -567,6 +626,10 @@ export function DailyRecordsPage({
         if (!result.ok) {
           setLoadState("error")
           setLoadError(result.error.message)
+          return
+        }
+        if (page > 1 && result.data.items.length === 0) {
+          setPage(Math.max(1, Math.ceil(result.data.total / pageSize)))
           return
         }
         setRows([...result.data.items])
@@ -583,13 +646,17 @@ export function DailyRecordsPage({
     return () => {
       cancelled = true
     }
-  }, [api, projectId, groupCode, activeSubType, activeSpecialTab, applied, page, pageSize, reloadKey])
+  }, [api, projectId, ledgerCorrection, groupCode, activeSubType, activeSpecialTab, applied, page, pageSize, reloadKey])
 
-  const changeGroup = (group: RecordGroupDef) => {
+  useEffect(() => {
+    setWriteNotice("")
+  }, [projectId, groupCode, subType, applied, page])
+
+  const changeGroup = (group: RecordGroupDef, entry?: RecordTabEntry) => {
     if (!group.enabled || group.subTypes.length === 0) return
     setGroupCode(group.code)
-    setSubType(group.subTypes[0]?.code ?? DEFAULT_SUB_TYPE)
-    setSpecialTabCode(null)
+    setSubType(entry?.kind === "record" ? entry.code : group.subTypes[0]?.code ?? DEFAULT_SUB_TYPE)
+    setSpecialTabCode(entry?.kind === "special" ? entry.code : null)
     setPage(1)
     setSelectedIds(new Set())
   }
@@ -627,12 +694,14 @@ export function DailyRecordsPage({
       return
     }
     setFilterError(undefined)
+    setFiltersOpen(false)
     setApplied({ from, to, status: statusInput })
     setPage(1)
     setSelectedIds(new Set())
   }
 
   const resetFilters = () => {
+    setFiltersOpen(false)
     setFromInput("")
     setToInput("")
     setStatusInput("all")
@@ -642,56 +711,110 @@ export function DailyRecordsPage({
     setSelectedIds(new Set())
   }
 
-  const openCreate = () => {
-    if (activeSubType === undefined) return
+  const openCreate = (definition = activeSubType) => {
+    if (definition === undefined) return
     setEditing(null)
-    setFormSubType(activeSubType)
-    setFormValues(createEmptyValues(activeSubType, localDateInUtc8()))
-    setArrayRows(createEmptyTableRows(activeSubType))
+    setFormSubType(definition)
+    setFormatting({})
+    const values = createEmptyValues(definition, localDateInUtc8())
+    if (groupCode === "other" && definition.code === "summary" && projectName) {
+      setFormValues({ ...values, projectName })
+    } else {
+      setFormValues(values)
+    }
+    setArrayRows(createEmptyTableRows(definition))
     setContactFormDrafts(createEmptyNoticeContactFormDrafts())
     setTailDraft(createEmptyRecordTailDraft())
     setFormUploadDraft(
-      createEmptyRecordFormUploadsDraft(recordUploadFields(activeSubType)),
+      createEmptyRecordFormUploadsDraft(recordUploadFields(definition)),
     )
     setFormDirty(false)
     setFormError(undefined)
+    setWriteNotice("")
     setFormOpen(true)
+  }
+
+  const photoGroup = editing?.groupCode ?? groupCode
+  const chooseMaterial = photoGroup === "material_inspection" && !formValues.category
+  const photoType = photoGroup === "material_inspection" ? formValues.category || "material" : formSubType?.code
+  const formPurpose = photoGroup + "." + photoType
+  const cameraDefinition = photoDefinition(formPurpose)
+  const cameraScene = camera === "form"
+    ? initialScene(formPurpose, formValues, cameraField)
+    : initialScene("photo")
+  const openFormCamera = (fieldCode?: string) => {
+    setCameraField(fieldCode)
+    setCamera("form")
+  }
+  const addRecordPhotos = (photos: RecordPhotos) => {
+    const target = photoDefinition(photos.category)
+    if (!target) throw new Error("请重新选择拍摄用途")
+    if (camera !== "form") {
+      resetFilters()
+      setGroupCode(target.group)
+      changeSubType(target.subType)
+      openCreate(target.definition)
+    }
+    setFormValues(values => {
+      const next = fillFromScene(values, photos)
+      if (camera !== "form") next.recordDate = photos.date
+      return next
+    })
+    const append = (existing: readonly RecordTailAttachmentDraft[]) => [
+      ...existing,
+      ...photos.images
+        .filter(photo => !existing.some(image => image.id === photo.id))
+        .map(photo => ({ ...photo, staged: true })),
+    ]
+    const field = photos.fieldCode
+    if (field) {
+      setFormUploadDraft(draft => ({ ...draft, [field]: append(draft[field] ?? []) }))
+    } else if (target.material) {
+      setTailDraft(draft => ({ ...draft, files: append(draft.files) }))
+    } else {
+      setTailDraft(draft => ({ ...draft, images: append(draft.images) }))
+    }
+    setFormDirty(true)
+    setCamera(null)
   }
 
   /** 列表行不含公共尾部；真实接口实现 get 时先读详情，旧调用方则沿用列表行。 */
   const loadRecordDetail = (
-    row: DailyRecordItem,
+    row: DailyRecordItem | string,
     onLoaded: (full: DailyRecordItem) => void,
   ) => {
     const get = api.get
     if (get === undefined) {
-      onLoaded(row)
+      if (typeof row !== "string") onLoaded(row)
+      else setActionError("无法读取关联记录")
       return
     }
     void (async () => {
       try {
-        const result = await get(projectId, row.id)
+        const result = await get(projectId, typeof row === "string" ? row : row.id)
         if (result.ok) {
           onLoaded(result.data)
           return
         }
         setActionError(result.error.message)
-        onLoaded(row)
+        if (typeof row !== "string") onLoaded(row)
       } catch (error) {
         setActionError(error instanceof Error ? error.message : "读取记录详情失败")
-        onLoaded(row)
+        if (typeof row !== "string") onLoaded(row)
       }
     })()
   }
 
-  const openEditRecord = (row: DailyRecordItem) => {
+  const openEditRecord = useCallback((row: DailyRecordItem) => {
     const definition = findRecordSubType(row.groupCode, row.subType)
     if (definition === undefined) return
     const restored = valuesFromContent(definition, row.content)
     const capability = recordTailCapability(definition)
     const storedTail = recordTailDraftFromRecord(row)
+    setChangeReason("")
     setEditing(row)
     setFormSubType(definition)
+    setFormatting(row.formatting ?? {})
     setFormValues({ ...restored.values, recordDate: row.recordDate })
     setArrayRows(restored.arrays)
     setContactFormDrafts(
@@ -710,10 +833,23 @@ export function DailyRecordsPage({
     )
     setFormDirty(false)
     setFormError(undefined)
+    setWriteNotice("")
     setFormOpen(true)
-  }
+  }, [])
+
+  const correctionRow = ledgerCorrection?.row
+  useEffect(() => {
+    if (correctionRow) openEditRecord(correctionRow)
+  }, [correctionRow, openEditRecord])
 
   const openEdit = (row: DailyRecordItem) => {
+    if (row.status === "approved" && api.get) {
+      void api.get(projectId, row.id).then(result => {
+        if (result.ok && result.data.status === "approved") openEditRecord(result.data)
+        else setActionError(result.ok ? "记录状态已变化，请刷新" : result.error.message)
+      })
+      return
+    }
     loadRecordDetail(row, openEditRecord)
   }
 
@@ -800,6 +936,7 @@ export function DailyRecordsPage({
         subType: formSubType.code,
         recordDate,
         content,
+        ...formatPayload(formValues, formatting),
         action,
         // F-70 子表单没有的尾部项不提交；编辑历史数据时缺省即原样保留，清空由接口在传空值时处理。
         ...(capability.noticeForm
@@ -819,9 +956,29 @@ export function DailyRecordsPage({
           ? {}
           : { formUploads: recordFormUploadsWriteInput(uploadFields, formUploadDraft) }),
       }
+      if (editing?.status === "approved") {
+        if (!changeReason.trim()) {
+          setFormError("请填写更正原因")
+          return false
+        }
+        const change = await requestChange(projectId, editing, changeReason, {
+          recordDate, content, formUploads: input.formUploads, fileIds: input.fileIds, imageIds: input.imageIds, formatting: input.formatting,
+        })
+        if (!change.ok) {
+          setFormError(change.error.message)
+          return false
+        }
+        refreshTasks?.()
+        setFormOpen(false)
+        setEditing(null)
+        setFormDirty(false)
+        ledgerCorrection?.close(true)
+        setWriteNotice("更正申请已提交，审批通过前原台账保持不变。")
+        return true
+      }
       const result = editing === null
         ? await api.create(projectId, input)
-        : await api.update(projectId, editing.id, input)
+        : await api.update(projectId, editing.id, { ...input, expectedUpdatedAt: editing.updatedAt })
       if (!result.ok) {
         setFormError(result.error.message)
         return false
@@ -829,8 +986,13 @@ export function DailyRecordsPage({
       setFormOpen(false)
       setEditing(null)
       setFormDirty(false)
+      setActionError(undefined)
+      setWriteNotice(`每日记录已保存，当前状态为「${recordStatusLabel(result.data.status)}」`)
       reload()
       return true
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "每日记录保存失败，请重试")
+      return false
     } finally {
       setFormBusy(false)
     }
@@ -856,38 +1018,15 @@ export function DailyRecordsPage({
   const columns = useMemo<ListColumn<DailyRecordItem>[]>(
     () => [
       {
-        id: "id",
-        header: "ID",
-        className: "w-56",
-        render: (row) => <span className="tnum block truncate text-xs" title={row.id}>{row.id}</span>,
-      },
-      {
-        id: "createdByName",
-        header: "上传人员",
-        render: (row) => row.createdByName,
-      },
-      {
-        id: "createdAt",
-        header: "上传时间",
-        className: "whitespace-nowrap",
-        render: (row) => formatDateTime(row.createdAt),
-      },
-      {
-        id: "recordDate",
-        header: "填写日期",
-        className: "tnum whitespace-nowrap",
-        render: (row) => row.recordDate,
-      },
-      {
         id: "summary",
-        header: "填写内容",
-        className: "max-w-[280px]",
-        render: (row) => <span className="line-clamp-2">{row.summary}</span>,
+        header: "记录内容",
+        className: "w-44",
+        render: (row) => <RecordSummary row={row} />,
       },
       {
         id: "status",
         header: "状态",
-        className: "w-36",
+        className: "record-status",
         render: (row) => (
           <div className="flex flex-col items-start gap-1">
             <StatusTag
@@ -895,145 +1034,133 @@ export function DailyRecordsPage({
               tone={statusTone(row.status)}
             />
             {row.status === "returned" && row.returnReason !== null ? (
-              <span className="text-xs text-destructive">退回原因：{row.returnReason}</span>
+              <span className="line-clamp-2 ly-footnote text-destructive" title={row.returnReason}>退回原因：{row.returnReason}</span>
             ) : null}
           </div>
         ),
       },
       {
+        id: "recordDate",
+        header: "填写日期",
+        className: "record-date ly-num ly-r text-right",
+        render: (row) => row.recordDate,
+      },
+      {
+        id: "createdByName",
+        header: "填报人",
+        className: "record-author w-20",
+        render: (row) => row.createdByName,
+      },
+      {
+        id: "createdAt",
+        header: "上传时间",
+        className: "record-time ly-num ly-r text-right w-36",
+        render: (row) => formatDateTime(row.createdAt),
+      },
+      {
         id: "actions",
         header: "操作",
-        className: "w-44",
+        className: "record-actions w-20",
         render: (row) => {
           const editable = canEditRecord(row, canUpdateOwn, canUpdateAny)
           const deletable = canDeleteRecord(row, canUpdateOwn, canUpdateAny)
           return (
-            <div className="flex flex-wrap items-center gap-1">
-              <Button size="sm" variant="ghost" onClick={() => openDetail(row)}>
-                <Eye className="size-3.5" aria-hidden="true" />
-                查看
-              </Button>
+            <ActionMenu>
               {editable ? (
-                <Button size="sm" variant="ghost" onClick={() => openEdit(row)}>
-                  <Pencil className="size-3.5" aria-hidden="true" />
-                  编辑
-                </Button>
+                <LanyunButton size="sm" variant="outline" icon={<Pencil aria-hidden="true" />} aria-label="编辑" onClick={() => openEdit(row)}>
+                  {row.status === "draft" ? "继续填写" : row.status === "returned" ? "修改重提" : "编辑"}
+                </LanyunButton>
               ) : null}
+              <LanyunButton size="sm" variant="outline" icon={<Eye aria-hidden="true" />} onClick={() => openDetail(row)}>
+                查看
+              </LanyunButton>
+              {row.status === "approved" && hasLedger(row.groupCode, row.subType) && canUpdateOwn
+                && (row.createdByMe || permissions.has("project.approval.decide")) && (
+                <>
+                  <LanyunButton variant="outline" size="sm" onClick={() => openEdit(row)}>更正</LanyunButton>
+                  <LanyunButton variant="outline" size="sm" onClick={() => setVoidTarget(row)}>
+                    <span className="text-destructive">作废</span>
+                  </LanyunButton>
+                </>
+              )}
               {deletable ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={() => setDeleteTarget(row)}
-                >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
+                <LanyunButton size="sm" variant="outline" icon={<Trash2 className="text-destructive" aria-hidden="true" />} onClick={() => setDeleteTarget(row)}>
                   删除
-                </Button>
+                </LanyunButton>
               ) : null}
-            </div>
+            </ActionMenu>
           )
         },
       },
     ],
-    [canUpdateAny, canUpdateOwn],
+    [canUpdateAny, canUpdateOwn, permissions, projectId, api],
   )
 
+  const showFilters = !activeSpecialTab && (!compact || filtersOpen)
+  const typeOptions = activeGroup
+    ? buildTabEntries(activeGroup).map(({ code, label }) => ({ value: code, label }))
+    : []
   const filters = (
-    <div className="space-y-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1.5">
-          <Label htmlFor="record-from">开始日期</Label>
-          <Input
-            id="record-from"
-            type="date"
-            value={fromInput}
-            className="w-40"
-            onChange={(event) => setFromInput(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="record-to">结束日期</Label>
-          <Input
-            id="record-to"
-            type="date"
-            value={toInput}
-            className="w-40"
-            onChange={(event) => setToInput(event.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="record-status">状态</Label>
-          <Select
+    <div className="record-filter" id="daily-record-filters">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          applyFilters()
+        }}
+      >
+        <DateRangeFilter id="record" from={fromInput} to={toInput} setFrom={setFromInput} setTo={setToInput} />
+        <div className="space-y-1">
+          <Label className="sr-only" htmlFor="record-status">状态</Label>
+          <FilterSelect
+            id="record-status"
+            className="w-full sm:w-44"
             value={statusInput}
             onValueChange={(value) => {
-              if (value !== null) setStatusInput(value as "all" | DailyRecordStatus)
+              if (value !== null) setStatusInput(value as ReportView | DailyRecordStatus)
             }}
-          >
-            <SelectTrigger id="record-status" className="w-32">
-              <SelectValue>{optionLabel(STATUS_FILTER_OPTIONS, statusInput)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS_FILTER_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            options={STATUS_FILTER_OPTIONS.filter(option => option.value !== "voided" || hasLedger(groupCode, activeSubType?.code))}
+          />
         </div>
-        <Button onClick={applyFilters}>
-          <Search aria-hidden="true" className="size-3.5" />
-          查询
-        </Button>
-        <Button variant="ghost" onClick={resetFilters}>
-          重置
-        </Button>
-        {canCreate ? (
-          <Button className="ml-auto" onClick={openCreate}>
-            <Plus aria-hidden="true" className="size-3.5" />
-            添加记录
-          </Button>
-        ) : null}
-      </div>
-      {filterError !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
-          {filterError}
-        </p>
-      ) : null}
-      {actionError !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
-          {actionError}
-        </p>
-      ) : null}
+        <FilterActions onReset={resetFilters} />
+      </form>
     </div>
   )
 
-  const formFields = formSubType === null ? [] : fieldsFor(formSubType)
+  const formFields = formSubType === null ? [] : fieldsFor(formSubType, formValues)
+  const correcting = editing?.status === "approved"
+  const inspectionCorrection = correcting && formFields.some(field => field.id === "inspectionItems")
+  if (correcting) {
+    const hazard = formFields.find(field => field.id === "hazardId")
+    if (hazard) {
+      formFields.splice(formFields.indexOf(hazard), 1)
+      formFields.unshift({ ...hazard, fullWidth: true })
+    }
+  }
+  if (inspectionCorrection) {
+    for (const field of formFields) {
+      if (field.id === "inspectionItems") field.groupId = "inspection"
+      if (field.type === "textarea") field.groupId = "feedback"
+    }
+  }
   const hazardFieldRequired = formSubType?.fields.some(
     (field) => field.type === "hazard" && field.required,
   ) ?? false
-  const submitDisabled = formOpen && hazardFieldRequired && hazardOptions.length === 0
+  const submitDisabled = formBusy || (formOpen && hazardFieldRequired && !hazardOptions?.length)
   const hazardSnapshotLabel = editing === null
     ? undefined
     : typeof editing.content.hazardLabel === "string"
       ? editing.content.hazardLabel
       : undefined
-  const formGroups = formSubType === null
-    ? []
-    : [
-      { id: "basic", title: "记录信息" },
-      { id: "content", title: formSubType.label },
-    ]
-
   const formTail = recordTailCapability(formSubType)
-  const showTailUploads = formTail.files || formTail.images || formTail.watermark
+  // 仅旧记录可能有独立的水印文字，现场照片已由相机直接加印。
+  const editWatermark = formTail.watermark && !!editing?.watermark && !correcting
+  const showTailUploads = formTail.files || formTail.images || editWatermark
   const formUploadFields = recordUploadFields(formSubType)
 
   const detailSubType = detail === null
     ? undefined
     : findRecordSubType(detail.groupCode, detail.subType)
-  const detailTail = recordTailCapability(detailSubType)
-  const detailUploadFields = recordUploadFields(detailSubType)
 
   const deleteTargetSubType = deleteTarget === null
     ? undefined
@@ -1046,104 +1173,182 @@ export function DailyRecordsPage({
     ?? ""
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4">
-      <WeatherPrompt projectId={projectId} permissions={permissions} api={weatherApi} />
-      <div className="flex flex-col gap-4 lg:flex-row">
-        <aside className="shrink-0 lg:w-48">
-          <ReportNavigation projectId={projectId} onNavigate={navigateTo} />
-        </aside>
+    <div className="cspms-page w-full space-y-3" data-daily-project={projectId}
+      data-record-group={activeSpecialTab ? undefined : groupCode}
+      data-record-subtype={activeSpecialTab ? undefined : activeSubType?.code}>
+      {!ledgerCorrection && <>
+      <Toolbar className="page-toolbar report-toolbar"
+        lead={<>
+          <h2 className="sr-only">每日记录</h2>
+          <ReportNavigation projectId={projectId} current="daily" />
+        </>}
+        actions={<>
+          {hasLedger(groupCode, activeSubType?.code) && <PaymentChanges permissions={permissions} key={`changes-${projectId}`} projectId={projectId} />}
+          {canCreate && !activeSpecialTab && activeSubType && (
+            <LanyunButton variant="primary" onClick={() => openCreate()} aria-description="暂存后可继续编辑，提交审批后由总监审核。">
+              <Plus aria-hidden="true" className="size-3.5" />
+              添加记录
+            </LanyunButton>
+          )}
+        </>}
+      >
+        {!compact && showFilters && filters}
+      </Toolbar>
 
-        <div className="min-w-0 flex-1 space-y-4">
-          <div>
-            <h2 className="font-heading text-lg font-semibold">每日记录</h2>
-            <p className="text-xs text-muted-foreground">
-              按分组填写现场记录；保存后进入总监审批，暂存不提交。
-            </p>
+      <Stack direction="row" gap="sm" className="record-types" wrap>
+        <GroupTabs activeCode={groupCode} onChange={changeGroup} />
+        {activeGroup && activeSubType && (compact ? (
+          <FilterSelect aria-label="子类型" options={typeOptions}
+            value={activeSpecialTab?.code ?? activeSubType.code} onValueChange={changeTab} />
+        ) : (
+          <div className="min-w-0 max-w-full overflow-x-auto">
+            <Segmented
+              role="tabs" label="子类型"
+              value={activeSpecialTab?.code ?? activeSubType.code}
+              items={typeOptions}
+              onChange={changeTab}
+            />
           </div>
-
-          <GroupTabs activeCode={groupCode} onChange={changeGroup} />
-
-          {activeGroup === undefined || activeSubType === undefined ? (
-            <div role="status" className="rounded-xl bg-card p-6 text-sm text-muted-foreground ring-1 ring-foreground/10">
-              该分组暂未接入。
-            </div>
+        ))}
+        {compact && !activeSpecialTab && (
+          <LanyunButton variant="outline" className="ml-auto" aria-expanded={filtersOpen}
+            aria-controls={filtersOpen ? "daily-record-filters" : undefined} onClick={() => setFiltersOpen(!filtersOpen)}>
+            筛选
+          </LanyunButton>
+        )}
+        {activeGroup?.pendingSubTypes?.map((item) => (
+          <LanyunButton key={item.label} variant="secondary" size="sm" disabled>{item.label} · 待接入</LanyunButton>
+        ))}
+      </Stack>
+      {compact && showFilters && filters}
+      {showFilters && filterError !== undefined ? (
+        <p role="alert" className="ly-footnote text-destructive">
+          {filterError}
+        </p>
+      ) : null}
+      {checkHazardEntry && !formOpen && (hazardLoadError || hazardOptions) && (
+        <p role="alert" className="ly-footnote text-destructive">
+          {hazardLoadError
+            ? "危大工程清单加载失败，请刷新后重试。"
+            : "该危大工程已销项或不在可填报范围内，请到危大管理查看。"}
+        </p>
+      )}
+      {writeNotice && !actionError && (
+        <SuccessFeedback message={writeNotice} />
+      )}
+      {actionError !== undefined ? (
+        <p role="alert" className="ly-footnote text-destructive">
+          {actionError}
+        </p>
+      ) : null}
+      {activeGroup === undefined || activeSubType === undefined ? (
+        <div role="status" className="rounded-xl bg-card p-6 ly-body text-muted-foreground ring-1 ring-foreground/10">
+          此分组暂不可用。
+        </div>
+      ) : (
+        <div role="tabpanel" aria-label={activeSpecialTab?.label ?? activeSubType.label} data-slot="tabs-content">
+          {activeSpecialTab !== undefined ? (
+            <ConstructionPersonnelPanel
+              projectId={projectId}
+              permissions={permissions}
+              api={personnelApi}
+            />
           ) : (
-            <Tabs value={activeSpecialTab?.code ?? activeSubType.code} onValueChange={(value) => {
-              if (value !== null) changeTab(value)
-            }}>
-              <TabsList variant="line" aria-label="子类型" className="h-auto flex-wrap">
-                {buildTabEntries(activeGroup).map((entry) => (
-                  <TabsTrigger key={`${entry.kind}-${entry.code}`} value={entry.code} className="px-2">
-                    {entry.label}
-                  </TabsTrigger>
-                ))}
-                {(activeGroup.pendingSubTypes ?? []).map((item) => (
-                  <TabsTrigger
-                    key={`pending-${item.label}`}
-                    value={`pending-${item.label}`}
-                    className="px-2"
-                    disabled
-                  >
-                    {item.label}
-                    <span className="text-[11px] font-normal">待接入</span>
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {activeSpecialTab !== undefined ? (
-                <TabsContent value={activeSpecialTab.code} className="space-y-4">
-                  <ConstructionPersonnelPanel
-                    projectId={projectId}
-                    permissions={permissions}
-                    api={personnelApi}
-                  />
-                </TabsContent>
-              ) : (
-                <TabsContent value={activeSubType.code} className="space-y-4">
-                  {filters}
-
-                  <BatchBar
-                    selectedIds={selectedIds}
-                    actions={[
-                      {
-                        id: "delete",
-                        label: "批量删除",
-                        variant: "destructive",
-                        visible: canDeleteAny,
-                        requireConfirm: true,
-                        confirmTitle: "删除所选记录",
-                        confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
-                        onAction: (ids) => {
-                          void deleteRecords([...ids])
-                        },
+            <>
+              <ListPage
+                appliedFilters={{
+                  onClear: resetFilters,
+                  items: [
+                    {
+                      label: "日期",
+                      value: dateRangeLabel(applied.from, applied.to),
+                      remove: () => {
+                        setFromInput("")
+                        setToInput("")
+                        setApplied({ ...applied, from: "", to: "" })
+                        setPage(1)
+                        setSelectedIds(new Set())
                       },
-                    ]}
-                  />
+                    },
+                    {
+                      label: "状态",
+                      value: applied.status === "all" ? "" : optionLabel(STATUS_FILTER_OPTIONS, applied.status),
+                      remove: () => {
+                        setStatusInput("all")
+                        setApplied({ ...applied, status: "all" })
+                        setPage(1)
+                        setSelectedIds(new Set())
+                      },
+                    },
+                  ],
+                }}
+                className="record-list daily-record-list"
+                isRowSelectable={(row) => canDeleteRecord(row, canUpdateOwn, canUpdateAny)}
+                loadState={loadState}
+                columns={columns}
+                rows={rows}
+                onRowOpen={openDetail}
+                pagination={{ total, page, pageSize, onPageChange: setPage }}
+                selectable={canDeleteAny}
+                selectedIds={selectedIds}
+                onSelectedIdsChange={setSelectedIds}
+                errorDescription={loadError}
+                onRetry={reload}
+                emptyTitle={`还没有${activeSubType.label}记录`}
+              />
 
-                  <ListPage
-                    loadState={loadState}
-                    columns={columns}
-                    rows={rows}
-                    pagination={{ total, page, pageSize, onPageChange: setPage }}
-                    selectable={canDeleteAny}
-                    selectedIds={selectedIds}
-                    onSelectedIdsChange={setSelectedIds}
-                    errorDescription={loadError}
-                    onRetry={reload}
-                    emptyTitle={`还没有${activeSubType.label}记录`}
-                    emptyDescription="当前分组与筛选条件下没有记录，可以调整查询时间后重试。"
-                  />
-                </TabsContent>
-              )}
-            </Tabs>
+              <BatchBar
+                selectedIds={selectedIds}
+                onDeselectAll={() => setSelectedIds(new Set())}
+                actions={[
+                  {
+                    id: "delete",
+                    label: "批量删除",
+                    variant: "destructive",
+                    visible: canDeleteAny,
+                    requireConfirm: true,
+                    confirmTitle: "删除所选记录",
+                    confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
+                    onAction: (ids) => deleteRecords([...ids]),
+                  },
+                ]}
+              />
+            </>
           )}
         </div>
-      </div>
+      )}
 
+      </>}
+      {camera && canCapture && (
+        <SiteCamera
+          key={projectId}
+          projectId={projectId}
+          initial={cameraScene}
+          inForm={camera === "form"}
+          chooseMaterial={camera === "form" && chooseMaterial}
+          existingCount={camera !== "form" ? 0 : cameraField
+            ? formUploadDraft[cameraField]?.length ?? 0
+            : tailDraft.files.length}
+          hazards={hazardOptions ?? []}
+          canArchive={permissions.has("project.archive.upload")}
+          onClose={() => {
+            setCamera(null)
+            if (camera === "new") navigateTo(`/projects/${encodeURIComponent(projectId)}/home`, { replace: true })
+          }}
+          onRecord={addRecordPhotos}
+        />
+      )}
+      {voidTarget && <VoidPayment projectId={projectId} row={voidTarget} close={submitted => {
+        setVoidTarget(null)
+        if (submitted) setWriteNotice("作废申请已提交，审批通过前原台账保持不变。")
+      }} />}
       <FormDialog
-        open={formOpen}
+        className={`record-entry daily-record-form${correcting ? " change-dialog" : ""}${inspectionCorrection ? " inspection-correction" : ""}`}
+        open={formOpen && camera !== "form"}
         onOpenChange={(open) => {
           setFormOpen(open)
           if (!open) {
+            ledgerCorrection?.close(false)
             setEditing(null)
             setFormDirty(false)
             setFormError(undefined)
@@ -1152,14 +1357,24 @@ export function DailyRecordsPage({
             setFormUploadDraft({})
           }
         }}
-        title={editing === null ? "添加记录" : "编辑记录"}
+        title={editing?.status === "approved" ? "申请更正记录" : editing === null ? "添加记录" : "编辑记录"}
+        saveLabel={editing?.status === "approved" ? "提交更正申请" : submissionLabel(editing?.status)}
         description={formSubType === null ? undefined : `${formSubType.label} · ${recordGroupLabel(groupCode)}`}
         hideDraftAction={
           editing !== null
-          && (editing.status === "submitted" || editing.status === "returned")
+          && (editing.status === "approved" || editing.status === "submitted" || editing.status === "returned")
         }
-        disableSubmit={submitDisabled}
-        groups={formGroups}
+        disableSubmit={submitDisabled || (correcting && !changeReason.trim())}
+        preventDismiss={formBusy}
+        groups={inspectionCorrection ? [
+          { id: "content", title: "记录信息", columns: 2 },
+          { id: "inspection", title: "巡视检查情况" },
+          { id: "feedback", title: "评价与整改" },
+        ] : [{
+          id: "content",
+          title: "记录信息",
+          columns: formFields[1]?.type === "text" && formFields[2]?.type === "text" ? 3 : 2,
+        }]}
         fields={formFields}
         values={formValues}
         dirty={formDirty}
@@ -1175,15 +1390,42 @@ export function DailyRecordsPage({
           setContactFormDrafts(createEmptyNoticeContactFormDrafts())
           setTailDraft(createEmptyRecordTailDraft())
         }}
-        onDraft={() => {
-          void submitForm("draft")
-        }}
+        onDraft={() => submitForm("draft")}
+        submitError={typeof formError === "string" ? formError : undefined}
         onSave={() => submitForm("submit")}
         renderField={(dialogField, context) => {
           const definition = dialogField.id === "recordDate"
             ? RECORD_DATE_DEF
             : formSubType?.fields.find((field) => field.id === dialogField.id)
           if (definition === undefined) return undefined
+          if (definition.id === "contractFileId") {
+            return <ContractFileSelect id={context.fieldId} projectId={projectId}
+              value={formValues[definition.id] ?? ""} readOnly={context.readOnly}
+              onChange={(fileId) => {
+                setFormValues(previous => ({ ...previous, contractFileId: fileId }))
+                setFormDirty(true)
+              }} />
+          }
+          if (definition.type === "textarea") {
+            return (
+              <RichField
+                id={context.fieldId}
+                label={definition.label}
+                value={formValues[definition.id] ?? ""}
+                maxLength={definition.maxLength}
+                required={dialogField.required}
+                placeholder={definition.placeholder}
+                readOnly={context.readOnly}
+                invalid={context.invalid}
+                ranges={formatting[definition.id]}
+                onChange={(value, ranges) => {
+                  setFormValues((previous) => ({ ...previous, [definition.id]: value }))
+                  setFormatting((previous) => ({ ...previous, [definition.id]: ranges ?? [] }))
+                  setFormDirty(true)
+                }}
+              />
+            )
+          }
           return (
             <RecordFieldControl
               field={definition}
@@ -1218,6 +1460,11 @@ export function DailyRecordsPage({
         {formSubType !== null && formUploadFields.length > 0 ? (
           <RecordFormUploadsSection
             fields={formUploadFields}
+            camera={field => canCapture && !correcting && cameraDefinition?.destinations.some(item => item.code === field.code) && (
+              <LanyunButton type="button" variant="outline" size={field.kind === "file" ? "sm" : "md"} icon={<Camera size={14} strokeWidth={1.6} />}
+                disabled={formBusy || (formUploadDraft[field.code]?.length ?? 0) >= field.max}
+                onClick={() => openFormCamera(field.code)}>现场拍摄</LanyunButton>
+            )}
             draft={formUploadDraft}
             onChange={(next) => {
               setFormUploadDraft(next)
@@ -1227,10 +1474,24 @@ export function DailyRecordsPage({
             api={formUploadApi}
           />
         ) : null}
-        {formSubType !== null && formTail.noticeForm ? (
+        {editing?.status === "approved" && (
+          <ChangeReason label="更正原因（必填）" value={changeReason} disabled={formBusy}
+            onChange={value => {
+              setChangeReason(value)
+              setFormDirty(true)
+            }} />
+        )}
+        {editing?.status !== "approved" && formSubType !== null && formTail.noticeForm ? (
           <NoticeContactFormSection
             drafts={contactFormDrafts}
+            error={typeof formError === "object" ? formError : undefined}
             onChange={(next) => {
+              if (typeof formError === "object") {
+                const { kind, field } = formError
+                if (!next[kind].enabled || next[kind][field] !== contactFormDrafts[kind][field]) {
+                  setFormError(undefined)
+                }
+              }
               setContactFormDrafts(next)
               setFormDirty(true)
             }}
@@ -1243,6 +1504,11 @@ export function DailyRecordsPage({
         ) : null}
         {formSubType !== null && showTailUploads ? (
           <RecordTailUploadsSection
+            camera={cameraDefinition && !cameraDefinition.destinations.length && !correcting && canCapture && (
+              <LanyunButton type="button" variant="outline" icon={<Camera size={14} strokeWidth={1.6} />}
+                disabled={formBusy || (!!cameraDefinition.material && tailDraft.files.length >= RECORD_TAIL_FILE_MAX_COUNT)}
+                onClick={() => openFormCamera()}>现场拍摄</LanyunButton>
+            )}
             draft={tailDraft}
             onChange={(next) => {
               setTailDraft(next)
@@ -1250,17 +1516,14 @@ export function DailyRecordsPage({
             }}
             disabled={formBusy}
             api={tailAttachmentApi}
-            capability={formTail}
+            onBusyChange={setFormBusy}
+            capability={{ ...formTail, watermark: editWatermark }}
           />
-        ) : null}
-        {formError !== undefined ? (
-          <p role="alert" className="text-xs text-destructive">
-            {formError}
-          </p>
         ) : null}
       </FormDialog>
 
       <FormDialog
+        className="record-entry"
         open={detail !== null}
         onOpenChange={(open) => {
           if (!open) setDetail(null)
@@ -1276,54 +1539,18 @@ export function DailyRecordsPage({
         dirty={false}
         onFieldChange={() => undefined}
         onCancel={() => setDetail(null)}
-        onDraft={() => undefined}
         onSave={() => undefined}
       >
-        {detailSubType !== undefined && detail !== null ? (
-          <RecordContentView
-            subType={detailSubType}
-            content={detail.content}
-            recordDate={detail.recordDate}
-          />
-        ) : null}
-        {detail !== null && detailUploadFields.length > 0 ? (
-          <RecordFormUploadsView
-            fields={detailUploadFields}
-            formUploads={detail.formUploads}
-            api={formUploadApi}
-          />
-        ) : null}
-        {detail !== null ? (
-          <NoticeContactFormsView
-            contactForm={detail.contactForm}
-            notice={detail.notice}
-            projectName={effectiveProjectName}
-            imageApi={noticeImageApi}
-          />
-        ) : null}
-        {detail !== null ? (
-          <RecordTailUploadsView
-            files={detail.files}
-            images={detail.images}
-            watermark={detail.watermark}
-            api={tailAttachmentApi}
-            capability={detailTail}
-          />
-        ) : null}
-        {detail?.status === "returned" && detail.returnReason !== null ? (
-          <p role="alert" className="rounded-lg bg-tone-rose-bg px-3 py-2 text-xs text-tone-rose-fg">
-            退回原因：{detail.returnReason}
-          </p>
-        ) : null}
+        {detail && <RecordDetail detail={detail} projectName={effectiveProjectName} attachments={tailAttachmentApi} />}
       </FormDialog>
 
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null)
+          if (!open && !deleteBusy) setDeleteTarget(null)
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>删除记录</DialogTitle>
             <DialogDescription>
@@ -1332,17 +1559,17 @@ export function DailyRecordsPage({
             </DialogDescription>
           </DialogHeader>
           {actionError !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {actionError}
             </p>
           ) : null}
           <DialogFooter>
-            <Button variant="ghost" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
+            <Button variant="outline" disabled={deleteBusy} onClick={() => setDeleteTarget(null)}>
               取消
             </Button>
             <Button
-              variant="destructive"
-              disabled={deleteBusy}
+              variant="default"
+              loading={deleteBusy}
               onClick={() => {
                 if (deleteTarget !== null) void deleteRecords([deleteTarget.id])
               }}

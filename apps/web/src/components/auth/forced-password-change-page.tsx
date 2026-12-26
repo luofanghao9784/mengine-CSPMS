@@ -146,16 +146,17 @@ export function ForcedPasswordChangePage({
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-muted px-6 py-12">
-      <div className="w-full max-w-[420px] rounded-xl bg-card p-8 shadow-2xl ring-1 ring-black/10">
-        <h1 className="text-lg font-semibold text-card-foreground">修改密码</h1>
-        <p className="mt-1 text-[13px] text-muted-foreground">
+      <div className="w-full max-w-[420px] rounded-4xl bg-card p-8 shadow-xl">
+        <h1 className="ly-title font-semibold text-card-foreground">修改密码</h1> {/* lanyun-ui-check-ignore 独立认证流程，无标签栏 */}
+        <p className="mt-1 ly-body text-muted-foreground">
           首次登录或密码被管理员重置后，需要先修改密码。修改成功后直接进入系统。
         </p>
 
-        <form className="mt-5 space-y-4" onSubmit={submit} noValidate>
-          <div className="space-y-1.5">
-            <Label htmlFor="forced-old-password">原密码</Label>
+        <form className="cspms-form-section mt-5 space-y-3" onSubmit={submit} noValidate>
+          <div className="space-y-1">
+            <Label data-required htmlFor="forced-old-password">原密码</Label>
             <Input
+              aria-required
               id="forced-old-password"
               type="password"
               autoComplete="current-password"
@@ -164,9 +165,10 @@ export function ForcedPasswordChangePage({
               onChange={(event) => update("oldPassword", event.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="forced-new-password">新密码</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="forced-new-password">新密码</Label>
             <Input
+              aria-required
               id="forced-new-password"
               type="password"
               autoComplete="new-password"
@@ -175,9 +177,10 @@ export function ForcedPasswordChangePage({
               onChange={(event) => update("newPassword", event.target.value)}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="forced-confirm-password">确认新密码</Label>
+          <div className="space-y-1">
+            <Label data-required htmlFor="forced-confirm-password">确认新密码</Label>
             <Input
+              aria-required
               id="forced-confirm-password"
               type="password"
               autoComplete="new-password"
@@ -187,12 +190,12 @@ export function ForcedPasswordChangePage({
             />
           </div>
           {error !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {error}
             </p>
           ) : null}
-          <Button type="submit" className="h-10 w-full" disabled={pending} aria-busy={pending}>
-            {pending ? "提交中…" : "修改密码"}
+          <Button loading={pending} type="submit" className="w-full">
+            修改密码
           </Button>
         </form>
       </div>

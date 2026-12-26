@@ -17,8 +17,10 @@ function buildListPath(pid: string, params: MonthlyReportListParams): string {
     page: String(params.page),
     pageSize: String(params.pageSize),
   })
+  if (params.periodic) search.set("periodic", String(params.periodic))
   if (params.from !== undefined && params.from.length > 0) search.set("from", params.from)
   if (params.to !== undefined && params.to.length > 0) search.set("to", params.to)
+  if (params.view !== undefined) search.set("view", params.view)
   if (params.status !== undefined) search.set("status", params.status)
   return `${reportBase(pid)}?${search.toString()}`
 }

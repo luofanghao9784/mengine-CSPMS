@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -252,6 +253,11 @@ function stubObjectUrls() {
   return { createObjectURL, revokeObjectURL }
 }
 
+function openMemberActions() {
+  const member = screen.getByText(MEMBER_ROW.name).closest<HTMLElement>('[role="row"]')!
+  return openActions(within(member))
+}
+
 describe("CompanyMembersPage 列表与操作显隐", () => {
   it("正向：有 manage 权限时普通成员行可改角色、可停用；自己与主管理员行锁定", async () => {
     await renderPage({
@@ -259,22 +265,23 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
       canManage: true,
     })
 
-    const memberRow = screen.getByText("测试-普通成员（演示）").closest("tr")
+    const memberRow = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
     expect(memberRow).not.toBeNull()
-    expect(within(memberRow as HTMLElement).getByRole("button", { name: "停用" })).toBeInTheDocument()
+    const actions = openActions(within(memberRow as HTMLElement))
+    expect(actions.getByRole("button", { name: "停用" })).toBeInTheDocument()
     expect(
       within(memberRow as HTMLElement).getByRole("combobox", { name: "修改 测试-普通成员（演示） 的角色" }),
     ).toBeInTheDocument()
     expect(
-      within(memberRow as HTMLElement).getByRole("button", { name: "重置 测试-普通成员（演示） 的密码" }),
+      actions.getByRole("button", { name: "重置 测试-普通成员（演示） 的密码" }),
     ).toBeInTheDocument()
 
-    const selfRow = screen.getByText("测试-本人（演示）").closest("tr")
+    const selfRow = screen.getByText("测试-本人（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(selfRow as HTMLElement).queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
     expect(within(selfRow as HTMLElement).queryByRole("combobox")).not.toBeInTheDocument()
     expect(within(selfRow as HTMLElement).queryByRole("button", { name: /重置 .* 的密码/ })).not.toBeInTheDocument()
 
-    const ownerRow = screen.getByText("测试-主管理员（演示）").closest("tr")
+    const ownerRow = screen.getByText("测试-主管理员（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(ownerRow as HTMLElement).queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
     expect(within(ownerRow as HTMLElement).queryByRole("combobox")).not.toBeInTheDocument()
     expect(within(ownerRow as HTMLElement).queryByRole("button", { name: /重置 .* 的密码/ })).not.toBeInTheDocument()
@@ -302,11 +309,11 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
       viewer: { isOwner: false, canManage: true },
     })
 
-    const adminRow = screen.getByText("测试-副管理员（演示）").closest("tr")
+    const adminRow = screen.getByText("测试-副管理员（演示）").closest<HTMLElement>('[role="row"]')
     expect(within(adminRow as HTMLElement).queryByRole("combobox")).not.toBeInTheDocument()
     expect(within(adminRow as HTMLElement).queryByRole("button", { name: "停用" })).not.toBeInTheDocument()
 
-    const memberRow = screen.getByText("测试-普通成员（演示）").closest("tr")
+    const memberRow = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
     expect(
       within(memberRow as HTMLElement).getByRole("combobox", {
         name: "修改 测试-普通成员（演示） 的角色",
@@ -333,7 +340,7 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
   it("正向：主管理员的改角色下拉来自角色接口，可提交公司管理员", async () => {
     const user = userEvent.setup()
     const harness = await renderPage(memberRoleOptions(true))
-    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    const row = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
     await user.click(
       within(row as HTMLElement).getByRole("combobox", {
         name: "修改 测试-普通成员（演示） 的角色",
@@ -379,7 +386,7 @@ describe("CompanyMembersPage 列表与操作显隐", () => {
   it("反向：非主管理员的改角色下拉不出现公司管理员", async () => {
     const user = userEvent.setup()
     await renderPage(memberRoleOptions(false))
-    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    const row = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
     await user.click(
       within(row as HTMLElement).getByRole("combobox", {
         name: "修改 测试-普通成员（演示） 的角色",
@@ -451,7 +458,7 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     expect(
-      await within(dialog).findByText("用户添加失败,真实姓名未输入！"),
+      await within(dialog).findByText("请填写真实姓名"),
     ).toBeInTheDocument()
     expect(harness.create).not.toHaveBeenCalled()
   })
@@ -462,12 +469,14 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     await user.click(screen.getByRole("button", { name: "保存" }))
   }
 
-  it("正向：新增只填电话与姓名，表单无初始密码且拦截过短电话", async () => {
+  it("正向：新增只填电话与姓名，初始密码可留空且拦截过短电话", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
     await user.click(screen.getByRole("button", { name: "添加账号" }))
-    expect(screen.queryByLabelText(/^初始密码/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/身份证/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText("初始密码")).toHaveAttribute("type", "password")
+    expect(screen.getByLabelText("初始密码")).toHaveValue("")
     await submitTooShortMemberPhone(user)
     expect(screen.getByRole("alert")).toHaveTextContent("电话长度需在 3–20 位")
     expect(harness.create).not.toHaveBeenCalled()
@@ -608,7 +617,7 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     await renderPage({ items: [MEMBER_ROW], canManage: true })
 
     // 先在成员资料里选一张未保存的签名，然后取消。
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const profileDialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await user.upload(
       within(profileDialog).getByLabelText("选择电子签名文件"),
@@ -697,9 +706,9 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
+    const row = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
     await user.click(
-      within(row as HTMLElement).getByRole("button", {
+      openActions(within(row as HTMLElement)).getByRole("button", {
         name: "重置 测试-普通成员（演示） 的密码",
       }),
     )
@@ -724,8 +733,8 @@ describe("CompanyMembersPage 新增、重置与停用确认", () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    const row = screen.getByText("测试-普通成员（演示）").closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "停用" }))
+    const row = screen.getByText("测试-普通成员（演示）").closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "停用" }))
     expect(screen.getByRole("dialog", { name: "停用成员" })).toBeInTheDocument()
     expect(harness.setActive).not.toHaveBeenCalled()
 
@@ -754,7 +763,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
           resolveDetail = resolve
         }),
     )
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     expect(harness.get).toHaveBeenCalledWith("m-user")
     expect(screen.getByRole("dialog", { name: "成员资料" })).toHaveTextContent("正在加载")
     expect(screen.queryByRole("dialog", { name: "编辑成员资料" })).not.toBeInTheDocument()
@@ -766,7 +775,9 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     // 详情没有完整手机号：编辑框不能预填掩码。
     expect(within(dialog).getByLabelText(/^手机号/)).toHaveValue("")
-    expect(within(dialog).getByLabelText(/^身份证后 6 位/)).toHaveValue("123456")
+    expect(within(dialog).queryByLabelText(/身份证/)).not.toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent("身份证")
+    expect(within(dialog).queryByDisplayValue("123456")).not.toBeInTheDocument()
     expect(within(dialog).getByText(/手机号 199\*\*\*\*0003/)).toBeInTheDocument()
 
     const edited = { ...MEMBER_ROW, name: "演示-编辑姓名（测试）" }
@@ -783,7 +794,6 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     await waitFor(() => {
       expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
         name: "演示-编辑姓名（测试）",
-        idCardLast6: "123456",
         updatedAt: "2026-01-03T08:00:00.000Z",
       })
     })
@@ -799,7 +809,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await user.type(within(dialog).getByLabelText(/^手机号/), "19900009001")
 
@@ -815,13 +825,12 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
         name: "测试-普通成员（演示）",
         phone: "19900009001",
-        idCardLast6: "123456",
         updatedAt: "2026-01-03T08:00:00.000Z",
       })
     })
     expect(await screen.findByText("199****9001")).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const reopened = await screen.findByRole("dialog", { name: "编辑成员资料" })
     expect(within(reopened).getByLabelText(/^手机号/)).toHaveValue("")
   })
@@ -834,7 +843,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       error: { message: "手机号已存在", code: "MEMBER_PHONE_EXISTS" },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await user.type(within(dialog).getByLabelText(/^手机号/), "19900009002")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -856,7 +865,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       error: { message: "成员资料已被修改，请刷新后重试", code: "MEMBER_UPDATE_CONFLICT" },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     const name = within(dialog).getByLabelText(/^姓名/)
     await user.clear(name)
@@ -880,7 +889,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       error: { message: "该账号不能由公司管理员修改，请联系平台管理员", code: "FORBIDDEN" },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -904,20 +913,22 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     })
 
     for (const row of [OWNER_ROW, SELF_ROW, ADMIN_ROW]) {
-      const cells = screen.getByText(row.name).closest("tr")
+      const cells = screen.getByText(row.name).closest<HTMLElement>('[role="row"]')
       expect(within(cells as HTMLElement).queryByRole("button", { name: /^编辑 .* 的资料$/ })).not.toBeInTheDocument()
       expect(
         within(cells as HTMLElement).getByRole("button", { name: `查看 ${row.name} 的资料` }),
       ).toBeInTheDocument()
     }
 
-    const ownerCells = screen.getByText(OWNER_ROW.name).closest("tr")
+    const ownerCells = screen.getByText(OWNER_ROW.name).closest<HTMLElement>('[role="row"]')
     await user.click(
       within(ownerCells as HTMLElement).getByRole("button", { name: `查看 ${OWNER_ROW.name} 的资料` }),
     )
     expect(harness.get).toHaveBeenCalledWith("m-owner")
     const dialog = await screen.findByRole("dialog", { name: "成员详情" })
     expect(within(dialog).getByLabelText(/^手机号/)).toBeDisabled()
+    expect(dialog).not.toHaveTextContent("身份证")
+    expect(within(dialog).queryByText("123456")).not.toBeInTheDocument()
     expect(within(dialog).queryByRole("button", { name: "保存" })).not.toBeInTheDocument()
     expect(harness.updateProfile).not.toHaveBeenCalled()
   })
@@ -947,34 +958,34 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     expect(harness.get).not.toHaveBeenCalled()
   })
 
-  it("反向：身份证后 6 位拒绝完整 18 位证件", async () => {
+  it("反向：详情带有旧身份证数据时，编辑不显示、不校验也不回传该字段", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
+    harness.get.mockResolvedValueOnce({
+      ok: true,
+      data: { ...MEMBER_ROW, idCardLast6: "******", updatedAt: "2026-01-03T08:00:00.000Z" },
+    })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
-    const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
-    await user.clear(idCard)
-    await user.paste("110101199001011234")
+    expect(within(dialog).queryByDisplayValue("******")).not.toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText(/^姓名/), "甲")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
-    expect(harness.updateProfile).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
+        name: MEMBER_ROW.name + "甲",
+        updatedAt: "2026-01-03T08:00:00.000Z",
+      })
+    })
+    expect(harness.updateProfile.mock.calls[0]?.[1]).not.toHaveProperty("idCardLast6")
   })
 
-  it("反向：先后拒绝完整证件与掩码手机号，清空后提交 idCardLast6: null 且省略 phone", async () => {
+  it("反向：拒绝掩码手机号，清空后保存时省略手机号和身份证字段", async () => {
     const user = userEvent.setup()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
-    const idCard = within(dialog).getByLabelText(/^身份证后 6 位/)
-    await user.clear(idCard)
-    await user.paste("110101199001011234")
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("身份证后 6 位须为 6 位数字")
-    expect(harness.updateProfile).not.toHaveBeenCalled()
-
-    await user.clear(idCard)
     const phone = within(dialog).getByLabelText(/^手机号/)
     await pasteField(user, phone, "199****0003")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -986,7 +997,6 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
     await waitFor(() => {
       expect(harness.updateProfile).toHaveBeenCalledWith("m-user", {
         name: "测试-普通成员（演示）",
-        idCardLast6: null,
         updatedAt: "2026-01-03T08:00:00.000Z",
       })
     })
@@ -998,7 +1008,7 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
       const user = userEvent.setup()
       const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-      await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+      await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
       const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
       await user.type(within(dialog).getByLabelText(/^手机号/), maskedPhone)
       await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -1011,12 +1021,8 @@ describe("CompanyMembersPage 详情与资料编辑", () => {
 
   it("纯函数：资料编辑校验", () => {
     expect(validateMemberProfile({ name: "" })).toBe("请填写姓名")
-    expect(validateMemberProfile({ name: "测试", idCardLast6: "12345A" })).toBe(
-      "身份证后 6 位须为 6 位数字",
-    )
-    expect(validateMemberProfile({ name: "测试", idCardLast6: "1".repeat(18) })).toBe(
-      "身份证后 6 位须为 6 位数字",
-    )
+    expect(validateMemberProfile({ name: "测试", idCardLast6: "12345A" })).toBeNull()
+    expect(validateMemberProfile({ name: "测试", idCardLast6: "1".repeat(18) })).toBeNull()
     expect(validateMemberProfile({ name: "测试", idCardLast6: "" })).toBeNull()
     expect(validateMemberProfile({ name: "测试", phone: "199****0003" })).toBe(
       "请填写新手机号，不要提交掩码",
@@ -1039,16 +1045,18 @@ describe("CompanyMembersPage 删除与批量删除", () => {
       canManage: true,
     })
 
-    expect(
-      screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }),
-    ).toBeInTheDocument()
     for (const row of [OWNER_ROW, SELF_ROW, ADMIN_ROW]) {
-      expect(
-        screen.queryByRole("button", { name: `删除 ${row.name}` }),
-      ).not.toBeInTheDocument()
+      const cells = within(screen.getByText(row.name).closest<HTMLElement>('[role="row"]')!)
+      const more = cells.queryByRole("button", { name: "更多操作" })
+      const actions = more ? openActions(cells) : cells
+      expect(actions.queryByRole("button", { name: `删除 ${row.name}` })).not.toBeInTheDocument()
+      if (more) await user.keyboard("{Escape}")
     }
 
-    await user.click(screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }))
+    const memberActions = openMemberActions()
+    const remove = memberActions.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` })
+    expect(remove).toBeInTheDocument()
+    await user.click(remove)
     const dialog = await screen.findByRole("dialog", { name: "删除成员" })
     expect(dialog).toHaveTextContent("确定要删除吗？")
     expect(dialog).toHaveTextContent(`将删除成员「${MEMBER_ROW.name}」`)
@@ -1074,7 +1082,7 @@ describe("CompanyMembersPage 删除与批量删除", () => {
     })
 
     expect(
-      screen.getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }),
+      openMemberActions().getByRole("button", { name: `删除 ${MEMBER_ROW.name}` }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: `删除 ${ADMIN_ROW.name}` }),
@@ -1088,9 +1096,9 @@ describe("CompanyMembersPage 删除与批量删除", () => {
       canManage: true,
     })
 
-    await user.click(screen.getByLabelText("选择 m-user"))
-    await user.click(screen.getByLabelText("选择 m-admin"))
-    await user.click(screen.getByLabelText("选择 m-self"))
+    await user.click(screen.getByLabelText("选择 测试-普通成员（演示）"))
+    await user.click(screen.getByLabelText("选择 测试-副管理员（演示）"))
+    await user.click(screen.getByLabelText("选择 测试-本人（演示）"))
     await user.click(screen.getByRole("button", { name: "批量删除" }))
 
     const dialog = await screen.findByRole("dialog", { name: "批量删除成员" })
@@ -1107,7 +1115,7 @@ describe("CompanyMembersPage 删除与批量删除", () => {
     })
   })
 
-  it("正向：跨页勾选的两名可删成员按 2 人统计并一起提交", async () => {
+  it("正向：翻页清空勾选，只提交第二页明确选择的成员", async () => {
     const user = userEvent.setup()
     const pageOneRow = MEMBER_ROW
     const pageTwoRow: CompanyMemberRow = {
@@ -1134,21 +1142,22 @@ describe("CompanyMembersPage 删除与批量删除", () => {
       expect(screen.getByText(pageOneRow.name)).toBeInTheDocument()
     })
 
-    await user.click(screen.getByLabelText(`选择 ${pageOneRow.id}`))
+    await user.click(screen.getByLabelText(`选择 ${pageOneRow.name}`))
     await user.click(screen.getByRole("button", { name: "下一页" }))
     await waitFor(() => {
       expect(screen.getByText(pageTwoRow.name)).toBeInTheDocument()
     })
-    await user.click(screen.getByLabelText(`选择 ${pageTwoRow.id}`))
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
+    await user.click(screen.getByLabelText(`选择 ${pageTwoRow.name}`))
 
     await user.click(screen.getByRole("button", { name: "批量删除" }))
     const dialog = await screen.findByRole("dialog", { name: "批量删除成员" })
-    expect(dialog).toHaveTextContent("已勾选 2 名成员，其中 2 名可删除")
+    expect(dialog).toHaveTextContent("已勾选 1 名成员，其中 1 名可删除")
     expect(dialog).not.toHaveTextContent("不可删除的")
-    await user.click(within(dialog).getByRole("button", { name: "删除 2 项" }))
+    await user.click(within(dialog).getByRole("button", { name: "删除 1 项" }))
 
     await waitFor(() => {
-      expect(harness.batchDelete).toHaveBeenCalledWith([pageOneRow.id, pageTwoRow.id])
+      expect(harness.batchDelete).toHaveBeenCalledWith([pageTwoRow.id])
     })
     expect(harness.batchDelete).toHaveBeenCalledTimes(1)
   })
@@ -1160,8 +1169,8 @@ describe("CompanyMembersPage 删除与批量删除", () => {
       canManage: true,
     })
 
-    await user.click(screen.getByLabelText("选择 m-admin"))
-    await user.click(screen.getByLabelText("选择 m-self"))
+    await user.click(screen.getByLabelText("选择 测试-副管理员（演示）"))
+    await user.click(screen.getByLabelText("选择 测试-本人（演示）"))
 
     const batchButton = screen.getByRole("button", { name: "批量删除" })
     expect(batchButton).toBeDisabled()
@@ -1177,7 +1186,7 @@ describe("CompanyMembersPage 电子签名", () => {
     stubObjectUrls()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     const input = within(dialog).getByLabelText("选择电子签名文件")
     expect(input).not.toHaveAttribute("accept")
@@ -1203,7 +1212,7 @@ describe("CompanyMembersPage 电子签名", () => {
     expect(harness.uploadSignature).not.toHaveBeenCalled()
 
     // 删除待上传的一张：不入库、不调用接口。
-    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子签名" }))
     expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
@@ -1218,7 +1227,7 @@ describe("CompanyMembersPage 电子签名", () => {
     stubObjectUrls()
     const harness = await renderPage({ items: [MEMBER_ROW], canManage: true })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     const input = within(dialog).getByLabelText("选择电子签名文件")
     await user.upload(
@@ -1248,7 +1257,7 @@ describe("CompanyMembersPage 电子签名", () => {
       error: { message: "电子签名上传失败（测试）", code: "INVALID_REQUEST" },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await user.upload(
       within(dialog).getByLabelText("选择电子签名文件"),
@@ -1286,14 +1295,14 @@ describe("CompanyMembersPage 电子签名", () => {
       },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
     })
     expect(harness.getSignature).toHaveBeenCalledWith("m-user")
 
-    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子签名" }))
     expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
     expect(harness.removeSignature).not.toHaveBeenCalled()
 
@@ -1323,7 +1332,7 @@ describe("CompanyMembersPage 电子签名", () => {
       },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子签名预览")).toBeInTheDocument()
@@ -1341,7 +1350,7 @@ describe("CompanyMembersPage 电子签名", () => {
     expect(harness.uploadSignature).not.toHaveBeenCalled()
 
     // 再点删除：必须回到「待删除已有签名」，而不是只撤销这次更换。
-    await user.click(within(dialog).getByRole("button", { name: "删除电子签名" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子签名" }))
     expect(within(dialog).queryByText("替换签名B（测试）.bin")).not.toBeInTheDocument()
     expect(within(dialog).queryByAltText("电子签名预览")).not.toBeInTheDocument()
     expect(harness.removeSignature).not.toHaveBeenCalled()
@@ -1371,7 +1380,7 @@ describe("CompanyMembersPage 电子签名", () => {
     })
     harness.getSignature.mockClear()
 
-    await user.click(screen.getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
+    await user.click(openMemberActions().getByRole("button", { name: "编辑 测试-普通成员（演示） 的资料" }))
     const reopened = await screen.findByRole("dialog", { name: "编辑成员资料" })
     expect(within(reopened).getByLabelText("选择电子签名文件")).toBeInTheDocument()
     expect(within(reopened).queryByAltText("电子签名预览")).not.toBeInTheDocument()
@@ -1471,7 +1480,7 @@ describe("CompanyMembersPage 电子签名", () => {
     })
 
     await user.click(
-      screen.getByRole("button", { name: `编辑 ${MEMBER_ROW.name} 的资料` }),
+      openMemberActions().getByRole("button", { name: `编辑 ${MEMBER_ROW.name} 的资料` }),
     )
     const dialog = await screen.findByRole("dialog", { name: "编辑成员资料" })
     await waitFor(() => {

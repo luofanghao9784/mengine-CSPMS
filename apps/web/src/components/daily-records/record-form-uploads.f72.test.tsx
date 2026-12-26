@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 /**
  * F-72 审查审核两张表（施工方案审查 6 项、人员资格审查 4 项）表单专用上传前端用例。
  *
@@ -87,6 +88,7 @@ function createHarness(items: DailyRecordItem[], detail?: DailyRecordItem): ApiH
       create,
       update: vi.fn().mockResolvedValue({ ok: true, data: detail ?? items[0] ?? makeRow() }),
       batchDelete: vi.fn().mockResolvedValue({ ok: true, data: null }),
+      uploadRecordTailAttachment: vi.fn(),
       uploadRecordFormUploadAttachment: vi.fn(async (_projectId: string, _slot: string, file: File) => ({
         ok: true as const,
         data: attachment("att-1", file.name),
@@ -109,6 +111,7 @@ async function openAdd(
   user: ReturnType<typeof userEvent.setup>,
   subType: string,
 ) {
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: "审查审核" }))
   await user.click(await screen.findByRole("tab", { name: subType }))
   await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -141,8 +144,8 @@ describe("F-72 审查审核表单专用上传", () => {
     ).toEqual(PERSONNEL_LABELS)
     expect(within(section).getAllByRole("button", { name: "上传文件" })).toHaveLength(4)
     expect(within(dialog).queryByLabelText("上传文件：")).not.toBeInTheDocument()
-    expect(within(dialog).getByText("上传图片：")).toBeInTheDocument()
-    expect(within(dialog).getByText("水印内容：")).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("上传图片")).toHaveAttribute("accept", "image/jpeg,image/png")
+    expect(within(dialog).queryByLabelText("水印内容")).not.toBeInTheDocument()
   })
 
   it("验收8：非危大施工方案审查按顺序显示 6 个上传框，不显示尾部「上传文件」", async () => {
@@ -197,9 +200,11 @@ describe("F-72 审查审核表单专用上传", () => {
         projectName="演示项目-甲（测试）"
       />,
     )
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "审查审核" }))
     await user.click(await screen.findByRole("tab", { name: "人员资格审查" }))
-    await user.click(await screen.findByRole("button", { name: "查看" }))
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看记录" })
     const section = within(dialog).getByRole("region", { name: "表单专用上传" })
     expect(

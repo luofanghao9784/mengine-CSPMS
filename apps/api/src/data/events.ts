@@ -7,6 +7,9 @@
  */
 
 import type { ProjectScope } from '../permissions/scope.ts';
+import { eventReplies, lockOpenProject, RectificationError, type Reply } from './rectifications.ts';
+import { noticeDocuments } from './notice-documents.ts';
+import type { DocumentSettings } from './approval-documents.ts';
 import type { Db } from './db.ts';
 import {
   listEventAttachmentsOfEvent,
@@ -26,7 +29,8 @@ export const PROJECT_EVENT_STATUS = {
 export type ProjectEventStatus =
   (typeof PROJECT_EVENT_STATUS)[keyof typeof PROJECT_EVENT_STATUS];
 
-export const PROJECT_EVENT_FILTERS = ['all', 'pending', 'handled'] as const;
+export const PROJECT_EVENT_FILTERS = ['all', 'pending', 'handled', 'open', 'overdue', 'waiting', 'review', 'direct', 'dispatch', 'monitor',
+  'notices', 'completed_notices'] as const;
 export type ProjectEventFilter = (typeof PROJECT_EVENT_FILTERS)[number];
 
 export const EVENT_ERROR_CODES = {
@@ -87,6 +91,18 @@ export interface ProjectEventListItem {
   readonly isQuality: boolean;
   readonly isSafety: boolean;
   readonly status: ProjectEventStatus;
+  readonly contractor: string | null;
+  readonly assignedBy: string | null;
+  readonly assignedAt: Date | null;
+  readonly awaitingReview: boolean;
+  readonly overdue: boolean;
+  readonly hazardPart: string | null;
+  readonly originator: string | null;
+  readonly approvedBy: string | null;
+  readonly approvedAt: Date | null;
+  readonly recordId: string | null;
+  readonly supervisor: string | null;
+  readonly completedBy: string | null;
   readonly sourceKind: ProjectEventSourceKind;
   readonly sourceId: string;
   readonly draftConclusion: string | null;
@@ -107,6 +123,12 @@ interface ProjectEventRow {
   is_quality: boolean;
   is_safety: boolean;
   status: ProjectEventStatus;
+  originator: string | null;
+  approved_by: string | null;
+  approved_at: Date | null;
+  record_id: string | null;
+  supervisor: string | null;
+  completed_by: string | null;
   source_type: ProjectEventSourceKind;
   source_id: string | null;
   source_record_id: string | null;
@@ -115,6 +137,12 @@ interface ProjectEventRow {
   created_at: Date;
   submitted_at: Date;
   due_at: Date;
+  contractor: string | null;
+  assigned_by: string | null;
+  assigned_at: Date | null;
+  awaiting_review: boolean;
+  overdue: boolean;
+  hazard_part: string | null;
   project_name: string;
   processing_time: string | null;
   recipient: string | null;
@@ -129,23 +157,83 @@ interface ProjectEventRow {
   record_date: string | null;
 }
 
-const EVENT_SELECT = `SELECT e.id, e.name, e.content, e.is_quality, e.is_safety, e.status,
+const PENDING_REPLY = `EXISTS (SELECT 1 FROM rectification_replies rr
+  WHERE rr.tenant_id=e.tenant_id AND rr.project_id=e.project_id AND rr.event_id=e.id AND rr.review_id IS NULL)`;
+const OVERDUE = `(e.contractor_id IS NOT NULL OR e.source_record_id IS NOT NULL)
+  AND e.status<>1 AND e.due_at<now()`;
+// 待办汇总和事件列表必须按同一规则划分处理阶段。
+const EVENT_STAGE = `CASE WHEN ${PENDING_REPLY} THEN 'review'
+  WHEN e.contractor_id IS NOT NULL THEN 'waiting'
+  WHEN e.source_type='notice' THEN 'dispatch'
+  ELSE 'monitor' END`;
+const EVENT_FILTER = `NOT e.ledger_void AND e.tenant_id = $1 AND e.project_id = $2
+  AND ($3::date IS NULL OR (e.created_at AT TIME ZONE 'Asia/Shanghai')::date = $3::date)
+  AND ($5::uuid IS NULL OR (e.source_type='notice' AND e.source_id=$5))
+  AND ($4 = 'all'
+    OR ($4 = 'notices' AND e.source_type='notice')
+    OR ($4 = 'completed_notices' AND e.source_type='notice' AND e.status=1)
+    OR ($4 = 'pending' AND e.status = 0)
+    OR ($4 = 'handled' AND e.status IN (1, 2))
+    OR ($4 = 'open' AND e.status<>1)
+    OR ($4 = 'overdue' AND ${OVERDUE})
+    OR ($4 = 'direct' AND e.status<>1 AND e.contractor_id IS NULL)
+    OR ($4 IN ('waiting', 'dispatch', 'monitor', 'review') AND e.status<>1 AND ${EVENT_STAGE} = $4))`;
+
+const eventSelect = (from: 'project_events e' | 'e') => `SELECT e.id, e.name, e.content, e.is_quality, e.is_safety, e.status,
                              e.source_type, e.source_id, e.source_record_id, e.draft_conclusion,
                              e.completed_at, e.created_at, e.submitted_at, e.due_at,
-                             p.name AS project_name,
+                             c.name AS contractor, u.display_name AS assigned_by, e.assigned_at,
+                             ${PENDING_REPLY} AS awaiting_review, ${OVERDUE} AS overdue, h.part AS hazard_part,
+                             p.name AS project_name, author.display_name AS originator,
+                             COALESCE(e.source_record_id, f.daily_record_id) AS record_id,
+                             approval.approved_by, approval.approved_at,
+                             owner.display_name AS supervisor, completion.display_name AS completed_by,
                              f.processing_time, f.recipient, f.cc, f.reason,
                              f.content AS form_content, f.archive,
                              f.is_quality AS form_is_quality, f.is_safety AS form_is_safety,
                              d.group_code AS record_group_code, d.sub_type AS record_sub_type,
                              d.record_date::text AS record_date
-                      FROM project_events e
+                      FROM ${from}
                       INNER JOIN projects p ON p.tenant_id = e.tenant_id AND p.id = e.project_id
+                      LEFT JOIN parties c ON c.tenant_id=e.tenant_id AND c.id=e.contractor_id
+                      LEFT JOIN users u ON u.id=e.assigned_by
+                      LEFT JOIN hazard_projects h ON h.tenant_id=e.tenant_id AND h.project_id=e.project_id AND h.id=e.hazard_id
                       LEFT JOIN notice_contact_forms f
                         ON f.tenant_id = e.tenant_id AND f.project_id = e.project_id
                        AND f.id = e.source_id
                       LEFT JOIN daily_records d
                         ON d.tenant_id = e.tenant_id AND d.project_id = e.project_id
-                       AND d.id = e.source_record_id`;
+                       AND d.id = e.source_record_id
+                      LEFT JOIN users author ON author.id = COALESCE(f.created_by_user_id, d.created_by_user_id)
+                      LEFT JOIN LATERAL (
+                        SELECT au.display_name AS approved_by, al.decided_at AS approved_at
+                        FROM approval_logs al JOIN users au ON au.id = al.decided_by_user_id
+                        WHERE al.tenant_id=e.tenant_id AND al.project_id=e.project_id AND al.decision='approved'
+                          AND ((al.target_type='daily_record' AND al.target_id=e.source_record_id)
+                            OR (al.target_type='notice_contact_form' AND al.target_id=e.source_id))
+                        ORDER BY al.decided_at DESC, al.id DESC LIMIT 1
+                      ) approval ON true
+                      -- 原发起人优先跟进，离岗或失去事件权限时由在岗总监接手。操作权限仍由路由独立校验。
+                      LEFT JOIN LATERAL (
+                        SELECT member.display_name FROM project_members pm
+                        JOIN tenant_members tm ON tm.tenant_id=pm.tenant_id AND tm.id=pm.tenant_member_id
+                        JOIN users member ON member.id=tm.user_id
+                        WHERE pm.tenant_id=e.tenant_id AND pm.project_id=e.project_id
+                          AND pm.is_active AND tm.is_active AND tm.deleted_at IS NULL AND member.is_active
+                          AND (member.id=author.id OR pm.position='chief_supervisor')
+                          AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role_id=pm.role_id
+                            AND rp.scope='project' AND rp.permission_code='project.event.manage')
+                          AND EXISTS (SELECT 1 FROM role_permissions rp WHERE rp.role_id=pm.role_id
+                            AND rp.scope='project' AND rp.permission_code='project.event.view')
+                        ORDER BY (member.id=author.id) DESC, pm.id LIMIT 1
+                      ) owner ON true
+                      LEFT JOIN LATERAL (
+                        SELECT handler.display_name FROM project_event_records r
+                        JOIN users handler ON handler.id=r.handled_by_user_id
+                        WHERE e.status=1 AND r.tenant_id=e.tenant_id AND r.project_id=e.project_id
+                          AND r.event_id=e.id AND r.passed
+                        ORDER BY r.handled_at DESC, r.id DESC LIMIT 1
+                      ) completion ON true`;
 
 function sourceFormOf(row: ProjectEventRow): ProjectEventSourceForm {
   return {
@@ -184,6 +272,12 @@ function toEventListItem(row: ProjectEventRow): ProjectEventListItem {
     isQuality: row.is_quality,
     isSafety: row.is_safety,
     status: row.status,
+    originator: row.originator,
+    approvedBy: row.approved_by,
+    approvedAt: row.approved_at,
+    recordId: row.record_id,
+    supervisor: row.supervisor,
+    completedBy: row.completed_by,
     sourceKind: row.source_type,
     sourceId: row.source_id ?? row.source_record_id ?? '',
     draftConclusion: row.draft_conclusion,
@@ -191,16 +285,50 @@ function toEventListItem(row: ProjectEventRow): ProjectEventListItem {
     createdAt: row.created_at,
     submittedAt: row.submitted_at,
     dueAt: row.due_at,
+    contractor: row.contractor,
+    assignedBy: row.assigned_by,
+    assignedAt: row.assigned_at,
+    awaitingReview: row.awaiting_review,
+    overdue: row.overdue,
+    hazardPart: row.hazard_part,
     projectName: row.project_name,
     source: eventSourceOf(row),
     replyFiles: [],
   };
 }
 
+export async function rectificationCounts(db: Db, scope: ProjectScope) {
+  const result = await db.query<{
+    open: number;
+    overdue: number;
+    review: number;
+    waiting: number;
+    reviewOverdue: number;
+    waitingOverdue: number;
+    dispatch: number;
+    directOverdue: number;
+  }>(
+    `WITH tasks AS MATERIALIZED (
+       SELECT ${OVERDUE} AS overdue, ${EVENT_STAGE} AS stage
+       FROM project_events e WHERE NOT e.ledger_void AND e.tenant_id=$1 AND e.project_id=$2 AND e.status<>1
+     )
+     SELECT count(*)::int AS open, count(*) FILTER (WHERE overdue)::int AS overdue,
+            count(*) FILTER (WHERE stage='review')::int AS review,
+            count(*) FILTER (WHERE stage='waiting')::int AS waiting,
+            count(*) FILTER (WHERE stage='review' AND overdue)::int AS "reviewOverdue",
+            count(*) FILTER (WHERE stage='waiting' AND overdue)::int AS "waitingOverdue",
+            count(*) FILTER (WHERE stage='dispatch')::int AS dispatch,
+            count(*) FILTER (WHERE stage='monitor' AND overdue)::int AS "directOverdue"
+     FROM tasks`,
+    [scope.tenantId, scope.projectId]);
+  return result.rows[0];
+}
+
 export interface ListProjectEventsInput {
   /** 事件生成日（Asia/Shanghai，YYYY-MM-DD）。 */
   readonly date?: string;
   readonly filter: ProjectEventFilter;
+  readonly noticeId?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -216,38 +344,19 @@ export async function listProjectEvents(
   scope: ProjectScope,
   input: ListProjectEventsInput,
 ): Promise<ListProjectEventsResult> {
-  const date = input.date ?? null;
+  const filters = [scope.tenantId, scope.projectId, input.date ?? null, input.filter, input.noticeId ?? null];
   const count = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM project_events e
-     WHERE e.tenant_id = $1 AND e.project_id = $2
-       AND ($3::date IS NULL OR (e.created_at AT TIME ZONE 'Asia/Shanghai')::date = $3::date)
-       AND (
-         $4 = 'all'
-         OR ($4 = 'pending' AND e.status = 0)
-         OR ($4 = 'handled' AND e.status IN (1, 2))
-       )`,
-    [scope.tenantId, scope.projectId, date, input.filter],
+     WHERE ${EVENT_FILTER}`,
+    filters,
   );
   const result = await db.query<ProjectEventRow>(
-    `${EVENT_SELECT}
-     WHERE e.tenant_id = $1 AND e.project_id = $2
-       AND ($3::date IS NULL OR (e.created_at AT TIME ZONE 'Asia/Shanghai')::date = $3::date)
-       AND (
-         $4 = 'all'
-         OR ($4 = 'pending' AND e.status = 0)
-         OR ($4 = 'handled' AND e.status IN (1, 2))
-       )
+    `${eventSelect('project_events e')}
+     WHERE ${EVENT_FILTER}
      ORDER BY e.created_at DESC, e.id DESC
-     LIMIT $5 OFFSET $6`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      date,
-      input.filter,
-      input.pageSize,
-      (input.page - 1) * input.pageSize,
-    ],
+     LIMIT $6 OFFSET $7`,
+    [...filters, input.pageSize, (input.page - 1) * input.pageSize],
   );
   const replyFiles = await listEventReplyFiles(
     db,
@@ -283,6 +392,7 @@ interface ProjectEventRecordRow {
 
 export interface ProjectEventDetail extends ProjectEventListItem {
   readonly records: readonly ProjectEventRecordItem[];
+  readonly replies: Reply[];
   /** F-63 图片卡片墙：带 id、文件名、大小、上传时间。 */
   readonly images: readonly EventImageItem[];
 }
@@ -294,8 +404,8 @@ export async function findProjectEventById(
   eventId: string,
 ): Promise<ProjectEventDetail | null> {
   const result = await db.query<ProjectEventRow>(
-    `${EVENT_SELECT}
-     WHERE e.tenant_id = $1 AND e.project_id = $2 AND e.id = $3`,
+    `${eventSelect('project_events e')}
+     WHERE NOT e.ledger_void AND e.tenant_id = $1 AND e.project_id = $2 AND e.id = $3`,
     [scope.tenantId, scope.projectId, eventId],
   );
   const row = result.rows[0];
@@ -316,6 +426,7 @@ export async function findProjectEventById(
     ...toEventListItem(row),
     replyFiles: attachments.replyFiles,
     images: attachments.images,
+    replies: await eventReplies(db, scope, eventId),
     records: records.rows.map((record) => ({
       id: record.id,
       conclusion: record.conclusion,
@@ -339,42 +450,30 @@ export async function updateProjectEventType(
   eventId: string,
   input: UpdateProjectEventTypeInput,
 ): Promise<ProjectEventListItem | null> {
-  const result = await db.query<ProjectEventRow>(
-    `WITH e AS (
-       UPDATE project_events
-       SET is_quality = $4, is_safety = $5
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3
-       RETURNING id, name, content, is_quality, is_safety, status, source_type, source_id,
-                 source_record_id, draft_conclusion, completed_at, created_at, submitted_at,
-                 due_at
-     )
-     SELECT e.id, e.name, e.content, e.is_quality, e.is_safety, e.status,
-            e.source_type, e.source_id, e.source_record_id, e.draft_conclusion,
-            e.completed_at, e.created_at, e.submitted_at, e.due_at,
-            p.name AS project_name, f.processing_time, f.recipient, f.cc, f.reason,
-            f.content AS form_content, f.archive,
-            f.is_quality AS form_is_quality, f.is_safety AS form_is_safety,
-            d.group_code AS record_group_code, d.sub_type AS record_sub_type,
-            d.record_date::text AS record_date
-     FROM e
-     INNER JOIN projects p ON p.tenant_id = $1 AND p.id = $2
-     LEFT JOIN notice_contact_forms f
-       ON f.tenant_id = $1 AND f.project_id = $2 AND f.id = e.source_id
-     LEFT JOIN daily_records d
-       ON d.tenant_id = $1 AND d.project_id = $2 AND d.id = e.source_record_id`,
-    [scope.tenantId, scope.projectId, eventId, input.isQuality, input.isSafety],
-  );
-  const row = result.rows[0];
-  if (row === undefined) return null;
-  const replyFiles = await listEventReplyFiles(db, scope, [eventId]);
-  return { ...toEventListItem(row), replyFiles: replyFiles.get(eventId) ?? [] };
+  return db.transaction(async (tx) => {
+    await lockOpenProject(tx, scope);
+    const result = await tx.query<ProjectEventRow>(
+      `WITH e AS (
+         UPDATE project_events
+         SET is_quality = $4, is_safety = $5
+         WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3
+         RETURNING *
+       )
+       ${eventSelect('e')}`,
+      [scope.tenantId, scope.projectId, eventId, input.isQuality, input.isSafety],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const replyFiles = await listEventReplyFiles(tx, scope, [eventId]);
+    return { ...toEventListItem(row), replyFiles: replyFiles.get(eventId) ?? [] };
+  });
 }
 
-export interface HandleProjectEventInput {
+export interface HandleProjectEventInput extends DocumentSettings {
   readonly conclusion: string;
+  readonly replyId?: string;
   readonly passed?: boolean;
   readonly draft: boolean;
-  readonly actorUserId: string;
 }
 
 export interface HandleProjectEventResult {
@@ -385,6 +484,10 @@ export interface HandleProjectEventResult {
 }
 
 interface LockedEventRow {
+  contractor_id: string | null;
+  hazard_id: string | null;
+  source_type: string;
+  source_id: string | null;
   id: string;
   status: ProjectEventStatus;
   completed_at: Date | null;
@@ -403,9 +506,10 @@ export async function handleProjectEvent(
 ): Promise<HandleProjectEventResult> {
   const conclusion = input.conclusion.trim();
   return db.transaction(async (tx) => {
+    await lockOpenProject(tx, scope);
     const locked = await tx.query<LockedEventRow>(
-      `SELECT id, status, completed_at FROM project_events
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+      `SELECT id, status, completed_at, source_type, source_id, contractor_id, hazard_id FROM project_events
+       WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3
        FOR UPDATE`,
       [scope.tenantId, scope.projectId, eventId],
     );
@@ -420,11 +524,25 @@ export async function handleProjectEvent(
       );
     }
 
+    if (event.source_type === 'notice' && event.hazard_id && !event.contractor_id) {
+      throw new RectificationError(409, '危大工程通知单须先下发施工单位并收到回复');
+    }
+    if (event.contractor_id) {
+      const pending = await tx.query<{ id: string }>(
+        `SELECT id FROM rectification_replies WHERE tenant_id=$1 AND project_id=$2
+         AND event_id=$3 AND review_id IS NULL FOR UPDATE`, [scope.tenantId, scope.projectId, eventId]);
+      if (!input.replyId || pending.rows[0]?.id !== input.replyId) {
+        throw new RectificationError(409, '请等待施工单位回复，或刷新后复查最新一轮回复');
+      }
+    } else if (input.replyId) {
+      throw new RectificationError(409, '当前事件没有待复查回复');
+    }
+
     if (input.draft) {
       await tx.query(
         `UPDATE project_events
          SET draft_conclusion = $4
-         WHERE tenant_id = $1 AND project_id = $2 AND id = $3`,
+         WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3`,
         [scope.tenantId, scope.projectId, eventId, conclusion.length === 0 ? null : conclusion],
       );
       return {
@@ -438,12 +556,21 @@ export async function handleProjectEvent(
       throw new EventError(EVENT_ERROR_CODES.notFound, '缺少处理结论');
     }
 
-    await tx.query(
+    const review = await tx.query<{ id: string }>(
       `INSERT INTO project_event_records
          (tenant_id, project_id, event_id, conclusion, passed, handled_by_user_id)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [scope.tenantId, scope.projectId, eventId, conclusion, input.passed, input.actorUserId],
     );
+    if (input.replyId) {
+      await tx.query(
+        `UPDATE rectification_replies SET review_id=$5 WHERE tenant_id=$1 AND project_id=$2 AND event_id=$3 AND id=$4`,
+        [scope.tenantId, scope.projectId, eventId, input.replyId, review.rows[0]?.id],
+      );
+    }
+    if (input.passed && event.source_id && (event.source_type === 'notice' || event.source_type === 'contact_form')) {
+      await noticeDocuments(tx, scope, event.source_id, input, true, { eventId, conclusion });
+    }
     const updated = await tx.query<{
       id: string;
       status: ProjectEventStatus;
@@ -454,7 +581,7 @@ export async function handleProjectEvent(
        SET status = $4::smallint,
            draft_conclusion = NULL,
            completed_at = CASE WHEN $4::int = 1 THEN NOW() ELSE NULL END
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3
+       WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND id = $3
        RETURNING id, status, draft_conclusion, completed_at`,
       [
         scope.tenantId,

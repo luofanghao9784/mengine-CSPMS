@@ -1,0 +1,23 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page">
+  <template is="siteBackdrop"/>
+  <view class="ly-cells ly-pad log" wx:for="{{rows}}" wx:key="id">
+    <view class="flex log-heading">
+      <text class="grow">{{item.title}}</text>
+      <text class="log-result {{item.tone}}">{{item.result}}</text>
+    </view>
+    <view class="ly-kv" wx:if="{{item.group}}"><text>分组</text><text>{{item.group}}</text></view>
+    <view class="ly-kv"><text>审批人</text><text>{{item.reviewer}}</text></view>
+    <view class="ly-kv"><text>审批时间</text><text>{{item.time}}</text></view>
+    <view class="log-reason" wx:if="{{item.reason}}">
+      <view class="ly-sub">退回原因</view>
+      <text user-select="{{true}}">{{item.reason}}</text>
+    </view>
+  </view>
+  <view class="ly-cells" wx:if="{{more}}">
+    <template is="loadMore" data="{{shown:rows.length,total,loading,failed}}"/>
+  </view>
+  <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
+  <template wx:if="{{!rows.length && !loading && !error}}" is="empty" data="{{title:'暂无审批记录'}}"/>
+</view>
+<ly-feedback id="feedback"/>

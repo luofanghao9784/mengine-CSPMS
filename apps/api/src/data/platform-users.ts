@@ -63,6 +63,7 @@ const PLATFORM_USER_FROM = `FROM tenant_members m
      WHERE m.kind = 'staff' AND m.party_id IS NULL AND u.is_platform_admin = FALSE`;
 
 export interface PlatformUserListQuery {
+  readonly tenantId?: string;
   readonly name?: string;
   readonly page: number;
   readonly pageSize: number;
@@ -179,22 +180,23 @@ export async function listPlatformUsers(
   // 平台只读列表跨全部公司；范围参数只声明调用来源，不能从请求侧构造。
   void scope;
   const name = nameFilterOf(query.name);
-  const filterSql = `AND ($1::text IS NULL OR u.display_name ILIKE '%' || $1 || '%' ESCAPE '!')`;
+  const filterSql = `AND ($1::text IS NULL OR u.display_name ILIKE '%' || $1 || '%' ESCAPE '!')
+    AND ($2::uuid IS NULL OR m.tenant_id = $2)`;
 
   const rows = await db.query<PlatformUserRow>(
     `SELECT ${PLATFORM_USER_COLUMNS}
      ${PLATFORM_USER_FROM}
      ${filterSql}
      ORDER BY m.created_at DESC, m.id
-     LIMIT $2 OFFSET $3`,
-    [name, query.pageSize, (query.page - 1) * query.pageSize],
+     LIMIT $3 OFFSET $4`,
+    [name, query.tenantId ?? null, query.pageSize, (query.page - 1) * query.pageSize],
   );
 
   const counted = await db.query<{ total: number }>(
     `SELECT COUNT(*)::int AS total
      ${PLATFORM_USER_FROM}
      ${filterSql}`,
-    [name],
+    [name, query.tenantId ?? null],
   );
 
   return {

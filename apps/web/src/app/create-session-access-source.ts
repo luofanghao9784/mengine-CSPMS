@@ -2,12 +2,10 @@ import { useCallback, useMemo, useState } from "react"
 
 import type { LoginSubmitPayload } from "@/components/auth/login-page"
 import { usePathname } from "@/components/shell/shell-state"
-import { apiRequest } from "@/lib/api/client"
 import {
   ensureProjectAccessLoaded,
   getProjectAccessCache,
 } from "@/lib/api/project-access-cache"
-import type { MeSuccessBody } from "@/lib/api/types"
 import { useSession } from "@/lib/session/session-provider"
 import type { SessionContextValue } from "@/lib/session/types"
 import { useProjectAccess } from "@/lib/session/use-project-access"
@@ -18,18 +16,13 @@ import {
   type ProjectPermissionState,
   unknownAccessSource,
 } from "./access-source"
-import { readReturnToFromSearch } from "./return-to"
+import { platformRoleOf } from "./platform-roles"
 import { matchRoute } from "./routes"
 import {
   hasAnyCompanyRole,
   pickPrimaryStaffTenantId,
   type WorkspaceSwitchData,
 } from "./workspace-data"
-
-export interface SessionAccessCallbacks {
-  /** 登录后的最终落点：优先登录页 URL 里的 returnTo，否则为服务端给的 landing。 */
-  readonly onLoginSuccess: (targetPath: string) => void
-}
 
 function mapProjects(projects: SessionContextValue["state"]): readonly DemoProject[] {
   if (projects.status !== "authenticated") {
@@ -85,7 +78,6 @@ function projectPermissionsFromCache(
 export function createSessionAccessSource(
   session: SessionContextValue,
   bumpProjectAccess: () => void,
-  callbacks: SessionAccessCallbacks,
 ): AccessSource {
   if (session.state.status === "unknown") {
     return unknownAccessSource
@@ -105,6 +97,7 @@ export function createSessionAccessSource(
       primaryStaffTenantId: pickPrimaryStaffTenantId(session.state.me.tenants),
       hasCompanyRole: hasAnyCompanyRole(session.state.me.tenants),
       setCurrentTenantId: session.setCurrentTenantId,
+      refreshProjects: session.refreshMe,
       readProjectPermissions: (pid: string) =>
         projectPermissionsFromCache(pid, bumpProjectAccess, authenticated),
     }
@@ -114,6 +107,7 @@ export function createSessionAccessSource(
     status: session.state.status,
     landingPath,
     isPlatformAdmin,
+    platformRole: authenticated ? platformRoleOf(session.state.me) : undefined,
     mustChangePassword,
     companyPermissions: () => companyPermissionsFromSession(session),
     projects: mapProjects(session.state),
@@ -121,25 +115,17 @@ export function createSessionAccessSource(
       projectPermissionsFromCache(pid, bumpProjectAccess, authenticated),
     workspace,
     login: async (payload: LoginSubmitPayload) => {
-      // 在会话状态提交前固定 returnTo：登录成功后路由守卫可能先把 URL 改成目标页，
-      // 再读 window.location.search 就会丢掉 returnTo，退回默认落点。
-      const returnTo = readReturnToFromSearch(window.location.search)
+      // 登录已取得当前用户信息，由路由守卫统一处理回跳，避免延迟响应在退出后再次跳转。
       const error = await session.login(payload.phone, payload.password, payload.remember)
       if (error !== null) {
         throw error
       }
-      await session.refreshMe()
-      const meResult = await apiRequest<MeSuccessBody>("/auth/me")
-      if (!meResult.ok) {
-        throw meResult.error
-      }
-      callbacks.onLoginSuccess(returnTo ?? meResult.data.landing.path)
     },
   }
 }
 
 /** 生产环境：订阅会话与项目 access 缓存，生成实时 AccessSource。 */
-export function useSessionAccessSource(callbacks: SessionAccessCallbacks): AccessSource {
+export function useSessionAccessSource(): AccessSource {
   const session = useSession()
   const [, bump] = useState(0)
   const bumpProjectAccess = useCallback(() => {
@@ -152,7 +138,7 @@ export function useSessionAccessSource(callbacks: SessionAccessCallbacks): Acces
   useProjectAccess(pathnameProjectId)
 
   return useMemo(
-    () => createSessionAccessSource(session, bumpProjectAccess, callbacks),
-    [session, bumpProjectAccess, callbacks],
+    () => createSessionAccessSource(session, bumpProjectAccess),
+    [session, bumpProjectAccess],
   )
 }

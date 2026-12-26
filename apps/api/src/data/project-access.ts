@@ -145,3 +145,32 @@ export async function listActiveProjectMembershipsForUser(
     project: toProjectRecordFromJoin(row),
   }));
 }
+
+/**
+ * 小程序中，在某公司担任总监时只进入该公司本人负责的项目。
+ * 公司管理员、外部联系人、未任总监的员工和电脑端沿用原始授权。
+ */
+export async function wechatChiefProjectsByTenant(
+  db: Db,
+  sessionId: string,
+  userId: string,
+): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
+  const result = await db.query<{ tenantId: string; projectId: string }>(
+    `SELECT pm.tenant_id AS "tenantId", pm.project_id AS "projectId"
+     FROM auth_sessions s
+     JOIN tenant_members m ON m.user_id = s.user_id
+     JOIN roles r ON r.id = m.role_id
+     JOIN project_members pm ON pm.tenant_id = m.tenant_id AND pm.tenant_member_id = m.id
+     WHERE s.id = $1 AND s.user_id = $2 AND s.is_wechat
+       AND m.is_active AND m.kind = 'staff' AND r.code <> 'company_admin'
+       AND pm.is_active AND pm.position = 'chief_supervisor'`,
+    [sessionId, userId],
+  );
+  const projects = new Map<string, Set<string>>();
+  for (const { tenantId, projectId } of result.rows) {
+    const ids = projects.get(tenantId) ?? new Set<string>();
+    ids.add(projectId);
+    projects.set(tenantId, ids);
+  }
+  return projects;
+}

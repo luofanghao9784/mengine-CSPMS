@@ -1,0 +1,9 @@
+<import src="../../ui/base.wxml"/>
+<view wx:if="{{theme}}" class="ly-page">
+  <template is="siteBackdrop"/>
+  <include src="./filters.wxml"/>
+  <template wx:if="{{!scoped && counts.length}}" is="counts" data="{{counts,filter}}"/>
+  <template is="recordList" data="{{sections,theme,loading,more,error,shown,total,failed,empty:'没有匹配的记录'}}"/>
+</view>
+<view wx:else class="ly-page"><template is="loading"/></view>
+<ly-feedback id="feedback"/>

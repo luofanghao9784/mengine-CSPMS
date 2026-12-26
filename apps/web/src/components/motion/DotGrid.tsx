@@ -63,8 +63,8 @@ const mixColor = (from: Rgb, to: Rgb, amount: number): Rgb => {
 const DotGrid = ({
   dotSize = 4,
   gap = 20,
-  baseColor = "#3a3446",
-  activeColor = "#ffffff",
+  baseColor = "var(--ly-navy)",
+  activeColor = "var(--ly-on-dark)",
   proximity = 140,
   strength = 0.8,
   className = "",
@@ -78,9 +78,14 @@ const DotGrid = ({
     if (!canvas) return undefined
 
     const context = canvas.getContext("2d")
-    const base = toCssColor(parseHexColor(baseColor))
-    const active = parseHexColor(activeColor)
-    const baseRgb = parseHexColor(baseColor)
+    // Canvas 不解析 CSS 变量，主题切换时需要重新读取令牌并重绘。
+    const readColor = (value: string) => {
+      const name = /^var\((--[a-z0-9-]+)\)$/.exec(value)?.[1]
+      return parseHexColor(name ? getComputedStyle(canvas).getPropertyValue(name) : value)
+    }
+    let baseRgb = readColor(baseColor)
+    let active = readColor(activeColor)
+    let base = toCssColor(baseRgb)
     const reach = Math.max(1, proximity)
     const lift = Math.max(0, Math.min(1, strength)) * 14
     const step = Math.max(4, dotSize + gap)
@@ -194,6 +199,14 @@ const DotGrid = ({
       else wake()
     }
 
+    const themeObserver = new MutationObserver(() => {
+      baseRgb = readColor(baseColor)
+      base = toCssColor(baseRgb)
+      active = readColor(activeColor)
+      paint()
+    })
+    themeObserver.observe(document.documentElement, { attributeFilter: ["data-ly-mode"] })
+
     const resizeObserver =
       typeof ResizeObserver === "function"
         ? new ResizeObserver(() => {
@@ -227,6 +240,7 @@ const DotGrid = ({
 
     return () => {
       loop.stop()
+      themeObserver.disconnect()
       resizeObserver?.disconnect()
       intersectionObserver?.disconnect()
       window.removeEventListener("pointermove", onPointerMove)

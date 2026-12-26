@@ -14,12 +14,13 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
-import { ARCHIVE_VISIBILITY, findArchiveFilesByIds, incrementArchiveDownloadCounts } from '../data/archive-files.ts';
+import { archiveViewer, ARCHIVE_VISIBILITY, findArchiveFilesByIds, incrementArchiveDownloadCounts } from '../data/archive-files.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import {
   archiveBatchAsciiFallback,
+  archiveDownloadName,
   archiveBatchFileName,
   batchContentDisposition,
   createArchiveZipStream,
@@ -85,9 +86,6 @@ function projectScopeOf(request: FastifyRequest): ProjectScope {
   return scope;
 }
 
-function canSeeInternal(request: FastifyRequest): boolean {
-  return request.access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission) ?? false;
-}
 
 function isNotFoundError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('code' in error)) return false;
@@ -182,7 +180,7 @@ export function registerArchiveBatchRoutes(
     scope: ProjectScope,
     ids: readonly string[],
   ): Promise<PrepareBatchResult> {
-    const files = await findArchiveFilesByIds(db, scope, ids, canSeeInternal(request));
+    const files = await findArchiveFilesByIds(db, scope, ids, archiveViewer(request.access));
     if (files.length !== ids.length) return 'not-found';
 
     const totalBytes = files.reduce((sum, file) => sum + file.sizeBytes, 0);
@@ -204,7 +202,7 @@ export function registerArchiveBatchRoutes(
       }
       entries.push({
         entryName: uniqueZipEntryName(
-          sanitizeZipEntryName(`${file.fileName}.${file.extension}`),
+          sanitizeZipEntryName(archiveDownloadName(file.fileName + '.' + file.extension)),
           usedNames,
         ),
         absolutePath,

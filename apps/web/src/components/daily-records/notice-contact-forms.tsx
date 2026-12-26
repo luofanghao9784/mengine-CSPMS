@@ -1,18 +1,16 @@
-import { useId, useState } from "react"
+import { Checkbox, FormGroup, Grid, Section, Stack, Switch } from "@lanyun/ui"
+import { RichField, RichText, formatPayload, type Formatting } from "@/components/daily-records/rich-field"
+import { useEffect, useId, useState } from "react"
 import { Eye } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 import { DateField } from "./fields/date-field"
 import { TextField } from "./fields/text-field"
@@ -75,6 +73,7 @@ export interface NoticeContactFormImageDraft extends NoticeContactFormImage {
 }
 
 export interface NoticeContactFormDraft {
+  readonly formatting?: Formatting
   readonly enabled: boolean
   readonly processingTime: string
   readonly recipient: string
@@ -123,6 +122,7 @@ function draftFromRecord(record: NoticeContactFormRecord | null | undefined): No
     cc: record.cc ?? "",
     reason: record.reason,
     content: record.content ?? "",
+    formatting: record.formatting,
     archive: record.archive,
     isQuality: record.isQuality,
     isSafety: record.isSafety,
@@ -151,6 +151,7 @@ export function draftToWriteInput(
     cc: draft.cc.trim().length === 0 ? null : draft.cc,
     reason: draft.reason,
     content: draft.content.trim().length === 0 ? null : draft.content,
+    ...formatPayload({ reason: draft.reason, content: draft.content }, draft.formatting ?? {}),
     archive: draft.archive,
     isQuality: draft.isQuality,
     isSafety: draft.isSafety,
@@ -158,21 +159,27 @@ export function draftToWriteInput(
   }
 }
 
+export interface NoticeFieldError {
+  kind: NoticeContactFormKind
+  field: "processingTime" | "reason"
+  message: string
+}
+
 /** 前端校验与后端一致：选「是」时处理时间、事由必填；已审批单据不再校验。 */
 export function validateNoticeContactFormDrafts(
   drafts: NoticeContactFormDrafts,
   statuses?: NoticeContactFormStatuses,
-): string | null {
+): NoticeFieldError | null {
   for (const kind of NOTICE_CONTACT_FORM_KINDS) {
     const draft = drafts[kind]
     if (!draft.enabled) continue
     if (isNoticeContactFormDecided(statuses?.[kind])) continue
     const { sectionLabel } = KIND_META[kind]
     if (!isValidRecordDate(draft.processingTime)) {
-      return `${sectionLabel}：请选择合法的处理时间`
+      return { kind, field: "processingTime", message: `${sectionLabel}：请选择合法的处理时间` }
     }
     if (draft.reason.trim().length === 0) {
-      return `${sectionLabel}：请填写事由`
+      return { kind, field: "reason", message: `${sectionLabel}：请填写事由` }
     }
   }
   return null
@@ -207,73 +214,28 @@ export function NoticeContactFormPreview({
         预览
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent kind="detail">
           <DialogHeader>
             <DialogTitle>预览</DialogTitle>
-            <DialogDescription>{meta.title}</DialogDescription>
           </DialogHeader>
-          <article aria-label={meta.title} className="space-y-3 rounded-lg border p-4 text-sm">
-            <h3 className="text-center font-heading text-lg font-semibold">{meta.title}</h3>
-            <p>工程名称：{projectName.length === 0 ? "—" : projectName}</p>
-            <p>致:{textOrDash(value.recipient)}</p>
-            <p>抄送:{textOrDash(value.cc)}</p>
-            <p className="whitespace-pre-wrap">事由:{textOrDash(value.reason)}</p>
-            <p className="whitespace-pre-wrap">内容:{textOrDash(value.content)}</p>
-            <div className="space-y-1 text-right">
-              <p>项目监理机构(盖章)</p>
-              <p>总/专业监理工程师(签字):</p>
-            </div>
-            <p className="text-right tabular-nums">{formatDate(value.processingTime)}</p>
-          </article>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              关闭
-            </Button>
-          </DialogFooter>
+          <Section>
+            <article aria-label={meta.title} className="space-y-3 px-1 py-3 ly-body [overflow-wrap:anywhere] sm:px-6">
+              <h3 className="text-center font-heading ly-title font-semibold">{meta.title}</h3>
+              <p>工程名称：{projectName.length === 0 ? "—" : projectName}</p>
+              <p>致:{textOrDash(value.recipient)}</p>
+              <p>抄送:{textOrDash(value.cc)}</p>
+              <p className="whitespace-pre-wrap">事由:<RichText value={textOrDash(value.reason).trim()} ranges={value.formatting?.reason} /></p>
+              <p className="whitespace-pre-wrap">内容:<RichText value={textOrDash(value.content).trim()} ranges={value.formatting?.content} /></p>
+              <div className="space-y-1 text-right">
+                <p>项目监理机构(盖章)</p>
+                <p>总/专业监理工程师(签字):</p>
+              </div>
+              <p className="text-right tabular-nums">{formatDate(value.processingTime)}</p>
+            </article>
+          </Section>
         </DialogContent>
       </Dialog>
     </>
-  )
-}
-
-function YesNoRadio({
-  label,
-  value,
-  onChange,
-  idPrefix,
-  disabled,
-}: {
-  readonly label: string
-  readonly value: boolean
-  readonly onChange: (next: boolean) => void
-  readonly idPrefix: string
-  readonly disabled: boolean
-}) {
-  return (
-    <RadioGroup
-      aria-label={label}
-      className="flex flex-wrap gap-4"
-      value={value ? "yes" : "no"}
-      disabled={disabled}
-      onValueChange={(next) => {
-        if (next !== null) onChange(next === "yes")
-      }}
-    >
-      {[
-        { value: "yes", label: "是" },
-        { value: "no", label: "否" },
-      ].map((option) => (
-        <div key={option.value} className="flex items-center gap-2">
-          <RadioGroupItem
-            id={`${idPrefix}-${option.value}`}
-            value={option.value}
-          />
-          <Label htmlFor={`${idPrefix}-${option.value}`} className="font-normal">
-            {option.label}
-          </Label>
-        </div>
-      ))}
-    </RadioGroup>
   )
 }
 
@@ -291,6 +253,7 @@ function NoticeContactFormEditor({
   kind,
   draft,
   status,
+  error,
   onChange,
   unitOptions,
   projectName,
@@ -300,6 +263,7 @@ function NoticeContactFormEditor({
   readonly kind: NoticeContactFormKind
   readonly draft: NoticeContactFormDraft
   readonly status?: NoticeContactFormApprovalStatus
+  readonly error?: NoticeFieldError
   readonly onChange: (next: NoticeContactFormDraft) => void
   readonly unitOptions: readonly string[]
   readonly projectName: string
@@ -312,10 +276,15 @@ function NoticeContactFormEditor({
   const fieldId = (name: string) => `${idRoot}-${kind}-${name}`
   const decided = isNoticeContactFormDecided(status)
   const readOnly = disabled || decided
+  const preview = draftToWriteInput(draft)
   const [imageError, setImageError] = useState<string | undefined>(undefined)
 
-  const upload = imageApi?.upload;
-  const remove = imageApi?.remove;
+  useEffect(() => {
+    if (error) document.getElementById(`${idRoot}-${kind}-${error.field}`)?.focus()
+  }, [error, idRoot, kind])
+
+  const upload = imageApi?.upload
+  const remove = imageApi?.remove
 
   const removeImage = (imageId: string) => {
     const image = draft.images.find((item) => item.id === imageId)
@@ -341,160 +310,159 @@ function NoticeContactFormEditor({
   }
 
   return (
-    <section aria-label={meta.sectionLabel} className="space-y-3 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium">{meta.generateLabel}</span>
-        <YesNoRadio
-          idPrefix={`${idRoot}-${kind}-enabled`}
-          label={meta.generateLabel}
-          value={draft.enabled}
-          disabled={readOnly}
-          onChange={(enabled) => update({ enabled })}
-        />
-        {decided && status !== undefined ? (
-          <span
-            role="status"
-            className={
-              status === "approved"
-                ? "text-xs font-medium text-tone-emerald-fg"
-                : "text-xs font-medium text-tone-rose-fg"
-            }
-          >
-            {approvalStatusLabel(status)}
-          </span>
-        ) : null}
-      </div>
-      {draft.enabled ? (
-        <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("processingTime")}>处理时间</Label>
-            <DateField
-              id={fieldId("processingTime")}
-              label="处理时间"
-              value={draft.processingTime}
-              readOnly={readOnly}
-              onChange={(processingTime) => update({ processingTime })}
+    <section aria-label={meta.sectionLabel} className="record-document">
+      <Stack direction="row" justify="between" gap="sm">
+        <Label htmlFor={fieldId("enabled")}>{meta.generateLabel}</Label>
+        <Stack direction="row" gap="sm">
+          {decided && status !== undefined && (
+            <span role="status" className={status === "approved" ? "ly-footnote text-tone-emerald-fg" : "ly-footnote text-tone-rose-fg"}>
+              {approvalStatusLabel(status)}
+            </span>
+          )}
+          {preview && (
+            <NoticeContactFormPreview
+              kind={kind}
+              value={preview}
+              projectName={projectName}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("recipient")}>发文对象</Label>
-            <TextField
-              id={fieldId("recipient")}
-              label="发文对象"
-              value={draft.recipient}
-              readOnly={readOnly}
-              maxLength={500}
-              suggestions={unitOptions}
-              onChange={(recipient) => update({ recipient })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("cc")}>抄送单位</Label>
-            <TextField
-              id={fieldId("cc")}
-              label="抄送单位"
-              value={draft.cc}
-              readOnly={readOnly}
-              maxLength={500}
-              suggestions={unitOptions}
-              onChange={(cc) => update({ cc })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("reason")}>事由</Label>
-            <TextField
-              id={fieldId("reason")}
-              label="事由"
-              value={draft.reason}
-              readOnly={readOnly}
-              multiline
-              maxLength={2000}
-              onChange={(reason) => update({ reason })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor={fieldId("content")}>内容</Label>
-            <TextField
-              id={fieldId("content")}
-              label="内容"
-              value={draft.content}
-              readOnly={readOnly}
-              multiline
-              maxLength={2000}
-              onChange={(content) => update({ content })}
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm font-medium">是否归档</span>
-            <YesNoRadio
-              idPrefix={`${idRoot}-${kind}-archive`}
-              label="是否归档"
-              value={draft.archive}
-              disabled={readOnly}
-              onChange={(archive) => update({ archive })}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <span className="text-sm font-medium">质量 / 安全</span>
-            <div className="flex flex-wrap gap-4">
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id={fieldId("isQuality")}
-                  checked={draft.isQuality}
-                  disabled={readOnly}
-                  onCheckedChange={(checked) => update({ isQuality: checked === true })}
-                />
-                <Label htmlFor={fieldId("isQuality")} className="font-normal">
-                  质量
-                </Label>
-              </div>
-              <div className="flex items-center gap-2">
-                <Checkbox
-                  id={fieldId("isSafety")}
-                  checked={draft.isSafety}
-                  disabled={readOnly}
-                  onCheckedChange={(checked) => update({ isSafety: checked === true })}
-                />
-                <Label htmlFor={fieldId("isSafety")} className="font-normal">
-                  安全
-                </Label>
-              </div>
-            </div>
-          </div>
-          <NoticeImageWall
-            images={draft.images}
-            editable={!readOnly}
-            upload={upload === undefined ? undefined : (file) => upload(kind, file)}
-            preview={imageApi?.preview}
-            onUploaded={(uploaded) => {
-              setImageError(undefined)
-              update({
-                images: [...draft.images, ...uploaded.map((image) => ({ ...image, staged: true }))],
-              })
-            }}
-            onRemove={removeImage}
+          )}
+          <Switch
+            id={fieldId("enabled")}
+            label={meta.generateLabel}
+            aria-disabled={readOnly}
+            checked={draft.enabled}
+            disabled={readOnly}
+            onChange={(enabled) => update({ enabled })}
           />
-          {imageError !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
-              {imageError}
-            </p>
-          ) : null}
-          <NoticeContactFormPreview
-            kind={kind}
-            value={draftToWriteInput(draft) ?? {
-              processingTime: "",
-              recipient: null,
-              cc: null,
-              reason: "",
-              content: null,
-              archive: false,
-              isQuality: false,
-              isSafety: false,
-            }}
-            projectName={projectName}
-          />
-        </div>
-      ) : null}
+        </Stack>
+      </Stack>
+      {draft.enabled && (
+        <Stack gap="md" className="mt-3">
+          <Grid min={208}>
+            <Stack gap="xs">
+              <Label htmlFor={fieldId("processingTime")} data-required>处理时间</Label>
+              <DateField
+                required
+                id={fieldId("processingTime")}
+                label="处理时间"
+                value={draft.processingTime}
+                readOnly={readOnly}
+                invalid={error?.field === "processingTime"}
+                onChange={(processingTime) => update({ processingTime })}
+              />
+              {error?.field === "processingTime" && (
+                <span role="alert" className="ly-footnote text-destructive">{error.message}</span>
+              )}
+            </Stack>
+            <Stack gap="xs">
+              <Label htmlFor={fieldId("recipient")}>发文对象</Label>
+              <TextField
+                id={fieldId("recipient")}
+                label="发文对象"
+                placeholder={unitOptions.length ? "选择或输入发文对象" : "请输入发文对象"}
+                value={draft.recipient}
+                readOnly={readOnly}
+                maxLength={500}
+                suggestions={unitOptions}
+                onChange={(recipient) => update({ recipient })}
+              />
+            </Stack>
+            <Stack gap="xs">
+              <Label htmlFor={fieldId("cc")}>抄送单位</Label>
+              <TextField
+                id={fieldId("cc")}
+                label="抄送单位"
+                placeholder={unitOptions.length ? "选择或输入抄送单位" : "请输入抄送单位"}
+                value={draft.cc}
+                readOnly={readOnly}
+                maxLength={500}
+                suggestions={unitOptions}
+                onChange={(cc) => update({ cc })}
+              />
+            </Stack>
+          </Grid>
+          <Grid min={292}>
+            {(["reason", "content"] as const).map((key) => {
+              const label = key === "reason" ? "事由" : "内容"
+              const props = {
+                id: fieldId(key),
+                label,
+                value: draft[key],
+                readOnly,
+                required: key === "reason",
+                invalid: error?.field === key,
+                maxLength: 2000,
+                placeholder: key === "reason" ? "简述发文事由" : "填写具体事项和要求",
+              }
+              return (
+                <Stack key={key} gap="xs">
+                  <Label htmlFor={props.id} data-required={key === "reason" || undefined}>{label}</Label>
+                  {kind === "notice" ? (
+                    <RichField
+                      {...props}
+                      ranges={draft.formatting?.[key]}
+                      onChange={(value, ranges) => update({
+                        [key]: value,
+                        formatting: { ...draft.formatting, [key]: ranges ?? [] },
+                      })}
+                    />
+                  ) : (
+                    <TextField {...props} multiline onChange={(value) => update({ [key]: value })} />
+                  )}
+                  {error?.field === key && (
+                    <span role="alert" className="ly-footnote text-destructive">{error.message}</span>
+                  )}
+                </Stack>
+              )
+            })}
+          </Grid>
+          <Stack direction="row" justify="between" wrap className="border-t pt-3">
+            <Stack direction="row" gap="sm">
+              <Label htmlFor={fieldId("archive")}>是否归档</Label>
+              <Switch
+                id={fieldId("archive")}
+                label="是否归档"
+                aria-disabled={readOnly}
+                checked={draft.archive}
+                disabled={readOnly}
+                onChange={(archive) => update({ archive })}
+              />
+            </Stack>
+            <Stack direction="row" gap="md" role="group" aria-label="质量 / 安全">
+              <Checkbox
+                label="质量"
+                checked={draft.isQuality}
+                disabled={readOnly}
+                onChange={(event) => update({ isQuality: event.target.checked })}
+              />
+              <Checkbox
+                label="安全"
+                checked={draft.isSafety}
+                disabled={readOnly}
+                onChange={(event) => update({ isSafety: event.target.checked })}
+              />
+            </Stack>
+            <NoticeImageWall
+              images={draft.images}
+              editable={!readOnly}
+              upload={upload === undefined ? undefined : (file) => upload(kind, file)}
+              preview={imageApi?.preview}
+              onUploaded={(uploaded) => {
+                setImageError(undefined)
+                update({
+                  images: [...draft.images, ...uploaded.map((image) => ({ ...image, staged: true }))],
+                })
+              }}
+              onRemove={removeImage}
+            />
+            {imageError !== undefined ? (
+              <p role="alert" className="ly-footnote text-destructive">
+                {imageError}
+              </p>
+            ) : null}
+          </Stack>
+        </Stack>
+      )}
     </section>
   )
 }
@@ -505,6 +473,7 @@ export interface NoticeContactFormSectionProps {
   readonly unitOptions: readonly string[]
   readonly projectName: string
   readonly disabled: boolean
+  readonly error?: NoticeFieldError
   /** 各单据审批状态；已审批/未通过的单据只读。不传时保持原行为。 */
   readonly statuses?: NoticeContactFormStatuses
   /** F-64 图片上传/删除/预览；不传时只显示已有图片。 */
@@ -519,17 +488,18 @@ export function NoticeContactFormSection({
   projectName,
   disabled,
   statuses,
+  error,
   imageApi,
 }: NoticeContactFormSectionProps) {
   return (
-    <fieldset className="space-y-3">
-      <legend className="text-sm font-medium text-foreground">工作联系单 / 通知单</legend>
+    <FormGroup title="工作联系单 / 通知单">
       {NOTICE_CONTACT_FORM_KINDS.map((kind) => (
         <NoticeContactFormEditor
           key={kind}
           kind={kind}
           draft={drafts[kind]}
           status={statuses?.[kind]}
+          error={error?.kind === kind ? error : undefined}
           unitOptions={unitOptions}
           projectName={projectName}
           disabled={disabled}
@@ -537,15 +507,15 @@ export function NoticeContactFormSection({
           onChange={(next) => onChange({ ...drafts, [kind]: next })}
         />
       ))}
-    </fieldset>
+    </FormGroup>
   )
 }
 
-function ReadOnlyLine({ label, value }: { readonly label: string; readonly value: string }) {
+function ReadOnlyLine({ label, value, ranges }: { label: string; value: string; ranges?: Formatting[string] }) {
   return (
     <div className="space-y-1">
-      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="whitespace-pre-wrap text-sm">{value.length === 0 ? "—" : value}</dd>
+      <dt className="ly-footnote font-medium text-muted-foreground">{label}</dt>
+      <dd className="whitespace-pre-wrap ly-body"><RichText value={value || "—"} ranges={ranges} /></dd>
     </div>
   )
 }
@@ -575,21 +545,21 @@ export function NoticeContactFormsView({
       {records.map(([kind, record]) => {
         const meta = KIND_META[kind]
         return (
-          <section key={kind} aria-label={meta.sectionLabel} className="space-y-3 rounded-lg border p-3">
+          <section key={kind} aria-label={meta.sectionLabel} className="space-y-3 rounded-lg bg-card p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">{meta.sectionLabel}</h4>
+              <h4 className="ly-body font-medium">{meta.sectionLabel}</h4>
               <NoticeContactFormPreview
                 kind={kind}
                 value={record}
                 projectName={projectName}
               />
             </div>
-            <dl className="space-y-3">
+            <dl className="record-summary record-narrative">
               <ReadOnlyLine label="处理时间" value={record.processingTime} />
               <ReadOnlyLine label="发文对象" value={record.recipient ?? ""} />
               <ReadOnlyLine label="抄送单位" value={record.cc ?? ""} />
-              <ReadOnlyLine label="事由" value={record.reason} />
-              <ReadOnlyLine label="内容" value={record.content ?? ""} />
+              <ReadOnlyLine label="事由" value={record.reason} ranges={record.formatting?.reason} />
+              <ReadOnlyLine label="内容" value={record.content ?? ""} ranges={record.formatting?.content} />
               <ReadOnlyLine label="是否归档" value={record.archive ? "是" : "否"} />
               <ReadOnlyLine
                 label="质量 / 安全"
@@ -598,13 +568,13 @@ export function NoticeContactFormsView({
                   .join("、")}
               />
             </dl>
-            <NoticeImageWall
-              images={record.images ?? []}
+            {!!record.images?.length && <NoticeImageWall
+              images={record.images}
               editable={false}
               preview={imageApi?.preview}
               onUploaded={() => undefined}
               onRemove={() => undefined}
-            />
+            />}
           </section>
         )
       })}

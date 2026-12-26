@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -43,17 +43,42 @@ describe("clampListPage 页码边界", () => {
 })
 
 describe("ListPage 三态", () => {
-  it("正向：加载中渲染表格骨架", () => {
+  it("正向：加载中保留分页提示，列表只显示加载标志", () => {
     renderList({ loadState: "loading", rows: [] })
 
     expect(screen.getByText("加载中…")).toBeInTheDocument()
-    expect(document.querySelector('[data-slot="table-skeleton"]')).toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "数据列表" })).toHaveAttribute("aria-busy", "true")
+    expect(screen.getByRole("status", { name: "正在读取列表…" })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="table-skeleton"], .ly-skeleton')).toBeNull()
   })
 
   it("正向：空态展示 EmptyState 文案", () => {
     renderList({ loadState: "empty", rows: [], pagination: { total: 0, page: 1, pageSize: 10, onPageChange: vi.fn() } })
 
     expect(screen.getByText("暂无数据")).toBeInTheDocument()
+  })
+
+  it("空列表只提供已授权的创建动作，筛选无结果时改为清除筛选", async () => {
+    const user = userEvent.setup()
+    const run = vi.fn()
+    const onClear = vi.fn()
+    const { props, rerender } = renderList({ loadState: "empty", rows: [] })
+    expect(screen.queryByRole("button", { name: "新建测试记录" })).not.toBeInTheDocument()
+    const emptyAction = { label: "新建测试记录", run }
+    rerender(<ListPage {...props} emptyAction={emptyAction} />)
+    await user.click(screen.getByRole("button", { name: "新建测试记录" }))
+    expect(run).toHaveBeenCalledTimes(1)
+    rerender(
+      <ListPage
+        {...props}
+        emptyAction={emptyAction}
+        appliedFilters={{ items: [{ label: "姓名", value: "测试-无匹配", remove: onClear }], onClear }}
+      />,
+    )
+    expect(screen.queryByRole("button", { name: "新建测试记录" })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "查看全部记录" }))
+    expect(onClear).toHaveBeenCalledTimes(1)
+    expect(run).toHaveBeenCalledTimes(1)
   })
 
   it("正向：错误态展示说明与重试", async () => {
@@ -101,6 +126,75 @@ describe("ListPage 排序与勾选", () => {
 
     await user.click(screen.getByRole("checkbox", { name: "全选当前页" }))
     expect(onSelectedIdsChange).toHaveBeenCalledWith(new Set(["D-0001", "D-0002"]))
+  })
+})
+
+describe("ListPage 行详情与选择隔离", () => {
+  it("部分选中显示半选，按方向键移到下一行后空格选中，禁选行和行内控件不触发选中", async () => {
+    const user = userEvent.setup()
+    const open = vi.fn()
+    const select = vi.fn()
+    const props = {
+      onRowOpen: open, selectable: true, selectedIds: new Set(["D-0001"]), onSelectedIdsChange: select,
+    }
+    const view = renderList(props)
+    const all = screen.getByRole("checkbox", { name: "全选当前页" })
+    expect(all).toBePartiallyChecked()
+    expect(all.querySelector('[data-slot="checkbox-indicator"]')).toBeInTheDocument()
+    const first = screen.getByText("测试条目A（演示）").closest<HTMLElement>('[role="row"]')!
+    const second = screen.getByText("测试条目B（演示）").closest<HTMLElement>('[role="row"]')!
+    first.focus()
+    await user.keyboard("{ArrowDown} ")
+    expect(second).toHaveFocus()
+    expect(select).toHaveBeenCalledWith(new Set(["D-0001", "D-0002"]))
+    const check = screen.getByRole("checkbox", { name: "选择 测试条目B（演示）" })
+    check.focus()
+    await user.keyboard("{ArrowUp}")
+    expect(check).toHaveFocus()
+    view.unmount()
+    renderList({ ...props, isRowSelectable: (row) => row.id !== "D-0002" })
+    screen.getByText("测试条目B（演示）").closest<HTMLElement>('[role="row"]')!.focus()
+    await user.keyboard(" ")
+    expect(select).toHaveBeenCalledTimes(1)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it("点行或按回车只打开当前行，勾选、复制文字和点操作不打开详情", async () => {
+    const user = userEvent.setup()
+    const open = vi.fn()
+    const edit = vi.fn()
+    const select = vi.fn()
+    renderList({
+      columns: [...columns, {
+        id: "actions",
+        header: "操作",
+        render: (row) => <button onClick={() => edit(row.id)}>编辑 {row.code}</button>,
+      }],
+      onRowOpen: open,
+      selectable: true,
+      onSelectedIdsChange: select,
+    })
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试条目A（演示）" }))
+    expect(select).toHaveBeenCalledWith(new Set(["D-0001"]))
+    await user.click(screen.getByRole("button", { name: "编辑 T-B" }))
+    expect(edit).toHaveBeenCalledWith("D-0002")
+    const name = screen.getByText("测试条目A（演示）")
+    const range = document.createRange()
+    range.selectNodeContents(name)
+    const selection = window.getSelection()
+    expect(open).not.toHaveBeenCalled()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    expect(selection?.toString()).toBe("测试条目A（演示）")
+    fireEvent.click(name)
+    selection?.removeAllRanges()
+    expect(open).not.toHaveBeenCalled()
+    await user.click(name)
+    expect(open).toHaveBeenNthCalledWith(1, rows[0])
+    screen.getByText("测试条目B（演示）").closest<HTMLElement>('[role="row"]')?.focus()
+    await user.keyboard("{Enter}")
+    expect(open).toHaveBeenNthCalledWith(2, rows[1])
+    expect(open).toHaveBeenCalledTimes(2)
   })
 })
 

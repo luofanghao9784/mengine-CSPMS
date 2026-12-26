@@ -6,7 +6,6 @@ export interface ConstructionPersonnelItem {
   readonly position: string | null
   readonly name: string
   readonly phone: string | null
-  readonly idCard: string | null
   readonly certName: string | null
   readonly certNo: string | null
   readonly validUntil: string | null
@@ -33,7 +32,6 @@ export interface ConstructionPersonnelWriteInput {
   readonly position: string | null
   readonly name: string
   readonly phone: string | null
-  readonly idCard: string | null
   readonly certName: string | null
   readonly certNo: string | null
   readonly validUntil: string | null

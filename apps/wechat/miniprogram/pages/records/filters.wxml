@@ -1,0 +1,10 @@
+<view class="ly-toolbar">
+  <view class="ly-search grow {{group ? 'block-filter' : ''}}">
+    <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+    <input value="{{query}}" placeholder="{{daily ? '搜索记录摘要' : '搜索日期或摘要'}}" maxlength="120" bindinput="search" confirm-type="search" aria-label="{{daily ? '搜索记录摘要' : '搜索日期或摘要'}}"/>
+    <view wx:if="{{query}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="reset">清除</view>
+  </view>
+  <ly-select label="分组" items="{{groups}}" selected="{{group}}" display="{{groups[group]}}" bind:change="selectGroup"/>
+  <ly-select wx:if="{{group}}" label="类型" items="{{kinds}}"
+    selected="{{kind}}" display="{{kinds[kind]}}" bind:change="selectType"/>
+</view>

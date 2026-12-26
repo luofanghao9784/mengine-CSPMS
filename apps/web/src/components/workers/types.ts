@@ -1,10 +1,11 @@
 export type WorkerGender = "male" | "female"
 
 export interface WorkerRow {
+  onSite?: boolean
+  previousProjects?: { projectName: string; enteredOn: string; leftOn: string }[]
   id: string
   name: string
   gender: WorkerGender | null
-  idCardLast6: string | null
   hometown: string | null
   /** 进场时间，YYYY-MM-DD。 */
   entryTime: string | null
@@ -37,6 +38,9 @@ export interface WorkersList {
 }
 
 export interface WorkersListParams {
+  projectId?: string
+  partyId?: string
+  onSite?: boolean
   page: number
   pageSize: number
   name?: string
@@ -44,9 +48,9 @@ export interface WorkersListParams {
 
 /** 新增/编辑提交体；编辑时 `tel` 省略表示保持原手机号不变。 */
 export interface WorkerWriteInput {
+  expectedProjectId?: string | null
   name: string
   gender: WorkerGender | null
-  idCardLast6: string | null
   hometown: string | null
   entryTime: string | null
   screenTime: string | null

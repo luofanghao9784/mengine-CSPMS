@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -250,9 +251,9 @@ describe("F-36 参建单位页面", () => {
     await screen.findByText("测试-施工单位（演示）")
     expect(screen.getByRole("columnheader", { name: "施工人数" })).toBeInTheDocument()
     // 施工人数取接口返回的真实值，不再是固定 0。
-    const contractorRow = screen.getByText("测试-施工单位（演示）").closest("tr")
+    const contractorRow = screen.getByText("测试-施工单位（演示）").closest<HTMLElement>('[role="row"]')
     expect(contractorRow).not.toBeNull()
-    expect(within(contractorRow as HTMLTableRowElement).getByText("3")).toBeInTheDocument()
+    expect(within(contractorRow as HTMLElement).getByText("3")).toBeInTheDocument()
     expect(screen.queryByRole("columnheader", { name: "地区" })).not.toBeInTheDocument()
   })
 
@@ -310,18 +311,18 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={VIEW_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-结构化地区主管（测试）")
 
-    const structuredRow = screen.getByText("测试-结构化地区主管（测试）").closest("tr")
-    const legacyRow = screen.getByText("测试-旧文本地区主管（测试）").closest("tr")
+    const structuredRow = screen.getByText("测试-结构化地区主管（测试）").closest<HTMLElement>('[role="row"]')
+    const legacyRow = screen.getByText("测试-旧文本地区主管（测试）").closest<HTMLElement>('[role="row"]')
     expect(structuredRow).not.toBeNull()
     expect(legacyRow).not.toBeNull()
     expect(
-      within(structuredRow as HTMLTableRowElement).getByText("北京市 / 市辖区 / 东城区"),
+      within(structuredRow as HTMLElement).getByText("北京市 / 市辖区 / 东城区"),
     ).toBeInTheDocument()
-    expect(within(structuredRow as HTMLTableRowElement).getByText("区级")).toBeInTheDocument()
+    expect(within(structuredRow as HTMLElement).getByText("区级")).toBeInTheDocument()
     expect(
-      within(legacyRow as HTMLTableRowElement).getByText("演示省/演示市/演示区（旧文本）"),
+      within(legacyRow as HTMLElement).getByText("演示省/演示市/演示区（旧文本）"),
     ).toBeInTheDocument()
-    expect(within(legacyRow as HTMLTableRowElement).getByText("—")).toBeInTheDocument()
+    expect(within(legacyRow as HTMLElement).getByText("—")).toBeInTheDocument()
   })
 
   it("主管部门新建：逐级选择省市区后展示完整地区路径", async () => {
@@ -411,7 +412,7 @@ describe("F-36 参建单位页面", () => {
     })
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
 
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
@@ -455,7 +456,7 @@ describe("F-36 参建单位页面", () => {
     })
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
 
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     const province = within(dialog).getByRole("combobox", { name: "地区 省级" })
@@ -515,12 +516,12 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("tab", { name: "施工单位" }))
     await screen.findByText("测试-施工单位（演示）")
 
-    const threeRow = screen.getByText("测试-施工单位（演示）").closest("tr")
-    const zeroRow = screen.getByText("测试-零人施工单位（演示）").closest("tr")
+    const threeRow = screen.getByText("测试-施工单位（演示）").closest<HTMLElement>('[role="row"]')
+    const zeroRow = screen.getByText("测试-零人施工单位（演示）").closest<HTMLElement>('[role="row"]')
     expect(threeRow).not.toBeNull()
     expect(zeroRow).not.toBeNull()
-    expect(within(threeRow as HTMLTableRowElement).getByText("3")).toBeInTheDocument()
-    expect(within(zeroRow as HTMLTableRowElement).getByText("0")).toBeInTheDocument()
+    expect(within(threeRow as HTMLElement).getByText("3")).toBeInTheDocument()
+    expect(within(zeroRow as HTMLElement).getByText("0")).toBeInTheDocument()
   })
 
   it("验收 9：表单字段随 tab 变化，项目多选仅建设单位/施工单位显示", async () => {
@@ -553,7 +554,7 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 演示项目-甲（测试）",
       }),
     ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
@@ -567,7 +568,7 @@ describe("F-36 参建单位页面", () => {
     expect(within(dialog).getByText("关联项目")).toBeInTheDocument()
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 演示项目-甲（测试）",
       }),
     ).toBeInTheDocument()
     expect(within(dialog).getByRole("switch", { name: "启用该单位" })).toBeInTheDocument()
@@ -584,19 +585,19 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
     expect(screen.getByRole("button", { name: /新增参建单位/ })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(openActions().getByRole("button", { name: "编辑" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument()
   })
 
   it("新建建设单位首联系人项目候选只包含已选关联项目", async () => {
     const { user, dialog } = await openOwnerCreateDialog()
     const projectA = await within(dialog).findByRole("checkbox", {
-      name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      name: "关联项目 演示项目-甲（测试）",
     })
     expect(within(dialog).queryAllByRole("checkbox", { name: /^首联系人项目 /u })).toHaveLength(0)
     await user.click(projectA)
     const contactProject = await within(dialog).findByRole("checkbox", {
-      name: "首联系人项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+      name: "首联系人项目 演示项目-甲（测试）",
     })
     expect(within(dialog).getAllByRole("checkbox", { name: /^首联系人项目 /u })).toEqual([
       contactProject,
@@ -611,13 +612,13 @@ describe("F-36 参建单位页面", () => {
     await pasteField(user, within(dialog).getByLabelText("首联系人联系电话"), "19900001234")
     await user.click(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 演示项目-甲（测试）",
       }),
     )
     // 首联系人项目只能从本表单已选项目中选。
     await user.click(
       await within(dialog).findByRole("checkbox", {
-        name: "首联系人项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "首联系人项目 演示项目-甲（测试）",
       }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -714,7 +715,7 @@ describe("F-36 参建单位页面", () => {
     await user.type(within(dialog).getByLabelText(/单位名称/), "测试-新建施工单位（演示）")
     // 施工单位首联系人没有访问位区块。
     expect(
-      within(dialog).queryByRole("checkbox", { name: "首联系人访问位 首页" }),
+      within(dialog).queryByRole("checkbox", { name: "首联系人访问权限 首页" }),
     ).not.toBeInTheDocument()
     const activeSwitch = within(dialog).getByRole("switch", { name: "启用该单位" })
     expect(activeSwitch).toBeChecked()
@@ -722,7 +723,7 @@ describe("F-36 参建单位页面", () => {
     expect(activeSwitch).not.toBeChecked()
     await user.click(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+        name: "关联项目 演示项目-乙（测试）",
       }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -744,7 +745,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     expect(within(dialog).queryByRole("switch", { name: "启用该单位" })).toBeNull()
     expect(within(dialog).queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
@@ -788,14 +789,14 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("tab", { name: "施工单位" }))
     await screen.findByText("测试-施工单位（演示）")
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     expect(within(dialog).queryByRole("switch", { name: "启用该单位" })).toBeNull()
     expect(within(dialog).queryByText(/停用后该单位所有联系人账号会立即退出登录/)).not.toBeInTheDocument()
     // 该单位原本关联两个项目，取消乙项目，只保留甲项目。
     await user.click(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+        name: "关联项目 演示项目-乙（测试）",
       }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -828,7 +829,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await user.click(screen.getByRole("tab", { name: "建设单位" }))
     await screen.findByText(ROWS.owner.name)
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
 
     const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
     expect(dialog.queryByRole("switch", { name: "启用该单位" })).toBeNull()
@@ -853,7 +854,7 @@ describe("F-36 参建单位页面", () => {
     await user.click(screen.getByRole("tab", { name: "施工单位" }))
     await screen.findByText(ROWS.contractor.name)
     const dialogName = "编辑参建单位"
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
     await user.click(await dialog.findByRole("checkbox", { name: /关联项目.*演示项目-乙/ }))
     await user.click(dialog.getByRole("button", { name: "保存" }))
@@ -865,7 +866,8 @@ describe("F-36 参建单位页面", () => {
       ok: true,
       data: { party: { ...ROWS.contractor, projectIds }, legacyContact: null, accounts: [], projects: [] },
     })
-    await user.click(await screen.findByRole("button", { name: "编辑" }))
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const reopened = within(await screen.findByRole("dialog", { name: dialogName }))
     await user.click(await reopened.findByRole("checkbox", { name: /关联项目.*演示项目-甲/ }))
     await user.click(reopened.getByRole("button", { name: "保存" }))
@@ -877,7 +879,8 @@ describe("F-36 参建单位页面", () => {
   it("公司侧编辑无任何改动时关闭弹窗且不发请求", async () => {
     const user = userEvent.setup()
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
-    await user.click(await screen.findByRole("button", { name: "编辑" }))
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const dialogName = "编辑参建单位"
     const dialog = within(await screen.findByRole("dialog", { name: dialogName }))
 
@@ -892,7 +895,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
     expect(
       within(dialog).getByText(
@@ -912,9 +915,9 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    const row = screen.getByText("测试-主管部门（演示）").closest("tr")
+    const row = screen.getByText("测试-主管部门（演示）").closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    const toggle = within(row as HTMLTableRowElement).getByRole("switch", {
+    const toggle = within(row as HTMLElement).getByRole("switch", {
       name: "测试-主管部门（演示） 启用状态",
     })
     await user.click(toggle)
@@ -945,7 +948,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
@@ -982,7 +985,7 @@ describe("F-36 参建单位页面", () => {
       },
     })
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: "编辑参建单位" })
     expect(getCompanyPartyDetail).toHaveBeenCalledWith("party-contractor", "contractor")
     expect(within(dialog).getByLabelText(/单位名称/)).toHaveValue("测试-详情回填施工单位（测试）")
@@ -994,19 +997,19 @@ describe("F-36 参建单位页面", () => {
     // 详情仅关联乙项目，列表行关联两个项目。
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 演示项目-甲（测试）",
       }),
     ).not.toBeChecked()
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 演示项目-乙（测试）（PRJ-TEST-BBBBBB）",
+        name: "关联项目 演示项目-乙（测试）",
       }),
     ).toBeChecked()
 
     // 只新增勾选甲项目：载荷相对详情快照只含项目集合（详情为乙），其余未改字段全部省略。
     await user.click(
       within(dialog).getByRole("checkbox", {
-        name: "关联项目 演示项目-甲（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 演示项目-甲（测试）",
       }),
     )
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -1042,7 +1045,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
 
     expect(await screen.findByText("该单位不存在")).toBeInTheDocument()
     expect(screen.queryByRole("dialog", { name: "编辑参建单位" })).not.toBeInTheDocument()
@@ -1105,7 +1108,7 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-主管部门（演示）")
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     expect(getCompanyPartyDetail).toHaveBeenCalledWith("party-authority", "authority")
 
     // 详情尚未返回时改为新增并填写内容。
@@ -1171,12 +1174,12 @@ describe("F-36 参建单位页面", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await screen.findByText("测试-甲单位（测试）")
 
-    const firstTableRow = screen.getByText("测试-甲单位（测试）").closest("tr")
-    const secondTableRow = screen.getByText("测试-乙单位（测试）").closest("tr")
+    const firstTableRow = screen.getByText("测试-甲单位（测试）").closest<HTMLElement>('[role="row"]')
+    const secondTableRow = screen.getByText("测试-乙单位（测试）").closest<HTMLElement>('[role="row"]')
     expect(firstTableRow).not.toBeNull()
     expect(secondTableRow).not.toBeNull()
-    await user.click(within(firstTableRow as HTMLTableRowElement).getByRole("button", { name: "编辑" }))
-    await user.click(within(secondTableRow as HTMLTableRowElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(firstTableRow as HTMLElement)).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(secondTableRow as HTMLElement)).getByRole("button", { name: "编辑" }))
     expect(getCompanyPartyDetail).toHaveBeenCalledTimes(2)
 
     // 甲的详情先返回，但已被乙的编辑操作作废，不得回填或打开表单。
@@ -1308,7 +1311,7 @@ describe("F-36 参建单位页面", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "新增联系人" })
     const swappedOption = await within(dialog).findByRole("checkbox", {
-      name: "项目 乙（测试）（PRJ-TEST-AAAAAA）",
+      name: "项目 乙（测试）",
     })
     expect(swappedOption).toBeInTheDocument()
     // 不展示会话里的过期名称，也不展示本单位未关联的 idB。
@@ -1352,7 +1355,7 @@ describe("F-36 参建单位页面", () => {
 
     const { user, dialog } = await openOwnerCreateDialog(staleProjects)
     const renamedProject = await within(dialog).findByRole("checkbox", {
-      name: "关联项目 乙（测试）（PRJ-TEST-AAAAAA）",
+      name: "关联项目 乙（测试）",
     })
     return { user, dialog, renamedProject, idA, idB }
   }
@@ -1361,7 +1364,7 @@ describe("F-36 参建单位页面", () => {
     const { dialog } = await openOwnerCreateDialogWithRenamedProjects()
     expect(
       within(dialog).getByRole("checkbox", {
-        name: "关联项目 丙（测试）（PRJ-TEST-BBBBBB）",
+        name: "关联项目 丙（测试）",
       }),
     ).toBeInTheDocument()
     expect(
@@ -1423,7 +1426,7 @@ describe("F-36 参建单位页面", () => {
     await user.click(within(dialog).getByRole("button", { name: "重试" }))
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "关联项目 乙（测试）（PRJ-TEST-AAAAAA）",
+        name: "关联项目 乙（测试）",
       }),
     ).toBeInTheDocument()
     expect(within(dialog).getByRole("button", { name: "保存" })).not.toBeDisabled()
@@ -1473,7 +1476,7 @@ describe("F-36 参建单位页面", () => {
     const dialog = await screen.findByRole("dialog", { name: /新增主管部门/ })
     expect(
       await within(dialog).findByRole("checkbox", {
-        name: "首联系人项目 测试项目50（测试）（PRJ-TEST-0050）",
+        name: "首联系人项目 测试项目50（测试）",
       }),
     ).toBeInTheDocument()
     expect(listCompanyProjects).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 50 })
@@ -1501,7 +1504,7 @@ describe("#395 / #428 建设与施工单位编辑保存", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     await user.click(screen.getByRole("tab", { name: type === "owner" ? "建设单位" : "施工单位" }))
     const row = within(await screen.findByRole("row", { name: new RegExp(ROWS[type].name, "u") }))
-    await user.click(row.getByRole("button", { name: "编辑" }))
+    await user.click(openActions(row).getByRole("button", { name: "编辑" }))
     const form = within(await screen.findByRole("dialog", { name: dialogName }))
     expect(getCompanyPartyDetail).toHaveBeenCalledWith(party.id, type)
     expect(form.getByRole("textbox", { name: "单位名称" })).toHaveValue(party.name)
@@ -1636,7 +1639,7 @@ describe("#396 删除后的名册分页", () => {
     expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
     expect(list.mock.lastCall?.[0].page).toBe(2)
 
-    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
     await waitFor(() => expect(list.mock.calls.map(([query]) => query.page)).toEqual([1, 2, 2, 1]))
@@ -1669,7 +1672,7 @@ describe("#396 删除后的名册分页", () => {
     expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
     expect(list.mock.lastCall?.[0].page).toBe(2)
 
-    await user.click(within(target.closest("tr")!).getByRole("button", { name: "删除" }))
+    await user.click(openActions(within(target.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
@@ -1734,9 +1737,9 @@ describe("#393 列表上下文与详情一致性", () => {
       />,
     )
     const city = await screen.findByRole("cell", { name: "市级" })
-    const row = within(city.closest("tr")!)
+    const row = within(city.closest<HTMLElement>('[role="row"]')!)
     expect(row.getByRole("cell", { name: cityParty.name })).toBeInTheDocument()
-    await user.click(row.getByRole("button", { name: "编辑" }))
+    await user.click(openActions(row).getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: editTitle })
     expect(within(dialog).getByRole("textbox", { name: "单位名称" })).toHaveValue(party.name)
     return { user, dialog }
@@ -1749,7 +1752,7 @@ describe("#393 列表上下文与详情一致性", () => {
     vi.mocked(getCompanyPartyDetail).mockReturnValueOnce(pending.promise)
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     const name = await screen.findByRole("cell", { name: ROWS.authority.name })
-    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(name.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "编辑" }))
     expect(getCompanyPartyDetail).toHaveBeenCalledExactlyOnceWith(ROWS.authority.id, "authority")
     expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
 
@@ -1785,7 +1788,7 @@ describe("#393 列表上下文与详情一致性", () => {
       />,
     )
     const name = await screen.findByRole("cell", { name: cityParty.name })
-    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(name.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "编辑" }))
     expect(api.detail).toHaveBeenCalledExactlyOnceWith(cityParty.id, "authority", tenant.id)
     expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
 
@@ -1807,7 +1810,7 @@ describe("#393 列表上下文与详情一致性", () => {
     render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
     const name = await screen.findByRole("cell", { name: ROWS.authority.name })
     const nextPage = screen.getByRole("button", { name: "下一页" })
-    await user.click(within(name.closest("tr")!).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(name.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "编辑" }))
     const dialog = await screen.findByRole("dialog", { name: editTitle })
     const input = within(dialog).getByRole("textbox", { name: "单位名称" })
     expect(input).toHaveValue(ROWS.authority.name)
@@ -1838,8 +1841,11 @@ describe("#393 列表上下文与详情一致性", () => {
     await user.click(await screen.findByRole("button", { name: "联系人" }))
     const panel = within(await screen.findByRole("region", { name: panelName }))
     const contactCell = panel.getByRole("cell", { name: contact.name })
-    const cells = within(contactCell.closest("tr")!).getAllByRole("cell")
-    expect(cells[3]).toHaveTextContent(isActive ? "启用" : "停用")
+    const cells = within(contactCell.closest<HTMLElement>('[role="row"]')!).getAllByRole("cell")
+    expect(panel.getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+      "选择", "姓名", "状态", "访问权限", "项目数", "联系电话", "操作",
+    ])
+    expect(cells[2]).toHaveTextContent(isActive ? "启用" : "停用")
     expect(cells[4]).toHaveTextContent(/^2$/)
     expect(screen.getByRole("button", { name: "收起联系人" })).toHaveAttribute("aria-expanded", "true")
 
@@ -1877,7 +1883,7 @@ describe("#393 列表上下文与详情一致性", () => {
     expect(panel.getByRole("cell", { name: contact.phoneMasked! })).toBeInTheDocument()
     expect(panel.queryByRole("alert")).not.toBeInTheDocument()
 
-    await user.click(within(contactCell.closest("tr")!).getByRole("button", { name: "停用" }))
+    await user.click(openActions(within(contactCell.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "停用" }))
     const dialog = await screen.findByRole("dialog", { name: "停用联系人？" })
     await user.click(within(dialog).getByRole("button", { name: "确认停用" }))
     expect(setPartyContactActive).toHaveBeenCalledExactlyOnceWith(party.id, "authority", contact.memberId, false)
@@ -1968,7 +1974,7 @@ describe("#394 参建单位表单提交生命周期", () => {
       render(<PartiesPage permissions={MANAGE_PERMISSIONS} projects={PROJECTS} />)
 
       const firstCell = await screen.findByRole("cell", { name: firstParty.name })
-      await user.click(within(firstCell.closest("tr")!).getByRole("button", { name: "编辑" }))
+      await user.click(openActions(within(firstCell.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "编辑" }))
       const firstForm = within(await screen.findByRole("dialog", { name: editTitle }))
       const firstName = firstForm.getByRole("textbox", { name: "单位名称" })
       expect(firstName).toHaveValue(firstParty.name)
@@ -1981,7 +1987,7 @@ describe("#394 参建单位表单提交生命周期", () => {
       await user.click(within(confirm).getByRole("button", { name: "放弃修改" }))
       expect(screen.queryByRole("dialog", { name: editTitle })).not.toBeInTheDocument()
       const secondCell = screen.getByRole("cell", { name: secondParty.name })
-      await user.click(within(secondCell.closest("tr")!).getByRole("button", { name: "编辑" }))
+      await user.click(openActions(within(secondCell.closest<HTMLElement>('[role="row"]')!)).getByRole("button", { name: "编辑" }))
       const secondForm = within(await screen.findByRole("dialog", { name: editTitle }))
       const secondName = secondForm.getByRole("textbox", { name: "单位名称" })
       expect(secondName).toHaveValue(secondParty.name)
@@ -2075,12 +2081,12 @@ describe("#394 参建单位表单提交生命周期", () => {
     expect(form.queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
   })
 
-  it("公司侧新建表单保留可用的暂存按钮", async () => {
-    const { dialog, user } = await openOwnerCreateDialog()
+  it("公司侧新建表单仅保留有效操作，不能触发空暂存", async () => {
+    const { dialog } = await openOwnerCreateDialog()
     const form = within(dialog)
-    const draft = form.getByRole("button", { name: "暂存" })
-    await waitFor(() => expect(draft).toBeEnabled())
-    await user.click(draft)
+    await waitFor(() => expect(form.getByRole("button", { name: "保存" })).toBeEnabled())
+    expect(form.getByRole("button", { name: "取消" })).toBeEnabled()
+    expect(form.queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
     expect(screen.getByRole("dialog", { name: "新增建设单位" })).toBe(dialog)
     expect(createCompanyParty).not.toHaveBeenCalled()
   })

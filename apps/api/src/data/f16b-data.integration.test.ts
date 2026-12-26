@@ -43,19 +43,19 @@ const CONCURRENCY_MAX_WAIT_MS = 5_000;
 
 const statusTransitionMatrix = defineRoleMatrix({
   table: 'F-16b：权限点 × 状态转换',
-  roles: ['有权审批', '无审批权限', '有权删除', '无删除权限'],
-  resources: ['pending_approval→negotiating', '删除 closed 项目'],
+  roles: ['有权管理', '无管理权限', '有权删除', '无删除权限'],
+  resources: ['in_progress→closing', '删除 closed 项目'],
   cases: [
     {
-      name: '有 project.approve 可立项到商议中',
-      role: '有权审批',
-      resource: 'pending_approval→negotiating',
+      name: '有 company.project.manage 可申请结束',
+      role: '有权管理',
+      resource: 'in_progress→closing',
       effect: 'allow',
     },
     {
-      name: '无 project.approve 不能立项到商议中',
-      role: '无审批权限',
-      resource: 'pending_approval→negotiating',
+      name: '无 company.project.manage 不能申请结束',
+      role: '无管理权限',
+      resource: 'in_progress→closing',
       effect: 'deny',
     },
     {
@@ -96,10 +96,10 @@ function schemaNameForMatrixCase(
 }
 
 function permissionsForRole(role: string): readonly string[] {
-  if (role === '有权审批') {
-    return ['project.approve'];
+  if (role === '有权管理') {
+    return ['company.project.manage'];
   }
-  if (role === '无审批权限') {
+  if (role === '无管理权限') {
     return ['company.overview.view'];
   }
   if (role === '有权删除') {
@@ -171,8 +171,6 @@ async function advanceTo(
     throw new Error('项目不存在');
   }
   const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ];
@@ -209,12 +207,10 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       readonly to: ProjectStatus;
       readonly reason: string;
     }> = [
-      { from: 'pending_approval', to: 'negotiating', reason: '测试-通过立项（演示）' },
-      { from: 'negotiating', to: 'in_progress', reason: '测试-开工（演示）' },
       { from: 'in_progress', to: 'closing', reason: '测试-申请结束（演示）' },
       { from: 'closing', to: 'closed', reason: '测试-结束（演示）' },
       { from: 'closing', to: 'in_progress', reason: '测试-驳回结束（演示）' },
-      { from: 'closed', to: 'pending_approval', reason: '测试-重新启动（演示）' },
+      { from: 'closed', to: 'in_progress', reason: '测试-重新启动（演示）' },
     ];
 
     it.each(legalTransitions)(
@@ -231,7 +227,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             name: '测试-状态链（演示）',
             startDate: '2026-01-01',
           });
-          if (from !== 'pending_approval') {
+          if (from !== 'in_progress') {
             await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, from);
           }
 
@@ -277,9 +273,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
 
         const illegal: ReadonlyArray<{ readonly to: ProjectStatus }> = [
           { to: 'closed' },
-          // F-89 起 pending_approval → in_progress 是平台「同意」的合法转换，
-          // 这里改用仍不在转换表里的 pending_approval → closing。
-          { to: 'closing' },
+          { to: 'in_progress' },
         ];
         for (const { to } of illegal) {
           const eventsBefore = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
@@ -292,16 +286,16 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             }),
           ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.transitionNotAllowed });
           const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
-          expect(loaded?.status).toBe('pending_approval');
+          expect(loaded?.status).toBe('in_progress');
           const eventsAfter = await listProjectStatusEvents(db, pScope(seed.tenantId, project.id));
           expect(eventsAfter).toHaveLength(eventsBefore.length);
         }
 
-        await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'in_progress');
+        await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closing');
         await expect(
           transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
-            toStatus: 'pending_approval',
+            toStatus: 'closing',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
           }),
@@ -311,18 +305,27 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
-            toStatus: 'in_progress',
+            toStatus: 'closing',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
           }),
-        ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.transitionNotAllowed });
+        ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.alreadyClosed });
+        await expect(
+          transitionProjectStatus(db, tScope(seed.tenantId), {
+            projectId: project.id,
+            toStatus: 'in_progress',
+            actorMemberId: seed.ownerMemberId,
+            actorPermissions: ['company.project.manage'],
+          }),
+        ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.permissionDenied });
+        expect((await findProjectById(db, tScope(seed.tenantId), project.id))?.status).toBe('closed');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
       }
     });
 
-    it('closed 重新启动后可再走完整审批链', async () => {
+    it('closed 重新启动后可再走完整结束流程', async () => {
       const schema = `${config.schema}_reopen_chain`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const seed = await seedTenantForStatus(url);
@@ -337,7 +340,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, 'closed');
         await transitionProjectStatus(db, tScope(seed.tenantId), {
           projectId: project.id,
-          toStatus: 'pending_approval',
+          toStatus: 'in_progress',
           actorMemberId: seed.ownerMemberId,
           actorPermissions: ALL_TENANT_PERMISSIONS,
           expectedFromStatus: 'closed',
@@ -366,16 +369,16 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           transitionProjectStatus(db, tScope(seed.tenantId), {
             projectId: project.id,
-            toStatus: 'negotiating',
+            toStatus: 'closing',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ['company.overview.view'],
           }),
         ).rejects.toMatchObject({
           code: PROJECT_STATUS_ERROR_CODES.permissionDenied,
-          message: expect.stringContaining('project.approve'),
+          message: expect.stringContaining('company.project.manage'),
         });
         const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
-        expect(loaded?.status).toBe('pending_approval');
+        expect(loaded?.status).toBe('in_progress');
       } finally {
         await db.close();
         await dropSchema(config.migrationUrl, schema);
@@ -399,7 +402,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           client.query(`UPDATE projects SET status = 'closed' WHERE id = $1`, [project.id]),
         ).rejects.toMatchObject({ code: '23514' });
         const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
-        expect(loaded?.status).toBe('pending_approval');
+        expect(loaded?.status).toBe('in_progress');
 
         await expect(
           client.query(
@@ -411,7 +414,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           client.query(
             `INSERT INTO projects (tenant_id, code, name, status, start_date)
-             VALUES ($1, '测试-非法插入2', '测试-非法状态2（演示）', 'in_progress', '2026-01-01')`,
+             VALUES ($1, '测试-非法插入2', '测试-非法状态2（演示）', 'closing', '2026-01-01')`,
             [seed.tenantId],
           ),
         ).rejects.toMatchObject({ code: '23514' });
@@ -431,7 +434,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       }
     });
 
-    it('并发推 negotiating→in_progress：仅一条事件', async () => {
+    it('并发驳回结束申请：仅一条事件', async () => {
       const schema = `${config.schema}_concurrent`;
       const url = await migrateFreshSchema(config.migrationUrl, schema);
       const seed = await seedTenantForStatus(url);
@@ -445,7 +448,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         });
         await transitionProjectStatus(db, tScope(seed.tenantId), {
           projectId: project.id,
-          toStatus: 'negotiating',
+          toStatus: 'closing',
           actorMemberId: seed.ownerMemberId,
           actorPermissions: ALL_TENANT_PERMISSIONS,
         });
@@ -460,14 +463,14 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
-            expectedFromStatus: 'negotiating',
+            expectedFromStatus: 'closing',
           }),
           transitionProjectStatus(dbB, tScope(seed.tenantId), {
             projectId: project.id,
             toStatus: 'in_progress',
             actorMemberId: seed.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
-            expectedFromStatus: 'negotiating',
+            expectedFromStatus: 'closing',
           }),
         ]);
         await dbA.close();
@@ -492,7 +495,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
       }
     }, CONCURRENCY_MAX_WAIT_MS + 10_000);
 
-    it.each(['pending_approval', 'negotiating', 'in_progress', 'closing'] as const)(
+    it.each(['in_progress', 'closing'] as const)(
       '非 closed 状态删除被拒：%',
       async (status) => {
         const schema = `${config.schema}_delete_${status}`;
@@ -506,7 +509,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
             name: '测试-删除边界（演示）',
             startDate: '2026-01-01',
           });
-          if (status !== 'pending_approval') {
+          if (status !== 'in_progress') {
             await advanceTo(db, seed.tenantId, project.id, seed.ownerMemberId, status);
           }
           await expect(
@@ -612,7 +615,7 @@ describe('需要真实数据库：F-16b 项目状态', () => {
         await expect(
           transitionProjectStatus(db, tScope(seedA.tenantId), {
             projectId: project.id,
-            toStatus: 'negotiating',
+            toStatus: 'closing',
             actorMemberId: seedB.ownerMemberId,
             actorPermissions: ALL_TENANT_PERMISSIONS,
           }),
@@ -911,22 +914,22 @@ describe('需要真实数据库：F-16b 项目状态', () => {
           if (effect === 'allow') {
             const { project: updated } = await transitionProjectStatus(db, tScope(seed.tenantId), {
               projectId: project.id,
-              toStatus: 'negotiating',
+              toStatus: 'closing',
               actorMemberId: seed.ownerMemberId,
               actorPermissions: perms,
             });
-            expect(updated.status).toBe('negotiating');
+            expect(updated.status).toBe('closing');
           } else {
             await expect(
               transitionProjectStatus(db, tScope(seed.tenantId), {
                 projectId: project.id,
-                toStatus: 'negotiating',
+                toStatus: 'closing',
                 actorMemberId: seed.ownerMemberId,
                 actorPermissions: perms,
               }),
             ).rejects.toMatchObject({ code: PROJECT_STATUS_ERROR_CODES.permissionDenied });
             const loaded = await findProjectById(db, tScope(seed.tenantId), project.id);
-            expect(loaded?.status).toBe('pending_approval');
+            expect(loaded?.status).toBe('in_progress');
           }
         } finally {
           await db.close();

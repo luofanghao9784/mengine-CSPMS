@@ -1,3 +1,4 @@
+import { documentFormatting, type Formatting } from './formatting.ts';
 /**
  * F-56 每日记录公共尾部：工作联系单 / 通知单仓储。
  *
@@ -10,7 +11,6 @@ import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import {
-  RECORD_ATTACHMENT_MAX_IMAGES,
   listRecordAttachmentImages,
   type RecordAttachmentSummary,
 } from './record-attachments.ts';
@@ -22,6 +22,7 @@ export type NoticeContactFormApprovalStatus =
   (typeof NOTICE_CONTACT_FORM_APPROVAL_STATUSES)[number];
 
 export interface NoticeContactFormValues {
+  readonly formatting?: Formatting;
   readonly processingTime: string;
   readonly recipient: string | null;
   readonly cc: string | null;
@@ -57,6 +58,7 @@ export interface NoticeContactFormWriteInputs {
 }
 
 interface NoticeContactFormRow {
+  readonly formatting?: Formatting;
   id: string;
   kind: NoticeContactFormKind;
   processing_time: string | null;
@@ -76,10 +78,10 @@ interface LockedNoticeContactFormRow {
   approval_status: NoticeContactFormApprovalStatus;
 }
 
-const FORM_SELECT = `SELECT id, kind, processing_time, recipient, cc, reason, content,
+const FORM_SELECT = `SELECT id, kind, formatting, processing_time, recipient, cc, reason, content,
                             archive, is_quality, is_safety, approval_status
                      FROM notice_contact_forms
-                     WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3
+                     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = $2 AND daily_record_id = $3
                      ORDER BY kind`;
 
 function toNoticeContactFormRecord(
@@ -88,6 +90,7 @@ function toNoticeContactFormRecord(
 ): NoticeContactFormRecord {
   return {
     id: row.id,
+    ...(row.formatting ? { formatting: row.formatting } : {}),
     approvalStatus: row.approval_status,
     // 选「是」时后端已保证有处理时间与事由；历史脏数据按空串兜底，避免列表渲染报错。
     processingTime: row.processing_time ?? '',
@@ -183,12 +186,6 @@ async function syncNoticeFormImages(
   imageIds: readonly string[],
 ): Promise<void> {
   const uniqueIds = [...new Set(imageIds)];
-  if (uniqueIds.length > RECORD_ATTACHMENT_MAX_IMAGES) {
-    throw new DataError(
-      DATA_ERROR_CODES.recordAttachmentLimitExceeded,
-      `图片最多 ${RECORD_ATTACHMENT_MAX_IMAGES} 张`,
-    );
-  }
   if (uniqueIds.length === 0) {
     await db.query(
       `DELETE FROM record_attachments
@@ -297,6 +294,7 @@ export async function saveNoticeContactForms(
       value.archive,
       value.isQuality,
       value.isSafety,
+      kind === 'notice' ? documentFormatting(value.formatting, { reason: value.reason, content: value.content }) : null,
     ];
     const updated = await db.query<{ id: string }>(
       `UPDATE notice_contact_forms
@@ -307,7 +305,7 @@ export async function saveNoticeContactForms(
            content = $9,
            archive = $10,
            is_quality = $11,
-           is_safety = $12
+           is_safety = $12, formatting = $13::jsonb
        WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND kind = $4
        RETURNING id`,
       params,
@@ -317,8 +315,8 @@ export async function saveNoticeContactForms(
       const inserted = await db.query<{ id: string }>(
         `INSERT INTO notice_contact_forms
            (tenant_id, project_id, daily_record_id, kind, processing_time, recipient, cc,
-            reason, content, archive, is_quality, is_safety, created_by_user_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            reason, content, archive, is_quality, is_safety, formatting, created_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14)
          RETURNING id`,
         [...params, actorUserId],
       ).catch((error: unknown) => {

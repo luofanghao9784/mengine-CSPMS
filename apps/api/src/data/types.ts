@@ -1,3 +1,4 @@
+import type { Formatting } from './formatting.ts';
 import type { NoticeContactFormRecord } from './notice-contact-forms.ts';
 import type { RecordTailAttachmentSummary } from './record-attachments.ts';
 
@@ -59,8 +60,6 @@ export interface CompanyAdminTarget {
 }
 
 export type ProjectStatus =
-  | 'pending_approval'
-  | 'negotiating'
   | 'in_progress'
   | 'closing'
   | 'closed';
@@ -109,6 +108,7 @@ export interface PartyListItem extends PartyRecord {
    * 计数与项目关联、联系人无关，零人时为整数 0，不会为 null。
    */
   readonly workerCount: number;
+  readonly onSiteCount: number;
   /**
    * F-97-9：该单位是否有未软删的外部联系人账号。
    * `unopened` 包含「只有旧文字联系人」与「新建但未开户」两种情况；旧文字不自动开户。
@@ -155,6 +155,7 @@ export type DailyRecordStatus = 'draft' | 'submitted' | 'approved' | 'returned';
 
 /** F-37 每日记录：content 由后端按分组/子类型校验后原样落库。 */
 export interface DailyRecordRecord {
+  readonly formatting?: Formatting;
   readonly id: string;
   readonly tenantId: string;
   readonly projectId: string;

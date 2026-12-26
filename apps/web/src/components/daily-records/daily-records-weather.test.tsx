@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest"
 
 import { DailyRecordsPage } from "./daily-records-page"
 import type { DailyRecordsApi } from "./types"
-import type { ProjectHomeApi, WeatherToday } from "@/components/project-home/types"
 
 const PROJECT_ID = "demo-pid-001"
 
@@ -19,55 +18,14 @@ function dailyApi(): DailyRecordsApi {
   }
 }
 
-function weatherApi(today: WeatherToday): ProjectHomeApi {
-  return {
-    getHome: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    getProfile: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    saveProfile: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    updateProgressRatio: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    listWeather: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    getTodayWeather: vi.fn(async () => ({ ok: true as const, data: today })),
-    createWeather: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    updateWeather: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    uploadPhoto: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    loadPhoto: vi.fn(async () => null),
-  }
-}
-
-describe("每日记录页的本日天气提醒", () => {
-  it("本日未填且有 record.create 时弹出；已填不弹", async () => {
-    const permissions = new Set(["project.record.view", "project.record.create"])
-    const { unmount } = render(
-      <DailyRecordsPage
-        projectId={PROJECT_ID}
-        permissions={permissions}
-        api={dailyApi()}
-        weatherApi={weatherApi({ filled: false, record: null })}
-      />,
-    )
-    expect(await screen.findByRole("dialog", { name: "填写天气" })).toBeInTheDocument()
-    unmount()
-
-    render(
-      <DailyRecordsPage
-        projectId={PROJECT_ID}
-        permissions={permissions}
-        api={dailyApi()}
-        weatherApi={weatherApi({
-          filled: true,
-          record: {
-            id: "w1",
-            recordDate: "2026-03-02",
-            weather: "晴",
-            windPower: 3,
-            maximumTemperature: "25.0",
-            minimumTemperature: "18.0",
-          },
-        })}
-      />,
-    )
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "填写天气" })).not.toBeInTheDocument()
-    })
+describe("每日记录页的天气交互", () => {
+  it.each([true, false])("记录列表正常加载且不再弹出天气表单，填报权限为 %s", async (canCreate) => {
+    const permissions = new Set(["project.record.view"])
+    if (canCreate) permissions.add("project.record.create")
+    const api = dailyApi()
+    render(<DailyRecordsPage projectId={PROJECT_ID} permissions={permissions} api={api} />)
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole("dialog", { name: "填写天气" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("dialog", { name: "修改天气" })).not.toBeInTheDocument()
   })
 })

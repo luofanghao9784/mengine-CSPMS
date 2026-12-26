@@ -1,0 +1,52 @@
+{
+  "pages": [
+    "pages/dashboard/dashboard",
+    "pages/index/index",
+    "pages/overview/overview",
+    "pages/groups/groups",
+    "pages/types/types",
+    "pages/edit/edit",
+    "pages/record/record",
+    "pages/records/records",
+    "pages/calendar/calendar",
+    "pages/me/me",
+    "pages/account/account",
+    "pages/photo/photo",
+    "pages/purpose/purpose",
+    "pages/approval/approval",
+    "pages/handle/handle",
+    "pages/log/log",
+    "pages/rectifications/rectifications",
+    "pages/event/event",
+    "pages/rectify/rectify"
+  ],
+  "usingComponents": {
+    "ly-feedback": "/components/ly-feedback/index"
+  },
+  "tabBar": {
+    "custom": true,
+    "list": [
+      { "pagePath": "pages/dashboard/dashboard", "text": "首页" },
+      { "pagePath": "pages/index/index", "text": "记录" },
+      { "pagePath": "pages/approval/approval", "text": "审批" },
+      { "pagePath": "pages/me/me", "text": "我的" }
+    ]
+  },
+  "permission": {
+    "scope.userLocation": { "desc": "用于相机记录拍摄位置及每天首次进入项目时获取天气" }
+  },
+  "requiredPrivateInfos": ["getLocation"],
+  "window": {
+    "navigationStyle": "default",
+    "navigationBarTitleText": "岚云监理",
+    "navigationBarBackgroundColor": "@paper",
+    "navigationBarTextStyle": "@title",
+    "backgroundColor": "@surface",
+    "backgroundColorTop": "@surface",
+    "backgroundTextStyle": "@refreshText"
+  },
+  "resizable": true,
+  "darkmode": true,
+  "themeLocation": "theme.json",
+  "style": "v2"
+}

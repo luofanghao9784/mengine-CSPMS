@@ -95,6 +95,15 @@ const equipmentEntryFields: readonly RecordFieldDef[] = [
     type: "date",
     required: true,
   },
+  { id: "acceptanceDate", label: "验收日期", type: "date", required: false },
+  {
+    id: "usagePart",
+    label: "使用部位",
+    type: "text",
+    required: false,
+    maxLength: TEXT_LIMIT,
+  },
+  { id: "annualInspectionUntil", label: "年检有效期至", type: "date", required: false },
   {
     id: "nextCheckDate",
     label: "下次检查日期",

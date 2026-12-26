@@ -1,0 +1,44 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page has-foot">
+  <template is="siteBackdrop"/>
+  <view class="ly-cells">
+    <view class="ly-kv"><text>所属项目</text><text>{{project}}</text></view>
+    <view wx:if="{{summary}}" class="ly-kv"><text>事由</text><text>{{summary}}</text></view>
+    <view wx:if="{{instruction}}" class="ly-kv"><text>整改要求</text><text>{{instruction}}</text></view>
+  </view>
+  <view wx:if="{{lastReply}}" class="ly-cells">
+    <view class="ly-heading">施工单位回复</view>
+    <view class="ly-pad">{{lastReply}}</view>
+  </view>
+  <template wx:if="{{unavailable}}" is="notice" data="{{tone:'amber',title:'暂无可收件的施工单位',detail:'请先核对项目中的单位和账号。'}}"/>
+  <view class="ly-group" wx:elif="{{assign}}">
+    <view class="ly-row ly-block {{errorField === 'unitIndex' ? 'invalid' : ''}}"><view>施工单位<text class="red"> *</text></view>
+      <ly-select label="施工单位" items="{{recipients}}" range-key="name" selected="{{unitIndex}}" variant="field"
+        display="{{unitIndex < 0 ? '请选择' : recipients[unitIndex].name}}" disabled="{{busy || checked}}" bind:change="changeUnit"/>
+      <view wx:if="{{errorField === 'unitIndex'}}" class="field-error" role="alert">{{error}}</view>
+    </view>
+    <view class="ly-row {{errorField === 'deadline' ? 'invalid' : ''}}"><view>整改期限<text class="red"> *</text></view>
+      <ly-date label="整改期限" mode="date" start="{{today}}" value="{{deadline}}" initial="{{today}}" disabled="{{busy || checked}}" bind:change="changeDate" placeholder="请选择日期"/>
+      <view wx:if="{{errorField === 'deadline'}}" class="field-error" role="alert">{{error}}</view>
+    </view>
+  </view>
+  <view class="ly-group" wx:else>
+    <view class="ly-row {{errorField === 'passed' ? 'invalid' : ''}}" wx:if="{{review}}"><view>复查结论<text class="red"> *</text></view>
+      <view class="ly-seg" role="radiogroup" aria-label="复查结论">
+        <view wx:for="{{decisions}}" wx:key="*this" class="ly-option {{passed === (index === 0) ? 'selected' : ''}}" role="radio" aria-disabled="{{busy || checked}}" aria-checked="{{passed === (index === 0)}}" data-index="{{index}}" hover-class="pressed" hover-stay-time="80" bindtap="decision">{{item}}</view>
+      </view>
+      <view wx:if="{{errorField === 'passed'}}" class="field-error" role="alert">{{error}}</view>
+    </view>
+    <view class="ly-row ly-block {{errorField === 'text' ? 'invalid' : ''}}">
+      <view>{{label}}<text class="red"> *</text></view>
+      <textarea class="ly-area" auto-height maxlength="2000" value="{{text}}" disabled="{{busy || checked}}" bindinput="input" aria-label="{{label}}" placeholder="填写{{label}}" cursor-spacing="96"/>
+      <view wx:if="{{errorField === 'text'}}" class="field-error" role="alert">{{error}}</view>
+    </view>
+  </view>
+  <template wx:if="{{error && !errorField}}" is="notice" data="{{tone:checked ? 'amber' : 'red',title:error}}"/>
+  <view class="ly-foot">
+    <button wx:if="{{checked || unavailable}}" class="ly-btn" bindtap="back">{{unavailable ? '返回详情' : '返回核对结果'}}</button>
+    <button wx:else class="ly-btn" bindtap="submit" disabled="{{busy}}">{{busy ? '提交中' : action}}</button>
+  </view>
+</view>
+<ly-feedback id="feedback"/>

@@ -132,13 +132,16 @@ export function createKnowledgeApi(options: KnowledgeApiOptions = {}): Knowledge
     })
     if (!response.ok) {
       if (response.status === 401) notifyUnauthorizedForRequest(tokenGenerationAtRequest)
-      const fallback = action === "download" ? "下载失败！" : "请求失败"
+      const fallback = action === "download" ? "下载失败" : "请求失败"
       return { ok: false, error: { message: await errorMessage(response, fallback) } }
     }
     return { ok: true, blob: await response.blob() }
   }
 
   return {
+    acknowledge: async (issueId) => adapt(await request<KnowledgeFileItem>(
+      filePath({ kind: "company" }, issueId) + "/acknowledge", { method: "POST" },
+    )),
     listFolders: async (scope, signal) =>
       adapt(await request<KnowledgeFolderList>(`${scopePath(scope)}/folders`, { signal })),
 

@@ -35,23 +35,6 @@ const REVIEW_TAIL_FIELDS = [
   },
 ] as const
 
-const ID_CARD_PATTERN = /^(\d{15}|\d{17}[\dX])$/u
-
-/** 与后端一致：身份证号可空，非空须为 15 位数字或 17 位数字+数字/X（大小写不敏感）。 */
-function validatePersonnelIdCards(content: Readonly<Record<string, unknown>>): string | null {
-  const rows = content["personnel"]
-  if (!Array.isArray(rows)) return null
-  for (const [index, item] of rows.entries()) {
-    if (typeof item !== "object" || item === null) continue
-    const raw = (item as Record<string, unknown>)["idCard"]
-    const value = typeof raw === "string" ? raw.trim().toUpperCase() : ""
-    if (value.length > 0 && !ID_CARD_PATTERN.test(value)) {
-      return `进场人员信息表第 ${index + 1} 行身份证号格式不正确`
-    }
-  }
-  return null
-}
-
 /**
  * F-72 非危大施工方案审查专用上传（立达键名与标签；前端不需要归档目录 id）。
  *
@@ -191,13 +174,6 @@ export const reviewGroup: RecordGroupDef = {
               maxLength: 20,
             },
             {
-              id: "idCard",
-              label: "身份证号",
-              type: "text",
-              required: false,
-              maxLength: 18,
-            },
-            {
               id: "certificateName",
               label: "证书名称",
               type: "text",
@@ -221,7 +197,6 @@ export const reviewGroup: RecordGroupDef = {
         },
         ...REVIEW_TAIL_FIELDS,
       ],
-      validate: validatePersonnelIdCards,
       uploads: PERSONNEL_UPLOADS,
       tail: REVIEW_FORM_TAIL,
     },

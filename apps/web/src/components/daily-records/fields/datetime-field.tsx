@@ -1,4 +1,4 @@
-import { Input } from "@/components/ui/input"
+import { DateInput } from "@/components/ui/input"
 
 export interface DateTimeFieldProps {
   readonly id: string
@@ -19,14 +19,14 @@ export function DateTimeField({
   onChange,
 }: DateTimeFieldProps) {
   return (
-    <Input
+    <DateInput
       id={id}
       aria-label={label}
-      type="datetime-local"
+      withTime
       value={value}
       disabled={readOnly}
       aria-invalid={invalid}
-      onChange={(event) => onChange(event.target.value)}
+      onValueChange={onChange}
     />
   )
 }

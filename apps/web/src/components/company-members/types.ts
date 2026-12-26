@@ -54,6 +54,7 @@ export interface CompanyMembersListParams {
 }
 
 export interface CompanyMemberCreateInput {
+  initialPassword?: string
   phone: string
   name: string
   roleCode: CompanyMemberRoleCode
@@ -62,16 +63,15 @@ export interface CompanyMemberCreateInput {
 
 /** 新建用户时服务端只在此响应里返回一次初始口令；已存在电话只追加成员关系，没有该字段。 */
 export interface CompanyMemberCreateResult extends CompanyMemberRow {
+  customCredentialSet?: boolean
   temporaryPassword?: string
 }
 
 /**
- * 成员详情：在列表字段上补充身份证后 6 位与资料更新时间。
+ * 成员详情：在列表字段上补充资料更新时间和签名状态。
  * 响应只有掩码手机号（`phoneMasked`），没有完整号码；`updatedAt` 用于保存时的并发校验。
  */
 export interface CompanyMemberDetail extends CompanyMemberRow {
-  /** 有管理权限时为 6 位明文；仅查看权限时为后端用公共函数脱敏后的值。 */
-  idCardLast6: string | null
   updatedAt: string
   /** F-95e：是否已有电子签名；不返回存储键或文件内容。 */
   hasSignature: boolean
@@ -79,11 +79,10 @@ export interface CompanyMemberDetail extends CompanyMemberRow {
   canEditProfile: boolean
 }
 
-/** 资料编辑只提交姓名、新手机号、身份证后 6 位与详情里读到的 `updatedAt`。 */
+/** 资料编辑只提交姓名、新手机号与详情里读到的 `updatedAt`。 */
 export interface CompanyMemberProfileUpdateInput {
   name?: string
   phone?: string
-  idCardLast6?: string | null
   updatedAt?: string
 }
 

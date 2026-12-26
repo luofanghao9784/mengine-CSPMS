@@ -24,7 +24,7 @@ export interface ShinyTextProps extends Omit<HTMLAttributes<HTMLSpanElement>, "c
 const ShinyText = ({
   text,
   color = "currentColor",
-  shineColor = "#ffffff",
+  shineColor = "var(--ly-on-dark)",
   angle = 100,
   disabled = false,
   className = "",

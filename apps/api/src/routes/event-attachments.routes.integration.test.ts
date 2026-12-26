@@ -11,7 +11,6 @@ import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp, type AppHandle } from '../app.ts';
@@ -19,7 +18,6 @@ import { createDb, type Db } from '../data/db.ts';
 import { findEventAttachmentById } from '../data/event-attachments.ts';
 import { addProjectMember } from '../data/project-members.ts';
 import { findProjectById } from '../data/projects.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
@@ -29,7 +27,6 @@ import {
   DEFAULT_FILE_MAX_BYTES,
   type ApiEnv,
 } from '../env.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { loginToken, seedAccessFixture, type AccessFixture } from './access-test-seed.ts';
 
 const BASE_ENV: ApiEnv = {
@@ -56,7 +53,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 
 const PDF_CONTENT = Buffer.from('%PDF-1.4\n演示回复文件（测试）\n%%EOF\n', 'utf8');
 const JPG_CONTENT = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
@@ -157,37 +153,6 @@ function buildMultipart(file: MultipartFile): {
   };
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-  target: ProjectStatus,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === target) return;
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-  const final = await findProjectById(db, tScope(tenantId), projectId);
-  if (final?.status !== target) {
-    throw new Error(`无法推进到目标状态 ${target}，当前 ${final?.status ?? 'missing'}`);
-  }
-}
-
 async function listFilesRecursive(dir: string): Promise<string[]> {
   let entries;
   try {
@@ -243,9 +208,9 @@ async function withAttachmentApp(
     if (adminA === null || adminB === null || chief === null) {
       throw new Error('测试夹具缺少公司成员');
     }
-    await advanceTo(db, tenantAId, fixture.tenantA.projectAId, adminA.id, 'in_progress');
-    await advanceTo(db, tenantAId, fixture.tenantA.projectBId, adminA.id, 'in_progress');
-    await advanceTo(db, tenantBId, fixture.tenantB.projectId, adminB.id, 'in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectAId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectBId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantBId), fixture.tenantB.projectId))?.status).toBe('in_progress');
     await addProjectMember(db, pScope(tenantAId, fixture.tenantA.projectBId), {
       tenantMemberId: chief.id,
       position: 'chief_supervisor',
@@ -546,6 +511,38 @@ describe('F-63 事件提醒附件', () => {
         },
         { fileMaxBytes: 1024 },
       );
+    });
+
+    it('项目办结后未完成事件可查阅下载，不可改分类、增删附件', async () => {
+      await withAttachmentApp(database, 'closed_project', async (ctx) => {
+        const projectId = ctx.fixture.tenantA.projectAId;
+        const { eventId } = await insertEvent(ctx, {
+          tenantId: ctx.fixture.tenantA.tenantId, projectId, status: 0,
+        });
+        const headers = auth(ctx.tokens.chief);
+        const file = { fileName: '测试-办结前回复.pdf', content: PDF_CONTENT };
+        const uploaded = await upload(ctx, ctx.tokens.chief, projectId, eventId, 'reply_file', file);
+        expect(uploaded.statusCode).toBe(201);
+        const url = attachmentsPath(projectId, eventId, `/${uploaded.body.id}`);
+        const typeUrl = eventPath(projectId, eventId, '/type');
+        const payload = { isQuality: true, isSafety: false };
+        const changed = await ctx.app.inject({ method: 'PATCH', url: typeUrl, headers, payload });
+        expect(changed.statusCode).toBe(200);
+        for (const status of ['closing', 'closed']) {
+          await ctx.db.query('UPDATE projects SET status=$2 WHERE id=$1', [projectId, status]);
+        }
+        const edited = await ctx.app.inject({
+          method: 'PATCH', url: typeUrl, headers, payload: { isQuality: false, isSafety: true },
+        });
+        expect(edited.statusCode).toBe(409);
+        const rejected = await upload(ctx, ctx.tokens.chief, projectId, eventId, 'reply_file', file);
+        expect(rejected.statusCode).toBe(409);
+        const deleted = await ctx.app.inject({ method: 'DELETE', url, headers });
+        expect(deleted.statusCode).toBe(409);
+        const download = await ctx.app.inject({ method: 'GET', url: url + '/download', headers });
+        expect(download.statusCode).toBe(200);
+        expect(download.rawPayload).toEqual(PDF_CONTENT);
+      });
     });
 
     it('验收4：已完成事件上传、删除附件一律 409 EVENT_ALREADY_COMPLETED', async () => {

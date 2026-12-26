@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -60,7 +61,6 @@ const ADMIN_ROW: PlatformUserRow = {
 const NORMAL_DETAIL: PlatformUserDetail = {
   ...NORMAL_ROW,
   memberActive: true,
-  idCardLast6: "123456",
   updatedAt: "2026-01-01T09:00:00.000Z",
   companyCount: 1,
 }
@@ -161,7 +161,7 @@ describe("PlatformUsersPage 列表", () => {
     const headers = screen.getAllByRole("columnheader").map((cell) => cell.textContent?.trim() ?? "")
     expect(headers).toEqual(["", "姓名", "手机号", "角色", "所属公司", "创建时间", "操作"])
 
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
     expect(within(row).getByText(NORMAL_ROW.phoneMasked)).toBeInTheDocument()
     expect(within(row).getByText(NORMAL_ROW.tenantName)).toBeInTheDocument()
     expect(within(row).getByText("普通用户")).toBeInTheDocument()
@@ -172,7 +172,7 @@ describe("PlatformUsersPage 列表", () => {
   it("仅姓名筛选：回车与「查询」都只提交姓名条件", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const input = screen.getByRole("textbox", { name: "姓名" })
+    const input = screen.getByRole("searchbox", { name: "姓名" })
 
     await user.type(input, "测试-普通员工甲（测试）{Enter}")
     await waitFor(() => {
@@ -199,22 +199,22 @@ describe("PlatformUsersPage 列表", () => {
     const user = userEvent.setup()
     await renderPage()
 
-    const adminRow = screen.getByText(ADMIN_ROW.name).closest("tr") as HTMLElement
+    const adminRow = screen.getByText(ADMIN_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
     expect(within(adminRow).getByRole("button", { name: /重置密码/u })).toBeInTheDocument()
     expect(within(adminRow).queryByRole("button", { name: /编辑/u })).not.toBeInTheDocument()
     expect(within(adminRow).queryByRole("button", { name: /删除/u })).not.toBeInTheDocument()
     expect(
       within(adminRow).queryByRole("button", { name: /停用/u }),
     ).not.toBeInTheDocument()
-    expect(within(adminRow).getByRole("checkbox", { name: "选择 m-2" })).toHaveAttribute(
+    expect(within(adminRow).getByRole("checkbox", { name: "选择 测试-主管理员（测试）" })).toHaveAttribute(
       "aria-disabled",
       "true",
     )
 
     await user.click(screen.getByRole("checkbox", { name: "全选当前页" }))
-    expect(screen.getByRole("checkbox", { name: "选择 m-1" })).toBeChecked()
-    expect(screen.getByRole("checkbox", { name: "选择 m-2" })).not.toBeChecked()
-    expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-主管理员（测试）" })).not.toBeChecked()
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")).toHaveTextContent(/^已选 1 项$/u)
   })
 
   it("筛选和翻页都会清空选择，避免误删隐藏行", async () => {
@@ -231,17 +231,17 @@ describe("PlatformUsersPage 列表", () => {
       data: { items: [SECOND_ROW], total: 11, page: 2, pageSize: 10 },
     })
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
-    expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")).toHaveTextContent(/^已选 1 项$/u)
     await user.click(screen.getByRole("button", { name: "第 2 页" }))
     await screen.findByText(SECOND_ROW.name)
-    expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
-    await user.type(screen.getByRole("textbox", { name: "姓名" }), "测试")
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" }))
+    await user.type(screen.getByRole("searchbox", { name: "姓名" }), "测试")
     await user.click(screen.getByRole("button", { name: "查询" }))
     await waitFor(() => {
-      expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
+      expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
     })
   })
 
@@ -265,8 +265,8 @@ describe("PlatformUsersPage 列表", () => {
     await user.click(screen.getByRole("button", { name: "第 2 页" }))
     await screen.findByText(SECOND_ROW.name)
 
-    const row = screen.getByText(SECOND_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /删除/u }))
+    const row = screen.getByText(SECOND_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /删除/u }))
     expect(screen.getByRole("heading", { name: "删除用户" })).toBeInTheDocument()
     expect(screen.getByText(/删除后该账号在所有公司的登录会话都会被登出/u)).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "确认删除" }))
@@ -325,7 +325,8 @@ describe("PlatformUsersPage 添加用户", () => {
     await user.click(screen.getByRole("button", { name: "添加用户" }))
 
     await user.click(screen.getByRole("button", { name: "保存" }))
-    expect(await screen.findByText("用户添加失败,真实姓名未输入！")).toBeInTheDocument()
+    expect(await screen.findByText("请填写真实姓名")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/登录手机号/u)).toHaveFocus())
     expect(harness.create).not.toHaveBeenCalled()
 
     await user.type(screen.getByLabelText(/真实姓名/u), "测试-新用户（测试）")
@@ -350,7 +351,6 @@ describe("PlatformUsersPage 添加用户", () => {
       phone: "13900000009",
       name: "测试-新用户（测试）",
       roleCode: "company_user",
-      idCardLast6: null,
       active: true,
     })
 
@@ -369,7 +369,7 @@ describe("PlatformUsersPage 添加用户", () => {
     expect(screen.queryByText("TestOnlyCreatePass2345")).not.toBeInTheDocument()
   })
 
-  it("手机号长度、内部空白与尾号格式与后端一致；重复提交只发一次请求", async () => {
+  it("手机号长度与内部空白校验与后端一致；重复提交只发一次请求", async () => {
     const user = userEvent.setup()
     let resolveCreate: ((value: unknown) => void) | undefined
     const create = vi.fn().mockImplementation(
@@ -389,14 +389,10 @@ describe("PlatformUsersPage 添加用户", () => {
     await user.type(screen.getByLabelText(/登录手机号/u), "139 0000 0009")
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(await screen.findByText("手机号不能包含空格")).toBeInTheDocument()
+    expect(screen.queryByLabelText(/身份证/u)).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText(/登录手机号/u))
     await user.type(screen.getByLabelText(/登录手机号/u), "13900000009")
-    await user.type(screen.getByLabelText(/身份证后 6 位/u), "12345")
-    await user.click(screen.getByRole("button", { name: "保存" }))
-    expect(await screen.findByText("身份证后 6 位须为 6 位数字")).toBeInTheDocument()
-
-    await user.clear(screen.getByLabelText(/身份证后 6 位/u))
     await user.click(screen.getByRole("button", { name: TENANT_A.name }))
     await user.click(screen.getByRole("button", { name: "保存" }))
     await user.click(screen.getByRole("button", { name: "保存" }))
@@ -430,8 +426,8 @@ describe("PlatformUsersPage 编辑用户", () => {
   it("打开先拉详情；手机号占位显示掩码，输入掩码被拦截；留空不改手机号", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const phoneInput = await screen.findByLabelText(/登录手机号/u)
     expect(harness.detail).toHaveBeenCalledWith("m-1")
@@ -463,8 +459,8 @@ describe("PlatformUsersPage 编辑用户", () => {
     const harness = await renderPage({
       detail: vi.fn().mockResolvedValue({ ok: true, data: multiDetail }),
     })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
@@ -512,8 +508,8 @@ describe("PlatformUsersPage 编辑用户", () => {
       detail,
       update,
     })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
@@ -563,8 +559,8 @@ describe("PlatformUsersPage 编辑用户", () => {
         data: { ...refreshedDetail, name: "测试-只改姓名（测试）" },
       })
     await renderPage({ detail, update })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
@@ -601,8 +597,8 @@ describe("PlatformUsersPage 编辑用户", () => {
         error: { code: "MEMBER_PHONE_EXISTS", message: "手机号已存在" },
       }),
     })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
     await user.type(await screen.findByLabelText(/登录手机号/u), "13900000099")
     await user.click(screen.getByRole("button", { name: "保存" }))
     expect(await screen.findByText("手机号已存在")).toBeInTheDocument()
@@ -631,8 +627,8 @@ describe("PlatformUsersPage 编辑用户", () => {
     const activate = vi.fn().mockResolvedValue({ ok: true, data: enabledDetail })
     await renderPage({ detail, update, activate })
 
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
     const dialog = await screen.findByRole("dialog")
     expect(await within(dialog).findByRole("radio", { name: "停用" })).toBeChecked()
     await user.click(within(dialog).getByText("启用", { selector: "label" }))
@@ -672,8 +668,8 @@ describe("PlatformUsersPage 编辑用户", () => {
     const harness = await renderPage({
       detail: vi.fn().mockResolvedValue({ ok: true, data: disabledTenantDetail }),
     })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
@@ -702,8 +698,8 @@ describe("PlatformUsersPage 编辑用户", () => {
     const harness = await renderPage({
       detail: vi.fn().mockResolvedValue({ ok: true, data: inactiveMemberDetail }),
     })
-    const row = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: /编辑/u }))
+    const row = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(row)).getByRole("button", { name: /编辑/u }))
 
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
@@ -742,8 +738,8 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
       }),
     })
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     expect(screen.getByRole("heading", { name: "删除选中用户" })).toBeInTheDocument()
     expect(screen.getByText(/删除后这些账号在所有公司的登录会话都会被登出/u)).toBeInTheDocument()
@@ -757,9 +753,9 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     expect(harness.batchDelete).toHaveBeenCalledWith(["m-1", "m-3"])
 
     await user.click(screen.getByRole("button", { name: "关闭" }))
-    expect(screen.getByRole("checkbox", { name: "选择 m-3" })).toBeChecked()
-    expect(screen.getByRole("checkbox", { name: "选择 m-1" })).not.toBeChecked()
-    expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" })).toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" })).not.toBeChecked()
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")).toHaveTextContent(/^已选 1 项$/u)
   })
 
   it("部分失败后列表刷新仍可删除的失败行保持勾选", async () => {
@@ -786,8 +782,8 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
       }),
     })
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     await user.click(screen.getByRole("button", { name: "删除 2 项" }))
     expect(await screen.findByText("批量删除结果：成功 1 项，失败 1 项。")).toBeInTheDocument()
@@ -796,9 +792,9 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     await waitFor(() => {
       expect(harness.list).toHaveBeenCalledTimes(2)
     })
-    expect(screen.getByRole("checkbox", { name: "选择 m-3" })).toBeChecked()
-    expect(screen.queryByRole("checkbox", { name: "选择 m-1" })).not.toBeInTheDocument()
-    expect(screen.getByText("已选择 1 个")).toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" })).toBeChecked()
+    expect(screen.queryByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" })).not.toBeInTheDocument()
+    expect(screen.getByRole("toolbar", { name: "批量操作" }).querySelector("b")).toHaveTextContent(/^已选 1 项$/u)
   })
 
   it("部分失败后失败行已不可删时不再勾选，工具条回到提示", async () => {
@@ -835,8 +831,8 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
       }),
     })
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     await user.click(screen.getByRole("button", { name: "删除 2 项" }))
     expect(await screen.findByText("批量删除结果：成功 1 项，失败 1 项。")).toBeInTheDocument()
@@ -845,10 +841,10 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     await waitFor(() => {
       expect(harness.list).toHaveBeenCalledTimes(2)
     })
-    expect(screen.getByRole("checkbox", { name: "选择 m-3" })).not.toBeChecked()
-    expect(screen.getByRole("checkbox", { name: "选择 m-1" })).not.toBeChecked()
-    expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
-    expect(screen.queryByText("已选择 1 个")).not.toBeInTheDocument()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" })).not.toBeChecked()
+    expect(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" })).not.toBeChecked()
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "删除选中" })).not.toBeInTheDocument()
   })
 
   it("编辑使已勾选行移出当前筛选后，批量删除只提交仍可见的勾选行", async () => {
@@ -875,13 +871,13 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     renderPageWithHarness(harness)
     await screen.findByText(NORMAL_ROW.name)
 
-    await user.type(screen.getByRole("textbox", { name: "姓名" }), "测试")
+    await user.type(screen.getByRole("searchbox", { name: "姓名" }), "测试")
     await user.click(screen.getByRole("button", { name: "查询" }))
     await screen.findByText(SECOND_ROW.name)
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
-    const normalRow = screen.getByText(NORMAL_ROW.name).closest("tr") as HTMLElement
-    await user.click(within(normalRow).getByRole("button", { name: /编辑/u }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
+    const normalRow = screen.getByText(NORMAL_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
+    await user.click(openActions(within(normalRow)).getByRole("button", { name: /编辑/u }))
     const nameInput = await screen.findByLabelText(/真实姓名/u)
     await user.clear(nameInput)
     await user.type(nameInput, renamedDetail.name)
@@ -894,9 +890,9 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
       expect(screen.queryByText(NORMAL_ROW.name)).not.toBeInTheDocument()
     })
     // 甲已不在当前列表，勾选集合随之收敛，不能再用旧记录提交。
-    expect(screen.getByText("勾选用户后可批量删除")).toBeInTheDocument()
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-3" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工乙（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     await user.click(screen.getByRole("button", { name: "删除 1 项" }))
     await waitFor(() => {
@@ -912,7 +908,7 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
         error: { message: "数据库不可用" },
       }),
     })
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     await user.click(screen.getByRole("button", { name: "删除 1 项" }))
 
@@ -937,7 +933,7 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
     const harness = await renderPage({
       batchDelete: batchDelete as unknown as PlatformUsersApi["batchDelete"],
     })
-    await user.click(screen.getByRole("checkbox", { name: "选择 m-1" }))
+    await user.click(screen.getByRole("checkbox", { name: "选择 测试-普通员工甲（测试）" }))
     await user.click(screen.getByRole("button", { name: "删除选中" }))
     const confirmButton = screen.getByRole("button", { name: "删除 1 项" })
     fireEvent.click(confirmButton)
@@ -951,7 +947,7 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
   it("重置密码显示一次性口令与多公司提示，关闭后不可找回", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const adminRow = screen.getByText(ADMIN_ROW.name).closest("tr") as HTMLElement
+    const adminRow = screen.getByText(ADMIN_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
     await user.click(within(adminRow).getByRole("button", { name: /重置密码/u }))
 
     expect(screen.getByRole("heading", { name: "重置密码" })).toBeInTheDocument()
@@ -976,7 +972,7 @@ describe("PlatformUsersPage 批量删除与重置密码", () => {
   it("重置密码取消不发请求", async () => {
     const user = userEvent.setup()
     const harness = await renderPage()
-    const adminRow = screen.getByText(ADMIN_ROW.name).closest("tr") as HTMLElement
+    const adminRow = screen.getByText(ADMIN_ROW.name).closest<HTMLElement>('[role="row"]') as HTMLElement
     await user.click(within(adminRow).getByRole("button", { name: /重置密码/u }))
     await user.click(screen.getByRole("button", { name: "取消" }))
     expect(harness.resetPassword).not.toHaveBeenCalled()

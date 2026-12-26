@@ -54,6 +54,8 @@ interface NonconformityAggregateRow {
 }
 
 interface NonconformityLedgerRow {
+  author: string | null;
+  change_id: string | null;
   id: string;
   name: string;
   content: string | null;
@@ -83,7 +85,7 @@ export async function aggregateNonconformityLedger(
        WHERE r.tenant_id = e.tenant_id AND r.project_id = e.project_id
          AND r.event_id = e.id
      ) handled ON TRUE
-     WHERE e.tenant_id = $1 AND e.project_id = $2
+     WHERE NOT e.ledger_void AND e.tenant_id = $1 AND e.project_id = $2
        AND e.source_type = ANY($3::text[])`,
     [scope.tenantId, scope.projectId, NONCONFORMITY_EVENT_SOURCE_TYPES],
   );
@@ -104,7 +106,7 @@ export async function listNonconformityLedgerRows(
 ): Promise<LedgerTableResult> {
   const params: unknown[] = [scope.tenantId, scope.projectId, NONCONFORMITY_EVENT_SOURCE_TYPES];
   const conditions = [
-    'e.tenant_id = $1',
+    'NOT e.ledger_void', 'e.tenant_id = $1',
     'e.project_id = $2',
     'e.source_type = ANY($3::text[])',
   ];
@@ -130,7 +132,7 @@ export async function listNonconformityLedgerRows(
   const offset = (filter.page - 1) * filter.pageSize;
   const listParams = [...params, filter.pageSize, offset];
   const result = await db.query<NonconformityLedgerRow>(
-    `SELECT e.id, e.name, e.content,
+    `SELECT d.id AS change_id, d.created_by_user_id AS author, e.id, e.name, e.content,
             to_char(e.created_at AT TIME ZONE 'Asia/Shanghai', 'YYYY.MM.DD') AS check_date,
             to_char(handled.handled_at AT TIME ZONE 'Asia/Shanghai', 'YYYY.MM.DD')
               AS rectify_date,
@@ -138,6 +140,8 @@ export async function listNonconformityLedgerRows(
             handled.conclusion, handled.passed,
             p.name AS project_name
      FROM project_events e
+     LEFT JOIN daily_records d ON d.tenant_id=e.tenant_id AND d.project_id=e.project_id
+       AND d.id=e.source_record_id AND d.status='approved'
      INNER JOIN projects p ON p.tenant_id = e.tenant_id AND p.id = e.project_id
      LEFT JOIN LATERAL (
        SELECT r.conclusion, r.passed, r.handled_at
@@ -176,6 +180,7 @@ export async function listNonconformityLedgerRows(
 
   return {
     columns: [...NONCONFORMITY_LEDGER_COLUMNS],
+    changeTargets: result.rows.map(row => ({ id: row.change_id, author: row.author })),
     rows,
     total: counted.rows[0]?.total ?? 0,
     projectName: result.rows[0]?.project_name ?? (await findLedgerProjectName(db, scope)),

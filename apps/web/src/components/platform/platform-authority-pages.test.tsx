@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -269,7 +270,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     renderPage(3, fake)
     expect(await screen.findByRole("cell", { name: districtParty.name })).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: action }))
+    await user.click((action === "编辑" ? openActions() : screen).getByRole("button", { name: action }))
     const dialog = await screen.findByRole("dialog", { name: title })
     expect(within(dialog).getByRole("combobox", { name: "地区 区级" })).toBeInTheDocument()
     expect(within(dialog).getByText("须选择到区级；换上级会清空下级。")).toBeInTheDocument()
@@ -297,7 +298,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     expect(screen.getByRole("button", { name: "第 2 页", current: "page" })).toBeInTheDocument()
     expect(fake.list.mock.lastCall?.[0].page).toBe(2)
 
-    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     const dialog = await screen.findByRole("dialog", { name: "删除参建单位？" })
     await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
 
@@ -321,7 +322,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
       )
     })
 
-    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(openActions().getByRole("button", { name: "编辑" })).toBeInTheDocument()
 
     await user.click(screen.getByRole("switch", { name: `${ROWS[0]!.name} 启用状态` }))
     await user.click(await screen.findByRole("button", { name: "确认停用" }))
@@ -334,7 +335,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
       )
     })
 
-    await user.click(screen.getByRole("button", { name: "删除" }))
+    await user.click(openActions().getByRole("button", { name: "删除" }))
     await user.click(await screen.findByRole("button", { name: "确认删除" }))
     await waitFor(() => {
       expect(fake.remove).toHaveBeenCalledWith(ROWS[0]!.id, "authority", TENANT_A.id)
@@ -394,7 +395,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
 
     await user.click(retry)
     expect(await projects.findByRole("checkbox", {
-      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+      name: "首联系人项目 测试-项目甲（测试）",
     })).not.toBeChecked()
     expect(projects.queryByText("项目加载失败，请点击重试。")).not.toBeInTheDocument()
     expect(fake.listProjectOptions.mock.calls).toEqual([[TENANT_A.id], [TENANT_A.id]])
@@ -427,7 +428,7 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
       expect(fake.listProjectOptions).toHaveBeenCalledWith(TENANT_A.id)
     })
     const projectACheckbox = await within(dialog).findByRole("checkbox", {
-      name: "首联系人项目 测试-项目甲（测试）（PRJ-甲）",
+      name: "首联系人项目 测试-项目甲（测试）",
     })
     await user.click(projectACheckbox)
     expect(projectACheckbox).toBeChecked()
@@ -447,9 +448,9 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     })
 
     // 首联系人项目候选来自所选公司，且同一时间只显示一家公司的项目。
-    expect(within(dialog).queryByText("测试-项目甲（测试）（PRJ-甲）")).not.toBeInTheDocument()
+    expect(within(dialog).queryByText("测试-项目甲（测试）")).not.toBeInTheDocument()
     const projectBCheckbox = await within(dialog).findByRole("checkbox", {
-      name: "首联系人项目 测试-项目乙（测试）（PRJ-乙）",
+      name: "首联系人项目 测试-项目乙（测试）",
     })
     expect(projectBCheckbox).not.toBeChecked()
   })
@@ -506,13 +507,13 @@ describe("F-90-5 平台主管部门省/市/区页面", () => {
     await user.click(screen.getByRole("button", { name: "联系人" }))
     const panel = await screen.findByRole("region", { name: `${ROWS[0]!.name} 的联系人账号` })
     expect(within(panel).getByText(ACCOUNT.name)).toBeInTheDocument()
-    expect(within(panel).getByRole("button", { name: "重置口令" })).toBeInTheDocument()
+    expect(openActions(within(panel)).getByRole("button", { name: "重置口令" })).toBeInTheDocument()
 
     await user.click(within(panel).getByRole("button", { name: "新增联系人" }))
     const dialog = await screen.findByRole("dialog")
     await user.type(within(dialog).getByLabelText("姓名"), "测试-新联系人（测试）")
     await user.type(within(dialog).getByLabelText("联系电话"), "19900001234")
-    await within(dialog).findByText("测试-项目甲（测试）（PRJ-甲）")
+    await within(dialog).findByText("测试-项目甲（测试）")
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(fake.openContact).toHaveBeenCalledWith(
@@ -661,7 +662,7 @@ describe("F-90-3b 平台主管部门编辑与重置口令", () => {
       const view = render(<PlatformAuthorityPage level={2} tenantsApi={tenantsApi} />)
       expect(await screen.findByText(first.name)).toBeInTheDocument()
       const row = await screen.findByRole("row", { name: new RegExp(second.name, "u") })
-      await user.click(within(row).getByRole("button", { name: "编辑" }))
+      await user.click(openActions(within(row)).getByRole("button", { name: "编辑" }))
       const dialog = within(await screen.findByRole("dialog", { name: "编辑参建单位" }))
       expect(dialog.getByRole("textbox", { name: "所属公司" })).toHaveValue(TENANT_B.name)
       expect(dialog.getByRole("textbox", { name: "所属公司" })).toHaveAttribute("readonly")
@@ -692,7 +693,7 @@ describe("F-90-3b 平台主管部门编辑与重置口令", () => {
 
       await user.click(within(updated).getByRole("button", { name: "联系人" }))
       const panel = within(await screen.findByRole("region", { name: `${updatedName} 的联系人账号` }))
-      await user.click(panel.getByRole("button", { name: "重置口令" }))
+      await user.click(openActions(panel).getByRole("button", { name: "重置口令" }))
       await user.click(await screen.findByRole("button", { name: "确认重置" }))
       expect(await screen.findByTestId("one-time-password")).toHaveTextContent(temporaryPassword)
       const resets = fetchMock.mock.calls.filter(([, init]) => init.method === "POST")

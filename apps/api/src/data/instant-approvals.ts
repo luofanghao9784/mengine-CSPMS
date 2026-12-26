@@ -1,3 +1,4 @@
+import type { Formatting } from './formatting.ts';
 /**
  * F-59 总监审批「通知单-即时审批」仓储。
  *
@@ -9,6 +10,8 @@
 import { randomUUID } from 'node:crypto';
 
 import type { ProjectScope } from '../permissions/scope.ts';
+import { noticeDocuments } from './notice-documents.ts';
+import type { DocumentSettings } from './approval-documents.ts';
 import type { Db } from './db.ts';
 import type { NoticeContactFormKind } from './notice-contact-forms.ts';
 import type { ProjectStatus } from './types.ts';
@@ -39,6 +42,8 @@ const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set([
 ]);
 
 export interface InstantApprovalItem {
+  readonly recordId: string;
+  readonly formatting?: Formatting;
   readonly id: string;
   readonly kind: NoticeContactFormKind;
   readonly projectName: string;
@@ -46,9 +51,12 @@ export interface InstantApprovalItem {
   readonly recipient: string | null;
   readonly content: string | null;
   readonly createdAt: Date;
+  readonly createdByName: string | null;
 }
 
 interface InstantApprovalRow {
+  daily_record_id: string;
+  readonly formatting?: Formatting;
   id: string;
   kind: NoticeContactFormKind;
   project_name: string;
@@ -56,6 +64,7 @@ interface InstantApprovalRow {
   recipient: string | null;
   content: string | null;
   created_at: Date;
+  created_by_name: string | null;
 }
 
 /** 待即时审批单据：按单据创建时间正序，暂存记录上的单据不出现。 */
@@ -64,36 +73,40 @@ export async function listInstantApprovals(
   scope: ProjectScope,
 ): Promise<readonly InstantApprovalItem[]> {
   const result = await db.query<InstantApprovalRow>(
-    `SELECT f.id, f.kind, p.name AS project_name, f.reason, f.recipient, f.content,
-            f.created_at
+    `SELECT f.id, f.daily_record_id, f.kind, p.name AS project_name, f.formatting, f.reason, f.recipient, f.content,
+            f.created_at, author.display_name AS created_by_name
      FROM notice_contact_forms f
+     LEFT JOIN users author ON author.id = f.created_by_user_id
      INNER JOIN daily_records d
        ON d.tenant_id = f.tenant_id AND d.project_id = f.project_id
       AND d.id = f.daily_record_id
      INNER JOIN projects p ON p.tenant_id = f.tenant_id AND p.id = f.project_id
      WHERE f.tenant_id = $1 AND f.project_id = $2
        AND f.approval_status = 'pending'
-       AND d.status <> 'draft'
+       AND d.status NOT IN ('draft','voided')
      ORDER BY f.created_at ASC, f.id ASC`,
     [scope.tenantId, scope.projectId],
   );
   return result.rows.map((row) => ({
     id: row.id,
+    recordId: row.daily_record_id,
+    ...(row.formatting ? { formatting: row.formatting } : {}),
     kind: row.kind,
     projectName: row.project_name,
     reason: row.reason,
     recipient: row.recipient,
     content: row.content,
     createdAt: row.created_at,
+    createdByName: row.created_by_name,
   }));
 }
 
 export type InstantApprovalDecision = 'approved' | 'rejected';
 
-export interface DecideInstantApprovalInput {
+export interface DecideInstantApprovalInput extends DocumentSettings {
+  readonly expectedUpdatedAt?: string;
   readonly id: string;
   readonly decision: InstantApprovalDecision;
-  readonly actorUserId: string;
 }
 
 export interface DecideInstantApprovalResult {
@@ -103,6 +116,8 @@ export interface DecideInstantApprovalResult {
 }
 
 interface LockedFormRow {
+  record_version: Date;
+  hazard_id: string | null;
   id: string;
   kind: NoticeContactFormKind;
   approval_status: string;
@@ -156,7 +171,8 @@ export async function decideInstantApproval(
     }
 
     const locked = await tx.query<LockedFormRow>(
-      `SELECT f.id, f.kind, f.approval_status, f.reason, f.is_quality, f.is_safety,
+      `SELECT f.id, d.updated_at AS record_version, f.kind, f.approval_status, f.reason, f.is_quality, f.is_safety,
+              CASE WHEN d.sub_type='hazard' THEN d.content->>'hazardId' END AS hazard_id,
               f.created_at, p.name AS project_name
        FROM notice_contact_forms f
        INNER JOIN daily_records d
@@ -164,7 +180,7 @@ export async function decideInstantApproval(
         AND d.id = f.daily_record_id
        INNER JOIN projects p ON p.tenant_id = f.tenant_id AND p.id = f.project_id
        WHERE f.tenant_id = $1 AND f.project_id = $2 AND f.id = $3
-         AND d.status <> 'draft'
+         AND d.status NOT IN ('draft','voided')
        FOR UPDATE OF f`,
       [scope.tenantId, scope.projectId, input.id],
     );
@@ -174,6 +190,9 @@ export async function decideInstantApproval(
         INSTANT_APPROVAL_ERROR_CODES.targetNotFound,
         '待审批单据不存在',
       );
+    }
+    if (input.expectedUpdatedAt && form.record_version.getTime() !== Date.parse(input.expectedUpdatedAt)) {
+      throw new InstantApprovalError(INSTANT_APPROVAL_ERROR_CODES.alreadyDecided, '关联记录已更新，请重新核对单据');
     }
     if (form.approval_status !== 'pending') {
       throw new InstantApprovalError(
@@ -189,13 +208,15 @@ export async function decideInstantApproval(
       [scope.tenantId, scope.projectId, input.id, input.decision],
     );
 
+    const { snapshot, documents } = await noticeDocuments(tx, scope, form.id, input, input.decision === 'approved');
     const batchId = input.decision === 'approved' ? randomUUID() : null;
     await tx.query(
       `INSERT INTO approval_logs
          (tenant_id, project_id, target_type, target_id, decision, reason,
-          decided_by_user_id, batch_id)
-       VALUES ($1, $2, 'notice_contact_form', $3, $4, NULL, $5, $6)`,
-      [scope.tenantId, scope.projectId, input.id, input.decision, input.actorUserId, batchId],
+          decided_by_user_id, batch_id, summary_snapshot, content_snapshot, archive_ids)
+       VALUES ($1, $2, 'notice_contact_form', $3, $4, NULL, $5, $6, $7, $8::jsonb, $9::uuid[])`,
+      [scope.tenantId, scope.projectId, input.id, input.decision, input.actorUserId, batchId, form.reason,
+        JSON.stringify(snapshot), documents],
     );
 
     if (input.decision === 'rejected') {
@@ -207,11 +228,11 @@ export async function decideInstantApproval(
       const inserted = await tx.query<{ id: string }>(
         `INSERT INTO project_events
            (tenant_id, project_id, source_type, source_id, name, content,
-            is_quality, is_safety, status, submitted_at, due_at)
+            is_quality, is_safety, status, submitted_at, due_at, hazard_id)
          VALUES (
            $1, $2, $3, $4,
            $5 || ' ' || to_char(NOW() AT TIME ZONE 'Asia/Shanghai', 'YYYY.MM.DD'),
-           $6, $7, $8, 0, $9, NOW()
+           $6, $7, $8, 0, $9, NOW(), $10
          )
          RETURNING id`,
         [
@@ -224,6 +245,7 @@ export async function decideInstantApproval(
           form.is_quality,
           form.is_safety,
           form.created_at,
+          form.hazard_id,
         ],
       );
       eventId = inserted.rows[0]?.id ?? null;

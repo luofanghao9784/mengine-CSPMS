@@ -1,7 +1,9 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
+import { ProjectWeatherProvider } from "./project-weather"
 import { ProjectHomePage } from "./project-home-page"
 import type {
   ProjectHomeApi,
@@ -110,6 +112,8 @@ function makeHome(overrides: Partial<ProjectHomeData> = {}): ProjectHomeData {
       ratio: "20.00",
       payableAmount: "150000.00",
       actualPaidAmount: "130000.00",
+      paymentGap: "20000.00",
+      paidRatio: "86.67",
     },
     constructionProgress: { constructedDays: 608, totalDays: 1125, ratio: "54.04" },
     dailyWork: {
@@ -175,9 +179,12 @@ function createApi(home: ProjectHomeData = makeHome()): ApiHarness {
     saveProfile,
     updateProgressRatio,
     listWeather,
-    getTodayWeather: vi.fn(async () => ({ ok: true as const, data: { filled: true, record: null } })),
-    createWeather: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
-    updateWeather: vi.fn(async () => ({ ok: false as const, error: { message: "不应调用" } })),
+    getTodayWeather: vi.fn(async () => ({
+      ok: true as const, data: { date: "2026-03-01", needsLocation: false, filled: !!home.weather.today, record: home.weather.today },
+    })),
+    refreshWeather: vi.fn(async () => ({ ok: true as const, data: {
+      record: { id: "w1", recordDate: "2026-03-01", weather: "多云", windPower: 2, maximumTemperature: "24.0", minimumTemperature: "13.0" },
+    } })),
     uploadPhoto: vi.fn(async () => ({ ok: true as const, data: null })),
     loadPhoto: vi.fn(async () => null),
   }
@@ -192,39 +199,60 @@ function sectionOf(title: string): HTMLElement {
 }
 
 describe("ProjectHomePage", () => {
-  it("看板标题、卡片顺序与投资/日常文案；0 计数显示 0份/0次", async () => {
+  it("项目名称、看板分区顺序、金额格式和零值单位", async () => {
     const { api } = createApi()
-    render(<ProjectHomePage projectId={PROJECT_ID} permissions={ALL_PERMISSIONS} api={api} />)
+    render(
+      <ProjectWeatherProvider projectId={PROJECT_ID} enabled api={api}>
+        <ProjectHomePage projectId={PROJECT_ID} permissions={ALL_PERMISSIONS} api={api} />
+      </ProjectWeatherProvider>,
+    )
 
-    expect(await screen.findByRole("heading", { level: 2, name: "工程管理-数据看板" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { level: 2, name: "演示项目-甲（测试）" })).toBeInTheDocument()
     expect(
       screen.getAllByRole("heading", { level: 3 }).map((item) => item.textContent),
-    ).toEqual(["天气", "项目信息", "投资指标", "建设进度", "监理日常工作", "现场进度照片", "危大工程管理"])
+    ).toEqual(["工程进度对比", "天气", "危大工程管理", "现场进度照片", "投资支付分析", "监理日常工作", "项目信息"])
 
     const weather = sectionOf("天气")
     expect(within(weather).getByText("2026-03-01")).toBeInTheDocument()
     expect(within(weather).getByText("25")).toBeInTheDocument()
     expect(within(weather).getByText("18")).toBeInTheDocument()
     expect(within(weather).getByText("3 级")).toBeInTheDocument()
-    expect(within(weather).getByRole("button", { name: "修改" })).toBeInTheDocument()
+    expect(api.refreshWeather).not.toHaveBeenCalled()
+    await userEvent.click(within(weather).getByRole("button", { name: "更新天气" }))
+    expect(api.refreshWeather).toHaveBeenCalledWith(PROJECT_ID, { date: "2026-03-01", manual: true }, expect.any(AbortSignal))
+    expect(await within(weather).findByText("多云")).toBeInTheDocument()
+    expect(within(weather).getByText("24")).toBeInTheDocument()
+    expect(within(weather).getByText("13")).toBeInTheDocument()
+    expect(within(weather).getByText("2 级")).toBeInTheDocument()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
 
-    const investment = sectionOf("投资指标")
-    expect(within(investment).getByText("20.00%")).toBeInTheDocument()
-    expect(within(investment).getByText("200000.00")).toBeInTheDocument()
-    expect(within(investment).getByText("150000.00")).toBeInTheDocument()
-    expect(within(investment).getByText("130000.00")).toBeInTheDocument()
-    expect(within(investment).getByText("54.04%")).toBeInTheDocument()
+    expect(screen.queryByRole("tablist", { name: "首页分析" })).not.toBeInTheDocument()
+    const investment = sectionOf("投资支付分析")
+    for (const [label, value] of [
+      ["累计完成产值", "¥200,000.00"], ["按合同累计应付", "¥150,000.00"],
+      ["累计实际支付", "¥130,000.00"], ["支付差额（应付 − 实付）", "¥20,000.00"],
+    ] as const) {
+      const row = within(investment).getByText(label).parentElement as HTMLElement
+      expect(within(row).getByText(value)).toBeInTheDocument()
+    }
 
-    const progress = sectionOf("建设进度")
-    expect(within(progress).getByText("608/1125天")).toBeInTheDocument()
-    expect(within(progress).getByText("54.04%")).toBeInTheDocument()
+    const progress = sectionOf("工程进度对比")
+    expect(within(progress).getByText("608 / 1,125 天")).toBeInTheDocument()
+    expect(within(progress).getByText("517 天")).toBeInTheDocument()
+    for (const [label, value] of [
+      ["投资完成比例", "20.00%"], ["形象进度完成比例", "54.04%"],
+      ["工期消耗", "54.04%"], ["应付款支付比例", "86.67%"],
+    ] as const) {
+      const row = within(progress).getByText(label).parentElement as HTMLElement
+      expect(within(row).getByText(value)).toBeInTheDocument()
+    }
 
     const daily = sectionOf("监理日常工作")
-    expect(within(daily).getAllByText("0份")).toHaveLength(2)
-    expect(within(daily).getAllByText("0次")).toHaveLength(2)
+    expect(within(daily).getAllByText("0 份")).toHaveLength(2)
+    expect(within(daily).getAllByText("0 次")).toHaveLength(2)
     expect(within(daily).getAllByText("待接入")).toHaveLength(2)
-    expect(within(daily).getByText("1/1份")).toBeInTheDocument()
-    expect(within(daily).getByText("2/3份")).toBeInTheDocument()
+    expect(within(daily).getByText("1/1 份")).toBeInTheDocument()
+    expect(within(daily).getByText("2/3 份")).toBeInTheDocument()
 
     const hazards = sectionOf("危大工程管理")
     expect(within(hazards).getByRole("heading", { level: 4, name: "危大工程" })).toBeInTheDocument()
@@ -242,29 +270,34 @@ describe("ProjectHomePage", () => {
           ratio: null,
           payableAmount: "0.00",
           actualPaidAmount: "0.00",
+          paymentGap: "0.00",
+          paidRatio: null,
         },
         weather: { latest: null, today: null, canModifyToday: false },
       }),
     )
     render(<ProjectHomePage projectId={PROJECT_ID} permissions={READ_ONLY} api={api} />)
 
-    await screen.findByRole("heading", { level: 2, name: "工程管理-数据看板" })
-    const investment = sectionOf("投资指标")
-    const ratioRow = within(investment).getByText("投资完成比例").closest("div")
+    await screen.findByRole("heading", { level: 2, name: "演示项目-甲（测试）" })
+    const progress = sectionOf("工程进度对比")
+    const ratioRow = within(progress).getByText("投资完成比例").closest("div")
     expect(ratioRow).not.toBeNull()
     expect(within(ratioRow as HTMLElement).getByText("—")).toBeInTheDocument()
-    expect(within(investment).queryByRole("button", { name: "修改" })).not.toBeInTheDocument()
+    expect(within(progress).getByText("应付款支付比例").parentElement).toHaveTextContent(/^应付款支付比例—$/)
+    expect(within(progress).queryByRole("button", { name: "修改进度" })).not.toBeInTheDocument()
     expect(within(sectionOf("天气")).queryByRole("button", { name: "修改" })).not.toBeInTheDocument()
+    expect(within(sectionOf("天气")).queryByRole("button", { name: "更新天气" })).not.toBeInTheDocument()
     expect(within(sectionOf("现场进度照片")).queryByRole("button", { name: "上传" })).not.toBeInTheDocument()
 
-    await userEvent.click(within(sectionOf("项目信息")).getByRole("button", { name: "更多" }))
+    await userEvent.click(within(sectionOf("项目信息")).getByRole("button", { name: "项目信息更多" }))
+    await userEvent.click(within(screen.getByRole("dialog", { name: "项目信息更多" })).getByRole("button", { name: "工程概况" }))
     const dialog = await screen.findByRole("dialog", { name: "工程概况表" })
     expect(within(dialog).getByText("一般情况")).toBeInTheDocument()
     expect(within(dialog).getByText("分部项目工程情况")).toBeInTheDocument()
     expect(within(dialog).getByLabelText("工程名称")).toHaveValue("演示项目-甲（测试）")
     expect(within(dialog).getByLabelText("监理单位")).toHaveValue("测试-监理公司甲（演示）")
     expect(within(dialog).queryByRole("button", { name: "新增" })).not.toBeInTheDocument()
-    expect(within(dialog).getByRole("button", { name: /导出/ })).toBeDisabled()
+    expect(within(dialog).queryByRole("button", { name: /导出/ })).not.toBeInTheDocument()
     expect(within(dialog).getByLabelText("建设单位")).toBeDisabled()
   })
 
@@ -272,11 +305,13 @@ describe("ProjectHomePage", () => {
     const { api, saveProfile } = createApi()
     render(<ProjectHomePage projectId={PROJECT_ID} permissions={ALL_PERMISSIONS} api={api} />)
 
-    await screen.findByRole("heading", { level: 2, name: "工程管理-数据看板" })
-    await userEvent.click(within(sectionOf("项目信息")).getByRole("button", { name: "更多" }))
+    await screen.findByRole("heading", { level: 2, name: "演示项目-甲（测试）" })
+    await userEvent.click(within(sectionOf("项目信息")).getByRole("button", { name: "项目信息更多" }))
+    await userEvent.click(within(screen.getByRole("dialog", { name: "项目信息更多" })).getByRole("button", { name: "工程概况" }))
     const dialog = await screen.findByRole("dialog", { name: "工程概况表" })
-    expect(within(dialog).getByRole("button", { name: /导出/ })).toBeDisabled()
-    await userEvent.click(within(dialog).getByRole("button", { name: "下移第 1 行" }))
+    expect(within(dialog).queryByRole("button", { name: /导出/ })).not.toBeInTheDocument()
+    const firstRow = within(dialog).getByText("土石方工程", { selector: "span.font-medium" }).parentElement!
+    await userEvent.click(openActions(within(firstRow)).getByRole("button", { name: "下移第 1 行" }))
     await userEvent.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
@@ -291,10 +326,12 @@ describe("ProjectHomePage", () => {
 
   it("天气更多打开历史，字段为日期、天气、风力、最高温度、最低温度", async () => {
     const { api, listWeather } = createApi()
-    render(<ProjectHomePage projectId={PROJECT_ID} permissions={ALL_PERMISSIONS} api={api} />)
+    const permissions = new Set([...ALL_PERMISSIONS, "project.archive.upload", "project.archive.view", "project.record.view"])
+    render(<ProjectHomePage projectId={PROJECT_ID} permissions={permissions} api={api} />)
 
-    await screen.findByRole("heading", { level: 2, name: "工程管理-数据看板" })
-    await userEvent.click(within(sectionOf("天气")).getByRole("button", { name: "更多" }))
+    await screen.findByRole("heading", { level: 2, name: "演示项目-甲（测试）" })
+    await userEvent.click(within(sectionOf("天气")).getByRole("button", { name: "天气更多" }))
+    await userEvent.click(screen.getByRole("button", { name: "天气历史" }))
     const dialog = await screen.findByRole("dialog", { name: "天气记录" })
     expect(within(dialog).getByText("日期")).toBeInTheDocument()
     expect(within(dialog).getByText("天气")).toBeInTheDocument()
@@ -305,12 +342,52 @@ describe("ProjectHomePage", () => {
     expect(listWeather).toHaveBeenCalledWith(PROJECT_ID, 1, 10)
   })
 
+  it("日志、检查和通知单入口只向有对应权限的账号显示，待审批数与台账数分开", async () => {
+    const { api } = createApi(makeHome({
+      dailyWork: {
+        title: "监理日常工作",
+        items: [
+          { key: "log", label: "监理日志", value: "2/3天", pending: false },
+          { key: "specialCheck", label: "专项检查", value: "3次", pending: false },
+          { key: "qualityNotice", label: "质量监理通知单", value: "1/3份", pending: false,
+            notice: { pending: 1, approved: 2 } },
+        ],
+      },
+    }))
+    const allowed = new Set([...READ_ONLY, "project.archive.view", "project.record.view", "project.ledger.view"])
+    const { rerender } = render(<ProjectHomePage projectId={PROJECT_ID} permissions={allowed} api={api} />)
+    await screen.findByRole("heading", { name: "监理日常工作" })
+    const work = within(sectionOf("监理日常工作"))
+    const originalPath = window.location.href
+    try {
+      for (const [name, path] of [
+        ["查看监理日志", "archive?folder=f88"],
+        ["查看专项检查", "records?group=check&subType=special&view=reported"],
+        ["查看质量监理通知单台账", "ledger?code=quality_notice"],
+      ] as const) {
+        fireEvent.click(work.getByRole("button", { name }))
+        expect(window.location.pathname + window.location.search).toBe(`/projects/${PROJECT_ID}/${path}`)
+      }
+    } finally {
+      window.history.replaceState({}, "", originalPath)
+    }
+    expect(work.getByText("已通过 2 份")).toBeInTheDocument()
+    expect(work.getByText("待审批 1 份")).toBeInTheDocument()
+    rerender(<ProjectHomePage projectId={PROJECT_ID} permissions={READ_ONLY} api={api} />)
+    expect(work.queryAllByRole("button")).toHaveLength(0)
+    expect(work.queryAllByRole("link")).toHaveLength(0)
+    expect(work.queryByText("待审批 1 份")).not.toBeInTheDocument()
+    expect(work.getByText("1/3 份")).toBeInTheDocument()
+  })
+
   it("形象进度比例最多两位小数，非法输入提示且不发请求", async () => {
-    const { api, updateProgressRatio } = createApi()
+    const { api, updateProgressRatio } = createApi(makeHome({
+      profile: makeProfile({ physicalProgressRatio: "10.00" }),
+    }))
     render(<ProjectHomePage projectId={PROJECT_ID} permissions={ALL_PERMISSIONS} api={api} />)
 
-    await screen.findByRole("heading", { level: 2, name: "工程管理-数据看板" })
-    await userEvent.click(within(sectionOf("投资指标")).getByRole("button", { name: "修改" }))
+    await screen.findByRole("heading", { level: 2, name: "演示项目-甲（测试）" })
+    await userEvent.click(within(sectionOf("工程进度对比")).getByRole("button", { name: "修改进度" }))
     const dialog = await screen.findByRole("dialog", { name: "修改形象进度完成比例" })
     const input = within(dialog).getByLabelText("形象进度完成比例（%）")
     fireEvent.change(input, { target: { value: "54.045" } })
@@ -322,6 +399,11 @@ describe("ProjectHomePage", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "保存" }))
     await waitFor(() => {
       expect(updateProgressRatio).toHaveBeenCalledWith(PROJECT_ID, "54.04")
+    })
+    await waitFor(() => {
+      expect(within(sectionOf("工程进度对比")).getByText("形象进度完成比例").parentElement).toHaveTextContent(/^形象进度完成比例54\.04%$/)
+      expect(within(sectionOf("工程进度对比")).getByRole("progressbar", { name: "形象进度完成比例" }))
+        .toHaveAttribute("aria-valuenow", "54.04")
     })
   })
 })

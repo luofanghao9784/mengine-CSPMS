@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 /**
  * F-71 分部/单位工程验收「表单专用上传」前端用例。
  *
@@ -96,6 +97,7 @@ function createHarness(items: DailyRecordItem[], detail?: DailyRecordItem): ApiH
       create,
       update: vi.fn().mockResolvedValue({ ok: true, data: detail ?? items[0] ?? makeRow() }),
       batchDelete: vi.fn().mockResolvedValue({ ok: true, data: null }),
+      uploadRecordTailAttachment: vi.fn(),
       uploadRecordFormUploadAttachment: upload,
       deleteRecordAttachment: vi.fn(async () => ({ ok: true as const, data: null })),
       previewRecordAttachment: vi.fn(async () => ({
@@ -136,6 +138,7 @@ async function openAdd(
   group: string,
   subType: string,
 ) {
+  await user.click(screen.getByRole("button", { name: "选择记录分组" }))
   await user.click(screen.getByRole("tab", { name: group }))
   await user.click(await screen.findByRole("tab", { name: subType }))
   await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -161,8 +164,8 @@ describe("F-71 分部/单位工程验收表单专用上传", () => {
     ).toEqual(DIVISION_LABELS)
     expect(within(section).getAllByRole("button", { name: "上传文件" })).toHaveLength(5)
     expect(within(dialog).queryByLabelText("上传文件：")).not.toBeInTheDocument()
-    expect(within(dialog).getByText("上传图片：")).toBeInTheDocument()
-    expect(within(dialog).getByText("水印内容：")).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("上传图片")).toHaveAttribute("accept", "image/jpeg,image/png")
+    expect(within(dialog).queryByLabelText("水印内容")).not.toBeInTheDocument()
   })
 
   it("验收2：单位工程验收按顺序显示 7 个上传框，不显示尾部「上传文件」", async () => {
@@ -216,9 +219,9 @@ describe("F-71 分部/单位工程验收表单专用上传", () => {
     fireEvent.change(within(dialog).getByLabelText(/验收时间/u), {
       target: { value: "2026-04-03T10:00" },
     })
-    await user.click(within(dialog).getByRole("combobox", { name: "验收结果" }))
-    await user.click(await screen.findByRole("option", { name: "通过" }))
-    await user.click(within(dialog).getByRole("button", { name: "保存" }))
+    const group = within(dialog).getByRole("radiogroup", { name: "验收结果" })
+    await user.click(within(group).getByRole("radio", { name: "通过" }))
+    await user.click(within(dialog).getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -252,9 +255,11 @@ describe("F-71 分部/单位工程验收表单专用上传", () => {
     })
     const harness = createHarness([detail], detail)
     await renderPage(harness)
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "验收情况" }))
     await user.click(await screen.findByRole("tab", { name: "分部工程验收" }))
-    await user.click(await screen.findByRole("button", { name: "查看" }))
+    await screen.findByRole("button", { name: "更多操作" })
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     const dialog = await screen.findByRole("dialog", { name: "查看记录" })
     expect(within(dialog).getByRole("region", { name: "表单专用上传" })).toBeInTheDocument()
     expect(within(dialog).getByText("会议纪要：")).toBeInTheDocument()
@@ -262,7 +267,7 @@ describe("F-71 分部/单位工程验收表单专用上传", () => {
     expect(
       within(dialog).getByText("已归档：编制类 / 分部工程验收资料 / 验收会议纪要"),
     ).toBeInTheDocument()
-    await user.click(within(dialog).getByRole("button", { name: "下载 演示会议纪要（测试）.pdf" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "下载 演示会议纪要（测试）.pdf" }))
     await waitFor(() => {
       expect(harness.api.downloadRecordAttachment).toHaveBeenCalledWith(
         "demo-pid-001",
@@ -276,6 +281,6 @@ describe("F-71 分部/单位工程验收表单专用上传", () => {
     await renderPage(createHarness([]))
     const dialog = await openAdd(user, "巡视检查", "质量巡视")
     expect(within(dialog).queryByRole("group", { name: "表单专用上传" })).not.toBeInTheDocument()
-    expect(within(dialog).getByText("上传文件：")).toBeInTheDocument()
+    expect(within(dialog).getByLabelText("上传附件")).toHaveAttribute("accept", ".rar,.zip,.doc,.docx,.pdf,.jpg,.jpeg,.png")
   })
 })

@@ -145,7 +145,7 @@ describe("F-52 危大表单未保存附件清理", () => {
     expect(harness.deleteUpload).toHaveBeenCalledWith(PROJECT_ID, upload.id)
   })
 
-  it("点右上角关闭按钮时同样删除本次上传但未保存的文件", async () => {
+  it("表单不显示右上角关闭按钮，按 Esc 并放弃修改后同样清理本次未保存附件", async () => {
     const user = userEvent.setup()
     const upload = uploadedFile("55555555-5555-4555-8555-555555555555", "演示-关闭上传（测试）")
     const harness = createApi([upload], makeDetail())
@@ -168,8 +168,9 @@ describe("F-52 危大表单未保存附件清理", () => {
     )
     expect(await screen.findByText("演示-关闭上传（测试）.pdf")).toBeInTheDocument()
 
-    const dialog = screen.getByRole("dialog", { name: "添加记录" })
-    await user.click(within(dialog).getByRole("button", { name: "Close" }))
+    const dialog = screen.getByRole("dialog", { name: "新增危大工程" })
+    expect(within(dialog).queryByRole("button", { name: "关闭面板" })).not.toBeInTheDocument()
+    await user.keyboard("{Escape}")
     await user.click(await screen.findByRole("button", { name: "放弃修改" }))
 
     await waitFor(() => {
@@ -274,7 +275,7 @@ describe("F-52 危大表单未保存附件清理", () => {
     )
     expect(await screen.findByText("演示-保存上传（测试）.pdf")).toBeInTheDocument()
 
-    await user.click(within(screen.getByRole("dialog", { name: "修改记录" })).getByRole("button", { name: "保存" }))
+    await user.click(within(screen.getByRole("dialog", { name: "修改危大工程" })).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)

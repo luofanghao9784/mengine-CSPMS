@@ -89,8 +89,6 @@ async function advanceTo(
   target: 'in_progress' | 'closing' | 'closed',
 ): Promise<void> {
   const chain = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
     { from: 'in_progress', to: 'closing' },
     { from: 'closing', to: 'closed' },
   ] as const;
@@ -313,6 +311,39 @@ describe('F-44 资料归档接口', () => {
         await dropSchema(config.migrationUrl, schema);
       }
     }
+
+    it('现场照片支持 PNG 和 GIF，保留内容验证、可见性和其他目录限制', async () => {
+      await withHarness('progress_photo', async ({ app, fixture }) => {
+        const pid = fixture.tenantA.projectAId;
+        const token = await loginToken(app, fixture.users.chief.phone);
+        const external = await loginToken(app, fixture.users.extAuthority.phone);
+        const contractor = await loginToken(app, fixture.users.extContractor.phone);
+        const images = [
+          ['png', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='],
+          ['gif', 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='],
+        ] as const;
+        const ids = [];
+        for (const [extension, data] of images) {
+          const file = { name: `测试-照片.${extension}`, content: Buffer.from(data, 'base64') };
+          const result = await upload(app, { token, pid, folderCode: 'f21', file });
+          expect(result.statusCode).toBe(201);
+          expect(result.body.extension).toBe(extension);
+          ids.push(result.body.id);
+          const url = `/projects/${pid}/archive/files/${String(result.body.id)}/preview`;
+          const preview = await app.inject({ method: 'GET', url, headers: auth(token) });
+          expect(preview.statusCode).toBe(200);
+          expect(preview.headers['content-type']).toBe(`image/${extension}`);
+          expect(preview.rawPayload).toEqual(file.content);
+          expect((await app.inject({ method: 'GET', url, headers: auth(external) })).statusCode).toBe(404);
+          expect((await app.inject({ method: 'GET', url, headers: auth(contractor) })).statusCode).toBe(403);
+          expect((await upload(app, { token, pid, folderCode: 'f8', file })).statusCode).toBe(400);
+          const fake = { ...file, content: PDF_CONTENT };
+          expect((await upload(app, { token, pid, folderCode: 'f21', file: fake })).statusCode).toBe(400);
+        }
+        const home = await app.inject({ method: 'GET', url: `/projects/${pid}/home`, headers: auth(token) });
+        expect(json<{ photos: { id: string }[] }>(home).photos.map(photo => photo.id).sort()).toEqual(ids.sort());
+      });
+    });
 
     it('验收 2：总监/专监/监理员各上传 pdf 成功，元数据、sha256 与存储路径正确；jpeg 存为 jpg', async () => {
       await withHarness('upload_ok', async ({ app, db, fixture, storageDir }) => {
@@ -938,6 +969,55 @@ describe('F-44 资料归档接口', () => {
           headers: auth(ownerToken),
         });
         expect(json<{ total: number }>(adminList).total).toBe(2);
+      });
+    });
+
+    it('指定单位可读，其他单位、混合打包和撤销后的旧链接均不能读取', async () => {
+      await withHarness('specific', async ({ app, fixture }) => {
+        const pid = fixture.tenantA.projectAId;
+        const uploader = await loginToken(app, fixture.users.plainUser.phone);
+        const owner = await loginToken(app, fixture.users.extOwner.phone);
+        const authority = await loginToken(app, fixture.users.extAuthority.phone);
+        const contractor = await loginToken(app, fixture.users.extContractor.phone);
+        const base = `/projects/${pid}`;
+        const recipients = await app.inject({
+          method: 'GET', url: `${base}/archive/recipients`, headers: auth(uploader),
+        });
+        expect(recipients.statusCode).toBe(200);
+        const { items } = json<{ items: { id: string; type: string }[] }>(recipients);
+        expect(items.map((item) => item.type)).toEqual(['authority', 'contractor', 'owner']);
+        const targetIds = items.filter((item) => item.type !== 'authority').map((item) => item.id);
+        const file = await upload(app, { token: uploader, pid, fileName: '测试-定向资料' });
+        const hidden = await upload(app, { token: uploader, pid, fileName: '测试-仅内部' });
+        expect(file.statusCode).toBe(201);
+        expect(hidden.statusCode).toBe(201);
+        const archiveUrl = `${base}/archive/files/${String(file.body.id)}`;
+        const inboxUrl = `${base}/received-files/${String(file.body.id)}`;
+        const change = (token: string, publication: string, sharedPartyIds: string[]) => app.inject({
+          method: 'PATCH', url: `${archiveUrl}/publication`, headers: auth(token),
+          payload: { publication, sharedPartyIds },
+        });
+        const read = (token: string, url: string) => app.inject({ method: 'GET', url, headers: auth(token) });
+
+        expect((await change(uploader, 'specific', [])).statusCode).toBe(400);
+        expect((await change(uploader, 'specific', [randomUUID()])).statusCode).toBe(400);
+        expect((await change(uploader, 'specific', targetIds)).statusCode).toBe(200);
+        expect((await change(owner, 'public', [])).statusCode).toBe(403);
+        expect((await read(owner, `${archiveUrl}/preview`)).rawPayload).toEqual(PDF_CONTENT);
+        expect((await read(authority, `${archiveUrl}/preview`)).statusCode).toBe(404);
+        expect((await read(contractor, `${archiveUrl}/download`)).statusCode).toBe(403);
+        expect((await read(contractor, `${inboxUrl}/download`)).rawPayload).toEqual(PDF_CONTENT);
+        const listed = await read(owner, `${base}/archive/files?folder=f8`);
+        expect(json<{ items: { id: string; sharedPartyIds: string[] }[] }>(listed).items)
+          .toMatchObject([{ id: file.body.id, sharedPartyIds: [] }]);
+        const mixed = await app.inject({
+          method: 'POST', url: `${base}/archive/files/batch-download`, headers: auth(owner),
+          payload: { fileIds: [file.body.id, hidden.body.id] },
+        });
+        expect(mixed.statusCode).toBe(404);
+        expect((await change(uploader, 'internal', [])).statusCode).toBe(200);
+        expect((await read(owner, `${archiveUrl}/download`)).statusCode).toBe(404);
+        expect((await read(contractor, `${inboxUrl}/preview`)).statusCode).toBe(404);
       });
     });
 

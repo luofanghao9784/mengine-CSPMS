@@ -1,0 +1,413 @@
+@import "ui/tokens.wxss";
+@import "ui/forms.wxss";
+@import "ui/motion.wxss";
+@import "ui/project-header.wxss";
+
+/* 岚云 2.1.0 移动端 AppShell 的 iOS 尺度。微信绘制原生导航栏与返回键。 */
+/* root-portal 独立于 page，弹层需要同一套主题变量。 */
+page,
+.ly-portal {
+  --ly-ink: var(--ly-ios-ink);
+  --ly-ink-2: var(--ly-ios-ink-2);
+  --ly-ink-3: var(--ly-ios-ink-3);
+  --ly-ink-4: var(--ly-ios-ink-4);
+  --ly-sep: var(--ly-ios-sep);
+  --ly-fill: var(--ly-ios-fill);
+  --ly-red: var(--ly-ios-red);
+  --ly-radius-lg: var(--ly-ios-radius);
+  --ly-surface: var(--ly-ios-surface);
+  --ly-tile-bg: var(--ly-ios-tile-bg);
+  --ly-ios-flat-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  --ly-ios-key-tint: linear-gradient(180deg, rgba(57, 121, 239, 0.1), transparent 72%);
+  --ly-ios-key-shadow: 0 0 0 0.5px rgba(57, 121, 239, 0.22), 0 8px 24px -6px rgba(57, 121, 239, 0.26);
+  color: var(--ly-ink);
+  font: 17px/22px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+page {
+  background: var(--ly-ios-wash), var(--ly-ios-paper);
+  background-attachment: fixed;
+  min-height: 100%;
+}
+@media (prefers-color-scheme: dark) {
+  page {
+    --ly-ios-flat-shadow: none;
+    --ly-ios-key-tint: linear-gradient(180deg, rgba(57, 121, 239, 0.22), transparent 72%);
+    --ly-ios-key-shadow: 0 0 0 0.5px rgba(57, 121, 239, 0.4);
+  }
+}
+view,
+button,
+input,
+textarea,
+image {
+  box-sizing: border-box;
+}
+image {
+  display: block;
+  flex: none;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.flex {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.between {
+  justify-content: space-between;
+}
+.ly-page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: var(--ly-page-form);
+  margin: auto;
+  padding: 12px var(--ly-gutter-touch) calc(24px + env(safe-area-inset-bottom));
+}
+/* 手机底部和宽屏右侧为岚云 NavDock 留出滚动空间。 */
+.has-dock {
+  padding-bottom: calc(var(--ly-dock) + 44px + env(safe-area-inset-bottom, 0px));
+}
+@media (min-width: 600px) {
+  .has-dock {
+    padding-right: calc(var(--ly-gutter-touch) + max(var(--ly-dock-col), env(safe-area-inset-right, 0px)));
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+}
+.has-foot {
+  padding-bottom: calc(74px + max(20px, env(safe-area-inset-bottom)));
+}
+.ly-sub,
+.ly-meta,
+.ly-cell__value,
+.ly-note {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ly-ink-3);
+}
+.ly-note {
+  margin: 0 16px;
+}
+.ly-meta {
+  margin-left: 6px;
+}
+.ly-cells,
+.ly-group {
+  overflow: hidden;
+  border-radius: var(--ly-radius-lg);
+  background: var(--ly-tile-bg);
+  box-shadow: var(--ly-ios-flat-shadow);
+}
+.ly-group {
+  box-shadow: var(--ly-ios-shadow-tile);
+}
+.ly-heading {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px 0;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.ly-pad {
+  padding: 14px;
+}
+.ly-cell {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding-left: 14px;
+  min-height: 58px;
+}
+.ly-glyph {
+  width: 28px;
+  height: 28px;
+}
+.ly-cell__main {
+  align-self: stretch;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 9px 14px 9px 0;
+}
+.ly-cell + .ly-cell .ly-cell__main,
+.ly-row + .ly-row:before,
+.separator {
+  box-shadow: inset 0 0.5px 0 var(--ly-sep);
+}
+.ly-cell__title {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+.ly-cell__value {
+  max-width: 45%;
+  text-align: right;
+}
+.ly-chev {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  border-top: 1.7px solid var(--ly-ink-4);
+  border-right: 1.7px solid var(--ly-ink-4);
+  margin-right: 2px;
+}
+.ly-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px var(--ly-space-6);
+  text-align: center;
+  color: var(--ly-ink-3);
+}
+.ly-empty__title {
+  color: var(--ly-ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.ly-empty .ly-sub {
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 16px;
+}
+.ly-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ly-space-2);
+  min-height: 52px;
+  padding: 0 var(--ly-gutter-touch);
+  box-shadow: 0 -0.5px 0 var(--ly-sep);
+  color: var(--ly-blue-text);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.ly-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ly-space-2);
+}
+.ly-toolbar ly-select {
+  max-width: 100%;
+  min-width: 0;
+}
+.ly-toolbar .block-filter {
+  flex: 1 0 100%;
+}
+.ly-counts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding: var(--ly-space-1);
+  border-radius: var(--ly-radius-lg);
+}
+.ly-count.selected .ly-count__label {
+  font-weight: 600;
+}
+.ly-count.selected:before,
+.ly-count.selected + .ly-count:before {
+  opacity: 0;
+}
+.ly-count {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 50px;
+  text-align: center;
+  padding: 4px 2px;
+  border-radius: var(--ly-radius-md);
+}
+.ly-count + .ly-count:before {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 0;
+  width: 0.5px;
+  background: var(--ly-sep);
+}
+.ly-number {
+  letter-spacing: -0.01em;
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.ly-count__label {
+  color: var(--ly-ink-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.ly-count.selected {
+  background: var(--ly-blue-soft);
+}
+.ly-count.selected view,
+.link {
+  color: var(--ly-blue-text);
+}
+.ly-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ly-touch);
+  min-width: var(--ly-touch);
+  color: var(--ly-blue-text);
+  font-size: 15px;
+  font-weight: 500;
+  padding: 10px 0;
+}
+/* 岚云 Notice。需要处理的原因和操作留在同一处。 */
+.ly-notice {
+  display: flex;
+  align-items: flex-start;
+  align-self: stretch;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--ly-radius-md);
+  background: var(--ly-blue-soft);
+  color: var(--ly-ink);
+  font-size: 13px;
+  line-height: 18px;
+}
+.ly-notice__icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--ly-blue-action);
+  color: var(--ly-on-dark);
+  font-weight: 700;
+}
+.ly-notice__body {
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+  overflow-wrap: anywhere;
+}
+.ly-notice__title { font-weight: 600; }
+.ly-notice__detail {
+  margin-top: 2px;
+  color: var(--ly-ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+.ly-notice .ly-link {
+  flex: none;
+  align-self: center;
+  margin: -10px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ly-notice.red {
+  background: var(--ly-red-soft);
+  color: var(--ly-ink);
+}
+.ly-notice.red .ly-notice__icon { background: var(--ly-red-fill); }
+.ly-notice.amber {
+  background: var(--ly-amber-soft);
+  color: var(--ly-ink);
+}
+.ly-notice.amber .ly-notice__icon {
+  background: var(--ly-amber);
+  color: var(--ly-ink);
+}
+.ly-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: var(--ly-space-6) var(--ly-gutter-touch);
+  color: var(--ly-ink-3);
+  font-size: 12px;
+}
+.ly-more .ly-loading,
+.ly-photo .ly-loading {
+  padding: 0;
+}
+.ly-loader,
+.ly-photo .ly-loader {
+  width: 24px;
+  height: 24px;
+}
+.amber {
+  color: var(--ly-amber-text);
+}
+.red {
+  color: var(--ly-red);
+}
+.green {
+  color: var(--ly-green);
+}
+.muted {
+  color: var(--ly-ink-4);
+}
+.pressed {
+  background-color: var(--ly-fill);
+}
+.ly-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--ly-radius-pill);
+  background: var(--ly-fill);
+  font-size: 15px;
+}
+.ly-search image {
+  width: 18px;
+  height: 18px;
+}
+.ly-search input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+}
+.ly-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+  padding: 14px;
+}
+.ly-photo {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--ly-radius-md);
+}
+.ly-photo image {
+  width: 100%;
+  height: 100%;
+}
+.ly-photo.ly-add {
+  place-content: center;
+  border: 1px dashed var(--ly-blue);
+  background: var(--ly-blue-soft);
+  color: var(--ly-blue-text);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+}
+.ly-cell__value.amber,
+.ly-cell__value.red,
+.ly-cell__value.green {
+  font-weight: 500;
+}

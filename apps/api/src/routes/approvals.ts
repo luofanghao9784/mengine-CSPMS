@@ -35,16 +35,22 @@ const pendingQuerySchema = z
   .object({
     targetType: targetTypeSchema,
     groupCode: z.enum(DAILY_RECORD_GROUP_CODES).optional(),
+    periodic: z.enum(['true', 'false']).transform(value => value === 'true').optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
   })
   .strict()
   .refine((value) => value.groupCode === undefined || value.targetType === 'daily_record', {
     message: '只有每日记录可以按分组筛选',
+  })
+  .refine((value) => value.periodic === undefined || value.targetType === 'monthly_report', {
+    message: '只有月报和期报可以按报告类型筛选',
   });
 
 const pageQuerySchema = z
   .object({
+    eventId: z.string().uuid().optional(),
+    recordId: z.string().uuid().optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(50).default(10),
   })
@@ -59,6 +65,7 @@ const approveBodySchema = z
       .max(50)
       .refine((ids) => new Set(ids).size === ids.length, 'ids 不能重复'),
     expectedStatus: expectedStatusSchema,
+    expectedUpdatedAt: z.iso.datetime().optional(),
   })
   .strict();
 
@@ -68,10 +75,13 @@ const returnBodySchema = z
     id: z.string().uuid(),
     reason: z.string().trim().min(1).max(500),
     expectedStatus: expectedStatusSchema,
+    expectedUpdatedAt: z.iso.datetime().optional(),
   })
   .strict();
 
 export interface ApprovalRoutesDeps {
+  readonly fileStorageDir: string;
+  readonly fileMaxBytes: number;
   readonly db: Db | null;
   readonly logger: AppLogger;
 }
@@ -215,6 +225,7 @@ export function registerApprovalRoutes(
         listPendingApprovals(db, context.scope, {
           targetType: query.targetType,
           groupCode: query.groupCode,
+          periodic: query.periodic,
           page: query.page,
           pageSize: query.pageSize,
         }));
@@ -252,13 +263,17 @@ export function registerApprovalRoutes(
         approveApprovals(db, context.scope, {
           targetType: body.targetType,
           ids: body.ids,
+          fileStorageDir: deps.fileStorageDir,
+          fileMaxBytes: deps.fileMaxBytes,
           expectedStatus: body.expectedStatus,
+          expectedUpdatedAt: body.expectedUpdatedAt,
           actorUserId: context.userId,
         }));
       if (result === undefined) return;
 
       reply.type('application/json; charset=utf-8').send({
         approvedCount: result.approvedCount,
+        archiveCount: result.archiveCount,
         batchId: result.batchId,
       });
     },
@@ -289,6 +304,7 @@ export function registerApprovalRoutes(
           id: body.id,
           reason: body.reason,
           expectedStatus: body.expectedStatus,
+          expectedUpdatedAt: body.expectedUpdatedAt,
           actorUserId: context.userId,
         }));
       if (result === undefined) return;
@@ -322,6 +338,8 @@ export function registerApprovalRoutes(
 
       const result = await runWithDb(request, reply, async (db) =>
         listApprovalLogs(db, context.scope, {
+          eventId: query.eventId,
+          recordId: query.recordId,
           page: query.page,
           pageSize: query.pageSize,
         }));

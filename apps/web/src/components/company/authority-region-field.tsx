@@ -1,3 +1,4 @@
+import { Grid } from "@lanyun/ui"
 import { useCallback, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -147,9 +148,9 @@ export function AuthorityRegionField({
     if (index > 0 && value[index - 1] === undefined) return null
     if (state.status === "error") {
       return (
-        <span key={index} role="alert" className="flex items-center gap-2 text-xs text-destructive">
+        <span key={index} role="alert" className="flex items-center gap-2 ly-footnote text-destructive">
           {index === 0 ? "省级" : index === 1 ? "市级" : "区级"}地区加载失败。
-          <Button type="button" variant="ghost" size="sm" onClick={state.reload}>
+          <Button type="button" variant="outline" size="sm" onClick={state.reload}>
             重试
           </Button>
         </span>
@@ -157,7 +158,7 @@ export function AuthorityRegionField({
     }
     if (state.status === "ready" && state.items.length === 0) {
       return (
-        <span key={index} className="text-xs text-muted-foreground">
+        <span key={index} className="ly-footnote text-muted-foreground">
           {index === 0 ? "暂无省级地区数据。" : index === 1 ? "该省暂无可选市级地区。" : "该市暂无可选区级地区。"}
         </span>
       )
@@ -167,7 +168,7 @@ export function AuthorityRegionField({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-col gap-2">
+      <Grid min={levels === 3 ? 156 : 216} gap="sm" className="cspms-field-grid">
         <Select<string>
           value={value[0] ?? ""}
           items={province.items.map((option) => ({ value: option.code, label: option.name }))}
@@ -176,7 +177,7 @@ export function AuthorityRegionField({
           <SelectTrigger
             id={id}
             aria-label="地区 省级"
-            className="w-full"
+            className={levels === 1 ? "col-span-full w-full" : "w-full"}
             disabled={province.status === "loading"}
           >
             <SelectValue>
@@ -244,26 +245,26 @@ export function AuthorityRegionField({
             </SelectContent>
           </Select>
         ) : null}
-      </div>
+      </Grid>
 
       {statusMessages}
 
       {value.length > 0 ? (
-        <p className="text-xs text-foreground">已选地区：{selectedNames.join(" / ")}</p>
+        <p className="ly-footnote text-foreground">已选地区：{selectedNames.join(" / ")}</p>
       ) : null}
       {legacyText ? (
-        <p className="text-xs text-muted-foreground">原地区文本：{legacyText}（只读，保存不会修改）</p>
+        <p className="ly-footnote text-muted-foreground">原地区文本：{legacyText}（只读，保存不会修改）</p>
       ) : null}
 
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
+        <p className="ly-footnote text-muted-foreground">
           {fixedLevel === undefined
             ? "选择到省、市、区任一级即可保存；换上级会清空下级。"
             : `须选择到${levelName}；换上级会清空下级。`}
         </p>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           disabled={value.length === 0}
           onClick={() => onChange([])}

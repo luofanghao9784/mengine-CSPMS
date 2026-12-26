@@ -1,14 +1,21 @@
 import { randomUUID } from 'node:crypto';
 
 import type { TenantScope } from '../permissions/scope.ts';
+import { archiveVisibilitySql } from './archive-files.ts';
+import { WORKER_ON_SITE } from './construction-workers.ts';
 import type { Db } from './db.ts';
 import { DataError, DATA_ERROR_CODES } from './errors.ts';
 import {
   computeConstructionProgress,
+  constructionDates,
   computeInvestmentCompletionRatio,
   getProjectApprovedValues,
+  getSupervisionLogCounts,
+  type SupervisionLogCounts,
   localDateInUtc8,
 } from './project-home.ts';
+import { addProjectStaffInTransaction, type AddProjectStaffInput, lockEditableProject } from './project-members.ts';
+import { findActiveTenantMemberForUser } from './tenant-access.ts';
 import type { ProjectPosition, ProjectRecord, ProjectStatus } from './types.ts';
 
 interface ProjectRow {
@@ -136,15 +143,15 @@ export interface CreateProjectInput {
   readonly costCents?: number | null;
 }
 
-/** 新建项目状态固定为 `pending_approval`（F-16b 负责状态流转）。 */
+/** 新建项目直接使用数据库默认的进行中状态。 */
 export async function createProject(
   db: Db,
   scope: TenantScope,
   input: CreateProjectInput,
 ): Promise<ProjectRecord> {
   const result = await db.query<ProjectRow>(
-    `INSERT INTO projects (tenant_id, code, name, status, start_date, end_date, cost)
-     VALUES ($1, $2, $3, 'pending_approval', $4, $5, $6)
+    `INSERT INTO projects (tenant_id, code, name, start_date, end_date, cost, apply_cost)
+     VALUES ($1, $2, $3, $4, $5, $6, $6)
      RETURNING id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at`,
     [
       scope.tenantId,
@@ -243,9 +250,13 @@ export interface ChiefSupervisorSummary {
 }
 
 export interface ProjectListItem extends ProjectRecord {
+  /** 仅供服务端判断删除资格，不向公司返回平台收费明细。 */
+  readonly hasBilling: boolean;
+  readonly hasRetention: boolean;
   readonly memberCount: number;
   /** 施工人数：该项目在 construction_workers 的行数（按租户+项目统计）。 */
   readonly workerCount: number;
+  readonly onSiteCount: number;
   readonly chiefSupervisor: ChiefSupervisorSummary | null;
   /** F-96e：是否已有电子章；不返回存储键、大小、类型。 */
   readonly hasSeal: boolean;
@@ -276,10 +287,29 @@ export interface ProjectListPage {
 interface ProjectListRow extends ProjectRow {
   member_count: number;
   worker_count: number;
+  on_site_count: number;
   chief_member_id: string | null;
   chief_display_name: string | null;
   has_seal: boolean;
+  has_billing: boolean;
+  has_retention: boolean;
 }
+
+// 只认最近一次结项后的最后一条保管或解除记录。项目重启不沿用旧约定。
+export const ACTIVE_RETENTION_UNTIL = `CASE WHEN p.status='closed' THEN (
+  SELECT CASE WHEN s.until_date >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date THEN s.until_date END
+  FROM tenant_service_events s
+  WHERE s.tenant_id=p.tenant_id AND s.project_id=p.id AND NOT EXISTS (
+    SELECT 1 FROM project_status_events e WHERE e.tenant_id=p.tenant_id AND e.project_id=p.id
+      AND e.to_status='closed' AND e.at>s.created_at
+  )
+  ORDER BY s.id DESC LIMIT 1
+) END`;
+
+const PROJECT_HAS_BILLING = `EXISTS (
+  SELECT 1 FROM project_fee_records f
+  WHERE f.tenant_id = p.tenant_id AND f.project_id = p.id AND f.kind IN ('billing', 'approved')
+)`;
 
 /** 在职项目成员条件：项目成员、公司成员、账号三者均在职；列表与详情共用同一口径。 */
 const ACTIVE_PROJECT_MEMBER_WHERE = `
@@ -333,7 +363,7 @@ const PROJECT_CHIEF_LATERAL = `
 /** 施工人数：该项目在 construction_workers 的行数，按租户+项目统计，不按在场日期过滤。 */
 const PROJECT_WORKER_COUNT_LATERAL = `
      LEFT JOIN LATERAL (
-       SELECT COUNT(*)::int AS worker_count
+       SELECT COUNT(*)::int AS worker_count, COUNT(*) FILTER (WHERE ${WORKER_ON_SITE})::int AS on_site_count
        FROM construction_workers w
        WHERE w.tenant_id = p.tenant_id AND w.project_id = p.id
      ) wc ON TRUE`;
@@ -372,11 +402,14 @@ function toProjectListItem(row: ProjectListRow): ProjectListItem {
     ...toProjectRecord(row),
     memberCount: row.member_count,
     workerCount: row.worker_count,
+    onSiteCount: row.on_site_count,
     chiefSupervisor:
       row.chief_member_id === null || row.chief_display_name === null
         ? null
         : { memberId: row.chief_member_id, displayName: row.chief_display_name },
     hasSeal: row.has_seal,
+    hasBilling: row.has_billing,
+    hasRetention: row.has_retention,
   };
 }
 
@@ -403,8 +436,11 @@ export async function listProjectsPage(
     `SELECT p.id, p.tenant_id, p.code, p.name, p.status, p.start_date, p.end_date,
             p.created_at, p.updated_at,
             (p.seal_storage_key IS NOT NULL) AS has_seal,
+            ${PROJECT_HAS_BILLING} AS has_billing,
+            ${ACTIVE_RETENTION_UNTIL} IS NOT NULL AS has_retention,
             COALESCE(mc.member_count, 0)::int AS member_count,
             COALESCE(wc.worker_count, 0)::int AS worker_count,
+            COALESCE(wc.on_site_count, 0)::int AS on_site_count,
             chief.tenant_member_id AS chief_member_id,
             chief_user.display_name AS chief_display_name
      FROM projects p
@@ -464,8 +500,11 @@ export async function getProjectDetail(
             p.created_at, p.updated_at,
             p.cost::text AS cost,
             (p.seal_storage_key IS NOT NULL) AS has_seal,
+            ${PROJECT_HAS_BILLING} AS has_billing,
+            ${ACTIVE_RETENTION_UNTIL} IS NOT NULL AS has_retention,
             COALESCE(mc.member_count, 0)::int AS member_count,
             COALESCE(wc.worker_count, 0)::int AS worker_count,
+            COALESCE(wc.on_site_count, 0)::int AS on_site_count,
             chief.tenant_member_id AS chief_member_id,
             chief_user.display_name AS chief_display_name,
             members.members
@@ -524,29 +563,7 @@ export async function isProjectVisible(
   return result.rows[0]?.visible === true;
 }
 
-/**
- * 公司首页项目总览仍无数据来源的指标键；顺序即前端展示顺序。
- * 监理日志、安全日志没有对应模块，立达也没有「应填」规则，保持「待接入」；
- * 监理合同金额仍无字段/模块，保持「待接入」。
- * 监理费进度款已接入真实字段 `supervisionFeeProgress`，不再列入待接入键。
- * 危大工程、事件处理、施工人数已接入真实数据（F-82），不再列入待接入键。
- */
-export const OVERVIEW_PENDING_METRIC_KEYS = [
-  'supervisionLog',
-  'safetyLog',
-  'contractAmount',
-] as const;
-
-export type OverviewPendingMetricKey = (typeof OVERVIEW_PENDING_METRIC_KEYS)[number];
-
-/** 无数据来源的指标一律返回 null，不以 0 或假数字代替。 */
-export type OverviewPendingMetrics = Readonly<Record<OverviewPendingMetricKey, null>>;
-
-const OVERVIEW_PENDING_METRICS: OverviewPendingMetrics = {
-  supervisionLog: null,
-  safetyLog: null,
-  contractAmount: null,
-};
+export const OVERVIEW_PENDING_METRIC_KEYS = [] as const;
 
 /** 危大工程：项目下全部条目与进行中（立达 status=1）条目数。 */
 export interface OverviewProjectHazards {
@@ -567,6 +584,8 @@ export interface OverviewProjectWorkers {
 }
 
 export interface OverviewProjectPosition {
+  readonly recordCount?: number;
+  readonly recordDays?: number;
   readonly position: ProjectPosition;
   readonly displayName: string;
 }
@@ -586,6 +605,7 @@ export type CompanyOverviewProject = {
   readonly partyCount: number;
   /** 建设地点：工程概况 `construction_site`，空串按 null。 */
   readonly siteLocation: string | null;
+  readonly contractAmount: string | null;
   /** 建设进度比例，与项目首页 `computeConstructionProgress().ratio` 同口径。 */
   readonly constructionProgress: string | null;
   /** 投资完成比例，与项目首页 `computeInvestmentCompletionRatio` 同口径。 */
@@ -602,11 +622,12 @@ export type CompanyOverviewProject = {
   /** 施工人数与近 12 周趋势（真实数据，无记录时 count 为 0、趋势全 0）。 */
   readonly workers: OverviewProjectWorkers;
   /** 仍待接入的指标键；前端按具体字段渲染，不再显示「N 项指标」占位。 */
-  readonly pendingMetrics: readonly OverviewPendingMetricKey[];
-} & OverviewPendingMetrics;
+  readonly pendingMetrics: readonly string[];
+  /** 项目全部有效每日记录，含已离场人员的历史记录。 */
+  readonly recordTotal: number;
+} & SupervisionLogCounts;
 
 export interface CompanyOverviewCounts {
-  readonly negotiating: number;
   readonly inProgress: number;
   readonly closing: number;
   readonly total: number;
@@ -624,14 +645,34 @@ export interface CompanyOverviewTrend {
 }
 
 export interface CompanyOverviewQuery {
+  readonly attention?: 'contract_missing' | 'progress_missing' | 'over_contract';
   readonly page: number;
   readonly pageSize: number;
   /** 项目名称筛选，按字面量匹配（`%`、`_` 不放宽匹配范围）。 */
   readonly q?: string;
-  readonly status?: Extract<ProjectStatus, 'negotiating' | 'in_progress' | 'closing'>;
+  readonly status?: Extract<ProjectStatus, 'in_progress' | 'closing'>;
+}
+
+export interface CompanyOverviewSummary {
+  readonly pairedCount: number;
+  readonly pairedContract: string | null;
+  readonly pairedProgress: string | null;
+  readonly progressRate: string | null;
+  readonly overCount: number;
+  readonly contractTotal: string | null;
+  readonly contractCount: number;
+  readonly progressTotal: string | null;
+  readonly progressCount: number;
+  readonly staffCount: number;
+  readonly onSiteCount: number;
+  readonly supervisionLog: number;
+  readonly safetyLog: number;
+  readonly pendingEvents: number;
+  readonly activeHazards: number;
 }
 
 export interface CompanyOverviewResult {
+  readonly summary: CompanyOverviewSummary;
   readonly tenant: { readonly id: string; readonly name: string };
   readonly counts: CompanyOverviewCounts;
   /** 近 3 个月趋势：12 个月度点，最后一点为今天。 */
@@ -668,10 +709,10 @@ const OVERVIEW_MEMBER_VISIBLE = `
     )
 `;
 
-/** 计数与列表：成员可见且当前处于三态。 */
+/** 计数与列表：成员可见且尚未结束。 */
 const OVERVIEW_VISIBLE_WHERE = `
   WHERE ${OVERVIEW_MEMBER_VISIBLE}
-    AND p.status IN ('negotiating', 'in_progress', 'closing')
+    AND p.status IN ('in_progress', 'closing')
 `;
 
 /**
@@ -731,7 +772,6 @@ export function overviewWorkerTrendDates(now: Date = new Date()): string[] {
 }
 
 interface OverviewCountsRow {
-  negotiating: number;
   in_progress: number;
   closing: number;
 }
@@ -741,8 +781,12 @@ interface OverviewProjectRow extends ProjectRow {
   chief_member_id: string | null;
   chief_display_name: string | null;
   party_count: number;
+  record_total: number;
   positions: OverviewProjectPosition[] | null;
   construction_site: string | null;
+  provisional_sum: string | null;
+  start_time: string | null;
+  end_time: string | null;
   building_installation_investment: string | null;
   supervision_fee_progress: string | null;
 }
@@ -752,12 +796,14 @@ function toCompanyOverviewProject(
   now: Date,
   approvedValues: ReadonlyMap<string, string>,
   metrics: {
+    readonly logs: ReadonlyMap<string, SupervisionLogCounts>;
     readonly hazards: ReadonlyMap<string, OverviewProjectHazards>;
     readonly events: ReadonlyMap<string, OverviewProjectEvents>;
     readonly workers: ReadonlyMap<string, OverviewProjectWorkers>;
   },
 ): CompanyOverviewProject {
   const today = localDateInUtc8(now);
+  const dates = constructionDates(row.start_date, row.end_date, row.start_time, row.end_time);
   const siteLocation =
     row.construction_site !== null && row.construction_site.trim().length > 0
       ? row.construction_site
@@ -767,9 +813,9 @@ function toCompanyOverviewProject(
     code: row.code,
     name: row.name,
     status: row.status,
-    startDate: row.start_date,
-    endDate: row.end_date,
-    daysSinceStart: daysSinceStart(row.start_date, now),
+    ...dates,
+    daysSinceStart: daysSinceStart(dates.startDate, now),
+    contractAmount: row.provisional_sum?.trim() || null,
     memberCount: row.member_count,
     chiefSupervisor:
       row.chief_member_id === null || row.chief_display_name === null
@@ -777,8 +823,9 @@ function toCompanyOverviewProject(
         : { memberId: row.chief_member_id, displayName: row.chief_display_name },
     positions: row.positions ?? [],
     partyCount: row.party_count,
+    recordTotal: row.record_total,
     siteLocation,
-    constructionProgress: computeConstructionProgress(row.start_date, row.end_date, today).ratio,
+    constructionProgress: computeConstructionProgress(dates.startDate, dates.endDate, today).ratio,
     investmentProgress: computeInvestmentCompletionRatio(
       row.building_installation_investment,
       approvedValues.get(row.id) ?? '0.00',
@@ -791,7 +838,7 @@ function toCompanyOverviewProject(
       trend: Array.from({ length: OVERVIEW_WORKER_TREND_POINT_COUNT }, () => 0),
     },
     pendingMetrics: OVERVIEW_PENDING_METRIC_KEYS,
-    ...OVERVIEW_PENDING_METRICS,
+    ...(metrics.logs.get(row.id) ?? { supervisionLog: 0, safetyLog: 0 }),
   };
 }
 
@@ -802,20 +849,19 @@ export const OVERVIEW_WORKER_TREND_POINT_COUNT = 12;
 
 interface OverviewTrendRow {
   date: string;
-  negotiating: number;
   in_progress: number;
   closing: number;
 }
 
 /**
- * 按状态事件还原每个抽样点的三态计数。
+ * 按状态事件还原每个抽样点的未结束项目数。
  *
  * 口径（真实数据，不估算）：
  * - 项目在时刻 T 的状态 = `at <= T` 的最后一条事件的 `to_status`；
  * - T 之前没有事件时，取 T 之后第一条事件的 `from_status`；
  * - 没有任何事件时取 `projects.status`；
  * - 项目 `created_at > T` 时在该点不计入；
- * - 候选项目为成员可见的全部项目（含现已结束的），只按各点还原出的状态计三态，
+ * - 候选项目为成员可见的全部项目（含现已结束的），只统计各点尚未结束的项目，
  *   否则近 3 月内已结束的项目会从历史点消失，导致历史偏低、增量偏高；
  * - T 取 Asia/Shanghai 当天的次日 00:00（即当地 24:00）。
  *
@@ -842,13 +888,13 @@ async function getOverviewTrend(
                 WHEN v.created_at > ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai') THEN NULL
                 ELSE COALESCE(
                   (SELECT e.to_status
-                   FROM project_status_events e
+                   FROM project_lifecycle_events e
                    WHERE e.tenant_id = $1 AND e.project_id = v.id
                      AND e.at <= ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
                    ORDER BY e.at DESC, e.id DESC
                    LIMIT 1),
                   (SELECT e.from_status
-                   FROM project_status_events e
+                   FROM project_lifecycle_events e
                    WHERE e.tenant_id = $1 AND e.project_id = v.id
                      AND e.at > ((b.d + 1)::timestamp AT TIME ZONE 'Asia/Shanghai')
                    ORDER BY e.at ASC, e.id ASC
@@ -860,7 +906,6 @@ async function getOverviewTrend(
        CROSS JOIN visible v
      )
      SELECT to_char(b.d, 'YYYY-MM-DD') AS date,
-            COUNT(*) FILTER (WHERE s.status = 'negotiating')::int AS negotiating,
             COUNT(*) FILTER (WHERE s.status = 'in_progress')::int AS in_progress,
             COUNT(*) FILTER (WHERE s.status = 'closing')::int AS closing
      FROM bounds b
@@ -872,16 +917,14 @@ async function getOverviewTrend(
 
   const points: CompanyOverviewTrendPoint[] = result.rows.map((row) => ({
     date: row.date,
-    negotiating: row.negotiating,
     inProgress: row.in_progress,
     closing: row.closing,
-    total: row.negotiating + row.in_progress + row.closing,
+    total: row.in_progress + row.closing,
   }));
   // 「近 3 月」 = 第 12 点 − 第 9 点（即今天与 3 个月前同日的差）。
   const recent = points[points.length - 4];
   const last = points[points.length - 1];
   const delta: CompanyOverviewTrendDelta = {
-    negotiating: (last?.negotiating ?? 0) - (recent?.negotiating ?? 0),
     inProgress: (last?.inProgress ?? 0) - (recent?.inProgress ?? 0),
     closing: (last?.closing ?? 0) - (recent?.closing ?? 0),
     total: (last?.total ?? 0) - (recent?.total ?? 0),
@@ -928,7 +971,7 @@ async function getOverviewLiveMetrics(
             COUNT(*) FILTER (WHERE status IN (1, 2))::int AS handled,
             COUNT(*) FILTER (WHERE status = 0)::int AS pending
      FROM project_events
-     WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+     WHERE NOT ledger_void AND tenant_id = $1 AND project_id = ANY($2::uuid[])
      GROUP BY project_id`,
     [scope.tenantId, projectIds],
   );
@@ -961,11 +1004,16 @@ async function getOverviewWorkerMetrics(
        SELECT unnest($3::date[]) AS d
      )
      SELECT w.project_id, to_char(b.d, 'YYYY-MM-DD') AS date, COUNT(*)::int AS count
-     FROM construction_workers w
+     FROM (
+       SELECT project_id, COALESCE(entry_time, (created_at AT TIME ZONE 'Asia/Shanghai')::date) AS entry_time,
+              screen_time
+       FROM construction_workers WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+       UNION ALL
+       SELECT project_id, entered_on, left_on
+       FROM worker_project_periods WHERE tenant_id = $1 AND project_id = ANY($2::uuid[])
+     ) w
      CROSS JOIN bounds b
-     WHERE w.tenant_id = $1
-       AND w.project_id = ANY($2::uuid[])
-       AND COALESCE(w.entry_time, (w.created_at AT TIME ZONE 'Asia/Shanghai')::date) <= b.d
+     WHERE w.entry_time <= b.d
        AND (w.screen_time IS NULL OR w.screen_time > b.d)
      GROUP BY w.project_id, b.d
      ORDER BY w.project_id, b.d`,
@@ -989,30 +1037,161 @@ async function getOverviewWorkerMetrics(
   return workerMetrics;
 }
 
+const OVERVIEW_CONTRACT = `
+  CASE WHEN trim(prof.provisional_sum) ~ '^0*[0-9]{1,12}([.][0-9]{1,2})?$'
+       THEN trim(prof.provisional_sum)::numeric(14,2) END`;
+
+function overviewFilters(scope: TenantScope, query: CompanyOverviewQuery, visibility: ProjectListVisibility) {
+  const visibilityParams = [scope.tenantId, isCompanyAdminVisibility(visibility), visibility.userId] as const;
+  const name = query.q?.trim();
+  const filterParams = [...visibilityParams, name ? escapeLikePattern(name) : null, query.status ?? null];
+  let filteredWhere = `${OVERVIEW_VISIBLE_WHERE}
+       AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
+       AND ($5::text IS NULL OR p.status = $5)`;
+  switch (query.attention) {
+    case 'contract_missing':
+      filteredWhere += ` AND (${OVERVIEW_CONTRACT}) IS NULL`;
+      break;
+    case 'progress_missing':
+      filteredWhere += ' AND p.supervision_fee_progress IS NULL';
+      break;
+    case 'over_contract':
+      filteredWhere += ` AND p.supervision_fee_progress > (${OVERVIEW_CONTRACT})`;
+      break;
+  }
+  return { visibilityParams, filterParams, filteredWhere };
+}
+
+const OVERVIEW_STAFF_FROM = `
+  FROM project_members pm
+  JOIN tenant_members tm ON tm.tenant_id=pm.tenant_id AND tm.id=pm.tenant_member_id
+  JOIN users u ON u.id=tm.user_id
+  WHERE pm.tenant_id=$1 AND pm.project_id IN (SELECT id FROM visible)
+    AND tm.kind='staff' AND tm.is_active AND tm.deleted_at IS NULL AND pm.is_active AND u.is_active`;
+
+interface StaffPerformanceRow {
+  memberId: string;
+  displayName: string;
+  projects: {
+    projectId: string;
+    name: string;
+    position: ProjectPosition;
+    daily: number;
+    weekly: number;
+    monthly: number;
+    periodic: number;
+    submitted: number;
+    returned: number;
+  }[];
+}
+
+/** 按人分页，再取该页人员在所有匹配项目中的工作量。未提交的草稿不计入。 */
+export async function getCompanyStaffPerformance(
+  db: Db,
+  scope: TenantScope,
+  query: CompanyOverviewQuery & { member?: string; from?: string; to?: string },
+  visibility: ProjectListVisibility,
+) {
+  const { filterParams, filteredWhere } = overviewFilters(scope, query, visibility);
+  const result = await db.query<{ total: number; items: StaffPerformanceRow[] }>(
+    `WITH visible AS (
+       SELECT p.id, p.name FROM projects p
+       LEFT JOIN project_profiles prof ON prof.tenant_id = p.tenant_id AND prof.project_id = p.id
+       ${filteredWhere}
+     ), staff AS (
+       SELECT tm.id AS member_id, u.id AS user_id, u.display_name, pm.project_id, pm.position
+       ${OVERVIEW_STAFF_FROM}
+         AND ($6::text IS NULL OR u.display_name ILIKE '%' || $6 || '%' ESCAPE '\\')
+     ), people AS (
+       SELECT DISTINCT member_id, display_name FROM staff
+     ), paged AS (
+       SELECT * FROM people ORDER BY display_name, member_id LIMIT $9 OFFSET $10
+     ), assignments AS (
+       SELECT s.* FROM staff s JOIN paged USING (member_id)
+     ), work AS (
+       SELECT a.member_id, a.project_id, 'daily' AS kind, d.status
+       FROM assignments a JOIN daily_records d
+         ON d.tenant_id=$1 AND d.project_id=a.project_id AND d.created_by_user_id=a.user_id
+       WHERE d.status NOT IN ('draft','voided') AND ($7::date IS NULL OR d.record_date >= $7)
+         AND ($8::date IS NULL OR d.record_date <= $8)
+       UNION ALL
+       SELECT a.member_id, a.project_id, 'weekly', w.status
+       FROM assignments a JOIN weekly_reports w
+         ON w.tenant_id=$1 AND w.project_id=a.project_id AND w.created_by_user_id=a.user_id
+       WHERE w.status <> 'draft' AND ($7::date IS NULL OR w.period_end >= $7)
+         AND ($8::date IS NULL OR w.period_start <= $8)
+       UNION ALL
+       SELECT a.member_id, a.project_id, CASE WHEN m.periodic_fields IS NULL THEN 'monthly' ELSE 'periodic' END, m.status
+       FROM assignments a JOIN monthly_reports m
+         ON m.tenant_id=$1 AND m.project_id=a.project_id AND m.created_by_user_id=a.user_id
+       WHERE m.status <> 'draft' AND ($7::date IS NULL OR m.period_end >= $7)
+         AND ($8::date IS NULL OR m.period_start <= $8)
+     ), breakdown AS (
+       SELECT a.member_id, a.project_id AS "projectId", v.name, a.position,
+              count(*) FILTER (WHERE w.kind='daily')::int AS daily,
+              count(*) FILTER (WHERE w.kind='weekly')::int AS weekly,
+              count(*) FILTER (WHERE w.kind='monthly')::int AS monthly,
+              count(*) FILTER (WHERE w.kind='periodic')::int AS periodic,
+              count(*) FILTER (WHERE w.status='submitted')::int AS submitted,
+              count(*) FILTER (WHERE w.status='returned')::int AS returned
+       FROM assignments a JOIN visible v ON v.id = a.project_id
+       LEFT JOIN work w USING (member_id, project_id)
+       GROUP BY a.member_id, a.project_id, v.name, a.position
+     ), details AS (
+       SELECT p.member_id AS "memberId", p.display_name AS "displayName",
+              jsonb_agg(to_jsonb(b) - 'member_id' ORDER BY b.name, b."projectId") AS projects
+       FROM paged p JOIN breakdown b USING (member_id)
+       GROUP BY p.member_id, p.display_name
+     )
+     SELECT (SELECT count(*)::int FROM people) AS total,
+            coalesce(json_agg(details ORDER BY "displayName", "memberId"), '[]') AS items
+     FROM details`,
+    [...filterParams, query.member ? escapeLikePattern(query.member) : null,
+      query.from ?? null, query.to ?? null, query.pageSize, (query.page - 1) * query.pageSize],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('人员履职查询未返回结果');
+  return { ...row, page: query.page, pageSize: query.pageSize };
+}
+
+/** 由公司处理结束申请。 */
+export async function getCompanyTasks(db: Db, scope: TenantScope, query: CompanyOverviewQuery) {
+  const result = await db.query<{
+    total: number;
+    items: { id: string; name: string; code: string; status: 'closing' }[];
+  }>(
+    `WITH tasks AS (
+       SELECT id, name, code, status, updated_at FROM projects
+       WHERE tenant_id = $1 AND status = 'closing'
+     ), paged AS (
+       SELECT * FROM tasks ORDER BY updated_at, id LIMIT $2 OFFSET $3
+     )
+     SELECT (SELECT count(*)::int FROM tasks) AS total,
+            coalesce(json_agg(json_build_object('id', id, 'name', name, 'code', code, 'status', status)
+                              ORDER BY updated_at, id), '[]') AS items
+     FROM paged`,
+    [scope.tenantId, query.pageSize, (query.page - 1) * query.pageSize],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('公司待办查询未返回结果');
+  return { ...row, page: query.page, pageSize: query.pageSize };
+}
+
 /**
- * 公司首页项目总览：只读聚合本公司商议中 / 进行中 / 结束申请中三类项目。
+ * 公司首页项目总览：只读聚合本公司进行中、结束申请中的项目。
  *
  * 固定查询次数（租户、计数、趋势、当页项目、当页累计产值、当页危大/事件、当页施工人数、筛选总数），
- * 不随页大小产生 N+1：计数与趋势始终统计全部可见的三态项目，
+ * 不随页大小产生 N+1：计数与趋势始终统计全部可见且尚未结束的项目，
  * 不受名称与状态筛选影响；危大/事件/施工人数只批量统计当页项目。
  */
 export async function getCompanyOverview(
   db: Db,
   scope: TenantScope,
   query: CompanyOverviewQuery,
-  visibility: ProjectListVisibility,
+  visibility: ProjectListVisibility & { canViewStaff?: boolean },
   now: Date = new Date(),
 ): Promise<CompanyOverviewResult> {
-  const q =
-    query.q === undefined || query.q.trim().length === 0
-      ? null
-      : escapeLikePattern(query.q.trim());
-  const status = query.status ?? null;
-  const visibilityParams = [
-    scope.tenantId,
-    isCompanyAdminVisibility(visibility),
-    visibility.userId,
-  ] as const;
+  const { visibilityParams, filterParams, filteredWhere } = overviewFilters(scope, query, visibility);
 
   const tenantResult = await db.query<{ id: string; name: string }>(
     `SELECT id, name FROM tenants WHERE id = $1`,
@@ -1025,19 +1204,17 @@ export async function getCompanyOverview(
 
   const countsResult = await db.query<OverviewCountsRow>(
     `SELECT
-       COUNT(*) FILTER (WHERE p.status = 'negotiating')::int AS negotiating,
        COUNT(*) FILTER (WHERE p.status = 'in_progress')::int AS in_progress,
        COUNT(*) FILTER (WHERE p.status = 'closing')::int AS closing
      FROM projects p
      ${OVERVIEW_VISIBLE_WHERE}`,
     [...visibilityParams],
   );
-  const countsRow = countsResult.rows[0] ?? { negotiating: 0, in_progress: 0, closing: 0 };
+  const countsRow = countsResult.rows[0] ?? { in_progress: 0, closing: 0 };
   const counts: CompanyOverviewCounts = {
-    negotiating: countsRow.negotiating,
     inProgress: countsRow.in_progress,
     closing: countsRow.closing,
-    total: countsRow.negotiating + countsRow.in_progress + countsRow.closing,
+    total: countsRow.in_progress + countsRow.closing,
   };
 
   const trend = await getOverviewTrend(db, visibilityParams, now);
@@ -1050,8 +1227,10 @@ export async function getCompanyOverview(
             chief.member_id AS chief_member_id,
             chief.display_name AS chief_display_name,
             COALESCE(parties.party_count, 0)::int AS party_count,
+            records.total AS record_total,
             positions.positions,
             prof.construction_site,
+            prof.provisional_sum, prof.start_time, prof.end_time,
             prof.building_installation_investment,
             p.supervision_fee_progress::text AS supervision_fee_progress
      FROM projects p
@@ -1066,7 +1245,7 @@ export async function getCompanyOverview(
        WHERE pm.tenant_id = p.tenant_id
          AND pm.project_id = p.id
          AND pm.is_active = TRUE
-         AND tm.is_active = TRUE
+         AND tm.kind = 'staff' AND tm.deleted_at IS NULL AND tm.is_active = TRUE
          AND u.is_active = TRUE
      ) mc ON TRUE
      LEFT JOIN LATERAL (
@@ -1079,7 +1258,7 @@ export async function getCompanyOverview(
          AND pm.project_id = p.id
          AND pm.position = 'chief_supervisor'
          AND pm.is_active = TRUE
-         AND tm.is_active = TRUE
+         AND tm.kind = 'staff' AND tm.deleted_at IS NULL AND tm.is_active = TRUE
          AND u.is_active = TRUE
        ORDER BY pm.created_at, pm.id
        LIMIT 1
@@ -1092,12 +1271,27 @@ export async function getCompanyOverview(
          AND pa.deleted_at IS NULL
      ) parties ON TRUE
      LEFT JOIN LATERAL (
+       SELECT COALESCE(sum(person.entries), 0)::int AS total,
+              jsonb_object_agg(person.created_by_user_id, jsonb_build_object(
+                'recordCount', person.entries, 'recordDays', person.days
+              )) FILTER (WHERE $8::boolean AND person.created_by_user_id IS NOT NULL) AS by_person
+       FROM (
+         SELECT d.created_by_user_id, count(*) AS entries, count(DISTINCT d.record_date) AS days
+         FROM daily_records d
+         WHERE d.tenant_id = p.tenant_id AND d.project_id = p.id
+           AND d.status NOT IN ('draft', 'voided')
+         GROUP BY d.created_by_user_id
+       ) person
+     ) records ON TRUE
+     LEFT JOIN LATERAL (
        SELECT json_agg(
-                json_build_object('position', ranked.position, 'displayName', ranked.display_name)
+                jsonb_build_object('position', ranked.position, 'displayName', ranked.display_name)
+                || CASE WHEN $8::boolean THEN COALESCE(records.by_person -> ranked.user_id::text,
+                     '{"recordCount":0,"recordDays":0}'::jsonb) ELSE '{}'::jsonb END
                 ORDER BY ranked.position_order, ranked.display_name, ranked.member_id
               ) AS positions
        FROM (
-         SELECT pm.position, u.display_name, pm.tenant_member_id AS member_id,
+         SELECT pm.position, u.id AS user_id, u.display_name, pm.tenant_member_id AS member_id,
                 CASE pm.position
                   WHEN 'chief_supervisor' THEN 1
                   WHEN 'prof_supervisor' THEN 2
@@ -1112,28 +1306,61 @@ export async function getCompanyOverview(
          WHERE pm.tenant_id = p.tenant_id
            AND pm.project_id = p.id
            AND pm.is_active = TRUE
-           AND tm.is_active = TRUE
+           AND tm.kind = 'staff' AND tm.deleted_at IS NULL AND tm.is_active = TRUE
            AND u.is_active = TRUE
          ORDER BY position_order, u.display_name, pm.tenant_member_id
-         LIMIT 8
+         LIMIT CASE WHEN $8::boolean THEN NULL ELSE 8 END
        ) ranked
      ) positions ON TRUE
-     ${OVERVIEW_VISIBLE_WHERE}
-       AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
-       AND ($5::text IS NULL OR p.status = $5)
+     ${filteredWhere}
      ORDER BY p.created_at, p.id
      LIMIT $6 OFFSET $7`,
-    [...visibilityParams, q, status, query.pageSize, offset],
+    [...filterParams, query.pageSize, offset, isCompanyAdminVisibility(visibility) && visibility.canViewStaff === true],
   );
 
-  const countResult = await db.query<{ total: number }>(
-    `SELECT COUNT(*)::int AS total
-     FROM projects p
-     ${OVERVIEW_VISIBLE_WHERE}
-       AND ($4::text IS NULL OR p.name ILIKE '%' || $4 || '%' ESCAPE '\\')
-       AND ($5::text IS NULL OR p.status = $5)`,
-    [...visibilityParams, q, status],
+  // 汇总先限定当前账号和筛选范围，跨页统计。历史概况可能含自由文本，不能强转或当作零。
+  const logVisibility = archiveVisibilitySql('df', '$7', visibility.kind === 'staff');
+  const summaryResult = await db.query<CompanyOverviewSummary & { total: number }>(
+    `WITH visible AS (
+       SELECT p.id, p.supervision_fee_progress,
+              ${OVERVIEW_CONTRACT} AS contract
+       FROM projects p
+       LEFT JOIN project_profiles prof ON prof.tenant_id=p.tenant_id AND prof.project_id=p.id
+       ${filteredWhere}
+     ), paired AS (
+       SELECT count(*)::int AS n, sum(contract) AS contract, sum(supervision_fee_progress) AS progress
+       FROM visible WHERE contract > 0 AND supervision_fee_progress IS NOT NULL
+     ), logs AS (
+       SELECT df.folder_code FROM document_files df
+       WHERE df.tenant_id = $1 AND df.project_id IN (SELECT id FROM visible)
+         AND df.scope_kind = 'project' AND df.folder_code IN ('f88', 'f89') AND ${logVisibility.sql}
+     )
+     SELECT count(*)::int AS total,
+            (SELECT n FROM paired) AS "pairedCount",
+            (SELECT contract::text FROM paired) AS "pairedContract",
+            (SELECT progress::text FROM paired) AS "pairedProgress",
+            (SELECT round(100 * progress / nullif(contract, 0), 2)::text FROM paired) AS "progressRate",
+            count(*) FILTER (WHERE supervision_fee_progress > contract)::int AS "overCount",
+            sum(contract)::text AS "contractTotal", count(contract)::int AS "contractCount",
+            sum(supervision_fee_progress)::text AS "progressTotal",
+            count(supervision_fee_progress)::int AS "progressCount",
+            (SELECT count(DISTINCT pm.tenant_member_id)::int ${OVERVIEW_STAFF_FROM}) AS "staffCount",
+            (SELECT count(*)::int FROM construction_workers w
+             WHERE w.tenant_id=$1 AND w.project_id IN (SELECT id FROM visible)
+             AND COALESCE(w.entry_time, (w.created_at AT TIME ZONE 'Asia/Shanghai')::date) <= $6::date
+             AND (w.screen_time IS NULL OR w.screen_time > $6::date)) AS "onSiteCount",
+            (SELECT count(*)::int FROM logs WHERE folder_code='f88') AS "supervisionLog",
+            (SELECT count(*)::int FROM logs WHERE folder_code='f89') AS "safetyLog",
+            (SELECT count(*)::int FROM project_events
+             WHERE NOT ledger_void AND tenant_id=$1 AND project_id IN (SELECT id FROM visible) AND status=0) AS "pendingEvents",
+            (SELECT count(*)::int FROM hazard_projects
+             WHERE tenant_id=$1 AND project_id IN (SELECT id FROM visible) AND status=1) AS "activeHazards"
+     FROM visible`,
+    [...filterParams, localDateInUtc8(now), logVisibility.value],
   );
+  const totals = summaryResult.rows[0];
+  if (!totals) throw new Error('项目汇总查询未返回结果');
+  const { total, ...summary } = totals;
 
   const approvedValues = await getProjectApprovedValues(
     db,
@@ -1141,6 +1368,7 @@ export async function getCompanyOverview(
     itemsResult.rows.map((row) => row.id),
   );
   const projectIds = itemsResult.rows.map((row) => row.id);
+  const logs = await getSupervisionLogCounts(db, scope, projectIds, visibility.kind === 'staff');
   const liveMetrics = await getOverviewLiveMetrics(db, scope, projectIds);
   const workerMetrics = await getOverviewWorkerMetrics(db, scope, projectIds, now);
 
@@ -1150,12 +1378,14 @@ export async function getCompanyOverview(
     trend,
     projects: itemsResult.rows.map((row) =>
       toCompanyOverviewProject(row, now, approvedValues, {
+        logs,
         hazards: liveMetrics.hazards,
         events: liveMetrics.events,
         workers: workerMetrics,
       }),
     ),
-    total: countResult.rows[0]?.total ?? 0,
+    total,
+    summary,
     page: query.page,
     pageSize: query.pageSize,
   };
@@ -1189,13 +1419,10 @@ function isProjectCodeConflict(error: unknown): boolean {
   return constraint === undefined || constraint === 'projects_tenant_code_key';
 }
 
-export interface CreateProjectWithChiefInput {
-  readonly code: string;
-  readonly name: string;
-  readonly startDate: string;
-  readonly endDate?: string | null;
+export interface CreateProjectWithChiefInput extends CreateProjectInput {
+  readonly actorUserId: string;
   readonly chiefMemberId?: string | null;
-  readonly costCents?: number | null;
+  readonly staff?: readonly AddProjectStaffInput[];
 }
 
 export interface UpdateProjectWithChiefInput {
@@ -1322,34 +1549,42 @@ async function setChiefInTransaction(
   );
 }
 
-/** 新建项目并在同一事务内指定总监；总监不合法时整体回滚。 */
+/** 新建项目、指定总监和配置普通人员在同一事务内完成。 */
 export async function createProjectWithChief(
   db: Db,
   scope: TenantScope,
   input: CreateProjectWithChiefInput,
 ): Promise<ProjectRecord> {
   return db.transaction(async (tx) => {
-    const project = await createProject(tx, scope, {
-      code: input.code,
-      name: input.name,
-      startDate: input.startDate,
-      endDate: input.endDate ?? null,
-      costCents: input.costCents,
-    });
+    const actor = await findActiveTenantMemberForUser(tx, input.actorUserId, scope.tenantId);
+    if (!actor || !isCompanyAdminVisibility(actor)) {
+      throw new DataError(DATA_ERROR_CODES.permissionDenied, '仅公司管理员可新建项目');
+    }
+    const project = await createProject(tx, scope, input);
     if (input.chiefMemberId !== undefined && input.chiefMemberId !== null) {
       await setChiefInTransaction(tx, scope, project.id, input.chiefMemberId);
+    }
+    for (const member of input.staff ?? []) {
+      try {
+        await addProjectStaffInTransaction(tx, scope, project.id, member);
+      } catch (error) {
+        if (error instanceof DataError && (
+          error.code === DATA_ERROR_CODES.memberNotFound ||
+          error.code === DATA_ERROR_CODES.memberInactive ||
+          error.code === DATA_ERROR_CODES.userNotFound ||
+          error.code === DATA_ERROR_CODES.userInactive ||
+          error.code === DATA_ERROR_CODES.memberKindPositionMismatch
+        )) {
+          throw new DataError(DATA_ERROR_CODES.staffInvalid, '普通人员必须是本公司在职内部员工');
+        }
+        throw error;
+      }
     }
     return project;
   });
 }
 
-export interface CreateProjectWithGeneratedCodeInput {
-  readonly name: string;
-  readonly startDate: string;
-  readonly endDate?: string | null;
-  readonly chiefMemberId?: string | null;
-  readonly costCents?: number | null;
-}
+export type CreateProjectWithGeneratedCodeInput = Omit<CreateProjectWithChiefInput, 'code'>;
 
 /**
  * 生成项目编号并创建项目；编号与租户内已有项目冲突时有限次重试，
@@ -1413,6 +1648,8 @@ export async function updateProjectWithChief(
     const updated = await tx.query<ProjectRow>(
       `UPDATE projects
        SET name = $3, start_date = $4, end_date = $5,
+           price_review_required = price_review_required OR
+             ($6::boolean AND cost IS DISTINCT FROM $7::numeric AND approved_cost IS NOT NULL),
            cost = CASE WHEN $6::boolean THEN $7::numeric ELSE cost END
        WHERE tenant_id = $1 AND id = $2
        RETURNING id, tenant_id, code, name, status, start_date, end_date, created_at, updated_at`,
@@ -1444,19 +1681,7 @@ export async function updateSupervisionFeeProgress(
   value: string | null,
 ): Promise<string | null> {
   return db.transaction(async (tx) => {
-    const locked = await tx.query<{ status: ProjectStatus }>(
-      `SELECT status FROM projects
-       WHERE tenant_id = $1 AND id = $2
-       FOR UPDATE`,
-      [scope.tenantId, projectId],
-    );
-    const row = locked.rows[0];
-    if (row === undefined) {
-      throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
-    }
-    if (row.status === 'closed') {
-      throw new DataError(DATA_ERROR_CODES.projectClosed, '已结束项目不可编辑');
-    }
+    await lockEditableProject(tx, scope, projectId);
 
     const updated = await tx.query<{ supervision_fee_progress: string | null }>(
       `UPDATE projects
@@ -1470,5 +1695,22 @@ export async function updateSupervisionFeeProgress(
       throw new DataError(DATA_ERROR_CODES.projectNotFound, '项目不存在');
     }
     return updatedRow.supervision_fee_progress;
+  });
+}
+
+
+/** 公司总览与项目工程概况共用同一个合同金额。仅更新该列，不覆盖其他工程资料。 */
+export async function updateContractAmount(
+  db: Db, scope: TenantScope, projectId: string, amount: string | null, userId: string,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await lockEditableProject(tx, scope, projectId);
+    await tx.query(
+      `INSERT INTO project_profiles (tenant_id, project_id, provisional_sum, updated_by_user_id)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id, project_id) DO UPDATE SET
+         provisional_sum=EXCLUDED.provisional_sum, updated_by_user_id=EXCLUDED.updated_by_user_id`,
+      [scope.tenantId, projectId, amount, userId],
+    );
   });
 }

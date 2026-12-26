@@ -1,3 +1,4 @@
+import { documentFormatting, type Formatting } from './formatting.ts';
 /**
  * F-37 每日记录仓储。
  *
@@ -14,7 +15,7 @@ import {
   type DailyRecordStatus,
 } from './daily-records-catalog.ts';
 import { resolveHazardSnapshot } from './daily-record-hazard.ts';
-import { syncQualificationPersonnelFromReview } from './qualification-personnel.ts';
+import { preservePersonnelIdCards, syncQualificationPersonnelFromReview } from './qualification-personnel.ts';
 import {
   findNoticeContactForms,
   saveNoticeContactForms,
@@ -34,9 +35,12 @@ import {
   archiveRecordTailAttachments,
   type RecordTailArchiveOptions,
 } from './record-tail-archive.ts';
-import type { DailyRecordRecord, ProjectStatus } from './types.ts';
+import type { DailyRecordRecord as BaseRecord, ProjectStatus } from './types.ts';
+
+export type DailyRecordRecord = Omit<BaseRecord, 'status'> & { readonly status: DailyRecordStatus };
 
 interface DailyRecordRow {
+  readonly formatting?: Formatting;
   id: string;
   tenant_id: string;
   project_id: string;
@@ -59,6 +63,7 @@ interface DailyRecordRow {
 }
 
 interface LockedRecordRow {
+  updated_at: Date;
   id: string;
   status: DailyRecordStatus;
   group_code: string;
@@ -68,7 +73,7 @@ interface LockedRecordRow {
 
 const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, p.name AS project_name,
                               d.group_code, d.sub_type,
-                              d.record_date, d.content, d.summary, d.status,
+                              d.record_date, d.formatting, d.content, d.summary, d.status,
                               d.created_by_user_id, u.display_name AS created_by_name,
                               d.created_at, d.updated_at, d.submitted_at, d.decided_at,
                               d.decided_by_user_id, d.return_reason, d.watermark
@@ -90,6 +95,7 @@ function toDailyRecordRecord(
       : {};
   return {
     id: row.id,
+    ...(row.formatting ? { formatting: row.formatting } : {}),
     tenantId: row.tenant_id,
     projectId: row.project_id,
     projectName: row.project_name,
@@ -143,7 +149,7 @@ function assertWritableProjectStatus(status: ProjectStatus): void {
 }
 
 /** 项目行加锁并校验可写状态；项目不存在或越权由范围条件统一返回 not found。 */
-async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
+export async function lockWritableProject(tx: Db, scope: ProjectScope): Promise<void> {
   const result = await tx.query<{ status: ProjectStatus }>(
     `SELECT status FROM projects
      WHERE tenant_id = $1 AND id = $2
@@ -163,6 +169,7 @@ export interface ListDailyRecordsFilter {
   readonly from?: string;
   readonly to?: string;
   readonly status?: DailyRecordStatus;
+  readonly view?: 'reported' | 'mineReturned';
   readonly page: number;
   readonly pageSize: number;
 }
@@ -203,6 +210,12 @@ export async function listDailyRecords(
     conditions.push(`d.status = $${params.length}`);
   }
 
+  if (filter.view === 'reported') conditions.push("d.status <> 'draft'");
+  if (filter.view === 'mineReturned') {
+    params.push(viewerUserId);
+    conditions.push(`d.status = 'returned' AND d.created_by_user_id = $${params.length}`);
+  }
+
   const where = conditions.join(' AND ');
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total FROM daily_records d WHERE ${where}`,
@@ -223,6 +236,94 @@ export async function listDailyRecords(
     items: result.rows.map((row) => toDailyRecordRecord(row, viewerUserId)),
     total: countResult.rows[0]?.total ?? 0,
   };
+}
+
+type OverviewFilter = Omit<ListDailyRecordsFilter, 'groupCode' | 'view'> & {
+  readonly groupCode?: string;
+  readonly view?: 'reported' | 'mineReturned' | 'mineDraft';
+  readonly q?: string;
+};
+
+interface DailyRecordOverview {
+  items: Pick<DailyRecordRecord, 'id' | 'groupCode' | 'subType' | 'recordDate' | 'status' | 'summary' | 'createdByMe'>[];
+  total: number;
+  byDate: Record<string, number>;
+  byStatus: Partial<Record<DailyRecordStatus, number>>;
+  groupCount: number;
+  typeCount: number;
+}
+
+/** 统计和分页读取同一个快照。状态栏保留切换前的各状态总数，列表与日历跟随当前状态。 */
+export async function dailyRecordOverview(
+  db: Db,
+  scope: ProjectScope,
+  filter: OverviewFilter,
+  viewerUserId: string,
+): Promise<DailyRecordOverview> {
+  const params: unknown[] = [scope.tenantId, scope.projectId, viewerUserId];
+  const conditions = [
+    'd.tenant_id = $1',
+    'd.project_id = $2',
+    "(d.status <> 'draft' OR d.created_by_user_id = $3)",
+  ];
+  if (filter.status !== 'voided') conditions.push("d.status <> 'voided'");
+  if (filter.view === 'reported') conditions.push("d.status <> 'draft'");
+  if (filter.view === 'mineDraft') conditions.push("d.status = 'draft'");
+  if (filter.view === 'mineReturned') conditions.push("d.status = 'returned' AND d.created_by_user_id = $3");
+  if (filter.groupCode !== undefined) {
+    params.push(filter.groupCode);
+    conditions.push(`d.group_code = $${params.length}`);
+  }
+  if (filter.subType !== undefined) {
+    params.push(filter.subType);
+    conditions.push(`d.sub_type = $${params.length}`);
+  }
+  if (filter.from !== undefined) {
+    params.push(filter.from);
+    conditions.push(`d.record_date >= $${params.length}::date`);
+  }
+  if (filter.to !== undefined) {
+    params.push(filter.to);
+    conditions.push(`d.record_date <= $${params.length}::date`);
+  }
+  if (filter.q) {
+    params.push(filter.q);
+    const term = `$${params.length}`;
+    conditions.push(`(strpos(lower(d.summary), lower(${term})) > 0
+      OR strpos(d.record_date::text, ${term}) > 0 OR strpos(d.id::text, lower(${term})) > 0)`);
+  }
+
+  const status = params.push(filter.status ?? null);
+  const limit = params.push(filter.pageSize);
+  const offset = params.push((filter.page - 1) * filter.pageSize);
+  const result = await db.query<DailyRecordOverview>(
+    `WITH visible AS (
+       SELECT d.id, d.group_code, d.sub_type, d.record_date, d.created_at, d.status, d.created_by_user_id
+       FROM daily_records d WHERE ${conditions.join(' AND ')}
+     ), matching AS (
+       SELECT * FROM visible WHERE $${status}::text IS NULL OR status = $${status}
+     ), page AS (
+       SELECT * FROM matching ORDER BY record_date DESC, created_at DESC, id DESC
+       LIMIT $${limit} OFFSET $${offset}
+     ), dates AS (
+       SELECT record_date, count(*) AS n FROM matching GROUP BY record_date
+     ), statuses AS (
+       SELECT status, count(*) AS n FROM visible GROUP BY status
+     )
+     SELECT count(*)::int AS total,
+       count(DISTINCT group_code)::int AS "groupCount",
+       count(DISTINCT (group_code, sub_type))::int AS "typeCount",
+       COALESCE((SELECT jsonb_object_agg(record_date, n) FROM dates), '{}') AS "byDate",
+       COALESCE((SELECT jsonb_object_agg(status, n) FROM statuses), '{}') AS "byStatus",
+       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+         'id', p.id, 'groupCode', p.group_code, 'subType', p.sub_type, 'recordDate', p.record_date,
+         'status', p.status, 'summary', d.summary, 'createdByMe', p.created_by_user_id = $3
+       ) ORDER BY p.record_date DESC, p.created_at DESC, p.id DESC)
+       FROM page p JOIN daily_records d ON d.id = p.id AND d.tenant_id = $1 AND d.project_id = $2), '[]') AS items
+     FROM matching`,
+    params,
+  );
+  return result.rows[0]!;
 }
 
 /** 项目内单条记录；跨项目、跨公司均返回 null（路由统一报 404）。 */
@@ -256,7 +357,44 @@ export async function findDailyRecordById(
   };
 }
 
+// 附件认领仍由原有逻辑核对上传人、项目和槽位。带指定用途的水印照片还须匹配记录类型和危大工程。
+async function checkPhotoPurpose(db: Db, scope: ProjectScope, recordId: string): Promise<void> {
+  const invalid = await db.query(
+    `SELECT 1 FROM record_attachments a
+       JOIN site_photos p ON p.attachment_id=a.id AND p.tenant_id=a.tenant_id AND p.project_id=a.project_id
+       JOIN daily_records d ON d.id=a.daily_record_id AND d.tenant_id=a.tenant_id AND d.project_id=a.project_id
+     WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.daily_record_id=$3 AND a.payment_inactive IS NULL
+       AND (p.category NOT IN ('photo', CASE WHEN d.group_code='material_inspection'
+             THEN d.group_code || '.' || (d.content->>'category') ELSE d.group_code || '.' || d.sub_type END)
+         OR (p.hazard_id IS NOT NULL AND p.hazard_id::text IS DISTINCT FROM d.content->>'hazardId')
+         OR (p.field_code <> '' AND p.field_code IS DISTINCT FROM a.field_code))
+     LIMIT 1`,
+    [scope.tenantId, scope.projectId, recordId],
+  );
+  if (invalid.rows.length) {
+    throw new DataError(DATA_ERROR_CODES.recordAttachmentInvalid, '所选水印照片与记录类型、附件栏或危大工程不匹配');
+  }
+}
+
+export async function findRecordRequest(
+  db: Db,
+  scope: ProjectScope,
+  actorId: string,
+  requestId: string,
+): Promise<{ id: string; hash: string } | null> {
+  const result = await db.query<{ id: string; hash: string }>(
+    `SELECT id, create_request_hash AS hash FROM daily_records
+     WHERE tenant_id = $1 AND project_id = $2 AND created_by_user_id = $3 AND create_request_id = $4`,
+    [scope.tenantId, scope.projectId, actorId, requestId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export class RecordWriteConflict extends Error {}
+
 export interface CreateDailyRecordInput {
+  readonly createRequest?: { readonly id: string; readonly hash: string };
+  readonly formatting?: Formatting;
   readonly groupCode: string;
   readonly subType: string;
   readonly recordDate: string;
@@ -326,6 +464,20 @@ async function archiveSubmittedRecordFormUploads(
   });
 }
 
+export async function validatePaymentContract(db: Db, scope: ProjectScope, content: Readonly<Record<string, unknown>>) {
+  const fileId = content['contractFileId'];
+  if (!fileId) return;
+  const contract = await db.query(
+    `SELECT id FROM document_files WHERE tenant_id=$1 AND project_id=$2 AND id=$3
+       AND scope_kind='project' AND folder_code='f17' AND publication IN ('internal','public')
+       FOR SHARE`,
+    [scope.tenantId, scope.projectId, fileId],
+  );
+  if (!contract.rows.length) {
+    throw new DataError(DATA_ERROR_CODES.recordAttachmentInvalid, '请重新选择本项目合同目录中的内部或公开文件');
+  }
+}
+
 /** 新建记录：「暂存」为 draft，「保存」为 submitted 并写 submitted_at。 */
 export async function createDailyRecord(
   db: Db,
@@ -334,6 +486,19 @@ export async function createDailyRecord(
 ): Promise<DailyRecordRecord> {
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
+    // 复用项目写锁，让并发重发在检查请求号之前等待第一笔事务完成。
+    if (input.createRequest) {
+      const previous = await findRecordRequest(tx, scope, input.createdByUserId, input.createRequest.id);
+      if (previous) {
+        if (previous.hash !== input.createRequest.hash) {
+          throw new RecordWriteConflict('同一请求已经保存了不同内容，请核对原记录');
+        }
+        const record = await findDailyRecordById(tx, scope, previous.id, input.createdByUserId);
+        if (!record) throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
+        return record;
+      }
+    }
+    await validatePaymentContract(tx, scope, input.content);
     const resolved = await resolveHazardSnapshot(tx, scope, input.content);
     const summary = resolved === input.content
       ? input.summary
@@ -341,9 +506,9 @@ export async function createDailyRecord(
     const inserted = await tx.query<{ id: string }>(
       `INSERT INTO daily_records
          (tenant_id, project_id, group_code, sub_type, record_date, content, summary,
-          status, created_by_user_id, submitted_at, watermark)
+          status, created_by_user_id, submitted_at, watermark, formatting, create_request_id, create_request_hash)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9,
-               CASE WHEN $8 = 'submitted' THEN NOW() ELSE NULL END, $10)
+               CASE WHEN $8 = 'submitted' THEN NOW() ELSE NULL END, $10, $11::jsonb, $12, $13)
        RETURNING id`,
       [
         scope.tenantId,
@@ -356,6 +521,9 @@ export async function createDailyRecord(
         input.status,
         input.createdByUserId,
         normalizeWatermark(input.watermark ?? null),
+        documentFormatting(input.formatting, resolved),
+        input.createRequest?.id ?? null,
+        input.createRequest?.hash ?? null,
       ],
     );
     const id = inserted.rows[0]?.id;
@@ -387,6 +555,7 @@ export async function createDailyRecord(
       input.subType,
       input.formUploads,
     );
+    await checkPhotoPurpose(tx, scope, id);
     await archiveSubmittedRecordTail(
       tx,
       scope,
@@ -414,6 +583,8 @@ export async function createDailyRecord(
 }
 
 export interface UpdateDailyRecordInput {
+  readonly expectedUpdatedAt?: string;
+  readonly formatting?: Formatting;
   readonly recordDate: string;
   readonly content: Readonly<Record<string, unknown>>;
   readonly summary: string;
@@ -449,8 +620,9 @@ export async function updateDailyRecord(
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
 
-    const locked = await tx.query<LockedRecordRow>(
-      `SELECT id, status, group_code, sub_type, created_by_user_id
+    const locked = await tx.query<LockedRecordRow & { personnel: unknown }>(
+      `SELECT id, status, group_code, sub_type, created_by_user_id, updated_at,
+              content->'personnel' AS personnel
        FROM daily_records
        WHERE tenant_id = $1 AND project_id = $2 AND id = $3
        FOR UPDATE`,
@@ -460,7 +632,7 @@ export async function updateDailyRecord(
     if (current === undefined) {
       throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
     }
-    if (current.status === 'approved') {
+    if (current.status === 'approved' || current.status === 'voided') {
       throw new DataError(DATA_ERROR_CODES.recordLocked, '记录已审批通过，不能修改');
     }
     if (
@@ -480,8 +652,15 @@ export async function updateDailyRecord(
       throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权修改该记录');
     }
 
+    if (input.expectedUpdatedAt !== undefined && current.updated_at.getTime() !== Date.parse(input.expectedUpdatedAt)) {
+      throw new RecordWriteConflict('记录已在其他端更新，请核对最新内容后再保存');
+    }
+
     const nextStatus: DailyRecordStatus = input.action === 'submit' ? 'submitted' : 'draft';
-    const resolved = await resolveHazardSnapshot(tx, scope, input.content);
+    await validatePaymentContract(tx, scope, input.content);
+    const resolved = current.group_code === 'review' && current.sub_type === 'personnel_qualification'
+      ? preservePersonnelIdCards(current.personnel, input.content)
+      : await resolveHazardSnapshot(tx, scope, input.content);
     const summary = resolved === input.content
       ? input.summary
       : buildDailyRecordSummary(current.group_code, current.sub_type, resolved);
@@ -489,6 +668,7 @@ export async function updateDailyRecord(
       `UPDATE daily_records
        SET record_date = $4,
            content = $5::jsonb,
+           formatting = $9::jsonb,
            summary = $6,
            status = $7,
            -- $8 是更新前状态：submitted 再保存保留原提交时间；
@@ -509,6 +689,7 @@ export async function updateDailyRecord(
         summary,
         nextStatus,
         current.status,
+        documentFormatting(input.formatting, resolved),
       ],
     );
     if (updated.rowCount !== 1) {
@@ -553,6 +734,7 @@ export async function updateDailyRecord(
       current.sub_type,
       input.formUploads,
     );
+    await checkPhotoPurpose(tx, scope, recordId);
     await archiveSubmittedRecordTail(
       tx,
       scope,

@@ -82,11 +82,11 @@ export function PlatformTenantOptionsNotice({
   readonly onRetry: () => void
 }) {
   if (state === "loading") {
-    return <p className="text-xs text-muted-foreground">所属公司候选加载中…</p>
+    return <p className="ly-footnote text-muted-foreground">所属公司候选加载中…</p>
   }
   if (state === "error") {
     return (
-      <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+      <p role="alert" className="flex flex-wrap items-center gap-2 ly-footnote text-destructive">
         所属公司候选加载失败，新建单位前请重试。
         <Button type="button" variant="outline" size="sm" onClick={onRetry}>
           重试

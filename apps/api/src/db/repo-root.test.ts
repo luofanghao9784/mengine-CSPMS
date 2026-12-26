@@ -33,7 +33,7 @@ describe('resolveCredentialsForbiddenRoot（部署 release 布局）', () => {
 
   it('/opt/jianli/shared 类路径在 release 根外允许', () => {
     prepareReleaseLayout();
-    const sharedDir = path.join(os.tmpdir(), 'mengine-opt-jianli-shared-r2');
+    const sharedDir = path.join(fs.realpathSync.native(os.tmpdir()), 'mengine-opt-jianli-shared-r2');
     fs.mkdirSync(sharedDir, { recursive: true });
     const creds = path.join(sharedDir, 'owner-creds.txt');
     expect(assertCredentialsFileOutsideRepo(creds, INSTALL_ROOT)).toBe(creds);

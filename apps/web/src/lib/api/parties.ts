@@ -47,6 +47,7 @@ export interface PartyListItem {
   readonly projectCount: number
   /** 施工人数（F-97-3）：后端按本租户花名册行数返回，零人为 0。 */
   readonly workerCount: number
+  readonly onSiteCount?: number
 }
 
 export interface PartyListResponse {
@@ -82,6 +83,7 @@ export interface PartyWritePayload {
 
 /** 首联系人开户输入：联系电话必填；施工不提交访问位。 */
 export interface PartyFirstContactPayload {
+  readonly initialPassword?: string
   readonly name: string
   readonly phone: string
   readonly projectIds?: readonly string[]

@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -129,9 +130,9 @@ describe("F-56 工作联系单 / 通知单表单", () => {
 
     expect(within(contact).getByText("是否生成工作联系单:")).toBeInTheDocument()
     expect(within(contact).queryByLabelText("处理时间")).not.toBeInTheDocument()
-    expect(within(contact).getByRole("radio", { name: "否" })).toHaveAttribute("aria-checked", "true")
+    expect(within(contact).getByRole("switch", { name: "是否生成工作联系单:" })).toHaveAttribute("aria-checked", "false")
 
-    await user.click(within(contact).getByRole("radio", { name: "是" }))
+    await user.click(within(contact).getByRole("switch", { name: "是否生成工作联系单:" }))
     fireEvent.change(within(contact).getByLabelText("处理时间"), { target: { value: "2026-03-05" } })
     fireEvent.change(within(contact).getByLabelText("发文对象"), { target: { value: CONTACT.recipient } })
     fireEvent.change(within(contact).getByLabelText("抄送单位"), { target: { value: "演示抄送单位（测试）" } })
@@ -166,15 +167,15 @@ describe("F-56 工作联系单 / 通知单表单", () => {
       />,
     )
     await openAdd(user)
-    await user.click(within(region("通知单")).getByRole("radio", { name: "是" }))
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(within(region("通知单")).getByRole("switch", { name: "是否生成通知单:" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("通知单：请选择合法的处理时间")
     expect(harness.create).not.toHaveBeenCalled()
 
     fireEvent.change(within(region("通知单")).getByLabelText("处理时间"), {
       target: { value: "2026-03-06" },
     })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("通知单：请填写事由")
     expect(harness.create).not.toHaveBeenCalled()
   })
@@ -193,22 +194,22 @@ describe("F-56 工作联系单 / 通知单表单", () => {
     await openAdd(user)
 
     const notice = region("通知单")
-    await user.click(within(notice).getByRole("radio", { name: "是" }))
+    await user.click(within(notice).getByRole("switch", { name: "是否生成通知单:" }))
     fireEvent.change(within(notice).getByLabelText("处理时间"), { target: { value: NOTICE.processingTime } })
     fireEvent.change(within(notice).getByLabelText("发文对象"), { target: { value: NOTICE.recipient } })
     fireEvent.change(within(notice).getByLabelText("抄送单位"), { target: { value: NOTICE.cc } })
     fireEvent.change(within(notice).getByLabelText("事由"), { target: { value: NOTICE.reason } })
     fireEvent.change(within(notice).getByLabelText("内容"), { target: { value: NOTICE.content } })
-    await user.click(within(notice).getAllByRole("radio", { name: "是" })[1]!)
+    await user.click(within(notice).getByRole("switch", { name: "是否归档" }))
     await user.click(within(notice).getByRole("checkbox", { name: "质量" }))
 
     const contact = region("工作联系单")
-    await user.click(within(contact).getByRole("radio", { name: "是" }))
+    await user.click(within(contact).getByRole("switch", { name: "是否生成工作联系单:" }))
     fireEvent.change(within(contact).getByLabelText("处理时间"), { target: { value: CONTACT.processingTime } })
     fireEvent.change(within(contact).getByLabelText("事由"), { target: { value: CONTACT.reason } })
     await user.click(within(contact).getByRole("checkbox", { name: "安全" }))
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -253,7 +254,7 @@ describe("F-56 记录只读详情与编辑回显", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
 
     const notice = await screen.findByRole("region", { name: "通知单" })
     expect(within(notice).getByText("演示通知事由（测试）")).toBeInTheDocument()
@@ -281,7 +282,7 @@ describe("F-56 记录只读详情与编辑回显", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "查看" }))
+    await user.click(openActions().getByRole("button", { name: "查看" }))
     expect(await screen.findByRole("dialog", { name: "查看记录" })).toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "工作联系单" })).not.toBeInTheDocument()
     expect(screen.queryByRole("region", { name: "通知单" })).not.toBeInTheDocument()
@@ -303,14 +304,14 @@ describe("F-56 记录只读详情与编辑回显", () => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
     expect(harness.get).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     await screen.findByRole("dialog", { name: "编辑记录" })
     await waitFor(() => {
       expect(harness.get).toHaveBeenCalledWith("demo-pid-001", "r-1")
     })
 
     const notice = region("通知单")
-    expect(within(notice).getAllByRole("radio", { name: "是" })[0]).toHaveAttribute(
+    expect(within(notice).getByRole("switch", { name: "是否生成通知单:" })).toHaveAttribute(
       "aria-checked",
       "true",
     )
@@ -318,7 +319,7 @@ describe("F-56 记录只读详情与编辑回显", () => {
     expect(within(notice).getByLabelText("事由")).toHaveValue(NOTICE.reason)
 
     fireEvent.change(within(notice).getByLabelText("事由"), { target: { value: "演示修改后的事由（测试）" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
     })
@@ -352,12 +353,12 @@ describe("F-56 记录只读详情与编辑回显", () => {
     await waitFor(() => {
       expect(screen.getByText("天气良好（测试）")).toBeInTheDocument()
     })
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     await screen.findByRole("dialog", { name: "编辑记录" })
 
     const notice = region("通知单")
     expect(within(notice).getByText("已审批")).toBeInTheDocument()
-    expect(within(notice).getAllByRole("radio", { name: "是" })[0]).toHaveAttribute(
+    expect(within(notice).getByRole("switch", { name: "是否生成通知单:" })).toHaveAttribute(
       "aria-disabled",
       "true",
     )
@@ -369,7 +370,7 @@ describe("F-56 记录只读详情与编辑回显", () => {
     const contact = region("工作联系单")
     expect(within(contact).queryByText("已审批")).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.update).toHaveBeenCalledTimes(1)
     })

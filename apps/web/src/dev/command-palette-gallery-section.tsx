@@ -28,8 +28,8 @@ export function CommandPaletteGallerySection() {
   return (
     <div id="cmdk" className="grid gap-5">
       <section className="rounded-xl bg-card p-6 ring-1 ring-foreground/10">
-        <h2 className="text-base font-semibold text-foreground">命令面板（F-09）</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
+        <h2 className="ly-headline font-semibold text-foreground">命令面板（F-09）</h2>
+        <p className="mt-1 ly-footnote text-muted-foreground">
           ⌘K / Ctrl+K 唤起，Esc 关闭；方向键循环选择，回车确认。搜索源与回调均由 props 注入，数据均为假数据。
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -39,11 +39,11 @@ export function CommandPaletteGallerySection() {
             <Kbd className="ml-2">⌘K</Kbd>
           </Button>
           {lastPick ? (
-            <p className="text-xs text-muted-foreground">
+            <p className="ly-footnote text-muted-foreground">
               上次选中：<span className="text-foreground">{lastPick}</span>
             </p>
           ) : (
-            <p className="text-xs text-muted-foreground">尚未选中任何项（演示）</p>
+            <p className="ly-footnote text-muted-foreground">尚未选中任何项（演示）</p>
           )}
         </div>
         <CommandPalette

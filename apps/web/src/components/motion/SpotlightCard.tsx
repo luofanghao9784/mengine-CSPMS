@@ -24,7 +24,7 @@ export interface SpotlightCardProps extends Omit<HTMLAttributes<HTMLDivElement>,
  */
 const SpotlightCard = ({
   children,
-  spotlightColor = "rgba(255, 255, 255, 0.6)",
+  spotlightColor = "color-mix(in srgb, var(--ly-on-dark) 60%, transparent)",
   spotlightSize = 240,
   intensity = 0.15,
   disabled = false,
@@ -113,7 +113,7 @@ const SpotlightCard = ({
       <span
         ref={lightRef}
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-10 rounded-[inherit] opacity-0"
+        className="pointer-events-none absolute inset-0 -z-10 opacity-0"
       />
       {children}
     </div>

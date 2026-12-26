@@ -12,7 +12,6 @@ import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
@@ -20,12 +19,10 @@ import { createDb, type Db } from '../data/db.ts';
 import { findDailyRecordById } from '../data/daily-records.ts';
 import { findProjectById } from '../data/projects.ts';
 import { addProjectMember } from '../data/project-members.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { listRecordFormUploads } from '../data/record-attachments.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { resolveStoragePath } from '../files/storage.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { MIGRATIONS_DIR } from '../db/commands.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
@@ -60,7 +57,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 const PDF = Buffer.from('%PDF-1.4\n演示表单专用上传（测试）', 'utf8');
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const EXE = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
@@ -193,31 +189,6 @@ async function listFiles(dir: string): Promise<string[]> {
   return files;
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-}
-
 async function withApp(
   database: DatabaseSuite,
   suffix: string,
@@ -247,9 +218,9 @@ async function withApp(
     if (adminA === null || adminB === null || chief === null) {
       throw new Error('测试夹具缺少公司成员');
     }
-    await advanceTo(db, tenantAId, fixture.tenantA.projectAId, adminA.id);
-    await advanceTo(db, tenantAId, fixture.tenantA.projectBId, adminA.id);
-    await advanceTo(db, fixture.tenantB.tenantId, fixture.tenantB.projectId, adminB.id);
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectAId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectBId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(fixture.tenantB.tenantId), fixture.tenantB.projectId))?.status).toBe('in_progress');
     await addProjectMember(db, pScope(tenantAId, fixture.tenantA.projectBId), {
       tenantMemberId: chief.id,
       position: 'chief_supervisor',

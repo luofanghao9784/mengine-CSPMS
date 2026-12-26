@@ -3,28 +3,23 @@ import type { CompanyProjectStatus } from "@/lib/api/company-projects"
 export type ProjectStatusTarget = {
   to: CompanyProjectStatus
   label: string
+  effect: string
 }
 
 /**
  * 前端展示用的合法目标：与后端 `project_status_transitions` 转换表保持一致；
  * 真正的校验仍由后端完成，这里只决定按钮显隐。
- *
- * F-89（PC-6）：待审批 → 商议中 / 进行中 改由平台管理员审批（权限点 project.approve
- * 已从公司管理员移除），公司页面对这两态不再显示审批按钮；结束申请/重新启动等
- * 公司侧原有操作保持不变。公司接口若仍被调用，后端按权限点返回 403。
  */
 export const PROJECT_STATUS_TRANSITIONS: Record<
   CompanyProjectStatus,
   readonly ProjectStatusTarget[]
 > = {
-  pending_approval: [],
-  negotiating: [],
-  in_progress: [{ to: "closing", label: "申请结束" }],
+  in_progress: [{ to: "closing", label: "申请结束", effect: "提交后由公司确认结束或驳回申请。" }],
   closing: [
-    { to: "closed", label: "确认结束" },
-    { to: "in_progress", label: "驳回结束" },
+    { to: "closed", label: "确认结束", effect: "公司将直接办结，项目关闭后不可继续填报。" },
+    { to: "in_progress", label: "驳回结束", effect: "结束申请将被驳回，项目继续进行。" },
   ],
-  closed: [{ to: "pending_approval", label: "重新启动" }],
+  closed: [{ to: "in_progress", label: "重新启动", effect: "项目将恢复为进行中，可继续填报。" }],
 }
 
 export type ProjectFormValues = {

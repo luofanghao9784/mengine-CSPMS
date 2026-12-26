@@ -1,0 +1,149 @@
+@import "../picker.wxss";
+
+.clock-icon,
+.calendar-icon {
+  position: relative;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  color: var(--ly-ink-3);
+}
+.clock-icon {
+  border-radius: 50%;
+}
+.calendar-icon:after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 0;
+  right: 0;
+  border-top: 1px solid currentColor;
+}
+.clock-icon:after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  width: 3px;
+  height: 3px;
+  border-bottom: 1px solid currentColor;
+  border-left: 1px solid currentColor;
+}
+.ly-datepop {
+  border-radius: var(--ly-ios-radius);
+}
+.ly-cal {
+  padding: 12px 12px 6px;
+}
+.ly-cal__head,
+.ly-cal__title,
+.ly-cal__nav {
+  display: flex;
+  align-items: center;
+}
+.ly-cal__head {
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ly-cal__title {
+  gap: 6px;
+  padding: 0 4px;
+  min-height: 36px;
+}
+.ly-cal__nav > .month-step {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.ly-cal .ly-chev { border-color: var(--ly-blue-text); }
+.ly-chev.prev { transform: rotate(-135deg); }
+.ly-chev.down { transform: rotate(135deg); }
+.ly-cal__week,
+.ly-cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.ly-cal__week {
+  height: 24px;
+  color: var(--ly-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 24px;
+  text-align: center;
+}
+.ly-cal__cell,
+.ly-cal__day {
+  display: grid;
+  place-items: center;
+  height: 40px;
+}
+.ly-cal__day {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--ly-radius-pill);
+  font-size: 12px;
+}
+.ly-cal__months {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 4px 0 8px;
+}
+.ly-cal__months .ly-cal__cell,
+.ly-cal__months .ly-cal__day {
+  height: 36px;
+  width: 100%;
+  border-radius: 10px;
+}
+.weekend,
+.outside { color: var(--ly-ink-4); }
+.today { color: var(--ly-blue-text); font-weight: 700; }
+.ly-cal__grid .today:after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.ly-cal__day.picked {
+  background: var(--ly-blue-action);
+  color: var(--ly-on-dark);
+  font-weight: 600;
+  box-shadow: 0 2px 6px -2px rgba(37, 88, 196, 0.55);
+}
+.ly-timepop__head,
+.ly-timepop__cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.ly-timepop__head {
+  padding: 8px 5px 2px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--ly-ink-3);
+  font-weight: 600;
+  text-align: center;
+}
+.ly-timepop__cols .time-column + .time-column {
+  box-shadow: inset 0.5px 0 0 var(--ly-sep);
+}
+.ly-timepop__cols .choice {
+  justify-content: center;
+  margin: 0 5px;
+  padding: 4px 0;
+}
+.ly-timepop__cols .picked {
+  background: var(--ly-blue-soft);
+  color: var(--ly-blue-text);
+  font-weight: 600;
+}
+.ly-listbox .disabled { color: var(--ly-ink-4); }

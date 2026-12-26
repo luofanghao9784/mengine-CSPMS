@@ -57,13 +57,13 @@ export function ChecklistField({
   return (
     <div className="space-y-4" aria-label={label} aria-invalid={invalid}>
       {items.map((item, index) => (
-        <fieldset key={`${id}-${index}`} className="space-y-1.5">
-          <legend className="text-sm leading-snug">
+        <fieldset key={`${id}-${index}`} className="space-y-1">
+          <legend className="ly-body leading-snug">
             {index + 1}. {item.title}
           </legend>
           <RadioGroup
             aria-label={`${index + 1}. ${item.title}`}
-            className="flex flex-wrap gap-x-4 gap-y-2"
+            className="ly-seg choice-segments"
             value={selections[index] ?? ""}
             disabled={readOnly}
             onValueChange={(selected) => {

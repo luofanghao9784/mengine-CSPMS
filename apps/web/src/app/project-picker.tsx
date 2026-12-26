@@ -46,7 +46,7 @@ export function ProjectPicker({
 
   if (projects.length === 0) {
     return (
-      <div className="mx-auto max-w-lg">
+      <div className="w-full">
         <EmptyState
           title="暂无可进入的项目"
           description="当前账号暂无可访问的内容，请联系管理员。"
@@ -56,11 +56,10 @@ export function ProjectPicker({
   }
 
   return (
-    <div className="mx-auto max-w-[640px]">
-      <h2 className="text-xl font-semibold tracking-tight text-foreground">选择项目（演示）</h2>
-      <p className="mt-1 text-[13px] text-muted-foreground">点击进入对应项目工作区。</p>
+    <div className="w-full">
+      <h2 className="sr-only">选择项目</h2>
       {notice !== null && (
-        <p role="status" className="mt-3 text-[13px] leading-5 text-muted-foreground">
+        <p role="status" className="mt-3 ly-body leading-5 text-muted-foreground">
           {notice}
         </p>
       )}
@@ -70,15 +69,14 @@ export function ProjectPicker({
             <Button
               type="button"
               variant="outline"
-              className="h-auto w-full justify-start px-4 py-3 text-left"
+              className="project-choice w-full justify-start text-left"
               aria-busy={pendingProjectId === project.id}
               disabled={pendingProjectId !== null}
               onClick={() => {
                 void enterProject(project.id)
               }}
             >
-              <span className="block text-sm font-medium">{project.name}</span>
-              <span className="mt-0.5 block font-mono text-xs text-muted-foreground">{project.id}</span>
+              <span className="block ly-body font-medium">{project.name}</span>
             </Button>
           </li>
         ))}

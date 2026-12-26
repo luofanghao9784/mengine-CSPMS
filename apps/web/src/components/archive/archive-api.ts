@@ -10,6 +10,8 @@ import type {
   ArchiveFilesParams,
   ArchiveFolderList,
   ArchiveResult,
+  ArchiveRecipient,
+  ArchiveSuggestion,
 } from "./types"
 
 type RequestFn = <T>(
@@ -29,7 +31,8 @@ function archivePath(projectId: string, suffix: string): string {
   return `/projects/${encodeURIComponent(projectId)}/archive/${suffix}`
 }
 
-function filePath(projectId: string, fileId: string, action: string): string {
+function filePath(projectId: string, fileId: string, action: string, received = false): string {
+  if (received) return `/projects/${encodeURIComponent(projectId)}/received-files/${encodeURIComponent(fileId)}/${action}`
   return archivePath(
     projectId,
     `files/${encodeURIComponent(fileId)}/${action}`,
@@ -111,6 +114,24 @@ export function createArchiveApi(options: ArchiveApiOptions = {}): ArchiveApi {
     return `${archivePath(params.projectId, "files")}?${search.toString()}`
   }
 
+  async function postFile<T>(projectId: string, formData: FormData): Promise<ArchiveResult<T>> {
+    try {
+      const token = tokenProvider()
+      if (token === null) return { ok: false, error: { message: "未登录" } }
+      const response = await fetchImpl(buildUrl(archivePath(projectId, "files")), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      })
+      if (!response.ok) {
+        return { ok: false, error: { message: await errorMessage(response) } }
+      }
+      return { ok: true, data: (await response.json()) as T }
+    } catch {
+      return { ok: false, error: { message: "无法连接文件服务，请检查网络后重试" } }
+    }
+  }
+
   return {
     listFolders: async (projectId, signal) =>
       adapt(await request<ArchiveFolderList>(archivePath(projectId, "folders"), { signal })),
@@ -122,22 +143,26 @@ export function createArchiveApi(options: ArchiveApiOptions = {}): ArchiveApi {
         }),
       ),
 
-    upload: async (projectId, formData) => {
-      const token = tokenProvider()
-      if (token === null) return { ok: false, error: { message: "未登录" } }
-      const response = await fetchImpl(buildUrl(archivePath(projectId, "files")), {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: formData,
-      })
-      if (!response.ok) {
-        return { ok: false, error: { message: await errorMessage(response) } }
-      }
-      return { ok: true, data: (await response.json()) as ArchiveFileItem }
+    recipients: async (projectId) =>
+      adapt(await request<{ items: ArchiveRecipient[] }>(archivePath(projectId, "recipients"))),
+
+    changePublication: async (projectId, fileId, publication, sharedPartyIds) =>
+      adapt(await request<ArchiveFileItem>(filePath(projectId, fileId, "publication"), {
+        method: "PATCH",
+        body: { publication, sharedPartyIds },
+      })),
+
+    upload: (projectId, form) => postFile<ArchiveFileItem>(projectId, form),
+
+    analyze: (projectId, file) => {
+      const form = new FormData()
+      form.append("file", file)
+      form.append("analyze", "true")
+      return postFile<ArchiveSuggestion>(projectId, form)
     },
 
-    download: async (projectId, fileId) => {
-      const loaded = await authenticatedFetch(filePath(projectId, fileId, "download"))
+    download: async (projectId, fileId, received) => {
+      const loaded = await authenticatedFetch(filePath(projectId, fileId, "download", received))
       if (loaded.kind === "error") return loaded.result
       if (!loaded.response.ok) {
         return { ok: false, error: { message: await errorMessage(loaded.response) } }
@@ -145,13 +170,15 @@ export function createArchiveApi(options: ArchiveApiOptions = {}): ArchiveApi {
       return { ok: true, blob: await loaded.response.blob() }
     },
 
-    preview: async (projectId, fileId) => {
-      const loaded = await authenticatedFetch(filePath(projectId, fileId, "preview"))
+    preview: async (projectId, fileId, received) => {
+      const loaded = await authenticatedFetch(filePath(projectId, fileId, "preview", received))
       if (loaded.kind === "error") return loaded.result
       if (!loaded.response.ok) {
         return { ok: false, error: { message: await errorMessage(loaded.response) } }
       }
-      return { ok: true, blob: await loaded.response.blob() }
+      const dimensions = loaded.response.headers.get("X-Preview-Size")?.match(/^(\d+)x(\d+)$/)
+      const pageSize = dimensions ? { width: Number(dimensions[1]), height: Number(dimensions[2]) } : undefined
+      return { ok: true, blob: await loaded.response.blob(), pageSize }
     },
 
     batchDownload: async (projectId, fileIds): Promise<ArchiveBatchBlobResult> => {
@@ -185,6 +212,21 @@ export function createArchiveApi(options: ArchiveApiOptions = {}): ArchiveApi {
       return result.ok ? { ok: true, data: null } : { ok: false, error: { message: result.error.message } }
     },
   }
+}
+
+// 历史系统文件的名称中含有内部标识，仅替换旧版固定格式，原文件和关联键不变。
+export function archiveDisplayName(name: string) {
+  // 仅识别旧版系统生成的文件名，保留用户自定义文件名中的数字。
+  return name
+    .replace(/^(.*台账(?:（[^（）_]*）)*(?:_(?:全部期间|(?:起始|\d{4}-\d{2}-\d{2})至(?:今|\d{4}-\d{2}-\d{2})))?_|照片)(\d{13})(?=\.(?:xlsx|jpe?g|png)$|$)/iu,
+      (_, title: string, stamp: string) => {
+        const time = new Date(Number(stamp) + 8 * 3600000).toISOString().slice(0, 19)
+        return title + time.replace("T", " ").replace(":", "时").replace(":", "分") + "秒"
+      })
+    .replace(/^(监理通知单(?:复查记录)?|工作联系单(?:复查记录)?|施工单位整改回复)_(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})_[\da-f]{8}(?:_[\da-f]{8})?(?=\.docx$|$)/iu,
+      "$1_$2-$3-$4 $5时$6分")
+    .replace(/^(危大工程销项记录_\d{4}-\d{2}-\d{2})_[\da-f]{8}(?=\.docx$|$)/iu, "$1")
+    .replace(/^现场照片-[\da-f]{8}-(\d+)(?=\.jpg$|$)/iu, "现场照片 第$1张")
 }
 
 export const defaultArchiveApi = createArchiveApi()

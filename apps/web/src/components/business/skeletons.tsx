@@ -1,9 +1,4 @@
-import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Card,
-  CardContent,
-  CardHeader,
-} from "@/components/ui/card"
+import { Loader, Panel, Skeleton as LanyunSkeleton } from "@lanyun/ui"
 import { cn } from "cn"
 
 type TableSkeletonProps = {
@@ -28,12 +23,10 @@ function TableSkeleton({
       {Array.from({ length: rows }, (_, row) => (
         <div key={row} className={cn("flex items-center gap-6 px-4", rowClassName)}>
           {columnWidths.map((width, column) => (
-            <Skeleton
+            <LanyunSkeleton
               key={column}
-              className="h-3.5 rounded"
-              style={{
-                width: column === lastColumn ? `${Math.max(24, width - row * 18)}px` : `${width}px`,
-              }}
+              height={14}
+              width={column === lastColumn ? Math.max(24, width - row * 18) : width}
             />
           ))}
         </div>
@@ -42,36 +35,15 @@ function TableSkeleton({
   )
 }
 
-type CardGridSkeletonProps = {
-  /** 卡片数量，默认 3。 */
-  cards?: number
-  className?: string
-}
-
-/** 卡片网格骨架：公司首页等项目卡片的加载占位。 */
-function CardGridSkeleton({ cards = 3, className }: CardGridSkeletonProps) {
-  return (
-    <div
-      data-slot="card-grid-skeleton"
-      aria-busy="true"
-      className={cn("grid gap-4 lg:grid-cols-2 2xl:grid-cols-3", className)}
-    >
-      {Array.from({ length: cards }, (_, index) => (
-        <Card key={index} className="min-h-80">
-          <CardHeader>
-            <Skeleton className="h-5 w-40" />
-            <Skeleton className="h-3 w-24" />
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <Skeleton className="h-3 w-full" />
-            <Skeleton className="h-3 w-5/6" />
-            <Skeleton className="h-20 w-full" />
-          </CardContent>
-        </Card>
-      ))}
+/** 首次进入看板时保留卡片标题，尚未确定页面内容时只显示加载标志。 */
+function DashboardLoading({ title }: { title?: string }) {
+  const indicator = (
+    <div aria-busy="true" className="grid min-h-52 place-items-center">
+      <Loader />
     </div>
   )
+  return title ? <Panel title={title}>{indicator}</Panel> : indicator
 }
 
-export { TableSkeleton, CardGridSkeleton }
-export type { TableSkeletonProps, CardGridSkeletonProps }
+export { TableSkeleton, DashboardLoading }
+export type { TableSkeletonProps }

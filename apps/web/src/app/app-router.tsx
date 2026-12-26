@@ -1,59 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { LoginPage, type LoginSubmitPayload } from "@/components/auth/login-page"
 import { ForcedPasswordChangePage } from "@/components/auth/forced-password-change-page"
-import { ApprovalsPage } from "@/components/approvals/approvals-page"
 import type { ApprovalsApi } from "@/components/approvals/types"
-import { ArchivePage } from "@/components/archive/archive-page"
 import type { ArchiveApi } from "@/components/archive/types"
-import { SearchPage } from "@/components/search/search-page"
-import { DailyRecordsPage } from "@/components/daily-records/daily-records-page"
 import type { DailyRecordsApi } from "@/components/daily-records/types"
-import { EventsPage } from "@/components/events/events-page"
 import type { EventsApi } from "@/components/events/types"
-import { HazardsPage } from "@/components/hazards/hazards-page"
 import type { HazardsApi } from "@/components/hazards/types"
-import { LedgerPage } from "@/components/ledgers/ledger-page"
 import type { LedgersApi } from "@/components/ledgers/types"
-import { KnowledgePage } from "@/components/knowledge/knowledge-page"
-import { PartiesPage } from "@/components/company/parties-page"
-import { PlatformKnowledgePage } from "@/components/platform/platform-knowledge-page"
-import { PlatformAuthorityPage } from "@/components/platform/platform-authority-pages"
-import {
-  PlatformContractorPage,
-  PlatformOwnerPage,
-} from "@/components/platform/platform-owner-contractor-pages"
 import { PlatformPlaceholderPage } from "@/components/platform/platform-placeholder-page"
-import { PlatformTenantAccountsPage } from "@/components/platform/platform-tenant-accounts-page"
-import { PlatformUsersPage } from "@/components/platform/platform-users-page"
 import type { PlatformUsersApi } from "@/components/platform/platform-users-api"
-import {
-  PlatformProjectQueuePage,
-  PlatformProjectsPage,
-} from "@/components/platform/platform-project-approvals-page"
-import {
-  PlatformPriceStatsPage,
-  type PlatformPriceStatsApi,
-} from "@/components/platform/platform-price-stats-page"
-import {
-  PlatformUserStatsPage,
-  type PlatformUserStatsApi,
-} from "@/components/platform/platform-user-stats-page"
-import { ProjectHomePage } from "@/components/project-home/project-home-page"
+import type { PlatformPriceStatsApi } from "@/components/platform/platform-price-stats-page"
+import type { PlatformUserStatsApi } from "@/components/platform/platform-user-stats-page"
+import { ProjectWeatherProvider } from "@/components/project-home/project-weather"
+import { ProjectTaskBell, ProjectTasksProvider } from "@/components/project-home/project-tasks"
 import type { ProjectHomeApi } from "@/components/project-home/types"
 import type { NavAccessCheck } from "@/components/shell/nav-config"
 import { AppShell } from "@/components/shell"
-import { TableSkeleton } from "@/components/business/skeletons"
+import { DashboardLoading } from "@/components/business/skeletons"
 import { EmptyState } from "@/components/business/empty-state"
-import { CompanyOverviewPage } from "@/components/company/company-overview-page"
+import { PlatformAlerts } from "@/components/platform/platform-alerts"
+import { CompanyTaskBell } from "@/components/company/company-task-bell"
 import type { CompanyOverviewPageApi } from "@/components/company/company-overview-page"
-import { CompanyProjectsPage } from "@/components/company/company-projects-page"
-import { CompanyMembersPage } from "@/components/company-members/company-members-page"
 import type { CompanyMembersApi } from "@/components/company-members/types"
-import { WorkersPage } from "@/components/workers/workers-page"
-import { MonthlyReportsPage } from "@/components/monthly-reports/monthly-reports-page"
 import type { MonthlyReportsApi } from "@/components/monthly-reports/types"
-import { WeeklyReportsPage } from "@/components/weekly-reports/weekly-reports-page"
 import type { WeeklyReportsApi } from "@/components/weekly-reports/types"
 import { navigateTo, normalizePath, usePathname } from "@/components/shell/shell-state"
 import { ApiError, NetworkError } from "@/lib/api/errors"
@@ -69,8 +39,9 @@ import { anonymousAccessSource, type AccessSource } from "./access-source"
 import { ForbiddenPage, NotFoundPage } from "./error-pages"
 import { formatLoginErrorMessage } from "./login-errors"
 import { buildLoginPathWithReturnTo, readReturnToFromSearch } from "./return-to"
-import { buildProjectNav, COMPANY_NAV_CONFIG, PLATFORM_NAV_CONFIG } from "./nav"
-import { PLATFORM_PAGES } from "./page-config"
+import { buildProjectNav, COMPANY_NAV_CONFIG, buildPlatformNav } from "./nav"
+import { canViewPlatform, platformRoles } from "./platform-roles"
+import { ORGANIZATION_SECTIONS, PLATFORM_PAGES } from "./page-config"
 import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
@@ -79,7 +50,95 @@ import { firstReadableProjectPath } from "./project-navigation"
 import { isProtectedRoute, matchRoute, projectRootId, type RouteMatch } from "./routes"
 import { useWorkspaceChromeParts } from "./workspace-chrome"
 import { WorkspaceCommandHost } from "./workspace-command-host"
-import { projectsForTenant } from "./workspace-data"
+import { canCreateCompanyProject, projectsForTenant } from "./workspace-data"
+
+// 路由先校验权限，再加载对应页面。加载时保留外壳与当前导航。
+const ApprovalsPage = lazy(async () => ({
+  default: (await import("@/components/approvals/approvals-page")).ApprovalsPage,
+}))
+const ArchivePage = lazy(async () => ({
+  default: (await import("@/components/archive/archive-page")).ArchivePage,
+}))
+const SearchPage = lazy(async () => ({
+  default: (await import("@/components/search/search-page")).SearchPage,
+}))
+const DailyRecordsPage = lazy(async () => ({
+  default: (await import("@/components/daily-records/daily-records-page")).DailyRecordsPage,
+}))
+const EventsPage = lazy(async () => ({
+  default: (await import("@/components/events/events-page")).EventsPage,
+}))
+const HazardsPage = lazy(async () => ({
+  default: (await import("@/components/hazards/hazards-page")).HazardsPage,
+}))
+const LedgerPage = lazy(async () => ({
+  default: (await import("@/components/ledgers/ledger-page")).LedgerPage,
+}))
+const KnowledgePage = lazy(async () => ({
+  default: (await import("@/components/knowledge/knowledge-page")).KnowledgePage,
+}))
+const ProjectHomePage = lazy(async () => ({
+  default: (await import("@/components/project-home/project-home-page")).ProjectHomePage,
+}))
+const MonthlyReportsPage = lazy(async () => ({
+  default: (await import("@/components/monthly-reports/monthly-reports-page")).MonthlyReportsPage,
+}))
+const WeeklyReportsPage = lazy(async () => ({
+  default: (await import("@/components/weekly-reports/weekly-reports-page")).WeeklyReportsPage,
+}))
+
+const PartiesPage = lazy(async () => ({
+  default: (await import("@/components/company/parties-page")).PartiesPage,
+}))
+const CompanyOverviewPage = lazy(async () => ({
+  default: (await import("@/components/company/company-overview-page")).CompanyOverviewPage,
+}))
+const CompanyProjectsPage = lazy(async () => ({
+  default: (await import("@/components/company/company-projects-page")).CompanyProjectsPage,
+}))
+const CompanyMembersPage = lazy(async () => ({
+  default: (await import("@/components/company-members/company-members-page")).CompanyMembersPage,
+}))
+const WorkersPage = lazy(async () => ({
+  default: (await import("@/components/workers/workers-page")).WorkersPage,
+}))
+
+const PlatformSystemPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-system-page")).PlatformSystemPage,
+}))
+const PlatformOverviewPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-overview-page")).PlatformOverviewPage,
+}))
+const PlatformOrganization = lazy(async () => ({
+  default: (await import("@/components/platform/platform-organization")).PlatformOrganization,
+}))
+const PlatformKnowledgePage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-knowledge-page")).PlatformKnowledgePage,
+}))
+const PlatformAuthorityPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-authority-pages")).PlatformAuthorityPage,
+}))
+const PlatformContractorPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-owner-contractor-pages")).PlatformContractorPage,
+}))
+const PlatformOwnerPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-owner-contractor-pages")).PlatformOwnerPage,
+}))
+const PlatformTenantAccountsPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-tenant-accounts-page")).PlatformTenantAccountsPage,
+}))
+const PlatformUsersPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-users-page")).PlatformUsersPage,
+}))
+const PlatformProjectsPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-project-approvals-page")).PlatformProjectsPage,
+}))
+const PlatformPriceStatsPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-price-stats-page")).PlatformPriceStatsPage,
+}))
+const PlatformUserStatsPage = lazy(async () => ({
+  default: (await import("@/components/platform/platform-user-stats-page")).PlatformUserStatsPage,
+}))
 
 export interface AppRouterProps {
   accessSource?: AccessSource
@@ -209,6 +268,10 @@ function resolveRedirect(
     return null
   }
 
+  if (match.kind === "platform" && match.section === "home/users" && accessSource.isPlatformAdmin
+    && !canViewPlatform(accessSource.platformRole, match.section)) {
+    return { to: accessSource.landingPath, replace: true }
+  }
   if (match.kind === "root") {
     const landing = normalizePath(accessSource.landingPath)
     return normalized === landing ? null : { to: landing, replace: true }
@@ -227,14 +290,6 @@ function shellKeyForPath(pathname: string): string {
   const project = pathname.match(/^\/projects\/([^/]+)/u)
   if (project) return `project:${project[1]}`
   return "none"
-}
-
-function RouteBusySkeleton() {
-  return (
-    <div className="p-6" aria-busy="true">
-      <TableSkeleton rows={4} columnWidths={[120, 200, 160, 80]} />
-    </div>
-  )
 }
 
 export function AppRouter({
@@ -258,6 +313,7 @@ export function AppRouter({
 }: AppRouterProps) {
   const pathname = usePathname(initialPathname)
   const match = useMemo(() => matchRoute(pathname), [pathname])
+  const routeFallback = <DashboardLoading />
 
   const workspaceMode: "company" | "project" | "projects-list" | "none" =
     match.kind === "company"
@@ -267,7 +323,9 @@ export function AppRouter({
         : match.kind === "project"
           ? "project"
           : "none"
-  const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(accessSource, workspaceMode)
+  const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(
+    accessSource, workspaceMode, match.kind === "project" ? match.pid : null,
+  )
   const roleName = useMemo(
     () => resolveRoleDisplayName(accessSource, workspaceMode, match),
     [accessSource, workspaceMode, match],
@@ -368,7 +426,7 @@ export function AppRouter({
 
   if (accessSource.status === "unknown") {
     if (match.kind === "root" || match.kind === "redirect" || isProtectedRoute(match)) {
-      return <RouteBusySkeleton />
+      return routeFallback
     }
   }
 
@@ -380,14 +438,14 @@ export function AppRouter({
   ) {
     const permState = projectRootPermissions
     if (permState === null || permState === "loading") {
-      return <RouteBusySkeleton />
+      return routeFallback
     }
     if (permState === "forbidden") {
       return <ForbiddenPage backPath="/projects" />
     }
     if (projectRootEntry !== null) {
-      // 跳转由 AppRouter 的 effect 统一执行，这里只显示骨架。
-      return <RouteBusySkeleton />
+      // 跳转由 AppRouter 的 effect 统一执行，这里仅显示加载标志。
+      return routeFallback
     }
     return (
       <AppShell
@@ -412,11 +470,11 @@ export function AppRouter({
   }
 
   if (match.kind === "root" || match.kind === "redirect") {
-    return <RouteBusySkeleton />
+    return routeFallback
   }
 
   if (accessSource.status === "anonymous") {
-    return <RouteBusySkeleton />
+    return routeFallback
   }
 
   if (match.kind === "projects-list") {
@@ -445,8 +503,11 @@ export function AppRouter({
     const companyAccess: NavAccessCheck = (req) => accessSource.companyPermissions().has(req)
     return (
       <AppShell
-        key="shell-company"
+        key={`shell-company:${accessSource.workspace?.currentTenantId}:${roleName}`}
         nav={COMPANY_NAV_CONFIG}
+        notifications={companyAccess("company.project.manage")
+          ? <CompanyTaskBell key={accessSource.workspace?.currentTenantId} />
+          : undefined}
         canAccess={companyAccess}
         pageTitle={COMPANY_PAGES[match.section]?.title}
         roleName={roleName}
@@ -455,33 +516,38 @@ export function AppRouter({
         sidebarHeader={sidebarHeader}
         sidebarFooter={sidebarFooter}
       >
-        {renderCompanyPage(match.section, accessSource, companyMembersApi, companyOverviewApi)}
+        <Suspense fallback={routeFallback}>
+          {renderCompanyPage(match.section, accessSource, companyMembersApi, companyOverviewApi)}
+        </Suspense>
       </AppShell>
     )
   }
 
   if (match.kind === "platform") {
-    if (!accessSource.isPlatformAdmin) {
+    const role = accessSource.platformRole
+    if (!accessSource.isPlatformAdmin || !canViewPlatform(role, match.section, match.customerId)) {
       return <ForbiddenPage backPath={accessSource.landingPath} />
     }
     const pageDef = PLATFORM_PAGES[match.section]
-    const pageTitle = pageDef?.title ?? "平台"
+    const organization = ORGANIZATION_SECTIONS.some((item) => item.value === match.section)
+    const legacyPath = organization && !pathname.startsWith("/platform/users") ? pathname : undefined
+    const pageTitle = organization ? "用户与组织" : pageDef?.title ?? "平台"
+    const page = match.section === "system"
+      ? <PlatformSystemPage admin={role === "admin"} />
+      : renderPlatformPage(match.section, pageTitle, platformHomeUsersApi, platformHomePricesApi, platformUsersApi, match.customerId)
     return (
       <AppShell
         key="shell-platform"
-        nav={PLATFORM_NAV_CONFIG}
+        nav={buildPlatformNav(legacyPath, role)}
+        notifications={match.section !== "system" && (role === "admin" || role === "maintenance") && <PlatformAlerts />}
         pageTitle={pageTitle}
-        roleName={roleName}
+        roleName={role ? platformRoles[role] : roleName}
         headerActions={headerActions}
         sidebarFooter={sidebarFooter}
       >
-        {renderPlatformPage(
-          match.section,
-          pageTitle,
-          platformHomeUsersApi,
-          platformHomePricesApi,
-          platformUsersApi,
-        )}
+        <Suspense fallback={routeFallback}>
+          {organization ? <PlatformOrganization section={match.section}>{page}</PlatformOrganization> : page}
+        </Suspense>
       </AppShell>
     )
   }
@@ -489,43 +555,82 @@ export function AppRouter({
   if (match.kind === "project") {
     const permState = accessSource.projectPermissions(match.pid)
     if (permState === "loading") {
-      return <RouteBusySkeleton />
+      return routeFallback
     }
     if (permState === "forbidden") {
       return <ForbiddenPage backPath="/projects" />
     }
-    const projectAccess: NavAccessCheck = (req) => permState.has(req)
     const project = accessSource.projects.find((p) => p.id === match.pid)
     const subtitle = project?.name
+    const initialStatus = accessSource.workspace?.projects.find((item) => item.projectId === match.pid)?.status
+    const renderProject = (projectStatus = initialStatus) => {
+      const projectLocked = projectStatus !== undefined
+        && projectStatus !== "in_progress"
+        && projectStatus !== "closing"
+      const recordsLocked = projectLocked && (match.section === "records" || match.section === "approvals")
+      const pagePermissions = new Set(permState)
+      if (projectLocked) {
+        pagePermissions.delete("project.archive.upload")
+        pagePermissions.delete("project.hazard.manage")
+        pagePermissions.delete("project.event.manage")
+        pagePermissions.delete("project.record.create")
+        pagePermissions.delete("project.record.update_own")
+        pagePermissions.delete("project.record.update_any")
+        pagePermissions.delete("project.approval.decide")
+      }
+      const shell = (
+        <AppShell
+          key={`${shellKeyForPath(pathname)}:${roleName}:${projectLocked}`}
+          nav={buildProjectNav(match.pid)}
+          canAccess={(req) => pagePermissions.has(req)}
+          pageTitle={match.page === "weekly" ? "监理周报" : match.page === "periodic" ? "监理期报" : match.page === "monthly" ? "监理月报" : PROJECT_PAGES[match.section]?.title}
+          roleName={roleName}
+          notifications={permState.has("project.home.view") ? <ProjectTaskBell /> : undefined}
+          headerActions={headerActions}
+          headerSearch={headerSearch}
+          sidebarHeader={sidebarHeader}
+          sidebarFooter={sidebarFooter}
+        >
+          {recordsLocked && permState.has(match.section === "records" ? "project.record.view" : "project.approval.view") ? (
+            <p className="mb-4 rounded-lg bg-muted px-4 py-3 ly-body">
+              当前项目仅可查阅记录。进行中或结束申请中的项目可以填报和审批。
+            </p>
+          ) : null}
+          {/* 读写状态切换时关闭旧操作窗口，重新读取首页等页面的可编辑字段。 */}
+          <Suspense fallback={routeFallback} key={projectLocked ? "readonly" : "editable"}>
+            {renderProjectWorkspacePage(
+              match.section,
+              pagePermissions,
+              match.pid,
+              subtitle,
+              match.page,
+              dailyRecordsApi,
+              weeklyReportsApi,
+              monthlyReportsApi,
+              approvalsApi,
+              hazardsApi,
+              archiveApi,
+              ledgerApi,
+              projectHomeApi,
+              eventsApi,
+            )}
+          </Suspense>
+        </AppShell>
+      )
+      return (
+        <ProjectWeatherProvider
+          projectId={match.pid}
+          enabled={pagePermissions.has("project.record.create")}
+          api={projectHomeApi}
+        >
+          {shell}
+        </ProjectWeatherProvider>
+      )
+    }
     return (
-      <AppShell
-        key={shellKeyForPath(pathname)}
-        nav={buildProjectNav(match.pid)}
-        canAccess={projectAccess}
-        pageTitle={PROJECT_PAGES[match.section]?.title}
-        roleName={roleName}
-        headerActions={headerActions}
-        headerSearch={headerSearch}
-        sidebarHeader={sidebarHeader}
-        sidebarFooter={sidebarFooter}
-      >
-        {renderProjectWorkspacePage(
-          match.section,
-          permState,
-          match.pid,
-          subtitle,
-          match.page,
-          dailyRecordsApi,
-          weeklyReportsApi,
-          monthlyReportsApi,
-          approvalsApi,
-          hazardsApi,
-          archiveApi,
-          ledgerApi,
-          projectHomeApi,
-          eventsApi,
-        )}
-      </AppShell>
+      <ProjectTasksProvider key={match.pid} projectId={match.pid} enabled={permState.has("project.home.view")}>
+        {renderProject}
+      </ProjectTasksProvider>
     )
   }
 
@@ -545,30 +650,25 @@ function renderPlatformPage(
   usersApi?: PlatformUserStatsApi,
   pricesApi?: PlatformPriceStatsApi,
   platformUsersApi?: PlatformUsersApi,
+  customerId?: string,
 ): ReactNode {
   if (section === "home/users") {
+    return <PlatformOverviewPage />
+  }
+  if (section === "users/stats") {
     return <PlatformUserStatsPage api={usersApi} />
   }
   if (section === "home/prices") {
     return <PlatformPriceStatsPage api={pricesApi} />
   }
   if (section === "company/accounts") {
-    return <PlatformTenantAccountsPage />
+    return <PlatformTenantAccountsPage customerId={customerId} />
   }
   if (section === "users") {
     return <PlatformUsersPage api={platformUsersApi} />
   }
   if (section === "knowledge") {
     return <PlatformKnowledgePage />
-  }
-  if (section === "approvals/new-project") {
-    return <PlatformProjectQueuePage queue="new" />
-  }
-  if (section === "approvals/price-negotiation") {
-    return <PlatformProjectQueuePage queue="price" />
-  }
-  if (section === "approvals/project-close") {
-    return <PlatformProjectQueuePage queue="close" />
   }
   if (section === "projects") {
     return <PlatformProjectsPage />
@@ -617,12 +717,19 @@ function renderCompanyPage(
     )
   }
   if (section === "projects") {
-    return <CompanyProjectsPage permissions={perms} />
+    return (
+      <CompanyProjectsPage
+        key={accessSource.workspace?.currentTenantId}
+        permissions={perms}
+        canCreate={canCreateCompanyProject(accessSource.workspace, perms)}
+        workspace={accessSource.workspace}
+      />
+    )
   }
   if (section === "members") {
     return <CompanyMembersPage canManage={perms.has("company.member.manage")} api={companyMembersApi} />
   }
-  if (section === "parties") {
+  if (section === "parties" || section === "authority" || section === "owner" || section === "contractor") {
     const tenantId = accessSource.workspace?.currentTenantId ?? null
     // 参建单位页的项目候选只含当前公司项目：accessSource.projects 是账号在所有公司的
     // 可见项目（映射时已丢 tenantId），直接下发会把别家公司项目名暴露给当前公司表单。
@@ -635,7 +742,8 @@ function renderCompanyPage(
           )
     return (
       <PartiesPage
-        key={tenantId ?? "no-tenant"}
+        key={`${tenantId}-${section}`}
+        companyType={section === "parties" ? undefined : section}
         permissions={perms}
         projects={projects}
       />
@@ -655,7 +763,7 @@ function renderProjectWorkspacePage(
   permissions: Set<string>,
   pid: string,
   subtitle?: string,
-  page?: "weekly" | "monthly",
+  page?: "weekly" | "monthly" | "periodic",
   dailyRecordsApi?: DailyRecordsApi,
   weeklyReportsApi?: WeeklyReportsApi,
   monthlyReportsApi?: MonthlyReportsApi,
@@ -679,7 +787,7 @@ function renderProjectWorkspacePage(
     return <ProjectHomePage projectId={pid} permissions={permissions} api={projectHomeApi} />
   }
   if (section === "approvals") {
-    return <ApprovalsPage projectId={pid} permissions={permissions} api={approvalsApi} />
+    return <ApprovalsPage key={pid} projectId={pid} projectName={subtitle} permissions={permissions} api={approvalsApi} />
   }
   if (section === "hazards") {
     return <HazardsPage projectId={pid} permissions={permissions} api={hazardsApi} />
@@ -690,22 +798,29 @@ function renderProjectWorkspacePage(
   if (section === "records" && page === "weekly") {
     return <WeeklyReportsPage pid={pid} permissions={permissions} api={weeklyReportsApi} />
   }
-  if (section === "records" && page === "monthly") {
-    return <MonthlyReportsPage pid={pid} permissions={permissions} api={monthlyReportsApi} />
+  if (section === "records" && (page === "monthly" || page === "periodic")) {
+    return <MonthlyReportsPage key={page} periodic={page === "periodic"} pid={pid} permissions={permissions} api={monthlyReportsApi} />
   }
   if (section === "records") {
     return (
       <DailyRecordsPage
+        key={pid}
         projectId={pid}
         permissions={permissions}
         api={dailyRecordsApi}
-        weatherApi={projectHomeApi}
         projectName={subtitle}
       />
     )
   }
   if (section === "archive") {
-    return <ArchivePage projectId={pid} permissions={permissions} api={archiveApi} />
+    return (
+      <ArchivePage
+        key={`${pid}-${section}`}
+        projectId={pid}
+        permissions={permissions}
+        api={archiveApi}
+      />
+    )
   }
   if (section === "ledger") {
     return (

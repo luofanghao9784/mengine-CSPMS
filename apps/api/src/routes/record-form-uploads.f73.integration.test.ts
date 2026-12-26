@@ -11,7 +11,6 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { TENANT_PERMISSION_CODES } from '@mengine/shared';
 import { describe, expect, it } from 'vitest';
 
 import { buildApp } from '../app.ts';
@@ -19,11 +18,9 @@ import { createDb, type Db } from '../data/db.ts';
 import { findDailyRecordById } from '../data/daily-records.ts';
 import { findProjectById } from '../data/projects.ts';
 import { addProjectMember } from '../data/project-members.ts';
-import { transitionProjectStatus } from '../data/project-status.ts';
 import { pScope, tScope } from '../data/test-scope.ts';
 import { findActiveTenantMemberForUser } from '../data/tenant-access.ts';
 import { resolveStoragePath } from '../files/storage.ts';
-import type { ProjectStatus } from '../data/types.ts';
 import { dropSchema, withSchema } from '../db/test-database.ts';
 import { type DatabaseSuite, registerDatabaseSuite, runCli } from '../db/test-support.ts';
 import {
@@ -57,7 +54,6 @@ const BASE_ENV: ApiEnv = {
   FILE_BATCH_MAX_BYTES: DEFAULT_FILE_BATCH_MAX_BYTES,
 };
 
-const ALL_TENANT_PERMISSIONS: readonly string[] = [...TENANT_PERMISSION_CODES];
 const PDF = Buffer.from('%PDF-1.4\n演示检查专用上传（测试）', 'utf8');
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
@@ -145,31 +141,6 @@ function multipart(file: { readonly fileName: string; readonly content: Buffer }
   };
 }
 
-async function advanceTo(
-  db: Db,
-  tenantId: string,
-  projectId: string,
-  actorMemberId: string,
-): Promise<void> {
-  const chain: ReadonlyArray<{ readonly from: ProjectStatus; readonly to: ProjectStatus }> = [
-    { from: 'pending_approval', to: 'negotiating' },
-    { from: 'negotiating', to: 'in_progress' },
-  ];
-  for (const step of chain) {
-    const loaded = await findProjectById(db, tScope(tenantId), projectId);
-    if (loaded === null) throw new Error('项目不存在');
-    if (loaded.status === step.from) {
-      await transitionProjectStatus(db, tScope(tenantId), {
-        projectId,
-        toStatus: step.to,
-        actorMemberId,
-        actorPermissions: ALL_TENANT_PERMISSIONS,
-        expectedFromStatus: step.from,
-      });
-    }
-  }
-}
-
 async function withApp(
   database: DatabaseSuite,
   suffix: string,
@@ -199,9 +170,9 @@ async function withApp(
     if (adminA === null || adminB === null || chief === null) {
       throw new Error('测试夹具缺少公司成员');
     }
-    await advanceTo(db, tenantAId, fixture.tenantA.projectAId, adminA.id);
-    await advanceTo(db, tenantAId, fixture.tenantA.projectBId, adminA.id);
-    await advanceTo(db, fixture.tenantB.tenantId, fixture.tenantB.projectId, adminB.id);
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectAId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(tenantAId), fixture.tenantA.projectBId))?.status).toBe('in_progress');
+    expect((await findProjectById(db, tScope(fixture.tenantB.tenantId), fixture.tenantB.projectId))?.status).toBe('in_progress');
     await addProjectMember(db, pScope(tenantAId, fixture.tenantA.projectBId), {
       tenantMemberId: chief.id,
       position: 'chief_supervisor',
@@ -398,7 +369,7 @@ describe('F-73 检查表单专用上传', () => {
       });
     });
 
-    it('验收4：外部检查单字段 10 张 400，提示含标签与上限 9', async () => {
+    it('验收4：外部检查保存 10 张不同图片并逐一回显', async () => {
       await withApp(database, 'limit', async (ctx) => {
         const ids: string[] = [];
         for (let index = 1; index <= 10; index += 1) {
@@ -424,14 +395,10 @@ describe('F-73 检查表单专用上传', () => {
             formUploads: { external_check_record: ids },
           },
         });
-        expect(response.statusCode).toBe(400);
-        expect(response.json<{ code: string; message: string }>()).toMatchObject({
-          code: 'RECORD_ATTACHMENT_LIMIT_EXCEEDED',
-        });
-        const message = response.json<{ message: string }>().message;
-        expect(message).toContain('上传外部检查记录');
-        expect(message).toContain('9');
-        expect(await countRecords(ctx)).toBe(0);
+        expect(response.statusCode).toBe(201);
+        const images = response.json().formUploads.external_check_record;
+        expect(images.map((image: { id: string }) => image.id)).toEqual(ids);
+        expect(await countRecords(ctx)).toBe(1);
       });
     });
 

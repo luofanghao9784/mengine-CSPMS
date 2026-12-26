@@ -6,8 +6,8 @@ import { DEMO_NAV_CONFIG } from "@/components/shell/nav-config"
 function ShellSection({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <section className="rounded-xl bg-card p-6 ring-1 ring-foreground/10">
-      <h2 className="text-base font-semibold text-foreground">{title}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      <h2 className="ly-headline font-semibold text-foreground">{title}</h2>
+      <p className="mt-1 ly-footnote text-muted-foreground">{hint}</p>
       <div className="mt-5">{children}</div>
     </section>
   )
@@ -26,9 +26,9 @@ export function ShellGallerySection() {
     <div id="shell" className="grid gap-5">
       <ShellSection
         title="应用外壳（F-08）"
-        hint="可折叠侧栏（248px / 64px，状态记入 localStorage）、顶栏用户菜单占位、内容区；导航由外部配置注入。"
+        hint="可折叠侧栏（232px / 64px，状态记入 localStorage）、顶栏用户菜单占位、内容区；导航由外部配置注入。"
       >
-        <label className="mb-4 flex w-fit items-center gap-2 text-xs text-muted-foreground">
+        <label className="mb-4 flex w-fit items-center gap-2 ly-footnote text-muted-foreground">
           <input
             type="checkbox"
             checked={allowGated}
@@ -45,7 +45,7 @@ export function ShellGallerySection() {
             title="测试-外壳示例（演示）"
             className="h-full min-h-0"
           >
-            <p className="text-sm text-muted-foreground">
+            <p className="ly-body text-muted-foreground">
               测试-内容区（演示）。宽度小于 lg 时侧栏变成抽屉，用顶栏左侧的按钮打开。
             </p>
           </AppShell>

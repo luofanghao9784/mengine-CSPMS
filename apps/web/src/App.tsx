@@ -1,4 +1,5 @@
-import { useCallback, useMemo } from "react"
+import { WorkbenchLauncher } from "./components/xiaomeng/workbench-launcher"
+import { useCallback } from "react"
 
 import { AppRouter } from "./app/app-router"
 import { persistLoginNotice } from "./app/login-notice"
@@ -26,13 +27,7 @@ function requireLoginRedirect(notification: UnauthorizedNotification): void {
 function AuthenticatedAppRouter() {
   const session = useSession()
 
-  const onLoginSuccess = useCallback((targetPath: string) => {
-    navigateTo(targetPath, { replace: true })
-  }, [])
-
-  const callbacks = useMemo(() => ({ onLoginSuccess }), [onLoginSuccess])
-
-  const accessSource = useSessionAccessSource(callbacks)
+  const accessSource = useSessionAccessSource()
 
   const handleLogout = useCallback(async () => {
     await session.logout()
@@ -47,6 +42,13 @@ function AuthenticatedAppRouter() {
     navigateTo("/login", { replace: true })
   }, [session])
 
+  const me = session.state.status === "authenticated" ? session.state.me : null
+  const accessKey = me && JSON.stringify([
+    me.user.id, me.user.isPlatformAdmin, accessSource.platformRole, session.currentTenant?.tenantId,
+    me.tenants.map((item) => [item.tenantId, item.role, item.isOwner, item.permissions]),
+    me.projects.map((item) => [item.projectId, item.role, item.status, item.via]),
+  ])
+
   const headerActions =
     session.state.status === "authenticated" ? (
       <UserMenu
@@ -57,7 +59,15 @@ function AuthenticatedAppRouter() {
       />
     ) : undefined
 
-  return <AppRouter accessSource={accessSource} headerActions={headerActions} />
+  return (
+    <>
+      <AppRouter accessSource={accessSource} headerActions={headerActions} />
+      {session.state.status === "authenticated" && !accessSource.mustChangePassword &&
+        (!accessSource.platformRole || accessSource.platformRole === "admin") && (
+        <WorkbenchLauncher key={accessKey} />
+      )}
+    </>
+  )
 }
 
 /**

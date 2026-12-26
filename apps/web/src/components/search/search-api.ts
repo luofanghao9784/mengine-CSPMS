@@ -1,3 +1,4 @@
+import { defaultKnowledgeApi } from "@/components/knowledge/knowledge-api"
 import { defaultArchiveApi } from "@/components/archive/archive-api"
 import type { ArchiveApi } from "@/components/archive/types"
 import { apiRequest, type ApiResult } from "@/lib/api/client"
@@ -36,6 +37,7 @@ export function createSearchApi(options: SearchApiOptions = {}): SearchApi {
         page: String(params.page),
         pageSize: String(params.pageSize),
       })
+      if (params.scope) search.set("scope", params.scope)
       return adapt(
         await request<SearchFilesList>(`${searchPath(params.projectId)}?${search.toString()}`, {
           signal: params.signal,
@@ -43,8 +45,10 @@ export function createSearchApi(options: SearchApiOptions = {}): SearchApi {
       )
     },
 
-    download: async (projectId, fileId) => {
-      const result = await archiveApi.download(projectId, fileId)
+    download: async (projectId, fileId, source = "project") => {
+      const result = source === "project"
+        ? await archiveApi.download(projectId, fileId)
+        : await defaultKnowledgeApi.download({ kind: "project", projectId }, fileId)
       return result.ok
         ? { ok: true, blob: result.blob }
         : { ok: false, error: { message: result.error.message } }

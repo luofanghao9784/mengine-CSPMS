@@ -1,0 +1,101 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page dashboard has-dock" style="--inset: {{inset}}px; --recent-rows: {{records && records.reported < 3 ? records.reported : 3}}">
+  <view class="ly-hero" bindtouchstart="hold">
+    <swiper class="slides" current="{{slide}}" circular="{{true}}" autoplay="{{visible && motion && !held && !!summary}}"
+      duration="{{motion ? 300 : 0}}" interval="6000" bindchange="changeSlide" bindanimationfinish="prepareNextCover" aria-label="项目概况和现场进度照片">
+      <swiper-item>
+        <view class="ly-hero__card" role="button" aria-label="查看工程概况" data-page="overview" bindtap="go">
+          <image class="cover" wx:if="{{progressCover}}" src="{{progressCover}}" mode="aspectFill" aria-hidden="true"/>
+          <view wx:if="{{summary}}" class="ly-hero__text">
+            <view class="headline flex"><text>{{summary.elapsed}}</text><view class="ly-chev"/></view>
+            <view wx:if="{{weather.condition}}" class="headline-meta">{{weather.condition}} · {{weather.detail}}</view>
+            <view wx:elif="{{summary.progress[1].width !== null}}" class="headline-meta">形象进度 {{summary.progress[1].value}}</view>
+          </view>
+        </view>
+      </swiper-item>
+      <swiper-item>
+        <view class="ly-hero__card" role="button" data-page="calendar" bindtap="go" aria-label="打开记录日历">
+          <image class="cover" wx:if="{{recordCover}}" src="{{recordCover}}" mode="aspectFill" aria-hidden="true"/>
+          <view wx:if="{{records}}" class="ly-hero__text">
+            <view class="headline flex"><text>本周填报 {{records.total}} 份</text><view class="ly-chev"/></view>
+            <view class="headline-meta">已通过 {{records.approved}} 份 · 待审批 {{records.submitted}} 份</view>
+          </view>
+        </view>
+      </swiper-item>
+      <swiper-item wx:for="{{photos}}" wx:key="id">
+        <view class="ly-hero__card site-photo" role="button" data-index="{{index}}" bindtap="previewPhoto" aria-label="查看现场进度照片大图">
+          <image class="cover" src="{{item.src}}" mode="aspectFill" aria-hidden="true"/>
+          <view class="ly-hero__text">
+            <view class="headline">现场进度照片</view>
+            <view class="headline-meta">查看大图</view>
+          </view>
+        </view>
+      </swiper-item>
+    </swiper>
+    <button wx:if="{{summary && canCreate && slide === 0}}" class="ly-link weather-update" size="mini"
+      disabled="{{weatherBusy}}" catchtap="updateWeather" hover-class="pressed">{{weatherBusy && weatherManual ? '更新中…' : '更新天气'}}</button>
+    <view wx:if="{{summary}}" class="ly-hero__dots" aria-hidden="true">
+      <view class="dot {{slide === 0 ? 'on' : ''}}"/><view class="dot {{slide === 1 ? 'on' : ''}}"/>
+      <view wx:for="{{photos}}" wx:key="id" class="dot {{slide === index + 2 ? 'on' : ''}}"/>
+    </view>
+  </view>
+  <view class="ly-hero__bar" style="padding-right: {{capsule}}px">
+    <view wx:if="{{project}}" class="hero-project grow flex" hover-class="pressed" role="button" bindtap="go" data-page="account" aria-label="{{project}}，切换项目">
+      <image class="logo" src="/assets/brand-white.png" aria-hidden="true"/>
+      <view class="grow">
+        <view class="project"><text class="project-name">{{project}}</text><view class="down"/></view>
+        <view class="caption">{{me.title}} · {{me.unit}}</view>
+      </view>
+    </view>
+  </view>
+  <view class="ly-hero__space"/>
+  <template wx:if="{{loading}}" is="loading"/>
+  <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:summary ? '更新失败，当前显示上次数据' : '首页加载失败',detail:error,action:'retry'}}"/>
+
+  <view wx:if="{{records}}" class="ly-group ly-focus">
+    <view class="flex ly-pad">
+      <view class="grow flex today" role="button" data-page="records" data-view="reported" bindtap="go" hover-class="pressed" aria-label="查看今日填报的 {{records.today}} 份记录">
+        <image class="focus-icon" src="/assets/{{theme}}/file.png" aria-hidden="true"/>
+        <view class="grow">
+          <view class="focus-title">每日记录</view>
+          <view class="ly-sub">今日已填报 {{records.today}} 份</view>
+        </view>
+      </view>
+      <button wx:if="{{canCreate}}" class="ly-btn add" data-page="groups" bindtap="go"><image src="/assets/{{theme}}/line-plus.png"/>新增记录</button>
+    </view>
+    <view class="ly-entries separator">
+      <view wx:for="{{shortcuts}}" wx:key="page" class="entry" hover-class="pressed" data-page="{{item.page}}" hover-stay-time="80" bindtap="go" role="button">
+        <image src="/assets/{{theme}}/{{item.icon}}.png" aria-hidden="true"/>{{item.label}}
+      </view>
+    </view>
+  </view>
+
+  <view wx:if="{{tasks.length || recent.length}}" class="ly-cells">
+    <view wx:if="{{tasks.length}}" class="ly-heading">我的待办</view>
+    <view wx:for="{{tasks}}" wx:key="title" class="ly-cell" data-page="{{item.page}}" data-view="{{item.view}}" data-stage="{{item.stage}}"
+      role="button" bindtap="go" hover-class="pressed" hover-stay-time="80">
+      <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png" aria-hidden="true"/>
+      <view class="ly-cell__main">
+        <text class="grow ly-cell__title">{{item.title}}</text>
+        <text class="ly-cell__value">{{item.value}}</text><view class="ly-chev"/>
+      </view>
+    </view>
+
+    <view wx:if="{{recent.length}}" class="ly-heading {{tasks.length ? 'separator' : ''}}">最近填报</view>
+    <view wx:for="{{recent}}" wx:key="id" class="ly-cell" data-page="record" data-id="{{item.id}}"
+      role="button" bindtap="go" hover-class="pressed" hover-stay-time="80">
+      <image class="ly-glyph" src="/assets/{{theme}}/{{item.icon}}.png" aria-hidden="true"/>
+      <view class="ly-cell__main">
+        <view class="grow">
+          <view class="ly-cell__title">{{item.title}}</view>
+          <view wx:if="{{item.subtitle}}" class="ly-sub">{{item.subtitle}}</view>
+        </view>
+        <text class="ly-cell__value {{item.tone}}">{{item.value}}</text><view class="ly-chev"/>
+      </view>
+    </view>
+  </view>
+  <template wx:if="{{taskError}}" is="notice" data="{{tone:'amber',title:'部分待办未更新',action:'retry'}}"/>
+  <template wx:if="{{recentError}}" is="notice" data="{{tone:'amber',title:'最近填报未更新',action:'retry'}}"/>
+  <template wx:if="{{photoError}}" is="notice" data="{{tone:'amber',title:'部分现场照片未加载',detail:photoError,action:'retry'}}"/>
+</view>
+<ly-feedback id="feedback"/>

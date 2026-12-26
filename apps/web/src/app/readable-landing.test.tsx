@@ -77,8 +77,7 @@ function demoProjectHomeApi(getHome = vi.fn(async () => {
     updateProgressRatio: notExpected,
     listWeather: notExpected,
     getTodayWeather: notExpected,
-    createWeather: notExpected,
-    updateWeather: notExpected,
+    refreshWeather: notExpected,
     uploadPhoto: notExpected,
     loadPhoto: notExpected,
   }
@@ -95,8 +94,7 @@ function silentProjectHomeApi() {
     updateProgressRatio: pending,
     listWeather: pending,
     getTodayWeather: pending,
-    createWeather: pending,
-    updateWeather: pending,
+    refreshWeather: pending,
     uploadPhoto: pending,
     loadPhoto: pending,
   }
@@ -454,9 +452,9 @@ describe("空项目与既有账号行为", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe(`/projects/${PID}/home`)
     })
-    expect(await screen.findByRole("link", { name: "项目首页" })).toBeInTheDocument()
+    expect(await screen.findByRole("link", { name: "首页" })).toBeInTheDocument()
     expect(within(rail()).getAllByRole("link")).toHaveLength(1)
-    expect(within(rail()).getByRole("link", { name: "项目首页" })).toBeInTheDocument()
+    expect(within(rail()).getByRole("link", { name: "首页" })).toBeInTheDocument()
   })
 
   it("有首页权的员工账号：选择器仍进首页（行为不变）", async () => {

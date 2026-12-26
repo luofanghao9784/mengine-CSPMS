@@ -33,6 +33,7 @@ function buildListPath(params: DailyRecordsListParams): string {
   if (params.subType !== undefined && params.subType.length > 0) search.set("subType", params.subType)
   if (params.from !== undefined && params.from.length > 0) search.set("from", params.from)
   if (params.to !== undefined && params.to.length > 0) search.set("to", params.to)
+  if (params.view !== undefined) search.set("view", params.view)
   if (params.status !== undefined) search.set("status", params.status)
   return `${recordsPath(params.projectId)}?${search.toString()}`
 }
@@ -116,6 +117,10 @@ async function uploadAttachment(
 }
 
 /** 真实接口适配器；组件用例通过 props 注入假实现，不发请求。 */
+export function previewRecordAttachment(projectId: string, attachmentId: string) {
+  return fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(attachmentId)}/preview`))
+}
+
 export function createDailyRecordsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
 ): DailyRecordsApi {
@@ -167,8 +172,7 @@ export function createDailyRecordsApi(
         ? { ok: true, data: null }
         : { ok: false, error: { message: result.error.message } }
     },
-    previewRecordAttachment: async (projectId, imageId) =>
-      fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(imageId)}/preview`)),
+    previewRecordAttachment,
     downloadRecordAttachment: async (projectId, attachmentId) =>
       fetchBlob(recordAttachmentsPath(projectId, `/${encodeURIComponent(attachmentId)}/download`)),
   }

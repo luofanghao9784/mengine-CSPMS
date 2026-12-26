@@ -1,5 +1,8 @@
+import { ActionMenu } from "@/components/business/action-menu"
+import { List, ListHead, ListRow, Toolbar } from "@lanyun/ui"
+import { BatchBar } from "@/components/list"
 import { useEffect, useRef, useState } from "react"
-import { Plus, Trash2 } from "lucide-react"
+import { Plus } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { PartyAccountDialog, type PartyAccountDialogMode } from "@/components/company/party-account-dialog"
@@ -14,14 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import type { ApiError } from "@/lib/api/errors"
 import {
   deletePartyContact,
@@ -280,49 +275,47 @@ export function PartyAccountList({
       aria-label={`${partyName} 的联系人账号`}
       className="space-y-3 rounded-xl border border-input bg-muted/30 p-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">联系人账号</h3>
-          <p className="text-xs text-muted-foreground">
-            联系电话即登录号；一次性口令只在开通/重置当次显示。
-          </p>
-        </div>
-        {canManage ? (
+      <Toolbar
+        actions={canManage ? (
           <Button size="sm" variant="outline" onClick={() => openDialog("create", null)}>
             <Plus className="size-3.5" aria-hidden="true" />
             新增联系人
           </Button>
         ) : null}
-      </div>
+      >
+        <div>
+          <h3 className="ly-body-strong font-semibold text-foreground">联系人账号</h3>
+          <p className="ly-footnote text-muted-foreground">
+            联系电话即登录号；一次性口令只在开通/重置当次显示。
+          </p>
+        </div>
+      </Toolbar>
 
       {reloadError !== undefined ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="ly-footnote text-destructive">
           联系人账号刷新失败：{reloadError}
         </p>
       ) : null}
 
       {accounts.length === 0 ? (
-        <p className="text-sm text-muted-foreground">未开户</p>
+        <p className="ly-body text-muted-foreground">未开户</p>
       ) : null}
 
       {accounts.length > 0 ? (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {canManage ? <TableHead className="w-10">选择</TableHead> : null}
-              <TableHead>姓名</TableHead>
-              <TableHead>联系电话</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>项目数</TableHead>
-              <TableHead>访问位</TableHead>
-              {canManage ? <TableHead>操作</TableHead> : null}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
+        <List
+          className="cspms-data"
+          label="联系人账号"
+          columns={canManage ? "44px 1fr 86px 1fr 60px 118px 64px" : "1fr 86px 1fr 60px 118px"}
+          minWidth={canManage ? 686 : 548}
+        >
+          <ListHead columns={(canManage
+            ? ["选择", "姓名", "状态", "访问权限", "项目数", "联系电话", "操作"]
+            : ["姓名", "状态", "访问权限", "项目数", "联系电话"]
+          ).map((label) => ({ key: label, label, align: label === "项目数" ? "end" : "start" }))} />
             {accounts.map((account) => (
-              <TableRow key={account.memberId}>
+              <ListRow key={account.memberId} selected={selected.has(account.memberId)}>
                 {canManage ? (
-                  <TableCell>
+                  <div role="cell">
                     <Checkbox
                       aria-label={`选择联系人 ${account.name}`}
                       checked={selected.has(account.memberId)}
@@ -330,28 +323,28 @@ export function PartyAccountList({
                         toggleSelected(account.memberId, checked === true)
                       }
                     />
-                  </TableCell>
+                  </div>
                 ) : null}
-                <TableCell className="font-medium">{account.name}</TableCell>
-                <TableCell>{account.phoneMasked ?? "—"}</TableCell>
-                <TableCell>
+                <div role="cell" className="font-medium">{account.name}</div>
+                <div role="cell">
                   <StatusTag status={account.isActive ? "启用" : "停用"} />
-                </TableCell>
-                <TableCell>{String(account.projectIds.length)}</TableCell>
-                <TableCell>{partyAccessText(account.partyAccess)}</TableCell>
+                </div>
+                <div role="cell">{partyAccessText(account.partyAccess)}</div>
+                <div role="cell" className="ly-num ly-r">{String(account.projectIds.length)}</div>
+                <div role="cell" className="ly-num">{account.phoneMasked ?? "—"}</div>
                 {canManage ? (
-                  <TableCell>
-                    <div className="flex flex-wrap items-center gap-1">
+                  <div role="cell">
+                    <ActionMenu>
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
+                        size="xs"
                         onClick={() => openDialog("edit", account)}
                       >
                         编辑
                       </Button>
                       <Button
-                        variant="ghost"
-                        size="sm"
+                        variant="outline"
+                        size="xs"
                         onClick={() => {
                           setConfirmError(undefined)
                           setConfirmTarget({ kind: "toggle", account })
@@ -361,8 +354,8 @@ export function PartyAccountList({
                       </Button>
                       {canResetPassword ? (
                         <Button
-                          variant="ghost"
-                          size="sm"
+                          variant="outline"
+                          size="xs"
                           onClick={() => {
                             setConfirmError(undefined)
                             setConfirmTarget({ kind: "reset", account })
@@ -372,50 +365,42 @@ export function PartyAccountList({
                         </Button>
                       ) : null}
                       <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive"
+                        variant="outline"
+                        size="xs"
                         onClick={() => {
                           setConfirmError(undefined)
                           setConfirmTarget({ kind: "delete", account })
                         }}
                       >
-                        删除
+                        <span className="text-destructive">删除</span>
                       </Button>
-                    </div>
-                  </TableCell>
+                    </ActionMenu>
+                  </div>
                 ) : null}
-              </TableRow>
+              </ListRow>
             ))}
-          </TableBody>
-        </Table>
+          </List>
       ) : null}
 
-      {canManage && accounts.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">
-            {selected.size === 0
-              ? "勾选联系人后可批量删除"
-              : `已选择 ${selected.size} 个联系人，将逐行提交并反馈结果`}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={selected.size === 0}
-            onClick={() => {
-              setBatchResult(null)
-              setBatchOpen(true)
-            }}
-          >
-            <Trash2 className="size-3.5" aria-hidden="true" />
-            删除账号
-          </Button>
-        </div>
-      ) : null}
+      <BatchBar
+        selectedIds={selected}
+        onDeselectAll={() => setSelected(new Set())}
+        actions={[{
+          id: "delete",
+          label: "删除账号",
+          visible: canManage,
+          eligibleCount: selectedAccounts.length,
+          disabledReason: selectedAccounts.length ? undefined : "联系人已变更，请重新选择",
+          onAction: () => {
+            setBatchResult(null)
+            setBatchOpen(true)
+          },
+        }]}
+      />
 
       {legacyContact !== null ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-input px-3 py-2">
-          <div className="text-sm">
+          <div className="ly-body">
             <span className="text-muted-foreground">旧文字联系人：</span>
             <span className="font-medium">{legacyContact.name ?? "—"}</span>
             <span className="ml-2 text-muted-foreground">{legacyContact.phoneMasked ?? "—"}</span>
@@ -459,13 +444,13 @@ export function PartyAccountList({
           }
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>{confirmTitle}</DialogTitle>
             <DialogDescription>{confirmDescription}</DialogDescription>
           </DialogHeader>
           {confirmError !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {confirmError}
             </p>
           ) : null}
@@ -481,13 +466,10 @@ export function PartyAccountList({
               取消
             </Button>
             <Button
-              variant={confirmTarget?.kind === "delete" || confirmTarget?.kind === "toggle" ? "destructive" : "default"}
-              disabled={busy}
+              loading={busy}
               onClick={() => void runConfirm()}
             >
-              {busy
-                ? "提交中…"
-                : confirmTarget?.kind === "reset"
+              {confirmTarget?.kind === "reset"
                   ? "确认重置"
                   : confirmTarget?.kind === "delete"
                     ? "确认删除"
@@ -505,7 +487,7 @@ export function PartyAccountList({
           if (!next && !batchBusy) closeBatch()
         }}
       >
-        <DialogContent showCloseButton={false} className="sm:max-w-md" data-testid="party-account-batch-delete">
+        <DialogContent kind="alert" data-testid="party-account-batch-delete">
           <DialogHeader>
             <DialogTitle>删除账号</DialogTitle>
             <DialogDescription>
@@ -513,14 +495,14 @@ export function PartyAccountList({
             </DialogDescription>
           </DialogHeader>
           {batchResult !== null ? (
-            <div className="space-y-2 text-sm">
+            <div className="space-y-2 ly-body">
               <p className="font-medium">
                 {`批量删除结果：成功 ${batchResult.successCount} 项，失败 ${batchResult.failures.length} 项。`}
               </p>
               {batchResult.failures.length === 0 ? (
-                <p className="text-xs text-muted-foreground">勾选的联系人已全部删除。</p>
+                <p className="ly-footnote text-muted-foreground">勾选的联系人已全部删除。</p>
               ) : (
-                <ul className="space-y-1 text-xs">
+                <ul className="space-y-1 ly-footnote">
                   {batchResult.failures.map((failure) => (
                     <li key={failure.memberId}>
                       <span className="font-medium">{failure.name}</span>
@@ -534,15 +516,15 @@ export function PartyAccountList({
           <DialogFooter>
             {batchResult === null ? (
               <>
-                <Button variant="ghost" disabled={batchBusy} onClick={closeBatch}>
+                <Button variant="outline" disabled={batchBusy} onClick={closeBatch}>
                   取消
                 </Button>
-                <Button
-                  variant="destructive"
+                <Button loading={batchBusy}
+                  variant="default"
                   disabled={batchBusy || selectedAccounts.length === 0}
                   onClick={() => void runBatchDelete()}
                 >
-                  {batchBusy ? "删除中…" : `删除 ${selectedAccounts.length} 项`}
+                  {`删除 ${selectedAccounts.length} 项`}
                 </Button>
               </>
             ) : (

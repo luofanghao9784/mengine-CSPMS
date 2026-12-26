@@ -50,7 +50,7 @@ describe("骨架占位", () => {
 
     const rows = container.querySelectorAll('[data-slot="table-skeleton"] > div')
     expect(rows).toHaveLength(3)
-    const firstRowCells = rows[0]?.querySelectorAll('[data-slot="skeleton"]')
+    const firstRowCells = rows[0]?.querySelectorAll(".ly-skeleton")
     expect(firstRowCells).toHaveLength(3)
     expect(firstRowCells?.[0]).toHaveStyle({ width: "40px" })
   })
@@ -58,7 +58,7 @@ describe("骨架占位", () => {
   it("正向：最后一列宽度逐行递减，但不低于下限 24px", () => {
     const { container } = render(<TableSkeleton rows={2} columnWidths={[120]} />)
 
-    const cells = container.querySelectorAll('[data-slot="skeleton"]')
+    const cells = container.querySelectorAll(".ly-skeleton")
     expect(cells[0]).toHaveStyle({ width: "120px" })
     expect(cells[1]).toHaveStyle({ width: "102px" })
   })
@@ -74,6 +74,6 @@ describe("骨架占位", () => {
 
     const rows = container.querySelectorAll('[data-slot="table-skeleton"] > div')
     expect(rows).toHaveLength(6)
-    expect(rows[0]?.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(8)
+    expect(rows[0]?.querySelectorAll(".ly-skeleton")).toHaveLength(8)
   })
 })

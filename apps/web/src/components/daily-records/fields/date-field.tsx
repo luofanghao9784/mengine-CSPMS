@@ -1,24 +1,25 @@
-import { Input } from "@/components/ui/input"
+import { DateInput } from "@/components/ui/input"
 
 export interface DateFieldProps {
   readonly id: string
   readonly label: string
   readonly value: string
   readonly readOnly: boolean
+  readonly required?: boolean
   readonly invalid?: boolean
   readonly onChange: (value: string) => void
 }
 
-export function DateField({ id, label, value, readOnly, invalid, onChange }: DateFieldProps) {
+export function DateField({ id, label, value, readOnly, required, invalid, onChange }: DateFieldProps) {
   return (
-    <Input
+    <DateInput
       id={id}
       aria-label={label}
-      type="date"
       value={value}
       disabled={readOnly}
+      aria-required={required}
       aria-invalid={invalid}
-      onChange={(event) => onChange(event.target.value)}
+      onValueChange={onChange}
     />
   )
 }

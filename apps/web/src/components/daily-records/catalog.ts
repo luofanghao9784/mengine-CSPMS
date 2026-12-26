@@ -53,7 +53,7 @@ export type {
   RecordUploadFieldDef,
 } from "./catalog-groups/types"
 
-export type DailyRecordStatus = "draft" | "submitted" | "approved" | "returned"
+export type DailyRecordStatus = "draft" | "submitted" | "approved" | "returned" | "voided"
 
 export const RECORD_STATUS_META: Readonly<
   Record<DailyRecordStatus, { readonly label: string; readonly tone: Tone }>
@@ -61,6 +61,7 @@ export const RECORD_STATUS_META: Readonly<
   draft: { label: "暂存", tone: "gray" },
   submitted: { label: "待审批", tone: "sky" },
   approved: { label: "已通过", tone: "emerald" },
+  voided: { label: "已作废", tone: "gray" },
   returned: { label: "已退回", tone: "rose" },
 }
 
@@ -122,6 +123,12 @@ export function recordGroupLabel(groupCode: string): string {
 
 export function isRecordStatus(value: string): value is DailyRecordStatus {
   return Object.hasOwn(RECORD_STATUS_META, value)
+}
+
+export function submissionLabel(status?: DailyRecordStatus): string {
+  if (status === "returned") return "重新提交"
+  if (status === "submitted") return "更新送审"
+  return "提交审批"
 }
 
 export function recordStatusLabel(status: DailyRecordStatus): string {

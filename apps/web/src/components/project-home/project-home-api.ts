@@ -7,7 +7,7 @@ import type {
   ProjectHomeResult,
   ProjectProfile,
   ProjectProfilePayload,
-  WeatherInput,
+  RecordAnalysisData,
   WeatherList,
   WeatherRecord,
   WeatherToday,
@@ -63,6 +63,9 @@ export function createProjectHomeApi(options: ProjectHomeApiOptions = {}): Proje
     getHome: async (projectId, signal) =>
       adapt(await request<ProjectHomeData>(projectPath(projectId, "/home"), { signal })),
 
+    getRecordAnalysis: async (projectId, signal) =>
+      adapt(await request<RecordAnalysisData>(projectPath(projectId, "/home/analysis?group=records"), { signal })),
+
     getProfile: async (projectId) =>
       adapt(await request<ProjectProfile>(projectPath(projectId, "/home/profile"))),
 
@@ -89,26 +92,15 @@ export function createProjectHomeApi(options: ProjectHomeApiOptions = {}): Proje
         ),
       ),
 
-    getTodayWeather: async (projectId) =>
-      adapt(await request<WeatherToday>(projectPath(projectId, "/weather/today"))),
+    getTodayWeather: async (projectId, signal) =>
+      adapt(await request<WeatherToday>(projectPath(projectId, "/weather/today"), { signal })),
 
-    createWeather: async (projectId, input: WeatherInput) =>
-      adapt(
-        await request<WeatherRecord>(projectPath(projectId, "/weather"), {
-          method: "POST",
-          body: input,
-        }),
-      ),
+    refreshWeather: async (projectId, input, signal) =>
+      adapt(await request<{ record: WeatherRecord | null; message?: string }>(
+        projectPath(projectId, "/weather/refresh"), { method: "POST", body: input, signal },
+      )),
 
-    updateWeather: async (projectId, weatherId, input: WeatherInput) =>
-      adapt(
-        await request<WeatherRecord>(
-          projectPath(projectId, `/weather/${encodeURIComponent(weatherId)}`),
-          { method: "PUT", body: input },
-        ),
-      ),
-
-    /** 复用资料域上传接口：目录固定 f21、公开方式「公开」、单文件 jpg。 */
+    /** 复用资料域上传接口：目录固定 f21、公开方式「公开」、单张现场照片。 */
     uploadPhoto: async (projectId, file) => {
       const token = tokenProvider()
       if (token === null) return { ok: false, error: { message: "未登录" } }

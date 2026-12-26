@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -248,10 +249,62 @@ function createApi(
 }
 
 describe("公司项目管理页：双向权限", () => {
+  it("切换器刷新后只在当前公司的数量或状态等信息变化时重查列表", async () => {
+    const items = [PENDING_PROJECT, CLOSED_PROJECT]
+    const api = createApi(items)
+    const permissions = new Set(["company.project.view"])
+    const page = () => {
+      const projects = items.map(({ id, code, name, status }) => ({
+        projectId: id, tenantId: "demo-tenant", code, name, status, via: "member", role: null, position: null,
+      }))
+      return (
+        <CompanyProjectsPage
+          canCreate={false}
+          permissions={permissions}
+          api={api}
+          workspace={{ currentTenantId: "demo-tenant", projects }}
+        />
+      )
+    }
+    const view = render(page())
+    expect(await screen.findByText(CLOSED_PROJECT.name)).toBeInTheDocument()
+    view.rerender(page())
+    expect(api.listCompanyProjects).toHaveBeenCalledTimes(1)
+    items[0] = { ...PENDING_PROJECT, status: "closing" }
+    view.rerender(page())
+    expect(await screen.findByText("结束申请中")).toBeInTheDocument()
+    items.pop()
+    view.rerender(page())
+    await waitFor(() => expect(screen.queryByText(CLOSED_PROJECT.name)).not.toBeInTheDocument())
+    expect(api.listCompanyProjects).toHaveBeenCalledTimes(3)
+  })
+
+  it("不允许新建时，即使保留管理权限也不能从链接打开添加项目", async () => {
+    const api = createApi()
+    const originalUrl = window.location.href
+    try {
+      window.history.replaceState({}, "", "/company/projects?create=1")
+      render(
+        <CompanyProjectsPage
+          canCreate={false}
+          permissions={new Set(["company.project.view", "company.project.manage"])}
+          api={api}
+        />,
+      )
+      expect(await screen.findByText("演示项目-进行中（测试）")).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "添加项目" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("dialog", { name: "添加项目" })).not.toBeInTheDocument()
+      expect(api.createCompanyProject).not.toHaveBeenCalled()
+    } finally {
+      window.history.replaceState({}, "", originalUrl)
+    }
+  })
+
   it("（测试）有 manage/delete 权限的主管理员：显示新建、编辑、状态操作；删除只出现在已结束行", async () => {
     const api = createApi()
     render(
       <CompanyProjectsPage
+        canCreate
         permissions={new Set(["company.project.view", "company.project.manage", "company.project.delete"])}
         api={api}
       />,
@@ -265,8 +318,8 @@ describe("公司项目管理页：双向权限", () => {
     expect(
       screen.queryByText("施工人数待施工人员模块接入后显示实际人数。"),
     ).not.toBeInTheDocument()
-    const inProgressRow = screen.getByText("演示项目-进行中（测试）").closest("tr")
-    const closedRow = screen.getByText("演示项目-已结束（测试）").closest("tr")
+    const inProgressRow = screen.getByText("演示项目-进行中（测试）").closest<HTMLElement>('[role="row"]')
+    const closedRow = screen.getByText("演示项目-已结束（测试）").closest<HTMLElement>('[role="row"]')
     expect(inProgressRow).not.toBeNull()
     expect(closedRow).not.toBeNull()
 
@@ -274,13 +327,18 @@ describe("公司项目管理页：双向权限", () => {
     expect(within(inProgressRow as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
     expect(within(closedRow as HTMLElement).getByRole("cell", { name: "0" })).toBeInTheDocument()
 
-    expect(within(inProgressRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    expect(within(inProgressRow as HTMLElement).getByRole("button", { name: "申请结束" })).toBeInTheDocument()
-    expect(within(inProgressRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(within(inProgressRow as HTMLElement).getByRole("button", { name: "更多操作" }))
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "申请结束" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    await user.keyboard("{Escape}")
 
-    expect(within(closedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
-    expect(within(closedRow as HTMLElement).getByRole("button", { name: "重新启动" })).toBeInTheDocument()
-    expect(within(closedRow as HTMLElement).getByRole("button", { name: "删除" })).toBeInTheDocument()
+    await user.click(within(closedRow as HTMLElement).getByRole("button", { name: "更多操作" }))
+    expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "重新启动" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument()
+    await user.keyboard("{Escape}")
   })
 
   it("无 manage/delete 权限：不显示新建、编辑、状态操作与删除，但列表仍可见", async () => {
@@ -288,7 +346,7 @@ describe("公司项目管理页：双向权限", () => {
       { ...PENDING_PROJECT, canClose: false, canDelete: false },
       { ...CLOSED_PROJECT, canClose: false, canDelete: false },
     ])
-    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+    render(<CompanyProjectsPage canCreate={false} permissions={new Set(["company.project.view"])} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText("演示项目-进行中（测试）")).toBeInTheDocument()
@@ -296,6 +354,7 @@ describe("公司项目管理页：双向权限", () => {
 
     expect(screen.queryByRole("button", { name: "添加项目" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "更多操作" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "申请结束" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "重新启动" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
@@ -311,6 +370,7 @@ describe("公司项目管理页：双向权限", () => {
     ])
     render(
       <CompanyProjectsPage
+        canCreate
         permissions={new Set(["company.project.view", "company.project.manage", "company.project.delete"])}
         api={api}
       />,
@@ -320,15 +380,15 @@ describe("公司项目管理页：双向权限", () => {
       expect(screen.getByText("演示项目-已结束（测试）")).toBeInTheDocument()
     })
 
-    const closedRow = screen.getByText("演示项目-已结束（测试）").closest("tr")
+    const closedRow = screen.getByText("演示项目-已结束（测试）").closest<HTMLElement>('[role="row"]')
     expect(closedRow).not.toBeNull()
-    expect(within(closedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    expect(openActions(within(closedRow as HTMLElement)).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "删除项目" })).not.toBeInTheDocument()
 
     // 即使勾选已结束行，也没有可提交的批量删除入口，接口不会被调用。
     await userEvent
       .setup()
-      .click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
+      .click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.name}` }))
     expect(api.batchDeleteCompanyProjects).not.toHaveBeenCalled()
     expect(api.deleteCompanyProject).not.toHaveBeenCalled()
   })
@@ -344,19 +404,19 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
   it("勾选混合状态时，批量结束只提交 canClose 为 true 的 id，并写明处理/跳过条数", async () => {
     const user = userEvent.setup()
     const api = createApi()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText("演示项目-进行中（测试）")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.id}` }))
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
-    await user.click(screen.getByRole("button", { name: "结束项目" }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.name}` }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.name}` }))
+    await user.click(screen.getByRole("button", { name: "批量申请结束" }))
 
-    const dialog = screen.getByRole("dialog", { name: "确定要结束吗？" })
-    expect(within(dialog).getByText(/将结束 1 个项目，跳过 1 个不可结束项目/u)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole("button", { name: "确认结束" }))
+    const dialog = screen.getByRole("dialog", { name: "批量申请结束项目？" })
+    expect(within(dialog).getByText(/将为 1 个项目申请结束，跳过 1 个不可结束项目/u)).toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "确认申请" }))
 
     await waitFor(() => {
       expect(api.batchCloseCompanyProjects).toHaveBeenCalledWith([PENDING_PROJECT.id])
@@ -367,17 +427,17 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
   it("可结束数为 0 时不发请求，并给出明确提示", async () => {
     const user = userEvent.setup()
     const api = createApi()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText("演示项目-已结束（测试）")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
-    await user.click(screen.getByRole("button", { name: "结束项目" }))
-    const dialog = screen.getByRole("dialog", { name: "确定要结束吗？" })
-    expect(within(dialog).getByText(/将结束 0 个项目，跳过 1 个不可结束项目/u)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole("button", { name: "确认结束" }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.name}` }))
+    const action = screen.getByRole("button", { name: "批量申请结束" })
+    expect(action).toBeDisabled()
+    await user.click(action)
+    expect(screen.queryByRole("dialog", { name: "批量申请结束项目？" })).not.toBeInTheDocument()
 
     expect(
       await screen.findByText("所选项目中没有可结束的项目（仅进行中项目可结束），未提交请求。"),
@@ -388,14 +448,14 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
   it("勾选混合状态时，批量删除只提交 canDelete 为 true 的 id", async () => {
     const user = userEvent.setup()
     const api = createApi()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText("演示项目-已结束（测试）")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.id}` }))
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.id}` }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.name}` }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${CLOSED_PROJECT.name}` }))
     await user.click(screen.getByRole("button", { name: "删除项目" }))
 
     const dialog = screen.getByRole("dialog", { name: "删除所选项目？" })
@@ -411,17 +471,17 @@ describe("公司项目管理页：批量操作按行能力过滤", () => {
   it("可删除数为 0 时不发请求，并给出明确提示", async () => {
     const user = userEvent.setup()
     const api = createApi()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText("演示项目-进行中（测试）")).toBeInTheDocument()
     })
 
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.id}` }))
-    await user.click(screen.getByRole("button", { name: "删除项目" }))
-    const dialog = screen.getByRole("dialog", { name: "删除所选项目？" })
-    expect(within(dialog).getByText(/将删除 0 个项目，跳过 1 个不可删除项目/u)).toBeInTheDocument()
-    await user.click(within(dialog).getByRole("button", { name: "确认删除" }))
+    await user.click(screen.getByRole("checkbox", { name: `选择 ${PENDING_PROJECT.name}` }))
+    const action = screen.getByRole("button", { name: "删除项目" })
+    expect(action).toBeDisabled()
+    await user.click(action)
+    expect(screen.queryByRole("dialog", { name: "删除所选项目？" })).not.toBeInTheDocument()
 
     expect(
       await screen.findByText("所选项目中没有可删除的项目（仅已结束项目可删除），未提交请求。"),
@@ -436,6 +496,7 @@ describe("公司项目管理页：新建表单校验", () => {
     const api = createApi([PENDING_PROJECT])
     render(
       <CompanyProjectsPage
+        canCreate
         permissions={new Set(["company.project.view", "company.project.manage"])}
         api={api}
       />,
@@ -477,12 +538,12 @@ describe("公司项目管理页：普通人员维护", () => {
 
   function renderStaffPage(api: CompanyProjectsApi) {
     const user = userEvent.setup()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
     return user
   }
 
   async function showStaffDialog(user: ReturnType<typeof userEvent.setup>, row: HTMLElement) {
-    await user.click(within(row).getByRole("button", { name: "普通人员" }))
+    await user.click(openActions(within(row)).getByRole("button", { name: "普通人员" }))
     return screen.findByRole("dialog", { name: "普通人员维护" })
   }
 
@@ -491,7 +552,7 @@ describe("公司项目管理页：普通人员维护", () => {
     await waitFor(() => {
       expect(screen.getByText(project.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(project.name).closest("tr")
+    const row = screen.getByText(project.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     const dialog = await showStaffDialog(user, row as HTMLElement)
     await waitFor(() => {
@@ -509,7 +570,7 @@ describe("公司项目管理页：普通人员维护", () => {
 
   async function openProjectStaff(api: CompanyProjectsApi, project: CompanyProject) {
     const user = renderStaffPage(api)
-    const row = (await screen.findByText(project.name)).closest("tr") as HTMLTableRowElement
+    const row = (await screen.findByText(project.name)).closest<HTMLElement>('[role="row"]') as HTMLElement
     const dialog = await showStaffDialog(user, row)
     return { user, dialog }
   }
@@ -590,10 +651,9 @@ describe("公司项目管理页：普通人员维护", () => {
     await changeProfessionalToInspector(user, dialog, api)
 
     // 移出：确认后 DELETE。
-    await user.click(
-      within(dialog).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
-    )
-    const confirm = screen.getByRole("dialog", { name: "确定要删除此人员吗？" })
+    const inspector = within(dialog).getByText(STAFF_INSPECTOR.name).closest("li")!
+    await user.click(openActions(within(inspector)).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }))
+    const confirm = screen.getByRole("dialog", { name: "从本项目移出人员？" })
     await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
     await waitFor(() => {
       expect(api.removeProjectStaffMember).toHaveBeenCalledWith(
@@ -646,7 +706,7 @@ describe("公司项目管理页：普通人员维护", () => {
 
   it("无 company.project.manage 权限：看不到普通人员入口，也不拉取 staff", async () => {
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+    render(<CompanyProjectsPage canCreate={false} permissions={new Set(["company.project.view"])} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -661,16 +721,16 @@ describe("公司项目管理页：普通人员维护", () => {
 
   it("已结束项目不提供普通人员入口，也不发出任何 staff 写请求", async () => {
     const api = createApi([CLOSED_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(CLOSED_PROJECT.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(CLOSED_PROJECT.name).closest("tr")
+    const row = screen.getByText(CLOSED_PROJECT.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
 
     expect(
-      within(row as HTMLElement).queryByRole("button", { name: "普通人员" }),
+      openActions(within(row as HTMLElement)).queryByRole("button", { name: "普通人员" }),
     ).not.toBeInTheDocument()
     expect(api.listProjectStaff).not.toHaveBeenCalled()
     expect(api.addProjectStaffMember).not.toHaveBeenCalled()
@@ -697,7 +757,7 @@ describe("公司项目管理页：普通人员维护", () => {
   }
 
   function memberCountRow(project: CompanyProject) {
-    return screen.getByText(project.name).closest("tr")
+    return screen.getByText(project.name).closest<HTMLElement>('[role="row"]')
   }
 
   it("添加普通人员后，列表重新拉取，关闭弹窗显示增加后的 memberCount", async () => {
@@ -747,15 +807,14 @@ describe("公司项目管理页：普通人员维护", () => {
       expect(within(currentRow as HTMLElement).getByRole("cell", { name: "4" })).toBeInTheDocument()
       return currentRow as HTMLElement
     })
-    await user.click(within(row).getByRole("button", { name: "普通人员" }))
+    await user.click(openActions(within(row)).getByRole("button", { name: "普通人员" }))
     const reopened = await screen.findByRole("dialog", { name: "普通人员维护" })
     await waitFor(() => {
       expect(within(reopened).getByText(STAFF_INSPECTOR.name)).toBeInTheDocument()
     })
-    await user.click(
-      within(reopened).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }),
-    )
-    const confirm = screen.getByRole("dialog", { name: "确定要删除此人员吗？" })
+    const inspector = within(reopened).getByText(STAFF_INSPECTOR.name).closest("li")!
+    await user.click(openActions(within(inspector)).getByRole("button", { name: `移出 ${STAFF_INSPECTOR.name}` }))
+    const confirm = screen.getByRole("dialog", { name: "从本项目移出人员？" })
     await user.click(within(confirm).getByRole("button", { name: "确认移出" }))
     await waitFor(() => {
       expect(api.removeProjectStaffMember).toHaveBeenCalledWith(project.id, STAFF_INSPECTOR.id)
@@ -819,8 +878,8 @@ describe("公司项目管理页：普通人员维护", () => {
 
   it("新建项目保存前没有 projectId，不调用任何 staff 接口", async () => {
     const user = userEvent.setup()
-    const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    const api = createApi([PENDING_PROJECT], { candidates: [CANDIDATE_A] })
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -828,7 +887,11 @@ describe("公司项目管理页：普通人员维护", () => {
 
     await user.click(screen.getByRole("button", { name: "添加项目" }))
     const dialog = screen.getByRole("dialog", { name: "添加项目" })
-    expect(within(dialog).queryByRole("button", { name: "添加人员" })).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole("button", { name: "添加人员" }))
+    await user.click(within(dialog).getByRole("combobox", { name: "普通人员 1" }))
+    await user.click(await screen.findByRole("option", { name: CANDIDATE_A.displayName }))
+    await user.click(within(dialog).getByRole("combobox", { name: "岗位 1" }))
+    await user.click(await screen.findByRole("option", { name: "安全监理工程师" }))
 
     fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
       target: { value: "演示项目-新建普通人员（测试）" },
@@ -841,6 +904,9 @@ describe("公司项目管理页：普通人员维护", () => {
     await waitFor(() => {
       expect(api.createCompanyProject).toHaveBeenCalledTimes(1)
     })
+    expect(api.createCompanyProject).toHaveBeenCalledWith(expect.objectContaining({
+      staff: [{ tenantMemberId: CANDIDATE_A.id, position: "safety_supervisor" }],
+    }))
     expect(api.listProjectStaff).not.toHaveBeenCalled()
     expect(api.addProjectStaffMember).not.toHaveBeenCalled()
     expect(api.updateProjectStaffPosition).not.toHaveBeenCalled()
@@ -888,7 +954,7 @@ describe("公司项目管理页：使用费用", () => {
   it("新建按元录入：0.29 提交 29 分，1234.5 提交 123450 分", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -930,7 +996,7 @@ describe("公司项目管理页：使用费用", () => {
   it("新建不填费用：请求不带 cost", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -950,7 +1016,7 @@ describe("公司项目管理页：使用费用", () => {
   it("超过 2 位小数、负数、非数字：行内报错且不提交", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -979,14 +1045,14 @@ describe("公司项目管理页：使用费用", () => {
     const api = createApi([PENDING_PROJECT], {
       costs: { [PENDING_PROJECT.id]: 123450 },
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    const row = screen.getByText(PENDING_PROJECT.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByLabelText(/使用费用/)).toHaveValue("1234.5")
@@ -1009,14 +1075,14 @@ describe("公司项目管理页：使用费用", () => {
     const api = createApi([PENDING_PROJECT], {
       costs: { [PENDING_PROJECT.id]: 29 },
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
+    const row = screen.getByText(PENDING_PROJECT.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByLabelText(/使用费用/)).toHaveValue("0.29")
@@ -1035,7 +1101,7 @@ describe("公司项目管理页：使用费用", () => {
       { cost: 123450 },
     )
 
-    await user.click(screen.getByRole("button", { name: "编辑" }))
+    await user.click(openActions().getByRole("button", { name: "编辑" }))
     const reopened = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(reopened).getByLabelText(/使用费用/)).toHaveValue("0.29")
@@ -1066,12 +1132,14 @@ describe("公司项目管理页：单条操作确认与空态文案", () => {
   it("单条删除：取消不提交，确认后才调用并提示「删除成功」", async () => {
     const user = userEvent.setup()
     const api = createApi()
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    const refreshProjects = vi.fn(async () => {})
+    const workspace = { currentTenantId: "demo-tenant", projects: [], refreshProjects }
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} workspace={workspace} />)
 
-    const row = (await screen.findByText(CLOSED_PROJECT.name)).closest("tr")
+    const row = (await screen.findByText(CLOSED_PROJECT.name)).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    const deleteButton = within(row as HTMLElement).getByRole("button", { name: "删除" })
-    await user.click(deleteButton)
+    const deleteButton = () => openActions(within(row as HTMLElement)).getByRole("button", { name: "删除" })
+    await user.click(deleteButton())
 
     const confirm = await screen.findByRole("dialog", {
       name: "确定要删除此项目吗？删除后不可恢复",
@@ -1079,13 +1147,14 @@ describe("公司项目管理页：单条操作确认与空态文案", () => {
     expect(within(confirm).getByText(`项目「${CLOSED_PROJECT.name}」将从列表中删除。`)).toBeInTheDocument()
     await user.click(within(confirm).getByRole("button", { name: "取消" }))
     expect(api.deleteCompanyProject).not.toHaveBeenCalled()
+    expect(refreshProjects).not.toHaveBeenCalled()
     await waitFor(() => {
       expect(
         screen.queryByRole("dialog", { name: "确定要删除此项目吗？删除后不可恢复" }),
       ).not.toBeInTheDocument()
     })
 
-    await user.click(deleteButton)
+    await user.click(deleteButton())
     const reopened = await screen.findByRole("dialog", {
       name: "确定要删除此项目吗？删除后不可恢复",
     })
@@ -1095,10 +1164,11 @@ describe("公司项目管理页：单条操作确认与空态文案", () => {
       expect(api.deleteCompanyProject).toHaveBeenCalledWith(CLOSED_PROJECT.id)
     })
     expect(await screen.findByText("删除成功")).toBeInTheDocument()
+    expect(refreshProjects).toHaveBeenCalledTimes(1)
   })
 
   it("列表为空时标题为「暂无数据」，补充说明保留", async () => {
-    render(<CompanyProjectsPage permissions={permissions} api={createApi([])} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={createApi([])} />)
 
     expect(await screen.findByText("暂无数据")).toBeInTheDocument()
     expect(
@@ -1119,7 +1189,7 @@ describe("公司项目管理页：项目电子章", () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
     const file = new File(["测试-电子章（测试）"], "电子章（测试）.png", { type: "image/png" })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1145,7 +1215,7 @@ describe("公司项目管理页：项目电子章", () => {
   it("新建项目未选章：不发送任何电子章请求", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1167,7 +1237,7 @@ describe("公司项目管理页：项目电子章", () => {
     stubObjectUrls()
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1208,7 +1278,7 @@ describe("公司项目管理页：项目电子章", () => {
       ok: false,
       error: { message: "存储不可用（测试）" },
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1239,21 +1309,21 @@ describe("公司项目管理页：项目电子章", () => {
     })
     const firstFile = new File(["测试-替换一（测试）"], "替换一（测试）.png", { type: "image/png" })
     const secondFile = new File(["测试-替换二（测试）"], "替换二（测试）.png", { type: "image/png" })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
     })
     expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
 
-    await user.click(within(dialog).getByRole("button", { name: "预览电子章" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "预览电子章" }))
     expect(openSpy).toHaveBeenCalledWith(
       expect.stringContaining("blob:测试电子章"),
       "_blank",
@@ -1281,18 +1351,18 @@ describe("公司项目管理页：项目电子章", () => {
     const user = userEvent.setup()
     const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
     const api = createApi([projectWithSeal])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
     })
-    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子章" }))
     expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -1307,13 +1377,13 @@ describe("公司项目管理页：项目电子章", () => {
     const user = userEvent.setup()
     const projectWithSeal: CompanyProject = { ...PENDING_PROJECT, hasSeal: true }
     const api = createApi([projectWithSeal])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
@@ -1325,7 +1395,7 @@ describe("公司项目管理页：项目电子章", () => {
     await waitFor(() => {
       expect(within(dialog).getByText("先替换再删除（测试）.png")).toBeInTheDocument()
     })
-    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子章" }))
     expect(within(dialog).queryByAltText("电子章预览")).not.toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
@@ -1337,7 +1407,7 @@ describe("公司项目管理页：项目电子章", () => {
 
   it("只读权限看不到电子章写控件", async () => {
     const api = createApi([{ ...PENDING_PROJECT, hasSeal: true }])
-    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+    render(<CompanyProjectsPage canCreate={false} permissions={new Set(["company.project.view"])} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1349,13 +1419,13 @@ describe("公司项目管理页：项目电子章", () => {
   it("编辑其它字段不触发电子章读写请求，且 PATCH 只带改过的名称", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(PENDING_PROJECT.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
       target: { value: "演示项目-仅改名（测试）" },
@@ -1383,13 +1453,13 @@ describe("公司项目管理页：项目电子章", () => {
     }
     const api = createApi([projectWithoutChief])
     const file = new File(["测试-只换章（测试）"], "只换章（测试）.png", { type: "image/png" })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithoutChief.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithoutChief.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(projectWithoutChief.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     chooseSealFile(dialog, file)
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
@@ -1404,13 +1474,13 @@ describe("公司项目管理页：项目电子章", () => {
   it("编辑时明确把总监改成暂不指定：PATCH 才带 chiefMemberId: null", async () => {
     const user = userEvent.setup()
     const api = createApi([PENDING_PROJECT])
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(PENDING_PROJECT.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(PENDING_PROJECT.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
 
     await user.click(within(dialog).getByRole("combobox", { name: /负责人/ }))
@@ -1434,7 +1504,7 @@ describe("公司项目管理页：项目电子章", () => {
     const file = new File(["<script>alert('测试')</script>"], "页面（测试）.html", {
       type: "text/html",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1467,13 +1537,13 @@ describe("公司项目管理页：项目电子章", () => {
     const api = createApi([projectWithSeal], {
       sealBlob: new Blob(["测试-非位图内容（测试）"], { type: "application/octet-stream" }),
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(projectWithSeal.id)
@@ -1502,13 +1572,13 @@ describe("公司项目管理页：项目电子章", () => {
     const api = createApi([projectWithSeal, projectWithoutSeal], {
       sealBlob: new Blob(["测试-只读预览（测试）"], { type: "image/png" }),
     })
-    render(<CompanyProjectsPage permissions={new Set(["company.project.view"])} api={api} />)
+    render(<CompanyProjectsPage canCreate={false} permissions={new Set(["company.project.view"])} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const sealRow = screen.getByText(projectWithSeal.name).closest("tr")
-    const noSealRow = screen.getByText(projectWithoutSeal.name).closest("tr")
+    const sealRow = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
+    const noSealRow = screen.getByText(projectWithoutSeal.name).closest<HTMLElement>('[role="row"]')
     expect(sealRow).not.toBeNull()
     expect(noSealRow).not.toBeNull()
 
@@ -1543,20 +1613,16 @@ describe("公司项目管理页：项目电子章", () => {
     const api = createApi([closedWithSeal], {
       sealBlob: new Blob(["测试-已结束项目章（测试）"], { type: "image/png" }),
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(closedWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(closedWithSeal.name).closest("tr")
+    const row = screen.getByText(closedWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    expect(
-      within(row as HTMLElement).queryByRole("button", { name: "编辑" }),
-    ).not.toBeInTheDocument()
-
-    await user.click(
-      within(row as HTMLElement).getByRole("button", { name: "预览电子章" }),
-    )
+    const actions = openActions(within(row as HTMLElement))
+    expect(actions.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    await user.click(actions.getByRole("button", { name: "预览电子章" }))
     await waitFor(() => {
       expect(api.getCompanyProjectSeal).toHaveBeenCalledWith(closedWithSeal.id)
     })
@@ -1578,7 +1644,7 @@ describe("公司项目管理页：项目电子章", () => {
     const upload = deferred<Awaited<ReturnType<CompanyProjectsApi["uploadCompanyProjectSeal"]>>>()
     vi.mocked(api.uploadCompanyProjectSeal).mockReturnValueOnce(upload.promise)
     const file = new File(["测试-上传中（测试）"], "上传中（测试）.png", { type: "image/png" })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1622,13 +1688,13 @@ describe("公司项目管理页：项目电子章", () => {
     const file = new File(["测试-编辑上传中（测试）"], "编辑上传中（测试）.png", {
       type: "image/png",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     fireEvent.change(within(dialog).getByLabelText(/项目名称/), {
       target: { value: "演示项目-编辑上传中防重（测试）" },
@@ -1670,14 +1736,14 @@ describe("公司项目管理页：项目电子章", () => {
     const file = new File(["测试-替换上传中（测试）"], "替换上传中（测试）.png", {
       type: "image/png",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
@@ -1718,19 +1784,19 @@ describe("公司项目管理页：项目电子章", () => {
     const api = createApi([projectWithSeal])
     const remove = deferred<Awaited<ReturnType<CompanyProjectsApi["removeCompanyProjectSeal"]>>>()
     vi.mocked(api.removeCompanyProjectSeal).mockReturnValueOnce(remove.promise)
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
     })
-    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子章" }))
 
     const saveButton = within(dialog).getByRole("button", { name: "保存" })
     await user.click(saveButton)
@@ -1767,14 +1833,14 @@ describe("公司项目管理页：项目电子章", () => {
     const file = new File(["测试-仅选择未保存（测试）"], "仅选择未保存（测试）.png", {
       type: "image/png",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     chooseSealFile(dialog, file)
 
@@ -1799,7 +1865,7 @@ describe("公司项目管理页：项目电子章", () => {
     vi.mocked(api.uploadCompanyProjectSeal).mockReturnValueOnce(upload.promise)
     const firstFile = new File(["（测试）章甲"], "（测试）章甲.png", { type: "image/png" })
     const secondFile = new File(["（测试）章乙"], "（测试）章乙.png", { type: "image/png" })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(PENDING_PROJECT.name)).toBeInTheDocument()
@@ -1820,14 +1886,15 @@ describe("公司项目管理页：项目电子章", () => {
     expect(within(dialog).getByLabelText(/项目名称/)).toBeDisabled()
     expect(within(dialog).getByLabelText("选择电子章文件")).toBeDisabled()
     expect(within(dialog).getByRole("button", { name: "上传电子章" })).toBeDisabled()
-    const replaceButton = within(dialog).getByRole("button", { name: "更换" })
+    const actions = openActions(within(dialog))
+    const replaceButton = actions.getByRole("button", { name: "更换" })
     expect(replaceButton).toBeDisabled()
-    expect(within(dialog).getByRole("button", { name: "删除电子章" })).toBeDisabled()
-    expect(within(dialog).getByRole("button", { name: "预览电子章" })).toBeDisabled()
+    expect(actions.getByRole("button", { name: "删除电子章" })).toBeDisabled()
+    expect(actions.getByRole("button", { name: "预览电子章" })).toBeDisabled()
 
     // 即使文件选择结果在禁用后才到达，也不能把界面改成乙。
     chooseSealFile(dialog, secondFile)
-    fireEvent.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    fireEvent.click(actions.getByRole("button", { name: "删除电子章" }))
 
     expect(within(dialog).getByText(firstFile.name)).toBeInTheDocument()
     expect(within(dialog).queryByText(secondFile.name)).not.toBeInTheDocument()
@@ -1857,14 +1924,14 @@ describe("公司项目管理页：项目电子章", () => {
     const secondFile = new File(["（测试）替换乙"], "（测试）替换乙.png", {
       type: "image/png",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
@@ -1872,8 +1939,9 @@ describe("公司项目管理页：项目电子章", () => {
     chooseSealFile(dialog, firstFile)
     const previewSrc = within(dialog).getByAltText("电子章预览").getAttribute("src")
     const nameInput = within(dialog).getByLabelText(/项目名称/)
-    const removeButton = within(dialog).getByRole("button", { name: "删除电子章" })
-    const replaceButton = within(dialog).getByRole("button", { name: "更换" })
+    const actions = openActions(within(dialog))
+    const removeButton = actions.getByRole("button", { name: "删除电子章" })
+    const replaceButton = actions.getByRole("button", { name: "更换" })
     const fileInput = within(dialog).getByLabelText("选择电子章文件")
     expect(replaceButton).toBeEnabled()
     expect(removeButton).toBeEnabled()
@@ -1931,19 +1999,19 @@ describe("公司项目管理页：项目电子章", () => {
     const newFile = new File(["（测试）删除中新选"], "（测试）删除中新选.png", {
       type: "image/png",
     })
-    render(<CompanyProjectsPage permissions={permissions} api={api} />)
+    render(<CompanyProjectsPage canCreate permissions={permissions} api={api} />)
 
     await waitFor(() => {
       expect(screen.getByText(projectWithSeal.name)).toBeInTheDocument()
     })
-    const row = screen.getByText(projectWithSeal.name).closest("tr")
+    const row = screen.getByText(projectWithSeal.name).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+    await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
     const dialog = screen.getByRole("dialog", { name: "编辑项目" })
     await waitFor(() => {
       expect(within(dialog).getByAltText("电子章预览")).toBeInTheDocument()
     })
-    await user.click(within(dialog).getByRole("button", { name: "删除电子章" }))
+    await user.click(openActions(within(dialog)).getByRole("button", { name: "删除电子章" }))
     await user.click(within(dialog).getByRole("button", { name: "保存" }))
 
     await waitFor(() => {

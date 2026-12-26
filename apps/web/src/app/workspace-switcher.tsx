@@ -1,23 +1,16 @@
-import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent } from "react"
-import { Building2, Check, ChevronsUpDown, FolderKanban, Search } from "lucide-react"
-import { cn } from "cn"
-
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react"
+import { BrandLogo, IconButton, ProjectSwitcher, SideBrand, type ProjectRef } from "@lanyun/ui"
+import { Building2, Check, FolderSync } from "lucide-react"
+import { Popover, PopoverContent, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@/components/ui/popover"
+import { navigateTo } from "@/components/shell/shell-state"
+import { COMPANY_PROJECT_STATUS_LABELS, type CompanyProjectStatus } from "@/lib/api/company-projects"
+import { BRAND_EN, BRAND_ZH } from "@/lib/brand"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
-import {
-  Popover,
-  PopoverContent,
-  PopoverPortal,
-  PopoverPositioner,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-
 import { logWorkspaceNavigationFailure } from "./workspace-log"
 import { navigateToCompanyOverview, navigateToProjectHome, projectEntryNotice } from "./project-navigation"
-import { useShellSidebarRespondsToOpenRequest } from "@/components/shell/shell-sidebar-context"
+import { useShellSidebar } from "@/components/shell/shell-sidebar-context"
 import {
   currentProjectIdFromPath,
   listWorkspaceProjects,
@@ -36,8 +29,17 @@ export interface WorkspaceSwitcherProps {
   readonly pathname: string
   readonly collapsed: boolean
   readonly surfaceMode: WorkspaceSurfaceMode
+  readonly recentIds: string[]
+  readonly canCreate: boolean
   readonly openRequest?: { readonly layer: WorkspaceSwitcherLayer; readonly nonce: number } | null
   readonly onOpenRequestConsumed?: () => void
+}
+
+// 切换器用方向键和回车选项目，操作区只隔离这些键，保留 Esc 和全局快捷键。
+function isolateProjectSelection(event: KeyboardEvent) {
+  if (event.key === "Enter" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+    event.stopPropagation()
+  }
 }
 
 export function WorkspaceSwitcher({
@@ -45,11 +47,12 @@ export function WorkspaceSwitcher({
   pathname,
   collapsed,
   surfaceMode,
+  recentIds,
+  canCreate,
   openRequest,
   onOpenRequestConsumed,
 }: WorkspaceSwitcherProps) {
-  const panelId = useId()
-  const respondsToOpenRequest = useShellSidebarRespondsToOpenRequest()
+  const { respondsToOpenRequest, drawer, beforeLeave } = useShellSidebar()
   const [open, setOpen] = useState(false)
   const [layer, setLayer] = useState<WorkspaceSwitcherLayer>("company")
   const [search, setSearch] = useState("")
@@ -74,10 +77,16 @@ export function WorkspaceSwitcher({
 
   const restrictByTenant = staff.length > 0
 
-  const visibleProjects = useMemo(
-    () => listWorkspaceProjects(data.projects, activeTenantId, showClosed, restrictByTenant),
-    [activeTenantId, data.projects, restrictByTenant, showClosed],
+  const companyProjects = useMemo(
+    () => listWorkspaceProjects(data.projects, activeTenantId, true, restrictByTenant),
+    [activeTenantId, data.projects, restrictByTenant],
   )
+  const closedCount = companyProjects.filter((project) => project.status === "closed").length
+  const visibleProjects = showClosed ? companyProjects : companyProjects.filter((project) => project.status !== "closed")
+
+  useEffect(() => {
+    if (open && layer === "project") void data.refreshProjects?.()
+  }, [open, layer, data.refreshProjects])
 
   const filteredStaffTenants = useMemo(
     () =>
@@ -85,14 +94,6 @@ export function WorkspaceSwitcher({
         matchesWorkspaceSearch(search, tenant.tenantName, tenant.tenantId),
       ),
     [search, staff],
-  )
-
-  const filteredProjects = useMemo(
-    () =>
-      visibleProjects.filter((project) =>
-        matchesWorkspaceSearch(search, project.name, project.code, project.projectId),
-      ),
-    [search, visibleProjects],
   )
 
   useEffect(() => {
@@ -147,7 +148,7 @@ export function WorkspaceSwitcher({
   )
 
   const defaultLayer = (): WorkspaceSwitcherLayer => {
-    if (!canShowCompanyLayer || currentProjectId !== null) {
+    if (!canShowCompanyLayer || currentProjectId !== null || staff.length === 1) {
       return "project"
     }
     return "company"
@@ -156,190 +157,162 @@ export function WorkspaceSwitcher({
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
     if (next) {
+      setNavigationNotice(null)
       setLayer(defaultLayer())
       setSearch("")
     }
-  }
-
-  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation()
   }
 
   const triggerLabel =
     currentProjectId !== null
       ? (data.projects.find((project) => project.projectId === currentProjectId)?.name ??
         "未命名项目")
-      : (currentTenant?.tenantName ?? "选择公司")
+      : (currentTenant?.tenantName ?? "选择项目")
+
+  const projects: ProjectRef[] = visibleProjects.map((project): ProjectRef => {
+    const status = project.status as CompanyProjectStatus
+    const readOnly = project.via === "company_admin"
+    return {
+      id: project.projectId,
+      name: project.name,
+      meta: readOnly ? "只读进入" : undefined,
+      status: {
+        tone: status === "closed" ? "neutral" : status === "in_progress" ? "blue" : "amber",
+        label: COMPANY_PROJECT_STATUS_LABELS[status] ?? "未设置",
+      },
+      group: status === "closed" ? "已结束" : readOnly ? "公司项目" : "参与的项目",
+    }
+  }).sort((a, b) => (a.group ?? "").localeCompare(b.group ?? "", "zh-CN"))
+  const selected = projects.find((item) => item.id === currentProjectId)
+  const currentReadOnly = data.projects.some((project) => project.projectId === currentProjectId && project.via === "company_admin")
+
+  function openProjects(create: boolean) {
+    beforeLeave(() => {
+      setOpen(false)
+      navigateTo(create ? "/company/projects?create=1" : "/projects")
+    })
+  }
+  const companyPanel = (
+    <div role="dialog" aria-label="切换公司" className="ly-switcher ly-glass gap-2 p-3">
+      <Input autoFocus aria-label="搜索公司" placeholder="搜索公司" value={search}
+        onChange={(event) => setSearch(event.target.value)} />
+      <div role="listbox" aria-label="公司" className="ly-switcher__list">
+        {filteredStaffTenants.map((tenant) => (
+          <button key={tenant.tenantId} type="button" role="option"
+            aria-selected={activeTenantId === tenant.tenantId}
+            className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-muted aria-selected:bg-muted"
+            onClick={() => beforeLeave(() => handleSelectTenant(tenant.tenantId))}>
+            <span className="truncate">{tenant.tenantName}</span>
+            {activeTenantId === tenant.tenantId && <Check aria-hidden className="ml-auto size-4" />}
+          </button>
+        ))}
+        {!filteredStaffTenants.length && <p className="ly-switcher__empty">无匹配公司</p>}
+      </div>
+    </div>
+  )
+
+  const projectLabel = defaultLayer() === "company" ? "公司" : "项目"
+  const org = {
+    name: currentTenant?.tenantName ?? BRAND_ZH,
+    logo: "/logo.png",
+    meta: closedCount
+      ? `共 ${companyProjects.length} 个项目 · ${closedCount} 个已结束`
+      : `共 ${companyProjects.length} 个项目`,
+  }
+  const orgAction = staff.length > 1 && (
+    <Button variant="outline" size="sm" onKeyDown={isolateProjectSelection}
+      onClick={() => { setLayer("company"); setSearch("") }}>切换公司…</Button>
+  )
+  const projectActions = (
+    <div className="grid w-full gap-2" onKeyDown={isolateProjectSelection}>
+      {closedCount > 0 && (
+        <label className="flex items-center justify-between gap-3 ly-footnote">
+          显示已结束项目
+          <Switch checked={showClosed} onCheckedChange={setShowClosed} />
+        </label>
+      )}
+      <div className="grid auto-cols-fr grid-flow-col gap-2">
+        <Button size="sm" variant="outline" onClick={() => openProjects(false)}>全部项目</Button>
+        {canCreate && pathTenantId === data.currentTenantId && (
+          <Button size="sm" onClick={() => openProjects(true)}>新建项目</Button>
+        )}
+      </div>
+      {navigationNotice && <p role="status" className="mt-2 ly-footnote">{navigationNotice}</p>}
+    </div>
+  )
+  const projectPanel = projects.length ? (
+    <ProjectSwitcher
+      className="ly-glass"
+      org={org}
+      orgAction={orgAction}
+      projects={projects}
+      currentId={currentProjectId ?? undefined}
+      recentIds={recentIds.filter((id) => projects.some((item) => item.id === id))}
+      onSelect={(id) => beforeLeave(() => void handleSelectProject(id))}
+      footer={projectActions}
+    />
+  ) : (
+    <div role="dialog" aria-label="切换项目" className="ly-switcher ly-glass">
+      <header className="ly-switcher__org">
+        <BrandLogo src={org.logo} />
+        <span className="ly-switcher__orgtext"><b>{org.name}</b><small>{org.meta}</small></span>
+        {orgAction}
+      </header>
+      <p className="ly-switcher__empty">{closedCount ? "项目均已结束" : "暂无可进入的项目"}</p>
+      <footer className="ly-switcher__foot">{projectActions}</footer>
+    </div>
+  )
+  const switcher = (
+    <div
+      data-ly-transparency="off"
+      onKeyDownCapture={(event) => {
+        if (event.nativeEvent.isComposing && event.key === "Enter") event.stopPropagation()
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") setOpen(false)
+      }}
+    >
+      {layer === "company" ? companyPanel : projectPanel}
+    </div>
+  )
+
+  if (collapsed) {
+    const Icon = projectLabel === "公司" ? Building2 : FolderSync
+    const label = `当前${projectLabel}：${triggerLabel}，切换${projectLabel}`
+    return (
+      <div className="flex flex-col items-center gap-3" data-ly-mode="dark">
+        <BrandLogo src={<img src="/logo.png" alt={BRAND_ZH} />} />
+        <Popover open={open} onOpenChange={handleOpenChange}>
+          <PopoverTrigger render={<IconButton label={label} />} data-hint={`切换${projectLabel} · ${triggerLabel}`}>
+            <Icon aria-hidden />
+          </PopoverTrigger>
+          <PopoverPortal>
+            <PopoverPositioner side="right" align="start" sideOffset={16}>
+              <PopoverContent role="presentation" className="w-auto" initialFocus={false}>
+                {switcher}
+              </PopoverContent>
+            </PopoverPositioner>
+          </PopoverPortal>
+        </Popover>
+      </div>
+    )
+  }
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label={collapsed ? "打开工作区切换器" : triggerLabel}
-            aria-expanded={open}
-            aria-controls={panelId}
-            aria-haspopup="listbox"
-            data-slot="workspace-switcher-trigger"
-            className={cn(
-              // 设计稿 .tenant 无边框；Button 基类自带 1px 透明边框 + bg-clip-padding，
-              // 会让整块下移 1px，这里显式去掉。
-              "w-full justify-start gap-2 rounded-lg border-0 bg-ink-800 px-2.5 py-2 text-left text-sidebar-foreground transition-colors hover:bg-[#3d4858] hover:text-sidebar-foreground aria-expanded:bg-[#3d4858] aria-expanded:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring/50",
-              collapsed ? "size-8 justify-center p-0" : "h-auto",
-            )}
-          />
-        }
-      >
-        <span
-          aria-hidden="true"
-          className="flex size-[24px] shrink-0 items-center justify-center rounded-[6.4px] bg-brand-400/15 text-brand-400"
-        >
-          {currentProjectId !== null ? (
-            <FolderKanban className="size-[14px]" />
-          ) : (
-            <Building2 className="size-[14px]" />
-          )}
-        </span>
-        {!collapsed && (
-          <>
-            <span className="min-w-0 flex-1 truncate text-left text-[14px] leading-[1.5] font-medium">
-              {triggerLabel}
-            </span>
-            <ChevronsUpDown aria-hidden="true" className="size-4 shrink-0 text-ink-400" />
-          </>
-        )}
-        {collapsed && <span className="sr-only">打开工作区切换器</span>}
-      </PopoverTrigger>
-
-      <PopoverPortal>
-        <PopoverPositioner side={collapsed ? "right" : "bottom"} align="start" sideOffset={4}>
-          <PopoverContent id={panelId} className={cn(collapsed ? "w-72" : "w-full min-w-[14rem]")}>
-            <div className="space-y-2 border-b p-2">
-              <div className="relative">
-                <Search
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  onKeyDown={onSearchKeyDown}
-                  placeholder={layer === "company" ? "搜索公司" : "搜索项目"}
-                  aria-label="搜索工作区"
-                  className="h-8 pl-8 text-xs"
-                  autoFocus
-                />
-              </div>
-              {layer === "project" && (
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <Label htmlFor={`${panelId}-show-closed`} className="text-xs text-muted-foreground">
-                    显示已结束项目
-                  </Label>
-                  <Switch
-                    id={`${panelId}-show-closed`}
-                    checked={showClosed}
-                    onCheckedChange={setShowClosed}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div
-              className="max-h-64 overflow-y-auto p-1"
-              role="listbox"
-              aria-label="工作区切换"
-              data-slot="workspace-switcher"
-            >
-              {layer === "company" &&
-                canShowCompanyLayer &&
-                filteredStaffTenants.map((tenant) => {
-                  const active = tenant.tenantId === activeTenantId && currentProjectId === null
-                  return (
-                    <button
-                      key={tenant.tenantId}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
-                        active ? "bg-accent text-accent-foreground" : "hover:bg-muted",
-                      )}
-                      onClick={() => handleSelectTenant(tenant.tenantId)}
-                    >
-                      <Building2 aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="truncate">{tenant.tenantName}</span>
-                      {active && <Check aria-hidden="true" className="ml-auto size-3.5" />}
-                    </button>
-                  )
-                })}
-
-              {layer === "project" &&
-                filteredProjects.map((project) => {
-                  const active = project.projectId === currentProjectId
-                  const readonlyViaAdmin = project.via === "company_admin"
-                  return (
-                    <button
-                      key={project.projectId}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs",
-                        active ? "bg-accent text-accent-foreground" : "hover:bg-muted",
-                      )}
-                      onClick={() => {
-                        void handleSelectProject(project.projectId)
-                      }}
-                    >
-                      <FolderKanban aria-hidden="true" className="size-3.5 shrink-0" />
-                      <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                      {readonlyViaAdmin && (
-                        <Badge variant="secondary" className="shrink-0 text-[10px]">
-                          只读进入
-                        </Badge>
-                      )}
-                      {active && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
-                    </button>
-                  )
-                })}
-
-              {layer === "company" && filteredStaffTenants.length === 0 && (
-                <p className="px-2 py-3 text-xs text-muted-foreground">无匹配公司</p>
-              )}
-              {layer === "project" && filteredProjects.length === 0 && (
-                <p className="px-2 py-3 text-xs text-muted-foreground">无匹配项目</p>
-              )}
-            </div>
-
-            {layer === "project" && staff.length > 1 && (
-              <div className="border-t p-1">
-                <button
-                  type="button"
-                  className="w-full rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted"
-                  onClick={() => {
-                    setLayer("company")
-                    setSearch("")
-                  }}
-                >
-                  切换公司…
-                </button>
-              </div>
-            )}
-
-            {navigationNotice !== null && (
-              <p
-                role="status"
-                className="border-t px-2 py-2 text-xs leading-5 text-muted-foreground"
-              >
-                {navigationNotice}
-              </p>
-            )}
-          </PopoverContent>
-        </PopoverPositioner>
-      </PopoverPortal>
-    </Popover>
+    <SideBrand
+      scene={currentProjectId ? "architecture" : "none"}
+      logo={<img src="/logo.png" alt="" />}
+      name={BRAND_ZH}
+      caption={BRAND_EN}
+      projectLabel={projectLabel}
+      project={{
+        id: currentProjectId ?? activeTenantId ?? "",
+        name: triggerLabel,
+        status: selected?.status,
+        meta: currentReadOnly ? "只读进入" : currentProjectId ? currentTenant?.tenantName : undefined,
+      }}
+      open={open}
+      inline={drawer}
+      onOpenChange={handleOpenChange}
+      switcher={switcher}
+    />
   )
 }

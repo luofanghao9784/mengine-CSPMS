@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { openActions } from "@/test/open-actions"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import * as client from "@/lib/api/client"
 import { findRecordSubType } from "@/components/daily-records/catalog"
 import type { ArchiveApi, ArchiveFileItem } from "@/components/archive/types"
 
@@ -191,6 +193,7 @@ function makeRecord(overrides: Partial<LedgerRecordItem> = {}): LedgerRecordItem
 
 const RECORDS: readonly LedgerRecordItem[] = [
   makeRecord({
+    canChange: true,
     content: {
       issuer: "测试-监理单位（演示）",
       recipient: "测试-施工单位（演示）",
@@ -339,7 +342,6 @@ const TABLE_DATA: Readonly<Record<string, { columns: readonly string[]; rows: re
       "岗位名称",
       "姓名",
       "电话号码",
-      "身份证号",
       "证书名称",
       "证书编号",
       "有效期至",
@@ -354,7 +356,6 @@ const TABLE_DATA: Readonly<Record<string, { columns: readonly string[]; rows: re
         "监理员",
         "测试-人员甲（演示）",
         "19900000001",
-        "110101199001011234",
         "演示-证书（测试）",
         "ZS-001",
         "2027.01.01",
@@ -407,6 +408,7 @@ function createApi(): ApiHarness {
         return {
           ok: true,
           data: {
+            changeIds: table.rows.slice(start, start + params.pageSize).map((_, index) => `test-source-${start + index}`),
             columns: table.columns,
             rows: table.rows.slice(start, start + params.pageSize),
             total: table.rows.length,
@@ -530,6 +532,25 @@ afterEach(() => {
 })
 
 describe("LedgerPage 台账查询页", () => {
+  it("从首页预警直达设备台账时自动查询设备进场验收记录", async () => {
+    const original = window.location.href
+    const harness = createApi()
+    const equipment = makeCard({
+      code: "equipment", name: "测试-设备台账", folderCode: "f126", groupCode: "acceptance",
+      subTypes: [{ code: "equipment_entry", label: "设备进场验收" }],
+    })
+    harness.list.mockResolvedValue({ ok: true, data: { items: [equipment] } })
+    try {
+      window.history.replaceState(null, "", "?code=equipment")
+      renderPage(LEDGER_ONLY, harness)
+      await waitFor(() => expect(harness.listRecords).toHaveBeenCalledWith(expect.objectContaining({
+        code: "equipment", subType: "equipment_entry", projectId: "demo-pid-001", page: 1,
+      })))
+    } finally {
+      window.history.replaceState(null, "", original)
+    }
+  })
+
   it("卡片 33 张、名称/最近更新/计数显示、事件提醒与 pending 标签；0 显示 0", async () => {
     renderPage()
 
@@ -557,9 +578,120 @@ describe("LedgerPage 台账查询页", () => {
     expect(within(pending).getByText("汇总待接入")).toBeInTheDocument()
   })
 
+  it("回到台账时只在版本变化后自动读取明细，作废记录从原页消失", async () => {
+    const { harness } = renderPage()
+    await openCard("工作联系单台账")
+    const original = "演示-工作联系事由（测试）"
+    expect(await screen.findByText(original)).toBeInTheDocument()
+
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+    expect(harness.listRecords).toHaveBeenCalledTimes(1)
+
+    harness.list.mockResolvedValue({ ok: true, data: { items: [makeCard({ fileCount: 3 })] } })
+    harness.listRecords.mockResolvedValue({
+      ok: true, data: { items: [], total: 0, page: 1, pageSize: 20 } satisfies LedgerRecordsList,
+    })
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+    expect(await screen.findByText("暂无汇总记录")).toBeInTheDocument()
+    expect(screen.queryByText(original)).toBeNull()
+    expect(harness.listRecords).toHaveBeenCalledTimes(2)
+  })
+
+  it("按当前行打开更正表单，作废申请使用原记录编号和版本", async () => {
+    const user = userEvent.setup()
+    const row = { ...RECORDS[0], createdByMe: true, updatedAt: "2026-03-02T03:00:00.000Z" }
+    const request = vi.spyOn(client, "apiRequest").mockResolvedValue({ ok: true, data: row })
+    const { harness } = renderPage(new Set([...FULL_PERMISSIONS, "project.record.view", "project.record.update_own"]))
+    await openCard("工作联系单台账")
+    const summary = within(screen.getByRole("region", { name: "汇总明细" }))
+    await summary.findByRole("button", { name: "更多操作" })
+    await user.click(openActions(summary).getByRole("button", { name: "申请更正" }))
+    expect(await screen.findByRole("dialog", { name: "申请更正记录" })).toBeInTheDocument()
+    expect(screen.getByDisplayValue("演示-工作联系事由（测试）")).toBeInTheDocument()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    await user.click(openActions(summary).getByRole("button", { name: "申请作废" }))
+    const dialog = await screen.findByRole("dialog", { name: "申请作废记录" })
+    await user.type(within(dialog).getByRole("textbox"), "测试误报")
+    await user.click(within(dialog).getByRole("button", { name: "提交作废申请" }))
+    expect(request).toHaveBeenCalledWith("/projects/demo-pid-001/payment-changes", {
+      method: "POST", body: { recordId: row.id, updatedAt: row.updatedAt, reason: "测试误报", proposed: null },
+    })
+    await screen.findByText("已提交总监审批，可在「更正与作废记录」跟踪进度。")
+
+    // 汇总请求仍未返回时，下一轮也要能看到作废结果。
+    harness.list.mockReturnValue(new Promise(() => {}))
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+    expect(screen.getByText("演示-工作联系事由（测试）")).toBeInTheDocument()
+    harness.listRecords.mockResolvedValue({
+      ok: true, data: { items: [], total: 0, page: 1, pageSize: 20 } satisfies LedgerRecordsList,
+    })
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")) })
+    expect(await screen.findByText("暂无汇总记录")).toBeInTheDocument()
+    expect(screen.queryByText("演示-工作联系事由（测试）")).toBeNull()
+  })
+
+  it("通知单作废按服务端明细编号加载，不能切换到另一条来源", async () => {
+    const user = userEvent.setup()
+    const item = {
+      id: "test-source-0", kind: "notice", title: "质量通知单台账", recordDate: "2026-03-05",
+      content: { reason: "测试通知事由" }, updatedAt: "2026-03-05T02:00:00.000Z",
+    }
+    const request = vi.spyOn(client, "apiRequest").mockResolvedValue({ ok: true, data: { items: [item] } })
+    renderPage(new Set([...FULL_PERMISSIONS, "project.record.view", "project.record.update_own"]))
+    await openCard("质量通知单台账")
+    const summary = within(screen.getByRole("region", { name: "汇总明细" }))
+    await summary.findByRole("button", { name: "更多操作" })
+    await user.click(openActions(summary).getByRole("button", { name: "申请作废" }))
+    const dialog = await screen.findByRole("dialog", { name: "申请作废 · 质量通知单台账" })
+    expect(request.mock.calls[0]?.[0]).toBe("/projects/demo-pid-001/payment-changes/sources?code=quality_notice&id=test-source-0")
+    expect(within(dialog).getByText("测试通知事由")).toBeInTheDocument()
+    expect(within(dialog).queryByRole("combobox")).toBeNull()
+    expect(within(dialog).getByRole("button", { name: "提交作废申请" })).toBeDisabled()
+  })
+
+  it("文件索引第二行更正只提交所选文件，保留文件原件", async () => {
+    const user = userEvent.setup()
+    const items = ["测试文件甲", "测试文件乙"].map((title, index) => ({
+      id: `test-file-${index}`, kind: "file", title: "工程技术文件资料台账",
+      content: { title, remark: "" }, recordDate: "2026-03-01", updatedAt: "2026-03-01T02:00:00.000Z",
+    }))
+    const request = vi.spyOn(client, "apiRequest").mockResolvedValue({ ok: true, data: { items } })
+    renderPage(new Set([...FULL_PERMISSIONS, "project.record.view", "project.record.update_own"]))
+    await openCard("工程技术文件资料台账")
+    const row = (await screen.findByText("测试文件乙")).closest<HTMLElement>('[role="row"]')
+    if (!row) throw new Error("缺少测试文件乙")
+    await user.click(openActions(within(row)).getByRole("button", { name: "申请更正" }))
+    const dialog = await screen.findByRole("dialog", { name: "申请更正 · 工程技术文件资料台账" })
+    expect(within(dialog).getByDisplayValue("测试文件乙")).toBeInTheDocument()
+    await user.type(within(dialog).getByLabelText("备注"), "测试修订")
+    await user.type(within(dialog).getByLabelText("申请原因（必填）"), "测试补录")
+    await user.click(within(dialog).getByRole("button", { name: "提交更正申请" }))
+    expect(request).toHaveBeenCalledWith("/projects/demo-pid-001/payment-changes/sources", {
+      method: "POST", body: {
+        code: "technical_documents", id: "test-file-1", updatedAt: "2026-03-01T02:00:00.000Z",
+        reason: "测试补录", content: { title: "测试文件乙", remark: "测试修订" },
+      },
+    })
+  })
+
+  it("只有查询权限时不显示申请入口", async () => {
+    renderPage(LEDGER_ONLY)
+    await openCard("工作联系单台账")
+    expect(await screen.findByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "申请更正" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "申请作废" })).toBeNull()
+  })
+
   it("详情列自动生成：会议三子类型页签、子类型列、整数 0 原样显示、查看弹明细", async () => {
     renderPage()
     await openCard("会议台账")
+    const user = userEvent.setup()
+    const status = screen.getByRole("combobox", { name: "状态" })
+    expect(status).toHaveTextContent("已通过")
+    await user.click(status)
+    await user.click(await screen.findByRole("option", { name: "全部状态" }))
+    await user.click(screen.getByRole("button", { name: "查询" }))
 
     expect(screen.getByRole("heading", { level: 2, name: "会议台账" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "台账查询" })).toBeInTheDocument()
@@ -577,12 +709,11 @@ describe("LedgerPage 台账查询页", () => {
     expect(screen.getByRole("columnheader", { name: "状态" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "审批时间" })).toBeInTheDocument()
 
-    const user = userEvent.setup()
     await user.click(screen.getByRole("tab", { name: "监理例会" }))
     await waitFor(() => {
       expect(screen.getByText("演示-例会地点（测试）")).toBeInTheDocument()
     })
-    const regularRow = screen.getByText("演示-例会地点（测试）").closest("tr")
+    const regularRow = screen.getByText("演示-例会地点（测试）").closest<HTMLElement>('[role="row"]')
     expect(regularRow).not.toBeNull()
     expect(within(regularRow as HTMLElement).getAllByText("监理例会")).toHaveLength(2)
     expect(within(regularRow as HTMLElement).getByText("0")).toBeInTheDocument()
@@ -597,19 +728,24 @@ describe("LedgerPage 台账查询页", () => {
   it("旁站两子类型页签，布尔显示是/否；查询条件按状态与日期传给接口", async () => {
     const { harness } = renderPage()
     await openCard("旁站记录台账")
+    const user = userEvent.setup()
+    const status = screen.getByRole("combobox", { name: "状态" })
+    expect(status).toHaveTextContent("已通过")
+    await user.click(status)
+    await user.click(await screen.findByRole("option", { name: "全部状态" }))
+    await user.click(screen.getByRole("button", { name: "查询" }))
 
     await waitFor(() => {
       expect(screen.getByText("演示-旁站部位（测试）")).toBeInTheDocument()
     })
-    const qualityRow = screen.getByText("演示-旁站部位（测试）").closest("tr")
+    const qualityRow = screen.getByText("演示-旁站部位（测试）").closest<HTMLElement>('[role="row"]')
     expect(within(qualityRow as HTMLElement).getByText("是")).toBeInTheDocument()
 
-    const user = userEvent.setup()
     await user.click(screen.getByRole("tab", { name: "安全旁站" }))
     await waitFor(() => {
       expect(screen.getByText("演示-安全旁站部位（测试）")).toBeInTheDocument()
     })
-    const safetyRow = screen.getByText("演示-安全旁站部位（测试）").closest("tr")
+    const safetyRow = screen.getByText("演示-安全旁站部位（测试）").closest<HTMLElement>('[role="row"]')
     expect(within(safetyRow as HTMLElement).getByText("否")).toBeInTheDocument()
     expect(within(safetyRow as HTMLElement).getByText("已退回")).toBeInTheDocument()
 
@@ -637,7 +773,25 @@ describe("LedgerPage 台账查询页", () => {
         expect.objectContaining({ from: "", to: "", page: 1 }),
       )
     })
-    expect(harness.listRecords.mock.calls.at(-1)?.[0]).not.toHaveProperty("status")
+    expect(harness.listRecords.mock.calls.at(-1)?.[0]).toHaveProperty("status", "approved")
+  })
+
+  it.each(["总数变化", "跨页重复"])("批量导出中发现%s时停止下载且不增加次数", async (change) => {
+    const { harness } = renderPage()
+    await openCard("周检、专项、外部检查台账")
+    await screen.findByText(/演示-问题描述一（测试）/)
+    const items = Array.from({ length: 200 }, (_, index) => ({ ...RECORDS[0], id: `测试-${index}` }))
+    harness.listRecords
+      .mockResolvedValueOnce({ ok: true, data: { items, total: 201, page: 1, pageSize: 200 } })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: change === "跨页重复"
+          ? { items: [items[199]], total: 201, page: 2, pageSize: 200 }
+          : { items: [], total: 200, page: 2, pageSize: 200 },
+      })
+    await userEvent.setup().click(screen.getByRole("button", { name: "导出 CSV" }))
+    expect(await screen.findByText("明细已变化，请重新查询后导出")).toBeInTheDocument()
+    expect(harness.recordExport).not.toHaveBeenCalled()
   })
 
   it("表格字段折叠为一列文字，CSV 带 BOM/表头/转义并调用导出接口", async () => {
@@ -650,7 +804,7 @@ describe("LedgerPage 台账查询页", () => {
     await waitFor(() => {
       expect(screen.getByText(/演示-问题描述一（测试）/)).toBeInTheDocument()
     })
-    const cell = screen.getByText(/演示-问题描述一（测试）/).closest("td")
+    const cell = screen.getByText(/演示-问题描述一（测试）/).closest('[role="cell"]')
     expect(cell).not.toBeNull()
     expect(cell).toHaveTextContent(
       "问题描述：演示-问题描述一（测试）；整改要求：立即整改；责任单位：测试-施工单位（演示）",
@@ -665,7 +819,7 @@ describe("LedgerPage 台账查询页", () => {
       expect(harness.recordExport).toHaveBeenCalledWith("demo-pid-001", "check")
     })
     expect(harness.listRecords).toHaveBeenCalledWith(
-      expect.objectContaining({ code: "check", page: 1, pageSize: 200 }),
+      expect.objectContaining({ code: "check", status: "approved", page: 1, pageSize: 200 }),
     )
     expect(anchorClick).toHaveBeenCalledTimes(1)
     const blob = createObjectURL.mock.calls[0]?.[0] as Blob
@@ -717,7 +871,7 @@ describe("LedgerPage 台账查询页", () => {
     expect(screen.getByRole("columnheader", { name: "类型" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "数量" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "是否满足设计要求" })).toBeInTheDocument()
-    const row = screen.getByText("演示-钢筋（测试）").closest("tr")
+    const row = screen.getByText("演示-钢筋（测试）").closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     expect(within(row as HTMLElement).getByText("材料")).toBeInTheDocument()
     expect(within(row as HTMLElement).getByText("0")).toBeInTheDocument()
@@ -744,7 +898,7 @@ describe("LedgerPage 台账查询页", () => {
     expect(archive.listFiles).toHaveBeenLastCalledWith(
       expect.objectContaining({ folder: "f248", page: 1 }),
     )
-    const fileRow = screen.getByText("演示-台账文件（测试）").closest("tr")
+    const fileRow = screen.getByText("演示-台账文件（测试）").closest<HTMLElement>('[role="row"]')
     expect(within(fileRow as HTMLElement).getByText("0")).toBeInTheDocument()
     expect(within(fileRow as HTMLElement).getByText("公开")).toBeInTheDocument()
 
@@ -779,21 +933,29 @@ describe("LedgerPage 台账查询页", () => {
     expect(screen.queryByRole("button", { name: "上传资料" })).not.toBeInTheDocument()
   })
 
-  it("F-62 通知单台账按返回列渲染，状态筛选隐藏，通知单及回复单显示待接入", async () => {
+  it("F-62 通知单台账优先显示事由与复查结论，状态筛选隐藏，通知单及回复单显示待接入", async () => {
     const { harness } = renderPage()
     await openCard("质量通知单台账")
 
     await waitFor(() => {
       expect(screen.getByText("演示-质量通知事由（测试）")).toBeInTheDocument()
     })
-    expect(screen.getByRole("columnheader", { name: "通知单编号" })).toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "通知单编号" })).not.toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "监理复查人" })).toBeInTheDocument()
     expect(screen.getByRole("columnheader", { name: "通知单及回复单" })).toBeInTheDocument()
     expect(screen.queryByRole("combobox", { name: "状态" })).not.toBeInTheDocument()
 
-    const row = screen.getByText("演示-质量通知事由（测试）").closest("tr")
+    const row = screen.getByText("演示-质量通知事由（测试）").closest<HTMLElement>('[role="row"]')
+    const table = within(row!.closest<HTMLElement>('[role="table"]')!)
+    expect(table.getAllByRole("columnheader").map(cell => cell.textContent).slice(0, 4)).toEqual([
+      "事由", "复查结论", "发文对象", "签发日期",
+    ])
+    expect(within(row!).getAllByRole("cell").map(cell => cell.textContent).slice(0, 4)).toEqual([
+      "演示-质量通知事由（测试）", "演示-已整改（测试）", "测试-施工单位（演示）", "2026.03.06",
+    ])
     expect(within(row as HTMLElement).getByText("待接入")).toBeInTheDocument()
-    expect(within(row as HTMLElement).getByText("202603051432")).toBeInTheDocument()
+    expect(within(row as HTMLElement).queryByText("202603051432")).not.toBeInTheDocument()
+    expect(within(row as HTMLElement).getByText("2026.03.06")).toBeInTheDocument()
 
     const lastCall = harness.listRecords.mock.calls.at(-1)?.[0]
     expect(lastCall).toMatchObject({ code: "quality_notice", page: 1 })
@@ -821,9 +983,8 @@ describe("LedgerPage 台账查询页", () => {
     const lines = (await blob.text()).split("\r\n")
     expect(lines[0]).toBe("施工单位人员台账")
     expect(lines[1]).toBe("工程名称,测试-项目甲（演示）")
-    expect(lines[2]).toContain("序号,所属单位,岗位名称,姓名,电话号码,身份证号")
-    expect(lines[2]).toContain("累计在场时间（天）")
-    expect(lines[3]).toContain("测试-人员甲（演示）")
+    expect(lines[2]).toBe("序号,所属单位,岗位名称,姓名,电话号码,证书名称,证书编号,有效期至,报审时间,离场时间,累计在场时间（天）")
+    expect(lines[3]).toBe("1,测试-施工单位（演示）,监理员,测试-人员甲（演示）,19900000001,演示-证书（测试）,ZS-001,2027.01.01,2026.03.01,2026.03.05,5")
 
     const injected = buildLedgerTableCsv("标题", "测试-项目（演示）", ["列"], [
       ["=1+1", "+2", "-3+SUM(A1)", "@x"],

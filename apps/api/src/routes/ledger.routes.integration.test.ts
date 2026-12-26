@@ -90,6 +90,7 @@ interface Card {
 }
 
 interface LedgerRecordItem {
+  readonly canChange?: boolean;
   readonly id: string;
   readonly groupCode: string;
   readonly subType: string;
@@ -445,6 +446,17 @@ describe('F-45 台账查询接口', () => {
         expect(all.statusCode).toBe(200);
         const allBody = json<{ items: readonly LedgerRecordItem[]; total: number }>(all);
         expect(allBody.total).toBe(3);
+        expect(allBody.items.map(item => item.canChange)).toEqual([true, undefined, undefined]);
+        const otherToken = await loginToken(app, fixture.users.safetySupervisor.phone);
+        const other = await app.inject({
+          method: 'GET',
+          url: `/projects/${pid}/ledgers/contact_sheet/records?status=approved`,
+          headers: auth(otherToken),
+        });
+        expect(other.statusCode).toBe(200);
+        const otherRows = json<{ items: LedgerRecordItem[] }>(other).items;
+        expect(otherRows[0]?.id).toBe(approvedId);
+        expect(otherRows[0]?.canChange).toBeUndefined();
         expect(allBody.items.map((item) => item.id)).toEqual([
           approvedId,
           submittedId,
@@ -586,6 +598,34 @@ describe('F-45 台账查询接口', () => {
       });
     });
 
+    it('台账申请按指定文件定位，不能读取或作废他人上传的合同', async () => {
+      await withHarness('change_source', async ({ app, db, fixture }) => {
+        const projectId = fixture.tenantA.projectAId;
+        await db.query('UPDATE projects SET status=$2 WHERE id=$1', [projectId, 'in_progress']);
+        const uploader = fixture.users.plainUser;
+        const file = { tenantId: fixture.tenantA.tenantId, projectId, uploaderUserId: uploader.id, folderCode: 'f17' };
+        const id = await insertFile(db, file);
+        await insertFile(db, file);
+        const url = `/projects/${projectId}/payment-changes/sources`;
+        const owner = await loginToken(app, uploader.phone);
+        const other = await loginToken(app, fixture.users.safetySupervisor.phone);
+        const request = (token: string) => app.inject({
+          method: 'GET', url: `${url}?code=contract&id=${id}`, headers: auth(token),
+        });
+        const mine = await request(owner);
+        expect(mine.statusCode).toBe(200);
+        const rows = json<{ items: { id: string; updatedAt: string }[] }>(mine).items;
+        expect(rows.map(row => row.id)).toEqual([id]);
+        const denied = await request(other);
+        expect(denied.statusCode).toBe(200);
+        expect(json<{ items: unknown[] }>(denied).items).toEqual([]);
+        const payload = { code: 'contract', id, updatedAt: rows[0]?.updatedAt, reason: '测试-误传合同', content: null };
+        const submit = (token: string) => app.inject({ method: 'POST', url, headers: auth(token), payload });
+        expect((await submit(other)).statusCode).toBe(403);
+        expect((await submit(owner)).statusCode).toBe(201);
+      });
+    });
+
     it('验收 5：有 ledger.view 的角色能看，外部与非成员 403，未登录 401', async () => {
       await withHarness('permissions', async ({ app, fixture }) => {
         const pid = fixture.tenantA.projectAId;
@@ -618,12 +658,30 @@ describe('F-45 台账查询接口', () => {
         });
         expect(chiefRecords.statusCode).toBe(200);
 
+        const cards = await fetchCards(app, chiefToken, pid);
+        for (const card of cards) {
+          const template = await app.inject({
+            method: 'GET',
+            url: `/projects/${pid}/ledgers/${card.code}/template`,
+            headers: auth(chiefToken),
+          });
+          expect(template.statusCode).toBe(200);
+          expect(template.headers['content-type']).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          expect(template.rawPayload.subarray(0, 4).toString('hex')).toBe('504b0304');
+        }
+
         for (const user of [
           fixture.users.extAuthority,
           fixture.users.extOwner,
           fixture.users.extContractor,
         ]) {
           const token = await loginToken(app, user.phone);
+          const template = await app.inject({
+            method: 'GET',
+            url: `/projects/${pid}/ledgers/contract/template`,
+            headers: auth(token),
+          });
+          expect(template.statusCode).toBe(403);
           const response = await app.inject({
             method: 'GET',
             url: `/projects/${pid}/ledgers`,

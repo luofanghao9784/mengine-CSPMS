@@ -1,10 +1,17 @@
+import { FilterActions } from "@/components/list/filter-actions"
+import { ActionMenu } from "@/components/business/action-menu"
+import { DetailGrid } from "@/components/business/detail-grid"
+import { FilterSelect } from "@/components/list/filter-select"
+import { Grid, SearchField, Section, Toolbar } from "@lanyun/ui"
+import { PageHelp } from "@/components/ui/popover"
+import { formatLocalDateTime } from "@/lib/local-date-time"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Plus, Search, Trash2 } from "lucide-react"
+import { Eye, KeyRound, Pencil, Plus, Trash2 } from "lucide-react"
 
 import { StatusTag } from "@/components/business/status-tag"
 import { FormDialog } from "@/components/form-dialog"
 import type { FormDialogField, FormDialogValues } from "@/components/form-dialog"
-import { ListPage } from "@/components/list"
+import { BatchBar, ListPage } from "@/components/list"
 import type { ListColumn } from "@/components/list"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -62,32 +69,24 @@ const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
 ]
 
 const CREATE_FIELDS: FormDialogField[] = [
-  { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "1990000xxxx" },
+  { id: "phone", groupId: "account", label: "电话", required: true, placeholder: "11 位手机号" },
   {
     id: "name",
     groupId: "account",
     label: "姓名",
     required: true,
-    requiredMessage: "用户添加失败,真实姓名未输入！",
-    placeholder: "测试-成员",
+    requiredMessage: "请填写真实姓名",
   },
 ]
 
 const EMPTY_CREATE_VALUES: FormDialogValues = { phone: "", name: "" }
 
-/** 资料编辑字段：手机号留空表示不改；身份证后 6 位留空表示清除。 */
 const PROFILE_FIELDS: FormDialogField[] = [
   { id: "name", groupId: "profile", label: "姓名", required: true, placeholder: "成员姓名" },
   { id: "phone", groupId: "profile", label: "手机号", placeholder: "不修改请留空；填写则替换为新号码" },
-  {
-    id: "idCardLast6",
-    groupId: "profile",
-    label: "身份证后 6 位",
-    placeholder: "6 位数字，留空表示清除",
-  },
 ]
 
-const EMPTY_PROFILE_VALUES: FormDialogValues = { name: "", phone: "", idCardLast6: "" }
+const EMPTY_PROFILE_VALUES: FormDialogValues = { name: "", phone: "" }
 
 export interface CompanyMembersPageProps {
   canManage: boolean
@@ -110,7 +109,6 @@ function isMaskedPhoneInput(phone: string): boolean {
   return !PHONE_NUMBER_PATTERN.test(phone) || !/[0-9]/u.test(phone)
 }
 
-/** 资料编辑校验：仅姓名、新手机号与身份证后 6 位，拒绝完整证件号与掩码手机号。 */
 export function validateMemberProfile(values: FormDialogValues): string | null {
   const name = values.name?.trim() ?? ""
   if (name.length === 0) return "请填写姓名"
@@ -122,10 +120,6 @@ export function validateMemberProfile(values: FormDialogValues): string | null {
     if (phone.length < 3 || phone.length > 20) return "手机号长度需在 3–20 位"
   }
 
-  const idCardLast6 = values.idCardLast6?.trim() ?? ""
-  if (idCardLast6.length > 0 && !/^[0-9]{6}$/u.test(idCardLast6)) {
-    return "身份证后 6 位须为 6 位数字"
-  }
   return null
 }
 
@@ -152,9 +146,7 @@ function deleteErrorMessage(error: CompanyMemberApiError): string {
 }
 
 function formatAddedAt(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString("zh-CN", { hour12: false })
+  return formatLocalDateTime(value)
 }
 
 function statusLabel(status: CompanyMemberStatus): string {
@@ -209,13 +201,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState<string | undefined>(undefined)
 
-  /**
-   * 批量删除：`ListPage` 保留跨页勾选，因此不能用当前页 `rows` 反推可删项。
-   * `selectedMembers` 记住每个已选成员的名称与 `canDelete`（成员出现在当前页时刷新，
-   * 取消勾选时移除），确认文案与提交都按同一份集合计算。
-   */
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [selectedMembers, setSelectedMembers] = useState<Map<string, CompanyMemberRow>>(new Map())
+  const selectedMembers = useMemo(() => new Map(rows.map((row) => [row.id, row])), [rows])
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false)
   const [batchDeleteBusy, setBatchDeleteBusy] = useState(false)
   const [batchDeleteError, setBatchDeleteError] = useState<string | undefined>(undefined)
@@ -249,7 +236,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const [signatureRemoveExisting, setSignatureRemoveExisting] = useState(false)
   const signatureInputRef = useRef<HTMLInputElement | null>(null)
 
-  const profileReadOnly = profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner)
+  const [viewOnly, setViewOnly] = useState(false)
+  const profileReadOnly = viewOnly || (profileTarget !== null && isMemberRowLocked(profileTarget, viewer.isOwner))
   /**
    * F-95e：签名预览只需要查看权（详情接口已鉴权）；写控件用详情返回的
    * `canEditProfile`，与后端资料编辑同一套锁定规则。保留既有 `profileReadOnly`
@@ -265,43 +253,12 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const canManageActions = canManage && viewer.canManage
 
-  /** 只把已勾选且 canDelete=true 的 id 交给批量接口；跨页勾选也按同一集合统计。 */
   const deletableSelectedIds = useMemo(
     () =>
       [...selectedIds].filter((id) => selectedMembers.get(id)?.canDelete === true),
     [selectedIds, selectedMembers],
   )
   const skippedSelectedCount = selectedIds.size - deletableSelectedIds.length
-
-  /**
-   * 同步已选成员的缓存：当前页出现的成员刷新名称与可删标记；取消勾选的 id 立即移除。
-   * 不在当前页的已选成员保留上次在页面上读到的值，避免翻页后把可删项误判为不可删。
-   */
-  useEffect(() => {
-    setSelectedMembers((previous) => {
-      const next = new Map(previous)
-      let changed = false
-      for (const id of next.keys()) {
-        if (!selectedIds.has(id)) {
-          next.delete(id)
-          changed = true
-        }
-      }
-      for (const row of rows) {
-        if (!selectedIds.has(row.id)) continue
-        const before = previous.get(row.id)
-        if (
-          before === undefined ||
-          before.canDelete !== row.canDelete ||
-          before.name !== row.name
-        ) {
-          next.set(row.id, row)
-          changed = true
-        }
-      }
-      return changed ? next : previous
-    })
-  }, [rows, selectedIds])
 
   const closeProfile = useCallback(() => {
     profileRequestRef.current += 1
@@ -321,10 +278,11 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   }, [])
 
   const openProfile = useCallback(
-    (row: CompanyMemberRow) => {
+    (row: CompanyMemberRow, readOnly = false) => {
       if (!canManage || !viewer.canManage) return
       const requestId = profileRequestRef.current + 1
       profileRequestRef.current = requestId
+      setViewOnly(readOnly)
       setProfileTarget(row)
       setProfileState("loading")
       setProfileDetail(null)
@@ -351,7 +309,6 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           setProfileValues({
             name: result.data.name,
             phone: "",
-            idCardLast6: result.data.idCardLast6 ?? "",
           })
           setProfileState("ready")
         } catch (error) {
@@ -465,11 +422,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       return false
     }
     const phone = values.phone?.trim() ?? ""
-    const idCardLast6 = values.idCardLast6?.trim() ?? ""
     const input: CompanyMemberProfileUpdateInput = {
       name: values.name?.trim() ?? "",
-      // 清空后提交 null，表示清除；未改时提交详情里的原值，不触碰手机号。
-      idCardLast6: idCardLast6.length === 0 ? null : idCardLast6,
       updatedAt: profileDetail.updatedAt,
       // 详情只有掩码手机号：只有用户真的输入了新号码才提交 phone。
       ...(phone.length > 0 ? { phone } : {}),
@@ -548,6 +502,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           setLoadError(result.error.message)
           return
         }
+        const currentIds = new Set(result.data.items.map((row) => row.id))
+        setSelectedIds((previous) => new Set([...previous].filter((id) => currentIds.has(id))))
         setRows([...result.data.items])
         setTotal(result.data.total)
         setViewer(result.data.viewer)
@@ -565,6 +521,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   }, [api, applied, page, pageSize, reloadKey])
 
   const applyFilters = () => {
+    setSelectedIds(new Set())
     setApplied({ name: nameInput.trim(), role: roleFilter, status: statusFilter })
     setPage(1)
   }
@@ -573,6 +530,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     setNameInput("")
     setRoleFilter("all")
     setStatusFilter("all")
+    setSelectedIds(new Set())
     setApplied({ name: "", role: "all", status: "all" })
     setPage(1)
   }
@@ -609,7 +567,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   }
 
   const confirmSetActive = async () => {
-    if (pendingActive === null) return
+    if (pendingActive === null || pendingBusy) return
     setPendingBusy(true)
     setActionError(undefined)
     const result = await api.setActive(pendingActive.row.id, pendingActive.active)
@@ -643,8 +601,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       setCreateError(validation)
       return false
     }
+    if (values.initialPassword && values.initialPassword.trim().length < 8) {
+      setCreateError("初始密码至少 8 位")
+      return false
+    }
     const signatureFileToUpload = createSignatureFile
     const result = await api.create({
+      ...(values.initialPassword ? { initialPassword: values.initialPassword } : {}),
       phone: values.phone?.trim() ?? "",
       name: values.name?.trim() ?? "",
       roleCode: createRole,
@@ -679,7 +642,9 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         ...(signatureFailure !== undefined ? { signatureError: signatureFailure } : {}),
       })
     } else {
-      setActionNotice("已加入本公司，沿用该账号原密码。")
+      setActionNotice(result.data.customCredentialSet
+        ? "成员已创建，首次登录须修改密码。"
+        : "已加入本公司，沿用该账号原密码。")
     }
     if (signatureFailure !== undefined) {
       setActionError(
@@ -779,7 +744,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     if (failed.length > 0) {
       setActionError(
         failed
-          .map((item) => `${selectedMembers.get(item.id)?.name ?? item.id}：${item.message ?? "删除失败"}`)
+          .map((item) => `${selectedMembers.get(item.id)?.name ?? "未找到成员"}：${item.message ?? "删除失败"}`)
           .join("；"),
       )
     }
@@ -788,12 +753,34 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const columns = useMemo<ListColumn<CompanyMemberRow>[]>(() => {
     const base: ListColumn<CompanyMemberRow>[] = [
-      { id: "employeeCode", header: "员工编号", className: "w-28", render: (row) => <span className="tnum">{row.employeeCode}</span> },
       { id: "name", header: "员工姓名", render: (row) => row.name },
-      { id: "role", header: "员工角色", render: (row) => row.roleName },
-      { id: "phone", header: "联系方式", className: "tnum", render: (row) => row.phoneMasked },
-      { id: "createdAt", header: "添加时间", className: "whitespace-nowrap", render: (row) => formatAddedAt(row.createdAt) },
+      {
+        id: "role",
+        header: "员工角色",
+        className: "w-24",
+        render: (row) => canManageActions && !isMemberRowLocked(row, viewer.isOwner) ? (
+          <Select
+            value={row.roleCode}
+            onValueChange={(value) => {
+              if (value !== null) void changeRole(row, value as CompanyMemberRoleCode)
+            }}
+          >
+            <SelectTrigger size="sm" aria-label={`修改 ${row.name} 的角色`} className="w-24">
+              <SelectValue>{optionLabel(assignableRoles, row.roleCode)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {assignableRoles.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : row.roleName,
+      },
       { id: "status", header: "状态", className: "w-20", render: (row) => <StatusTag status={statusLabel(row.status)} /> },
+      { id: "phone", header: "联系方式", className: "tnum", render: (row) => row.phoneMasked },
+      { id: "createdAt", header: "添加时间", className: "whitespace-nowrap ly-num ly-r text-right", render: (row) => formatAddedAt(row.createdAt) },
     ]
     if (!canManageActions) {
       return base
@@ -803,57 +790,45 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       {
         id: "actions",
         header: "操作",
-        className: "w-96",
+        className: "w-20",
         render: (row) => {
           const locked = isMemberRowLocked(row, viewer.isOwner)
           if (locked) {
             return (
               <Button
-                size="sm"
+                size="xs"
                 variant="outline"
                 aria-label={`查看 ${row.name} 的资料`}
                 onClick={() => openProfile(row)}
               >
+                <Eye className="size-3.5" aria-hidden="true" />
                 详情
               </Button>
             )
           }
           return (
-            <div className="flex items-center gap-2">
+            <ActionMenu>
               <Button
-                size="sm"
+                size="xs"
                 variant="outline"
                 aria-label={`编辑 ${row.name} 的资料`}
                 onClick={() => openProfile(row)}
               >
+                <Pencil className="size-3.5" aria-hidden="true" />
                 编辑
               </Button>
-              <Select
-                value={row.roleCode}
-                onValueChange={(value) => {
-                  if (value !== null) void changeRole(row, value as CompanyMemberRoleCode)
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setActionError(undefined)
+                  setPendingActive({ row, active: row.status !== "active" })
                 }}
               >
-                <SelectTrigger size="sm" aria-label={`修改 ${row.name} 的角色`} className="w-28">
-                  <SelectValue>{optionLabel(assignableRoles, row.roleCode)}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {assignableRoles.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                size="sm"
-                variant={row.status === "active" ? "destructive" : "outline"}
-                onClick={() => setPendingActive({ row, active: row.status !== "active" })}
-              >
-                {row.status === "active" ? "停用" : "启用"}
+                {row.status === "active" ? <span className="text-destructive">停用</span> : "启用"}
               </Button>
               <Button
-                size="sm"
+                size="xs"
                 variant="outline"
                 aria-label={`重置 ${row.name} 的密码`}
                 onClick={() => {
@@ -862,20 +837,21 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                   setPendingReset(row)
                 }}
               >
+                <KeyRound className="size-3.5" aria-hidden="true" />
                 重置密码
               </Button>
               {row.canDelete === true ? (
                 <Button
-                  size="sm"
-                  variant="destructive"
+                  size="xs"
+                  variant="outline"
                   aria-label={`删除 ${row.name}`}
                   onClick={() => openDelete(row)}
                 >
-                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
                   删除
                 </Button>
               ) : null}
-            </div>
+            </ActionMenu>
           )
         },
       },
@@ -884,93 +860,65 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
 
   const filters = (
     <div className="flex flex-col gap-3 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1.5">
+      <Toolbar className="page-toolbar"
+        actions={<>
+          <PageHelp>管理本公司内部员工账号与角色。</PageHelp>
+          {canManage ? (
+            <div className="flex items-center gap-2">
+              <Button onClick={openCreate}>
+                <Plus aria-hidden="true" />
+                添加账号
+              </Button>
+            </div>
+          ) : null}
+        </>}
+      >
+        <div className="space-y-1">
+          <Label htmlFor="member-role-filter">员工角色</Label>
+          <FilterSelect
+            id="member-role-filter"
+            className="w-36"
+            value={roleFilter}
+            onValueChange={(value) => {
+              if (value !== null) setRoleFilter(value)
+            }}
+            options={filterRoleOptions}
+          />
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="member-status-filter">状态</Label>
+          <FilterSelect
+            id="member-status-filter"
+            className="w-32"
+            value={statusFilter}
+            onValueChange={(value) => {
+              if (value !== null) setStatusFilter(value)
+            }}
+            options={STATUS_FILTER_OPTIONS}
+          />
+        </div>
+        <div className="space-y-1">
           <Label htmlFor="member-name-filter">员工姓名</Label>
-          <Input
+          <SearchField aria-label={undefined}
             id="member-name-filter"
             value={nameInput}
             placeholder="搜索员工姓名"
             className="w-48"
             onChange={(event) => setNameInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") applyFilters()
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) applyFilters()
             }}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="member-role-filter">员工角色</Label>
-          <Select
-            value={roleFilter}
-            onValueChange={(value) => {
-              if (value !== null) setRoleFilter(value)
-            }}
-          >
-            <SelectTrigger id="member-role-filter" className="w-36">
-              <SelectValue>{optionLabel(filterRoleOptions, roleFilter)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {filterRoleOptions.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="member-status-filter">状态</Label>
-          <Select
-            value={statusFilter}
-            onValueChange={(value) => {
-              if (value !== null) setStatusFilter(value)
-            }}
-          >
-            <SelectTrigger id="member-status-filter" className="w-32">
-              <SelectValue>{optionLabel(STATUS_FILTER_OPTIONS, statusFilter)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {STATUS_FILTER_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Button onClick={applyFilters}>
-          <Search aria-hidden="true" />
-          查询
-        </Button>
-        <Button variant="ghost" onClick={resetFilters}>
-          重置
-        </Button>
-        {canManage ? (
-          <div className="ml-auto flex items-center gap-2">
-            {canManageActions ? (
-              <Button
-                variant="destructive"
-                disabled={deletableSelectedIds.length === 0}
-                onClick={openBatchDelete}
-              >
-                <Trash2 aria-hidden="true" />
-                批量删除
-              </Button>
-            ) : null}
-            <Button onClick={openCreate}>
-              <Plus aria-hidden="true" />
-              添加账号
-            </Button>
-          </div>
-        ) : null}
-      </div>
-      {actionError ? (
-        <p role="alert" className="text-xs text-destructive">
+        <FilterActions onQuery={applyFilters} onReset={resetFilters} />
+      </Toolbar>
+      {actionError && pendingActive === null && pendingReset === null ? (
+        <p role="alert" className="ly-footnote text-destructive">
           {actionError}
         </p>
       ) : null}
       {actionNotice ? (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="ly-footnote text-muted-foreground">
           {actionNotice}
         </p>
       ) : null}
@@ -980,12 +928,12 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
   const profileDescription =
     profileDetail === null
       ? ""
-      : `员工编号 ${profileDetail.employeeCode} · ${profileDetail.roleName} · ` +
+      : `${profileDetail.roleName} · ` +
         `${statusLabel(profileDetail.status)} · 添加时间 ${formatAddedAt(profileDetail.createdAt)} · ` +
         `手机号 ${profileDetail.phoneMasked}。` +
         (profileReadOnly
-          ? "该成员按现有锁定规则只能查看，不能编辑。"
-          : "手机号留空表示不修改；身份证后 6 位须为 6 位数字，留空表示清除。")
+          ? "成员资料仅供查看。"
+          : "手机号留空表示不修改。")
 
   /** 待上传文件优先；否则显示已有签名（已标记删除时不显示）。 */
   const signaturePreviewUrl =
@@ -995,25 +943,72 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
     (profileDetail?.hasSignature === true && !signatureRemoveExisting)
 
   return (
-    <div className="mx-auto max-w-[1080px] space-y-4">
-      <div>
-        <h2 className="font-heading text-lg font-semibold">公司成员</h2>
-        <p className="text-xs text-muted-foreground">管理本公司内部员工账号与角色。</p>
-      </div>
+    <div className="cspms-page cspms-members w-full">
+      <h2 className="sr-only">公司成员</h2>
 
       <ListPage
+        primaryColumn="name"
         loadState={loadState}
         columns={columns}
         rows={rows}
         pagination={{ total, page, pageSize, onPageChange: setPage }}
+        appliedFilters={{
+          onClear: resetFilters,
+          items: [
+            {
+              label: "角色",
+              value: applied.role === "all" ? "" : optionLabel(filterRoleOptions, applied.role),
+              remove: () => {
+                setRoleFilter("all")
+                setApplied({ ...applied, role: "all" })
+                setPage(1)
+                setSelectedIds(new Set())
+              },
+            },
+            {
+              label: "状态",
+              value: applied.status === "all" ? "" : optionLabel(STATUS_FILTER_OPTIONS, applied.status),
+              remove: () => {
+                setStatusFilter("all")
+                setApplied({ ...applied, status: "all" })
+                setPage(1)
+                setSelectedIds(new Set())
+              },
+            },
+            {
+              label: "姓名",
+              value: applied.name,
+              remove: () => {
+                setNameInput("")
+                setApplied({ ...applied, name: "" })
+                setPage(1)
+                setSelectedIds(new Set())
+              },
+            },
+          ],
+        }}
         filters={filters}
+        onRowOpen={canManageActions ? (row) => openProfile(row, true) : undefined}
         selectable={canManageActions}
         selectedIds={selectedIds}
         onSelectedIdsChange={setSelectedIds}
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle="暂无公司成员"
-        emptyDescription="当前筛选条件下没有成员，可以调整筛选条件后重试。"
+      />
+      <BatchBar
+        selectedIds={selectedIds}
+        onDeselectAll={() => setSelectedIds(new Set())}
+        actions={[
+          {
+            id: "delete",
+            label: "批量删除",
+            visible: canManageActions,
+            eligibleCount: deletableSelectedIds.length,
+            disabledReason: deletableSelectedIds.length ? undefined : "所选对象不可删除",
+            onAction: openBatchDelete,
+          },
+        ]}
       />
 
       <Dialog
@@ -1022,10 +1017,10 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           if (!open) closeProfile()
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="message">
           <DialogHeader>
             <DialogTitle>成员资料</DialogTitle>
-            <DialogDescription>
+            <DialogDescription role="status">
               {`正在加载「${profileTarget?.name ?? ""}」的资料…`}
             </DialogDescription>
           </DialogHeader>
@@ -1038,18 +1033,21 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           if (!open) closeProfile()
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="message">
           <DialogHeader>
             <DialogTitle>成员资料</DialogTitle>
             <DialogDescription>无法加载成员详情，资料保持原样。</DialogDescription>
           </DialogHeader>
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="ly-footnote text-destructive">
             {profileError}
           </p>
           <DialogFooter>
-            <Button variant="ghost" onClick={closeProfile}>
+            <Button variant="outline" onClick={closeProfile}>
               关闭
             </Button>
+            {profileTarget && canManageActions && (
+              <Button onClick={() => openProfile(profileTarget, viewOnly)}>重试</Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1061,8 +1059,8 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             if (!open) closeProfile()
           }}
           title={profileReadOnly ? "成员详情" : "编辑成员资料"}
-          description={profileDescription}
-          groups={[{ id: "profile", title: "资料信息" }]}
+          description={profileReadOnly ? undefined : profileDescription}
+          groups={profileReadOnly ? [] : [{ id: "profile", title: "资料信息" }]}
           fields={PROFILE_FIELDS}
           values={profileValues}
           dirty={profileDirty}
@@ -1072,14 +1070,25 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           }}
           onCancel={closeProfile}
           onDraft={() => undefined}
+          submitError={profileError}
           onSave={submitProfile}
           readOnly={profileReadOnly}
           hideDraftAction
           disableSubmit={profileSaving || profileStale}
-          saveLabel={profileSaving ? "保存中…" : "保存"}
         >
+          {profileReadOnly && (
+            <Section title={profileValues.name} actions={<StatusTag status={statusLabel(profileDetail.status)} />}>
+              <DetailGrid items={[
+                { label: "角色", value: profileDetail.roleName },
+                { label: "手机号", value: (
+                  <input aria-label="手机号" className="w-full" disabled value={profileDetail.phoneMasked || "—"} />
+                ) },
+                { label: "添加时间", value: formatAddedAt(profileDetail.createdAt) },
+              ]} />
+            </Section>
+          )}
           {profileDetail.hasSignature === true || canEditSignature ? (
-            <div className="space-y-1.5 border-t pt-3" data-testid="member-signature-field">
+            <div className="cspms-form-section space-y-2" data-testid="member-signature-field">
               <Label htmlFor="member-signature-input">电子签名</Label>
               {canEditSignature ? (
                 <div className="flex items-start gap-3">
@@ -1115,7 +1124,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                     />
                   </div>
                   <div className="space-y-2">
-                    <div className="flex items-center gap-2">
+                    <ActionMenu>
                       <Button
                         type="button"
                         size="sm"
@@ -1136,12 +1145,12 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                           删除
                         </Button>
                       ) : null}
-                    </div>
+                    </ActionMenu>
                     {signatureFile !== null ? (
-                      <p className="text-xs text-muted-foreground">{signatureFile.name}</p>
+                      <p className="ly-footnote text-muted-foreground">{signatureFile.name}</p>
                     ) : null}
                     {signatureExistingError !== undefined ? (
-                      <p role="status" className="text-xs text-muted-foreground">
+                      <p role="status" className="ly-footnote text-muted-foreground">
                         {signatureExistingError}
                       </p>
                     ) : null}
@@ -1159,16 +1168,11 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 </div>
               )}
               {!canEditSignature && signatureExistingError !== undefined ? (
-                <p role="status" className="text-xs text-muted-foreground">
+                <p role="status" className="ly-footnote text-muted-foreground">
                   {signatureExistingError}
                 </p>
               ) : null}
             </div>
-          ) : null}
-          {profileError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {profileError}
-            </p>
           ) : null}
         </FormDialog>
       ) : null}
@@ -1177,10 +1181,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
         open={createOpen}
         onOpenChange={(open) => {
           setCreateOpen(open)
-          if (!open) clearCreateSignature()
+          if (!open) {
+            setCreateValues(EMPTY_CREATE_VALUES)
+            clearCreateSignature()
+          }
         }}
         title="添加账号"
-        description="新增公司内部成员；初始密码由系统生成并只显示一次，首次登录须修改。电话已存在时只追加成员关系，不修改原密码。"
+        description="新账号首次登录须改密。电话已存在时只追加成员关系，保留原账号资料和密码。"
         groups={[{ id: "account", title: "账号信息" }]}
         fields={CREATE_FIELDS}
         values={createValues}
@@ -1195,11 +1202,23 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
           setCreateDirty(false)
           clearCreateSignature()
         }}
-        onDraft={() => undefined}
+        submitError={createError}
         onSave={submitCreate}
       >
-        <div className="space-y-3 border-t pt-3">
-          <div className="space-y-1.5">
+        <Grid min={220} className="cspms-field-grid cspms-form-section">
+          <div className="col-span-full space-y-1">
+            <Label htmlFor="member-create-password">初始密码</Label>
+            <Input id="member-create-password" type="password" autoComplete="new-password"
+              placeholder="至少 8 位，留空自动生成" maxLength={256}
+              value={createValues.initialPassword ?? ""}
+              onChange={(event) => {
+                const initialPassword = event.currentTarget.value
+                setCreateValues(previous => ({ ...previous, initialPassword }))
+                setCreateDirty(true)
+              }}
+            />
+          </div>
+          <div className="space-y-1">
             <Label htmlFor="member-create-role">员工角色</Label>
             <Select
               value={createRole}
@@ -1220,7 +1239,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <Label htmlFor="member-create-active">启用状态</Label>
             <Select
               value={createActive ? "active" : "inactive"}
@@ -1238,81 +1257,76 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5 border-t pt-3" data-testid="member-create-signature-field">
-            <Label htmlFor="member-create-signature-input">电子签名</Label>
-            <div className="flex items-start gap-3">
-              <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
-                <button
+        </Grid>
+        <div className="cspms-form-section space-y-2" data-testid="member-create-signature-field">
+          <Label htmlFor="member-create-signature-input">电子签名</Label>
+          <div className="flex items-start gap-3">
+            <div className="relative flex size-24 items-center justify-center overflow-hidden rounded-md border border-dashed bg-muted/40">
+              <button
+                type="button"
+                aria-label="上传电子签名"
+                className="absolute inset-0 flex items-center justify-center"
+                onClick={() => createSignatureInputRef.current?.click()}
+              >
+                {createSignatureFileUrl !== null ? (
+                  <img
+                    src={createSignatureFileUrl}
+                    alt="电子签名预览"
+                    className="size-full object-contain"
+                  />
+                ) : (
+                  <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
+                )}
+              </button>
+              {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
+              <input
+                ref={createSignatureInputRef}
+                id="member-create-signature-input"
+                type="file"
+                className="sr-only"
+                aria-label="选择电子签名文件"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null
+                  chooseCreateSignatureFile(file)
+                  event.target.value = ""
+                }}
+              />
+            </div>
+            <div className="space-y-2">
+              <ActionMenu>
+                <Button
                   type="button"
-                  aria-label="上传电子签名"
-                  className="absolute inset-0 flex items-center justify-center"
+                  size="sm"
+                  variant="outline"
                   onClick={() => createSignatureInputRef.current?.click()}
                 >
-                  {createSignatureFileUrl !== null ? (
-                    <img
-                      src={createSignatureFileUrl}
-                      alt="电子签名预览"
-                      className="size-full object-contain"
-                    />
-                  ) : (
-                    <Plus className="size-5 text-muted-foreground" aria-hidden="true" />
-                  )}
-                </button>
-                {/* 不设 accept：文件类型/大小完全由后端与既有基础设施决定，前端不校验。 */}
-                <input
-                  ref={createSignatureInputRef}
-                  id="member-create-signature-input"
-                  type="file"
-                  className="sr-only"
-                  aria-label="选择电子签名文件"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0] ?? null
-                    chooseCreateSignatureFile(file)
-                    event.target.value = ""
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
+                  {createSignatureFileUrl !== null ? "更换" : "选择文件"}
+                </Button>
+                {createSignatureFile !== null ? (
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
-                    onClick={() => createSignatureInputRef.current?.click()}
+                    variant="ghost"
+                    aria-label="删除电子签名"
+                    onClick={removeCreateSignature}
                   >
-                    {createSignatureFileUrl !== null ? "更换" : "选择文件"}
+                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    删除
                   </Button>
-                  {createSignatureFile !== null ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      aria-label="删除电子签名"
-                      onClick={removeCreateSignature}
-                    >
-                      <Trash2 className="size-3.5" aria-hidden="true" />
-                      删除
-                    </Button>
-                  ) : null}
-                </div>
-                {createSignatureFile !== null ? (
-                  <p className="text-xs text-muted-foreground">{createSignatureFile.name}</p>
                 ) : null}
-              </div>
+              </ActionMenu>
+              {createSignatureFile !== null ? (
+                <p className="ly-footnote text-muted-foreground">{createSignatureFile.name}</p>
+              ) : null}
             </div>
           </div>
-          {createError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {createError}
-            </p>
-          ) : null}
         </div>
       </FormDialog>
 
       <Dialog open={pendingActive !== null} onOpenChange={(open) => {
-        if (!open) setPendingActive(null)
+        if (!open && !pendingBusy) setPendingActive(null)
       }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>{pendingActive?.active === false ? "停用成员" : "启用成员"}</DialogTitle>
             <DialogDescription>
@@ -1321,13 +1335,14 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 : `确认启用「${pendingActive?.row.name ?? ""}」？启用后需重新登录。`}
             </DialogDescription>
           </DialogHeader>
+          {actionError && <p role="alert" className="ly-footnote text-destructive">{actionError}</p>}
           <DialogFooter>
-            <Button variant="ghost" disabled={pendingBusy} onClick={() => setPendingActive(null)}>
+            <Button variant="outline" disabled={pendingBusy} onClick={() => setPendingActive(null)}>
               取消
             </Button>
             <Button
               variant={pendingActive?.active === false ? "destructive" : "default"}
-              disabled={pendingBusy}
+              loading={pendingBusy}
               onClick={() => {
                 void confirmSetActive()
               }}
@@ -1339,9 +1354,9 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       </Dialog>
 
       <Dialog open={pendingReset !== null} onOpenChange={(open) => {
-        if (!open) setPendingReset(null)
+        if (!open && !resetBusy) setPendingReset(null)
       }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>重置密码</DialogTitle>
             <DialogDescription>
@@ -1349,29 +1364,29 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
                 "系统会生成一次性临时口令，且只显示一次；对方首次登录后必须修改密码。"}
             </DialogDescription>
           </DialogHeader>
+          {actionError && <p role="alert" className="ly-footnote text-destructive">{actionError}</p>}
           <DialogFooter>
-            <Button variant="ghost" disabled={resetBusy} onClick={() => setPendingReset(null)}>
+            <Button variant="outline" disabled={resetBusy} onClick={() => setPendingReset(null)}>
               取消
             </Button>
-            <Button
-              disabled={resetBusy}
+            <Button loading={resetBusy}
               onClick={() => {
                 void confirmReset()
               }}
             >
-              {resetBusy ? "重置中…" : "确认重置"}
+              确认重置
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={pendingDelete !== null} onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !deleteBusy) {
           setPendingDelete(null)
           setDeleteError(undefined)
         }
       }}>
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>删除成员</DialogTitle>
             <DialogDescription>
@@ -1380,13 +1395,13 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             </DialogDescription>
           </DialogHeader>
           {deleteError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {deleteError}
             </p>
           ) : null}
           <DialogFooter>
             <Button
-              variant="ghost"
+              variant="outline"
               disabled={deleteBusy}
               onClick={() => {
                 setPendingDelete(null)
@@ -1395,27 +1410,26 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             >
               取消
             </Button>
-            <Button
-              variant="destructive"
-              disabled={deleteBusy}
+            <Button loading={deleteBusy}
+              variant="default"
               onClick={() => {
                 void confirmDelete()
               }}
             >
-              {deleteBusy ? "删除中…" : "确认删除"}
+              确认删除
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={batchDeleteOpen} onOpenChange={(open) => {
-        if (!open) {
+        if (!open && !batchDeleteBusy) {
           setBatchDeleteOpen(false)
           setBatchDeleteError(undefined)
           setBatchDeleteNotice(undefined)
         }
       }}>
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent kind="alert">
           <DialogHeader>
             <DialogTitle>批量删除成员</DialogTitle>
             <DialogDescription>
@@ -1427,18 +1441,18 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             </DialogDescription>
           </DialogHeader>
           {batchDeleteError ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {batchDeleteError}
             </p>
           ) : null}
           {batchDeleteNotice ? (
-            <p role="status" className="text-xs text-muted-foreground">
+            <p role="status" className="ly-footnote text-muted-foreground">
               {batchDeleteNotice}
             </p>
           ) : null}
           <DialogFooter>
             <Button
-              variant="ghost"
+              variant="outline"
               disabled={batchDeleteBusy}
               onClick={() => {
                 setBatchDeleteOpen(false)
@@ -1448,14 +1462,14 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             >
               取消
             </Button>
-            <Button
-              variant="destructive"
+            <Button loading={batchDeleteBusy}
+              variant="default"
               disabled={batchDeleteBusy || deletableSelectedIds.length === 0}
               onClick={() => {
                 void confirmBatchDelete()
               }}
             >
-              {batchDeleteBusy ? "删除中…" : `删除 ${deletableSelectedIds.length} 项`}
+              {`删除 ${deletableSelectedIds.length} 项`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1464,7 +1478,7 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
       <Dialog open={oneTimeCredential !== null} onOpenChange={(open) => {
         if (!open) setOneTimeCredential(null)
       }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent kind="message">
           <DialogHeader>
             <DialogTitle>临时口令（仅显示一次）</DialogTitle>
             <DialogDescription>
@@ -1473,12 +1487,12 @@ export function CompanyMembersPage({ canManage, api: injectedApi, pageSize = 10 
             </DialogDescription>
           </DialogHeader>
           {oneTimeCredential?.signatureError !== undefined ? (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="ly-footnote text-destructive">
               {`成员「${oneTimeCredential.name}」已创建，但电子签名上传失败：` +
                 `${oneTimeCredential.signatureError}，签名未保存。`}
             </p>
           ) : null}
-          <p className="break-all rounded-md bg-muted px-3 py-2 font-mono text-sm" data-testid="one-time-password">
+          <p className="break-all rounded-md bg-muted px-3 py-2 font-mono ly-body" data-testid="one-time-password">
             {oneTimeCredential?.temporaryPassword}
           </p>
           <DialogFooter>

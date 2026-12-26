@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -124,32 +125,34 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     expect(screen.getByRole("button", { name: "上传" })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: /^主管部门下发文件/ }))
-    const row = (await screen.findByText("演示-监理规范（测试）")).closest("tr")
+    const row = (await screen.findByText("演示-监理规范（测试）")).closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     const cells = within(row as HTMLElement)
     expect(cells.getByText("测试-管理员（演示）")).toBeInTheDocument()
     expect(cells.getByText("2026-03-01 10:00")).toBeInTheDocument()
     expect(cells.getByText("0")).toBeInTheDocument()
     expect(cells.getByText("pdf")).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "原件" })).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "下载 演示-监理规范（测试）" })).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "查看 演示-监理规范（测试）" })).toBeInTheDocument()
-    expect(cells.getByRole("button", { name: "删除 演示-监理规范（测试）" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "操作" })).toBeInTheDocument()
+    const actions = openActions(cells)
+    expect(actions.getByRole("button", { name: "下载 演示-监理规范（测试）" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "查看 演示-监理规范（测试）" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除 演示-监理规范（测试）" })).toBeInTheDocument()
 
-    fireEvent.click(cells.getByRole("button", { name: "查看 演示-监理规范（测试）" }))
+    fireEvent.click(actions.getByRole("button", { name: "查看 演示-监理规范（测试）" }))
     expect(await screen.findByRole("dialog", { name: "文件查看" })).toBeInTheDocument()
     expect(screen.getByText("普通")).toBeInTheDocument()
     expect(screen.getByText("—")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "下载文件" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "预览文件" })).toBeInTheDocument()
+    const fileActions = openActions()
+    expect(fileActions.getByRole("button", { name: "下载文件" })).toBeInTheDocument()
+    expect(fileActions.getByRole("button", { name: "预览文件" })).toBeInTheDocument()
     expect(harness.detail).toHaveBeenCalledWith({ kind: "company" }, "11111111-2222-4333-8444-555555555555")
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: "Close" }))
+    await user.click(screen.getByRole("button", { name: "关闭面板" }))
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: "文件查看" })).not.toBeInTheDocument(),
     )
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 演示-监理规范（测试）" }))
+    fireEvent.click(openActions().getByRole("button", { name: "删除 演示-监理规范（测试）" }))
     expect(await screen.findByText("确定删除文件「演示-监理规范（测试）」吗？")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "确定删除" }))
     expect(await screen.findByText("再次确认：删除后不可恢复，确定删除吗？")).toBeInTheDocument()
@@ -157,7 +160,7 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.click(screen.getByRole("button", { name: "再想想" }))
     await waitFor(() => expect(harness.remove).not.toHaveBeenCalled())
 
-    fireEvent.click(screen.getByRole("button", { name: "删除 演示-监理规范（测试）" }))
+    fireEvent.click(openActions().getByRole("button", { name: "删除 演示-监理规范（测试）" }))
     fireEvent.click(await screen.findByRole("button", { name: "确定删除" }))
     fireEvent.click(await screen.findByRole("button", { name: "确定删除" }))
     await waitFor(() => expect(harness.remove).toHaveBeenCalledTimes(1))
@@ -170,7 +173,7 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^主管部门下发文件/ }))
     expect(await screen.findByText(file.fileName)).toBeInTheDocument()
     expect(
-      screen.queryByRole("button", { name: `删除 ${file.fileName}` }),
+      openActions().queryByRole("button", { name: `删除 ${file.fileName}` }),
     ).not.toBeInTheDocument()
   })
 
@@ -180,9 +183,8 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.click(screen.getByRole("button", { name: "上传" }))
     const dialog = await screen.findByRole("dialog", { name: "文档上传" })
     expect(within(dialog).getByLabelText("归档路径")).toBeInTheDocument()
-    expect(dialog).toHaveTextContent(
-      "上传时间由系统记录，只能上传一个文件；前端先校验扩展名与大小，后端仍会独立校验。",
-    )
+    expect(within(dialog).getByText("每次上传一个文件，上传时间由系统记录。")).toBeInTheDocument()
+    expect(dialog).not.toHaveTextContent(/前端|后端/)
     const fileInput = within(dialog).getByLabelText("文件")
     expect(fileInput).toHaveAttribute("accept", KNOWLEDGE_ACCEPT_ATTRIBUTE)
 
@@ -244,7 +246,7 @@ describe("KnowledgePage 公司知识库与规范查询", () => {
     fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-03-01" } })
     fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-03-02" } })
     await user.type(screen.getByPlaceholderText("输入文件名搜索"), "规范")
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }))
+    fireEvent.click(screen.getByRole("button", { name: "查询" }))
     await waitFor(() => {
       expect(harness.listFiles).toHaveBeenLastCalledWith(
         expect.objectContaining({

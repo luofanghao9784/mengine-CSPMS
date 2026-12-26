@@ -1,0 +1,110 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page has-foot {{review ? 'reviewing' : ''}} {{photos.length ? 'has-roll' : ''}}">
+  <template is="siteBackdrop"/>
+  <template is="loadState" data="{{loading,error}}"/>
+  <block wx:if="{{!loading && !error}}">
+    <view wx:if="{{!review}}" class="finder {{ready || system ? 'active' : ''}}">
+      <camera wx:if="{{live && !system}}" class="lens" device-position="back" flash="auto" resolution="high"
+        bindinitdone="cameraReady" binderror="fallback" bindstop="fallback" aria-label="实时取景">
+        <cover-view wx:if="{{ready}}" class="stamp">
+          <cover-view class="line" wx:for="{{lines}}" wx:key="*this">{{item}}</cover-view>
+        </cover-view>
+      </camera>
+      <block wx:elif="{{system}}">
+        <view class="system">系统相机</view>
+        <view class="stamp"><view wx:for="{{lines}}" wx:key="*this">{{item}}</view></view>
+      </block>
+      <template wx:if="{{!system && !ready}}" is="loading" data="{{label:'正在启动相机'}}"/>
+    </view>
+    <block wx:else>
+      <view class="finder {{photoSize ? 'active' : ''}}" wx:if="{{photos[index].src}}">
+        <view class="frame ly-fade" style="{{photoSize}}">
+          <image class="lens" mode="aspectFit" src="{{photos[index].src}}" data-src="{{photos[index].src}}" bindload="imageLoaded"/>
+          <view class="stamp" wx:if="{{photoSize && !original}}">
+            <view wx:for="{{lines}}" wx:key="*this">{{item}}</view>
+          </view>
+        </view>
+      </view>
+      <template wx:else is="loading" data="{{label:'正在读取照片'}}"/>
+    </block>
+    <view id="photo-error" wx:if="{{message}}">
+      <template is="notice" data="{{tone:'red',title:message}}"/>
+    </view>
+    <view class="ly-cells" wx:if="{{!review}}">
+      <view class="ly-row" role="button" hover-class="pressed" hover-stay-time="80" bindtap="locate">
+        <text class="grow ly-sub">{{location || (locating ? '定位中' : '未定位')}}</text>
+        <text class="ly-link" wx:if="{{!locating}}">重新定位</text>
+      </view>
+    </view>
+    <view class="ly-cells" wx:else>
+      <view class="ly-row review-tools">
+        <view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="toggleOriginal">{{original ? '查看水印' : '查看原图'}}</view>
+        <text class="ly-sub">{{index + 1}} / {{photos.length}}</text>
+        <view wx:if="{{!started && !busy}}" class="ly-link red" role="button" hover-class="pressed" hover-stay-time="80" bindtap="remove">移除本张</view>
+      </view>
+      <view class="ly-row" wx:if="{{choosing && !started}}" role="checkbox" aria-checked="{{photos[index].picked}}" hover-class="pressed" hover-stay-time="80" bindtap="toggle">
+        <text class="grow">已选 {{count}} 张{{capacity < photos.length ? '，最多 ' + capacity + ' 张' : ''}}</text>
+        <text class="ly-link">{{photos[index].picked ? '取消选中' : '选中此张'}}</text>
+      </view>
+      <view wx:if="{{choosing && !started}}" class="ly-note">只保存勾选的照片，未选照片不会上传。</view>
+      <template wx:if="{{needsPurpose}}" is="notice" data="{{title:'请选择拍摄用途后再填写记录'}}"/>
+    </view>
+    <view class="ly-group" wx:if="{{!started}}">
+      <view wx:if="{{!inForm}}" class="ly-row" role="button" hover-class="pressed" hover-stay-time="80" bindtap="purpose">
+        <text>拍摄用途</text><view class="ly-picker">{{purpose}}<view class="ly-chev"/></view>
+      </view>
+      <view wx:elif="{{chooseMaterial}}" class="ly-row ly-block">报验类型
+        <ly-select items="{{materialOptions}}" range-key="label" selected="{{materialIndex}}" display="{{purpose}}" label="报验类型"
+          segmented variant="field" bind:change="material" disabled="{{busy}}"/>
+      </view>
+      <view wx:else class="ly-kv"><text>拍摄用途</text><text>{{purpose}}</text></view>
+      <view wx:for="{{fields}}" wx:key="key" class="ly-row {{item.type === 'datetime' || item.type === 'select' || item.type === 'textarea' ? 'ly-block' : ''}}">
+        <text class="ly-row__label">{{item.label}}</text>
+        <text class="grow fixed" wx:if="{{item.locked}}">{{item.type === 'select' ? (item.display || '—') : scene[item.key]}}</text>
+        <ly-select wx:elif="{{item.type === 'select'}}" items="{{item.options}}" range-key="label" label="{{item.label}}" variant="field"
+          segmented="{{item.key !== 'hazardId'}}" selected="{{item.display ? item.index : -1}}" display="{{item.display || '请选择'}}"
+          disabled="{{busy || !item.options.length}}" data-index="{{index}}" bind:change="input"/>
+        <view class="flex capture-time" wx:elif="{{item.type === 'date' || item.type === 'datetime'}}">
+          <ly-date label="{{item.label}}日期" mode="date" value="{{item.date}}" initial="{{date}}" data-index="{{index}}" data-mode="{{item.type === 'datetime' ? 'date' : 'day'}}" bind:change="input" disabled="{{busy}}" placeholder="请选择日期"/>
+          <ly-date wx:if="{{item.type === 'datetime' && item.date}}" mode="time" label="{{item.label}}时分" value="{{item.time}}" initial="09:00" data-index="{{index}}" data-mode="time" bind:change="input" disabled="{{busy}}" placeholder="选时间"/>
+          <view wx:if="{{item.date}}" class="ly-link" data-index="{{index}}" data-mode="clear" role="button" hover-class="pressed" hover-stay-time="80" bindtap="input">清除</view>
+        </view>
+        <textarea wx:elif="{{item.type === 'textarea'}}" class="ly-area" auto-height value="{{scene[item.key]}}" maxlength="100" data-index="{{index}}" aria-label="{{item.label}}" placeholder="填写{{item.label}}" disabled="{{busy}}" cursor-spacing="96" bindinput="input"/>
+        <input wx:else aria-label="{{item.label}}" class="ly-field" value="{{scene[item.key]}}" maxlength="100" data-index="{{index}}" placeholder="请填写" disabled="{{busy}}" cursor-spacing="96" bindinput="input"/>
+      </view>
+    </view>
+    <template wx:if="{{hazard && hazardError}}" is="notice" data="{{tone:hazardEmpty ? 'amber' : 'red',title:hazardError,action:'loadHazards',actionText:hazardEmpty ? '刷新' : '重试'}}"/>
+    <view class="ly-progress" wx:if="{{started && count}}">
+      <view class="ly-progress__label">已保存<text>{{completed}} / {{count}} 张</text></view>
+      <view class="ly-progress__track" aria-hidden="true">
+        <view class="ly-progress__value" style="width:{{completed * 100 / count}}%"/>
+      </view>
+    </view>
+    <view class="ly-foot camera-foot">
+      <scroll-view wx:if="{{photos.length}}" class="photo-roll" scroll-x enhanced show-scrollbar="{{false}}" scroll-into-view="{{index === photos.length - 1 ? 'shot-' + index : ''}}">
+        <view class="ly-photos">
+          <view wx:for="{{photos}}" wx:key="src" wx:for-index="photoIndex" id="shot-{{photoIndex}}" data-index="{{photoIndex}}"
+            class="ly-photo {{review && index === photoIndex ? 'current' : ''}}" bindtap="preview" hover-class="pressed" hover-stay-time="80"
+            role="button" aria-label="预览第 {{photoIndex + 1}} 张照片{{choosing && item.picked ? '，已选' : ''}}" aria-pressed="{{review && index === photoIndex}}">
+            <image src="{{item.src}}" mode="aspectFill" aria-hidden="true"/>
+            <text class="picked" wx:if="{{choosing && item.picked}}">已选</text>
+          </view>
+        </view>
+      </scroll-view>
+      <view wx:if="{{!review}}" class="capture-actions">
+        <button class="ly-btn outline" bindtap="album" disabled="{{busy || !live}}">从相册选</button>
+        <button class="shutter" bindtap="take" disabled="{{busy || !live || photos.length >= 12}}"
+          hover-class="shutter-pressed" hover-stay-time="80" aria-label="{{system ? '打开系统相机' : '拍照'}}">
+          <view class="shutter-disc" aria-hidden="true"/>
+        </button>
+        <button class="ly-btn" bindtap="preview" disabled="{{busy || !photos.length}}">下一步{{photos.length ? ' (' + photos.length + ')' : ''}}</button>
+      </view>
+      <view wx:else class="review-actions">
+        <button wx:if="{{!started && photos.length < 12}}" class="ly-btn outline" bindtap="continueCapture" disabled="{{busy}}">继续拍</button>
+        <button wx:else class="ly-btn outline" bindtap="dismiss" disabled="{{busy}}">取消</button>
+        <button class="ly-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || needsPurpose || !count || count > capacity}}">{{started && message ? '继续保存' : primary}}</button>
+      </view>
+    </view>
+  </block>
+</view>
+<ly-feedback id="feedback" raised="{{photos.length > 0}}"/>

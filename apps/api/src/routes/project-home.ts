@@ -12,18 +12,24 @@ import { z } from 'zod';
 
 import '../session/session-types.ts';
 
+import { archiveViewer, receivedArchiveFiles } from '../data/archive-files.ts';
+import { rectificationCounts } from '../data/events.ts';
+import { contractorInbox, contractorReplyTasks } from '../data/rectifications.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
 import { DataError, DATA_ERROR_CODES } from '../data/errors.ts';
 import {
+  canEditProjectHome,
   SUBPART_PROJECT_NAME_OPTIONS,
   WEATHER_ERROR_CODES,
+  FORECAST_CONDITIONS,
   WEATHER_OPTIONS,
   WeatherError,
   createWeatherRecord,
   findProjectProfile,
   findWeatherByDate,
   getProjectHomeData,
+  projectRecordTasks,
   listWeatherRecords,
   localDateInUtc8,
   saveProjectProfile,
@@ -34,6 +40,12 @@ import {
   type SubpartProjectRow,
   type WeatherRecord,
 } from '../data/project-home.ts';
+import { homeRecordAnalysis } from '../data/project-home-records.ts';
+import { homeRisks, homeHazards } from '../data/project-home-quality.ts';
+import { homeStaff, homeStaffRecords, homeExpiry } from '../data/project-home-activity.ts';
+import { findProjectById } from '../data/projects.ts';
+import { readProjectWeather, refreshProjectWeather } from '../data/project-weather.ts';
+import { dailyForecast } from '../data/qweather.ts';
 import { findTenantMemberById } from '../data/tenant-members.ts';
 import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
@@ -42,6 +54,17 @@ import { scopeFromAccess, tenantScopeOf } from '../permissions/scope.ts';
 import { redactPhone } from '@mengine/shared';
 
 const projectParamSchema = z.object({ pid: z.string().uuid() });
+const analysisQuery = z.discriminatedUnion('group', [
+  z.object({ group: z.literal('records') }).strict(),
+  z.object({ group: z.literal('quality') }).strict(),
+  z.object({ group: z.literal('expiry') }).strict(),
+  z.object({
+    group: z.literal('staff'),
+    period: z.enum(['day', 'week', 'month']).default('week'),
+    member: z.string().uuid().optional(),
+    page: z.coerce.number().int().min(1).max(100000).default(1),
+  }).strict(),
+]);
 const weatherParamSchema = z.object({
   pid: z.string().uuid(),
   weatherId: z.string().uuid(),
@@ -111,9 +134,24 @@ const ratioBodySchema = z
   })
   .strict();
 
+const forecastLocationSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+}).strict();
+
+const refreshWeatherSchema = z.object({
+  date: z.iso.date(),
+  manual: z.boolean(),
+  location: forecastLocationSchema.optional(),
+}).strict();
+
 const weatherBodySchema = z
   .object({
-    weather: z.enum(WEATHER_OPTIONS),
+    weather: z.union([
+      z.enum(WEATHER_OPTIONS),
+      z.object({ provider: z.literal('qweather'), text: z.enum(FORECAST_CONDITIONS) }).strict()
+        .transform((condition) => condition.text),
+    ]),
     windPower: z.number().int().min(0).max(17),
     maximumTemperature: z.number().finite().min(-99.9).max(99.9),
     minimumTemperature: z.number().finite().min(-99.9).max(99.9),
@@ -201,6 +239,10 @@ function handleKnownError(error: unknown, reply: FastifyReply, requestId: string
         return false;
     }
   }
+  if (error instanceof DataError && error.code === DATA_ERROR_CODES.projectNotWritable) {
+    sendError(reply, requestId, 409, ERROR_CODES.projectNotWritable, error.message);
+    return true;
+  }
   if (error instanceof DataError && error.code === DATA_ERROR_CODES.projectNotFound) {
     sendError(reply, requestId, 404, ERROR_CODES.projectNotFound, '项目不存在');
     return true;
@@ -213,6 +255,7 @@ function presentWeather(record: WeatherRecord) {
     id: record.id,
     recordDate: record.recordDate,
     weather: record.weather,
+    ...(record.attributions ? { attributions: record.attributions } : {}),
     windPower: record.windPower,
     maximumTemperature: record.maximumTemperature,
     minimumTemperature: record.minimumTemperature,
@@ -337,6 +380,69 @@ export function registerProjectHomeRoutes(
   }
 
   app.get(
+    '/projects/:pid/home/analysis',
+    { config: { access: { permission: 'project.home.view', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      if (!parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+      const context = requestScopeOf(request, reply);
+      if (!context) return;
+      const query = parseOrReply(analysisQuery, request.query, reply, request.id);
+      if (!query) return;
+      const { scope, permissions } = context;
+      const events = permissions.includes('project.event.view');
+      const hazards = permissions.includes('project.hazard.view');
+      if ((query.group === 'quality' && !events && !hazards)
+        || ((query.group === 'staff' || query.group === 'records') && !permissions.includes('project.record.view'))
+        || (query.group === 'expiry' && !permissions.includes('project.ledger.view'))) {
+        sendError(reply, request.id, 403, ERROR_CODES.forbidden, '无权查看此项分析');
+        return;
+      }
+      const today = localDateInUtc8();
+      const result = await runWithDb(request, reply, async (db) => {
+        if (query.group === 'records') return homeRecordAnalysis(db, scope, today);
+        if (query.group === 'expiry') return homeExpiry(db, scope, today);
+        if (query.group === 'staff') {
+          return query.member
+            ? homeStaffRecords(db, scope, today, query.period, query.member, query.page)
+            : homeStaff(db, scope, today, query.period);
+        }
+        const [risks, projects] = await Promise.all([
+          events ? homeRisks(db, scope, today) : undefined,
+          hazards ? homeHazards(db, scope) : undefined,
+        ]);
+        return { today, risks, hazards: projects };
+      });
+      if (result !== undefined) reply.header('Cache-Control', 'private, no-store').send(result);
+    },
+  );
+
+  app.get(
+    '/projects/:pid/home/tasks',
+    { config: { access: { permission: 'project.home.view', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      if (!parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+      const context = requestScopeOf(request, reply);
+      if (!context) return;
+      const { scope, permissions, userId } = context;
+      const result = await runWithDb(request, reply, async (db) => {
+        const project = await db.query<{ status: string }>(
+          'SELECT status FROM projects WHERE tenant_id=$1 AND id=$2', [scope.tenantId, scope.projectId]);
+        const projectStatus = project.rows[0]?.status ?? '';
+        if (!canEditProjectHome(projectStatus)) return { projectStatus, records: [] };
+
+        const canManage = permissions.includes('project.event.view') && permissions.includes('project.event.manage');
+        const [records, events, contractor] = await Promise.all([
+          projectRecordTasks(db, scope, userId, permissions),
+          canManage ? rectificationCounts(db, scope) : undefined,
+          canManage ? undefined : contractorReplyTasks(db, scope, userId),
+        ]);
+        return { projectStatus, records, events, contractor: contractor?.total ? contractor : undefined };
+      });
+      if (result !== undefined) reply.header('Cache-Control', 'private, no-store').send(result);
+    },
+  );
+
+  app.get(
     '/projects/:pid/home',
     { config: { access: { permission: 'project.home.view', scope: 'project', projectParam: 'pid' } } },
     async (request, reply) => {
@@ -356,11 +462,16 @@ export function registerProjectHomeRoutes(
             );
         const isExternal = member?.kind === 'external';
         const home = await getProjectHomeData(db, context.scope, {
-          canSeeInternal: context.permissions.includes('project.record.view'),
+          canSeeInternal: archiveViewer(request.access),
         });
         const chief = home.chief;
         return {
           ...home,
+          rectificationCounts: context.permissions.includes('project.event.view')
+            ? await rectificationCounts(db, context.scope) : undefined,
+          receivedFiles: isExternal && context.memberId
+            ? await receivedArchiveFiles(db, context.scope, context.memberId) : [],
+          rectifications: isExternal ? await contractorInbox(db, context.scope, context.userId) : [],
           chief:
             chief === null
               ? null
@@ -372,12 +483,16 @@ export function registerProjectHomeRoutes(
       });
       if (result === undefined) return;
 
-      const canCreateWeather = context.permissions.includes('project.record.create');
-      // 监理日志、安全日志：立达口径未获取或依赖尚未实现的模块，统一显示「待接入」；
+      const canCreateWeather = canEditProjectHome(result.project.status) && context.permissions.includes('project.record.create');
+      const days = result.progress.constructedDays;
       // 质量/安全监理通知单按 F-59 我方口径显示「已完成数/总数份」。
+      const noticeBreakdown = (total: number, pending: number) => {
+        if (!context.permissions.includes('project.ledger.view')) return undefined;
+        return { pending, approved: total - pending };
+      };
       const dailyWorkItems = [
-        { key: 'log', label: '监理日志', pending: true, value: '待接入' },
-        { key: 'safetyLog', label: '安全日志', pending: true, value: '待接入' },
+        { key: 'log', label: '监理日志', pending: false, value: `${result.dailyWork.supervisionLog}/${days}天` },
+        { key: 'safetyLog', label: '安全日志', pending: false, value: `${result.dailyWork.safetyLog}/${days}天` },
         {
           key: 'weekly',
           label: '周报',
@@ -385,14 +500,17 @@ export function registerProjectHomeRoutes(
           value: `${result.dailyWork.weeklyReports}份`,
         },
         { key: 'monthly', label: '月报', pending: false, value: `${result.dailyWork.monthlyReports}份` },
+        { key: 'periodic', label: '期报', pending: false, value: `${result.dailyWork.periodicReports}份` },
         {
           key: 'qualityNotice',
+          notice: noticeBreakdown(result.dailyWork.qualityNoticeTotal, result.dailyWork.qualityNoticePending),
           label: '质量监理通知单',
           pending: false,
           value: `${result.dailyWork.qualityNoticeCompleted}/${result.dailyWork.qualityNoticeTotal}份`,
         },
         {
           key: 'safetyNotice',
+          notice: noticeBreakdown(result.dailyWork.safetyNoticeTotal, result.dailyWork.safetyNoticePending),
           label: '安全监理通知单',
           pending: false,
           value: `${result.dailyWork.safetyNoticeCompleted}/${result.dailyWork.safetyNoticeTotal}份`,
@@ -414,6 +532,9 @@ export function registerProjectHomeRoutes(
       const superDanger = result.hazards.filter((item) => item.isSuperDanger);
       reply.type('application/json; charset=utf-8').send({
         project: result.project,
+        rectifications: result.rectifications,
+        receivedFiles: result.receivedFiles,
+        rectificationCounts: result.rectificationCounts,
         companyName: result.companyName,
         profile: presentProfile(result.profile),
         chief: result.chief,
@@ -539,6 +660,46 @@ export function registerProjectHomeRoutes(
     },
   );
 
+  app.post(
+    '/projects/:pid/weather/forecast',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const params = parseOrReply(projectParamSchema, request.params, reply, request.id);
+      if (params === undefined) return;
+      const context = requestScopeOf(request, reply);
+      if (context === null) return;
+      const location = parseOrReply(forecastLocationSchema, request.body, reply, request.id);
+      if (location === undefined) return;
+      const project = await runWithDb(request, reply, (db) =>
+        findProjectById(db, tenantScopeOf(context.scope), context.scope.projectId));
+      if (project === undefined) return;
+      if (!project || !canEditProjectHome(project.status)) {
+        sendError(reply, request.id, 409, ERROR_CODES.projectNotWritable, '当前项目状态不允许填写天气');
+        return;
+      }
+      reply.header('Cache-Control', 'no-store').send(await dailyForecast(location));
+    },
+  );
+
+  app.post(
+    '/projects/:pid/weather/refresh',
+    { config: { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } },
+    async (request, reply) => {
+      const context = requestScopeOf(request, reply);
+      if (!context || !parseOrReply(projectParamSchema, request.params, reply, request.id)) return;
+      const body = parseOrReply(refreshWeatherSchema, request.body, reply, request.id);
+      if (!body) return;
+      const result = await runWithDb(request, reply, async (db) => {
+        const failure = await refreshProjectWeather(db, context.scope, {
+          date: body.date, location: body.location, manualUserId: body.manual ? context.userId : undefined,
+        });
+        const record = await findWeatherByDate(db, context.scope, localDateInUtc8());
+        return { record: record ? presentWeather(record) : null, message: failure?.message };
+      });
+      if (result) reply.header('Cache-Control', 'no-store').send(result);
+    },
+  );
+
   app.get(
     '/projects/:pid/weather/today',
     {
@@ -551,13 +712,12 @@ export function registerProjectHomeRoutes(
       if (params === undefined) return;
       const context = requestScopeOf(request, reply);
       if (context === null) return;
-      const record = await runWithDb(request, reply, async (db) =>
-        findWeatherByDate(db, context.scope, localDateInUtc8()));
-      if (record === undefined) return;
-      reply.type('application/json; charset=utf-8').send({
-        filled: record !== null,
-        record: record === null ? null : presentWeather(record),
+      const date = localDateInUtc8();
+      const result = await runWithDb(request, reply, async (db) => {
+        const { record, located } = await readProjectWeather(db, context.scope, date);
+        return { date, needsLocation: !located, filled: record !== null, record: record ? presentWeather(record) : null };
       });
+      if (result) reply.header('Cache-Control', 'no-store').send(result);
     },
   );
 

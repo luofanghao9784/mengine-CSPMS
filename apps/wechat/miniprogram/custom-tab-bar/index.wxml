@@ -1,0 +1,13 @@
+<view wx:if="{{visible}}" class="ly-dock" role="navigation" aria-label="主导航"
+  style="--ly-dock-n:{{items.length}};--ly-dock-i:{{active}};--dock-origin:{{origin}}">
+  <view class="ly-dock__thumb {{origin >= 0 && origin !== active ? 'sliding' : ''}}" aria-hidden="true"/>
+  <view wx:for="{{items}}" wx:key="page" class="ly-dock__item {{index === active ? 'selected' : ''}}"
+    data-index="{{index}}" bindtap="select" hover-class="pressed" hover-stay-time="80" role="button"
+    aria-label="{{item.label}}{{item.page === 'approval' && pending ? '，' + pending + ' 项待审批' : ''}}{{index === active ? '，当前页' : ''}}">
+    <view class="ly-dock__icon">
+      <image class="ly-tabicon" src="/assets/{{theme}}/tab-{{item.icon}}{{index === active ? '-on' : ''}}.png" aria-hidden="true"/>
+      <view wx:if="{{item.page === 'approval' && pending > 0}}" class="ly-badge">{{pending > 99 ? '99+' : pending}}</view>
+    </view>
+    <text class="ly-dock__label">{{item.label}}</text>
+  </view>
+</view>

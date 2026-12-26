@@ -1,0 +1,7 @@
+{
+  "navigationBarTitleText": "记录日历",
+  "usingComponents": {
+    "ly-date": "/components/ly-date/index"
+  },
+  "enablePullDownRefresh": true
+}

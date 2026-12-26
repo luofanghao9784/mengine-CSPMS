@@ -1,3 +1,4 @@
+import { openActions } from "@/test/open-actions"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
@@ -85,21 +86,26 @@ describe("DailyRecordsPage 正向与反向权限", () => {
     const harness = createApi([makeRow()])
     await renderPage(FULL_PERMISSIONS, harness)
 
+    expect(screen.queryByRole("button", { name: "现场影像" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "安全验证" })).not.toBeInTheDocument()
     expect(screen.getByRole("heading", { level: 2, name: "每日记录" })).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole("button", { name: "选择记录分组" }))
     expect(screen.getByRole("tablist", { name: "每日记录分组" })).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "施工情况" })).toHaveAttribute("aria-selected", "true")
     expect(screen.getByRole("tab", { name: "巡视检查" })).toBeInTheDocument()
+    await userEvent.setup().keyboard("{Escape}")
     expect(screen.getByRole("tab", { name: "施工环境情况" })).toHaveAttribute("aria-selected", "true")
     expect(screen.getByRole("button", { name: "添加记录" })).toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
     })
-    const row = screen.getByText("天气良好，不影响施工").closest("tr")
+    const row = screen.getByText("天气良好，不影响施工").closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
-    expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
-    expect(within(row as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    expect(within(row as HTMLElement).getByRole("button", { name: "删除" })).toBeInTheDocument()
+    const actions = openActions(within(row as HTMLElement))
+    expect(actions.getByRole("button", { name: "查看" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除" })).toBeInTheDocument()
   })
 
   it("反向：只读角色看不到添加、编辑、删除与勾选，只能查看", async () => {
@@ -110,7 +116,7 @@ describe("DailyRecordsPage 正向与反向权限", () => {
       expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
     })
     expect(screen.queryByRole("button", { name: "添加记录" })).not.toBeInTheDocument()
-    const row = screen.getByText("天气良好，不影响施工").closest("tr")
+    const row = screen.getByText("天气良好，不影响施工").closest<HTMLElement>('[role="row"]')
     expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
     expect(within(row as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(within(row as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
@@ -137,22 +143,24 @@ describe("DailyRecordsPage 正向与反向权限", () => {
     await waitFor(() => {
       expect(screen.getByText("他人提交的巡视记录")).toBeInTheDocument()
     })
-    const otherRow = screen.getByText("他人提交的巡视记录").closest("tr")
-    expect(within(otherRow as HTMLElement).getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    expect(within(otherRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    const otherRow = screen.getByText("他人提交的巡视记录").closest<HTMLElement>('[role="row"]')
+    const actions = openActions(within(otherRow as HTMLElement))
+    expect(actions.getByRole("button", { name: "编辑" })).toBeInTheDocument()
+    expect(actions.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
 
-    const approvedRow = screen.getByText("已通过的施工记录").closest("tr")
+    const approvedRow = screen.getByText("已通过的施工记录").closest<HTMLElement>('[role="row"]')
     expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
     expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
   })
 })
 
 describe("DailyRecordsPage 表单与批量操作", () => {
-  it("暂存调用 action=draft，保存调用 action=submit，并带上选中的子类型与内容", async () => {
+  it("暂存调用 action=draft，提交审批调用 action=submit，并带上选中的子类型与内容", async () => {
     const user = userEvent.setup()
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "巡视检查" }))
     await user.click(screen.getByRole("tab", { name: "质量巡视" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -185,6 +193,8 @@ describe("DailyRecordsPage 表单与批量操作", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     })
 
+    expect(await screen.findByText("每日记录已保存，当前状态为「暂存」")).toBeInTheDocument()
+    harness.create.mockResolvedValueOnce({ ok: true, data: makeRow({ status: "submitted" }) })
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-03-11" } })
     fireEvent.change(screen.getByLabelText(/巡查部位/u), { target: { value: "演示巡查部位二（测试）" } })
@@ -192,7 +202,7 @@ describe("DailyRecordsPage 表单与批量操作", () => {
     fireEvent.change(screen.getByLabelText(/主要巡查内容/u), { target: { value: "主要巡查内容二（测试）" } })
     fireEvent.change(screen.getByLabelText(/存在问题及处理情况/u), { target: { value: "无问题（测试）" } })
     fireEvent.change(screen.getByLabelText(/整改要求/u), { target: { value: "无需整改（测试）" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(2)
@@ -201,6 +211,7 @@ describe("DailyRecordsPage 表单与批量操作", () => {
       "demo-pid-001",
       expect.objectContaining({ action: "submit", recordDate: "2026-03-11" }),
     )
+    expect(await screen.findByText("每日记录已保存，当前状态为「待审批」")).toBeInTheDocument()
   })
 
   it("批量删除需勾选并确认，确认后调用接口并刷新列表", async () => {
@@ -213,7 +224,7 @@ describe("DailyRecordsPage 表单与批量操作", () => {
       expect(screen.getByText("天气良好，不影响施工")).toBeInTheDocument()
     })
     const listCallsBefore = harness.list.mock.calls.length
-    await user.click(screen.getByRole("checkbox", { name: `选择 ${draft.id}` }))
+    await user.click(screen.getByRole("checkbox", { name: `选择第 1 行` }))
     await user.click(screen.getByRole("button", { name: "批量删除" }))
     expect(screen.getByRole("dialog", { name: "删除所选记录" })).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "确认删除" }))
@@ -252,17 +263,17 @@ describe("DailyRecordsPage 暂存按钮显隐", () => {
     })
 
     for (const summary of ["本人已提交记录", "本人已退回记录"]) {
-      const row = screen.getByText(summary).closest("tr")
-      await user.click(within(row as HTMLElement).getByRole("button", { name: "编辑" }))
+      const row = screen.getByText(summary).closest<HTMLElement>('[role="row"]')
+      await user.click(openActions(within(row as HTMLElement)).getByRole("button", { name: "编辑" }))
       const dialog = screen.getByRole("dialog", { name: "编辑记录" })
       expect(within(dialog).queryByRole("button", { name: "暂存" })).not.toBeInTheDocument()
       expect(within(dialog).getByRole("button", { name: "取消" })).toBeInTheDocument()
-      expect(within(dialog).getByRole("button", { name: "保存" })).toBeInTheDocument()
+      expect(within(dialog).getByRole("button", { name: summary === "本人已退回记录" ? "重新提交" : "更新送审" })).toBeInTheDocument()
       await user.click(within(dialog).getByRole("button", { name: "取消" }))
     }
 
-    const draftRow = screen.getByText("本人暂存记录").closest("tr")
-    await user.click(within(draftRow as HTMLElement).getByRole("button", { name: "编辑" }))
+    const draftRow = screen.getByText("本人暂存记录").closest<HTMLElement>('[role="row"]')
+    await user.click(openActions(within(draftRow as HTMLElement)).getByRole("button", { name: "编辑" }))
     const draftDialog = screen.getByRole("dialog", { name: "编辑记录" })
     expect(within(draftDialog).getByRole("button", { name: "暂存" })).toBeInTheDocument()
     await user.click(within(draftDialog).getByRole("button", { name: "取消" }))
@@ -295,11 +306,12 @@ describe("F-40 新分组表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "报验记录" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/填写日期/u), { target: { value: "2026-11-30" } })
-    await user.click(screen.getByRole("combobox", { name: "类型" }))
-    await user.click(await screen.findByRole("option", { name: "材料" }))
+    const group = screen.getByRole("radiogroup", { name: "类型" })
+    await user.click(within(group).getByRole("radio", { name: "材料" }))
     fireEvent.change(screen.getByLabelText(/名称/u), { target: { value: "演示钢筋（测试）" } })
     fireEvent.change(screen.getByLabelText(/使用部位/u), { target: { value: "3# 楼 5 层（测试）" } })
     fireEvent.change(screen.getByLabelText(/^数量/u), { target: { value: "12.50" } })
@@ -338,6 +350,7 @@ describe("F-40 新分组表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "见证取样和平行检验" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
     fireEvent.change(screen.getByLabelText(/样品名称/u), { target: { value: "演示钢筋（测试）" } })
@@ -347,13 +360,13 @@ describe("F-40 新分组表单", () => {
     fireEvent.change(screen.getByLabelText(/见证人/u), { target: { value: "测试-见证人（演示）" } })
     fireEvent.change(screen.getByLabelText(/取样时间/u), { target: { value: "2026-11-30T10:00" } })
     fireEvent.change(screen.getByLabelText(/送样时间/u), { target: { value: "2026-11-30T09:00" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent("送样时间不得早于取样时间")
     expect(harness.create).not.toHaveBeenCalled()
 
     fireEvent.change(screen.getByLabelText(/送样时间/u), { target: { value: "2026-11-30T10:30" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -377,6 +390,7 @@ describe("F-40 新分组表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "见证取样和平行检验" }))
     await user.click(screen.getByRole("tab", { name: "平行检验" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -384,8 +398,8 @@ describe("F-40 新分组表单", () => {
     fireEvent.change(screen.getByLabelText(/检验项目/u), { target: { value: "钢筋保护层（测试）" } })
     fireEvent.change(screen.getByLabelText(/检验人员/u), { target: { value: "测试-检验人（演示）" } })
     fireEvent.change(screen.getByLabelText(/检验内容/u), { target: { value: "抽测钢筋保护层（测试）" } })
-    await user.click(screen.getByRole("combobox", { name: "检验结果" }))
-    await user.click(await screen.findByRole("option", { name: "不合格" }))
+    const group = screen.getByRole("radiogroup", { name: "检验结果" })
+    await user.click(within(group).getByRole("radio", { name: "不合格" }))
     await user.click(screen.getByRole("button", { name: "暂存" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -401,6 +415,7 @@ describe("F-40 施工情况回归：通用表格提交结构不变", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "施工情况" }))
     await user.click(screen.getByRole("tab", { name: "工程施工进展情况" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -411,7 +426,7 @@ describe("F-40 施工情况回归：通用表格提交结构不变", () => {
     await user.click(screen.getByRole("button", { name: "添加劳动力" }))
     fireEvent.change(screen.getByLabelText("类型"), { target: { value: "木工（测试）" } })
     fireEvent.change(screen.getByLabelText("数量"), { target: { value: "8" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
@@ -440,6 +455,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "旁站" }))
     expect(screen.getByRole("tab", { name: "质量旁站" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "安全旁站" })).toBeEnabled()
@@ -466,7 +482,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     fireEvent.change(screen.getByLabelText(/发现的问题及处理情况/u), {
       target: { value: "无（测试）" },
     })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent("旁站结束时间不得早于开始时间")
     expect(harness.create).not.toHaveBeenCalled()
@@ -474,7 +490,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     fireEvent.change(screen.getByLabelText(/旁站结束时间/u), {
       target: { value: "2026-11-30T12:00" },
     })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
     })
@@ -501,6 +517,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "验收情况" }))
     await user.click(screen.getByRole("tab", { name: "施工机械设备进场验收" }))
     expect(screen.getByRole("tab", { name: "危大工程验收" })).toBeEnabled()
@@ -517,8 +534,8 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
       target: { value: "测试-验收人（演示）" },
     })
     fireEvent.change(screen.getByLabelText(/进场日期/u), { target: { value: "2026-11-01" } })
-    await user.click(screen.getByRole("combobox", { name: "审核结论" }))
-    await user.click(await screen.findByRole("option", { name: "不同意进场" }))
+    const group = screen.getByRole("radiogroup", { name: "审核结论" })
+    await user.click(within(group).getByRole("radio", { name: "不同意进场" }))
     await user.click(screen.getByRole("button", { name: "暂存" }))
 
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -556,6 +573,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
     const harness = createApi([])
     await renderPage(OWN_PERMISSIONS, harness)
 
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "会议情况" }))
     await user.click(screen.getByRole("tab", { name: "监理例会" }))
     await user.click(screen.getByRole("button", { name: "添加记录" }))
@@ -577,7 +595,7 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
       target: { value: "演示监理例会（测试）" },
     })
     fireEvent.change(screen.getByLabelText(/会议期数/u), { target: { value: "3" } })
-    await user.click(screen.getByRole("button", { name: "保存" }))
+    await user.click(screen.getByRole("button", { name: "提交审批" }))
 
     await waitFor(() => {
       expect(harness.create).toHaveBeenCalledTimes(1)
@@ -620,11 +638,12 @@ describe("F-41 旁站、验收情况、会议情况表单", () => {
       }),
     ])
     await renderPage(READONLY_PERMISSIONS, readOnly)
+    await user.click(screen.getByRole("button", { name: "选择记录分组" }))
     await user.click(screen.getByRole("tab", { name: "会议情况" }))
     await user.click(screen.getByRole("tab", { name: "专题会议" }))
     const row = screen.getByText(
       "专题会议｜演示专题（测试）｜2026-11-30 09:00｜演示会议室（测试）",
-    ).closest("tr")
+    ).closest<HTMLElement>('[role="row"]')
     await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
     const dialog = screen.getByRole("dialog", { name: "查看记录" })
     expect(within(dialog).getByText("质量类")).toBeInTheDocument()
@@ -657,7 +676,7 @@ describe("F-40b 只读查看整数显示", () => {
 
     await user.click(screen.getByRole("tab", { name: "工程施工进展情况" }))
     const summary = await screen.findByText("演示施工进度记录（测试）")
-    const row = summary.closest("tr")
+    const row = summary.closest<HTMLElement>('[role="row"]')
     expect(row).not.toBeNull()
     await user.click(within(row as HTMLElement).getByRole("button", { name: "查看" }))
 
@@ -698,9 +717,11 @@ describe("formatDateTime 固定上海时区", () => {
 })
 
 describe("DailyRecordsPage 导航、空状态与错误状态", () => {
-  it("监理周报、监理月报链接地址正确；期报禁用并标待接入，12 个分组全部可用", async () => {
+  it("监理周报、监理月报链接地址正确；期报链接可用，12 个分组全部可用", async () => {
     await renderPage(READONLY_PERMISSIONS, createApi([]))
 
+    expect(screen.queryByRole("button", { name: "现场影像" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "安全验证" })).not.toBeInTheDocument()
     expect(screen.getByRole("link", { name: "监理周报" })).toHaveAttribute(
       "href",
       "/projects/demo-pid-001/records/weekly",
@@ -709,8 +730,12 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
       "href",
       "/projects/demo-pid-001/records/monthly",
     )
-    expect(screen.getByRole("button", { name: /监理期报.*待接入/u })).toBeDisabled()
+    expect(screen.getByRole("link", { name: "监理期报" })).toHaveAttribute(
+      "href",
+      "/projects/demo-pid-001/records/periodic",
+    )
 
+    await userEvent.setup().click(screen.getByRole("button", { name: "选择记录分组" }))
     expect(screen.getByRole("tab", { name: "报验记录" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "见证取样和平行检验" })).toBeEnabled()
     expect(screen.getByRole("tab", { name: "工程款支付及索赔" })).toBeEnabled()
@@ -721,9 +746,11 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
     fireEvent.click(screen.getByRole("tab", { name: "巡视检查" }))
     expect(screen.getByRole("tab", { name: "危大巡视" })).toBeEnabled()
 
+    await userEvent.setup().click(screen.getByRole("button", { name: "选择记录分组" }))
     fireEvent.click(screen.getByRole("tab", { name: "审查审核" }))
     expect(screen.getByRole("tab", { name: "施工人员管理" })).toBeEnabled()
 
+    await userEvent.setup().click(screen.getByRole("button", { name: "选择记录分组" }))
     const allGroups = [
       "施工情况",
       "巡视检查",
@@ -745,7 +772,9 @@ describe("DailyRecordsPage 导航、空状态与错误状态", () => {
 
   it("空状态显示当前子类型的空提示", async () => {
     await renderPage(READONLY_PERMISSIONS, createApi([]))
-    expect(await screen.findByRole("status")).toHaveTextContent("还没有施工环境情况记录")
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("还没有施工环境情况记录")
+    })
   })
 
   it("列表请求失败时显示错误状态与重试按钮", async () => {

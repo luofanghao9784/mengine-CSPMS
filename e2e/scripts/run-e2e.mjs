@@ -98,7 +98,9 @@ async function pickFreePort(preferred) {
       const server = createServer();
       server.once("error", () => resolve(null));
       server.listen(port, "127.0.0.1", () => {
-        server.close(() => resolve(port));
+        // 请求端口 0 时要取系统分配的端口，否则浏览器会访问无效地址。
+        const address = server.address();
+        server.close(() => resolve(address && typeof address !== "string" ? address.port : null));
       });
     });
   const first = await probe(preferred);

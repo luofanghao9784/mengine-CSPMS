@@ -1,3 +1,5 @@
+import { documentFormatting, type Formatting } from './formatting.ts';
+import { reportFilesSql, syncReportFiles, type RecordAttachmentSummary } from './record-attachments.ts';
 /**
  * F-57 监理月报仓储。
  *
@@ -53,7 +55,19 @@ export const MONTHLY_REPORT_REQUIRED_TEXT_KEYS = [
   'supervisionEmphasis',
 ] as const satisfies readonly (keyof MonthlyReportTextFields)[];
 
+export interface PeriodicFields {
+  readonly periodProgress: string | null;
+  readonly periodQuality: string | null;
+  readonly completedPayment: string | null;
+  readonly paymentControl: string | null;
+  readonly workStatistics: string | null;
+}
+
 export interface MonthlyReportRecord extends MonthlyReportTextFields {
+  readonly fileSections?: Record<string, readonly string[]>;
+  readonly periodicFields?: PeriodicFields;
+  readonly formatting?: Formatting;
+  readonly files: readonly RecordAttachmentSummary[];
   readonly id: string;
   readonly tenantId: string;
   readonly projectId: string;
@@ -71,6 +85,8 @@ export interface MonthlyReportRecord extends MonthlyReportTextFields {
 }
 
 export interface MonthlyReportListItem {
+  readonly periodic: boolean;
+  readonly files: readonly RecordAttachmentSummary[];
   readonly id: string;
   readonly periodStart: string;
   readonly periodEnd: string;
@@ -176,6 +192,7 @@ export const MONTHLY_REPORT_ERROR_CODES = {
   notDeletable: 'MONTHLY_REPORT_NOT_DELETABLE',
   periodExists: 'MONTHLY_REPORT_PERIOD_EXISTS',
   requiredMissing: 'MONTHLY_REPORT_REQUIRED_MISSING',
+  invalidFields: 'REPORT_FIELDS_INVALID',
   invalidPeriod: 'MONTHLY_REPORT_INVALID_PERIOD',
 } as const;
 
@@ -193,6 +210,10 @@ export class MonthlyReportError extends Error {
 }
 
 interface MonthlyReportRow {
+  file_sections: Record<string, readonly string[]>;
+  periodic_fields: PeriodicFields | null;
+  readonly formatting?: Formatting;
+  readonly files: readonly RecordAttachmentSummary[];
   id: string;
   tenant_id: string;
   project_id: string;
@@ -224,6 +245,8 @@ interface MonthlyReportRow {
 }
 
 interface MonthlyReportListRow {
+  periodic: boolean;
+  readonly files: readonly RecordAttachmentSummary[];
   id: string;
   period_start: string;
   period_end: string;
@@ -238,7 +261,7 @@ interface MonthlyReportListRow {
 }
 
 const REPORT_SELECT = `
-  SELECT mr.id, mr.tenant_id, mr.project_id, mr.period_start, mr.period_end,
+  SELECT ${reportFilesSql('monthly_report_id', 'mr')}, mr.id, mr.file_sections, mr.periodic_fields, mr.formatting, mr.tenant_id, mr.project_id, mr.period_start, mr.period_end,
          mr.finished_progress, mr.next_month_plan_progress, mr.progress_comparison,
          mr.safety_management_review, mr.progress_control_work, mr.quality_control_work,
          mr.safety_supervision_work, mr.progress_control_problem, mr.quality_control_problem,
@@ -251,7 +274,7 @@ const REPORT_SELECT = `
   INNER JOIN users u ON u.id = mr.created_by_user_id`;
 
 const REPORT_LIST_SELECT = `
-  SELECT mr.id, mr.period_start, mr.period_end, mr.status,
+  SELECT ${reportFilesSql('monthly_report_id', 'mr')}, mr.id, mr.periodic_fields IS NOT NULL AS periodic, mr.period_start, mr.period_end, mr.status,
          mr.created_by_user_id, u.display_name AS created_by_display_name,
          mr.created_at, mr.updated_at, mr.submitted_at, mr.decided_at, mr.return_reason
   FROM monthly_reports mr
@@ -276,6 +299,9 @@ function mergeText(value: string | null | undefined, existing: string | null): s
 function toMonthlyReportRecord(row: MonthlyReportRow): MonthlyReportRecord {
   return {
     id: row.id,
+    fileSections: row.file_sections,
+    ...(row.periodic_fields ? { periodicFields: row.periodic_fields } : {}),
+    ...(row.formatting ? { formatting: row.formatting } : {}),
     tenantId: row.tenant_id,
     projectId: row.project_id,
     periodStart: row.period_start,
@@ -295,6 +321,7 @@ function toMonthlyReportRecord(row: MonthlyReportRow): MonthlyReportRecord {
     supervisionEmphasis: row.supervision_emphasis,
     internalManagementEmphasis: row.internal_management_emphasis,
     status: row.status,
+    files: row.files,
     createdByUserId: row.created_by_user_id,
     createdByDisplayName: row.created_by_display_name,
     createdAt: row.created_at,
@@ -308,10 +335,12 @@ function toMonthlyReportRecord(row: MonthlyReportRow): MonthlyReportRecord {
 
 function toMonthlyReportListItem(row: MonthlyReportListRow): MonthlyReportListItem {
   return {
+    periodic: row.periodic,
     id: row.id,
     periodStart: row.period_start,
     periodEnd: row.period_end,
     status: row.status,
+    files: row.files,
     createdByUserId: row.created_by_user_id,
     createdByDisplayName: row.created_by_display_name,
     createdAt: row.created_at,
@@ -365,7 +394,7 @@ function assertValidPeriod(periodStart: string, periodEnd: string): void {
   if (!isValidMonthlyPeriod(periodStart, periodEnd)) {
     throw new MonthlyReportError(
       MONTHLY_REPORT_ERROR_CODES.invalidPeriod,
-      '月报期间结束日期不得早于开始日期',
+      '报告期间结束日期不得早于开始日期',
     );
   }
 }
@@ -380,19 +409,59 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 export interface CreateMonthlyReportInput extends MonthlyReportTextFields {
+  readonly fileSections?: Record<string, readonly string[]>;
+  readonly periodicFields?: PeriodicFields;
+  readonly formatting?: Formatting;
+  readonly fileIds?: readonly string[];
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly status: 'draft' | 'submitted';
   readonly createdByUserId: string;
 }
 
-/** 新建月报；项目必须处于进行中/结束申请中，同项目同开始日唯一。 */
+function checkPeriodicFields(fields: MonthlyReportTextFields): void {
+  if (fields.finishedProgress || fields.nextMonthPlanProgress || fields.progressComparison) {
+    throw new MonthlyReportError(MONTHLY_REPORT_ERROR_CODES.invalidFields, '期报不能包含月报专属进度字段');
+  }
+}
+
+// 未提交附件栏目时保留旧关联，避免仅更新正文时误删已上传的文件。
+function reportAttachments(
+  input: CreateMonthlyReportInput | UpdateMonthlyReportInput,
+  existing?: MonthlyReportRecord,
+) {
+  const sections = input.fileSections ?? existing?.fileSections ?? {};
+  const periodic = input.periodicFields ?? existing?.periodicFields;
+  const validFields: readonly string[] = periodic
+    ? [
+        ...MONTHLY_REPORT_TEXT_KEYS.filter(key =>
+          !['finishedProgress', 'nextMonthPlanProgress', 'progressComparison'].includes(key)),
+        ...Object.keys(periodic),
+      ]
+    : MONTHLY_REPORT_TEXT_KEYS;
+  if (Object.keys(sections).some(key => !validFields.includes(key))) {
+    throw new MonthlyReportError(MONTHLY_REPORT_ERROR_CODES.invalidFields, '附件栏目与报告类型不符');
+  }
+  if (!input.fileIds && !input.fileSections) return { sections, ids: undefined };
+
+  const previous = new Set(Object.values(existing?.fileSections ?? {}).flat());
+  const tail = input.fileIds ?? existing?.files.map(file => file.id).filter(id => !previous.has(id)) ?? [];
+  const ids = [...tail, ...Object.values(sections).flat()];
+  if (new Set(ids).size !== ids.length) {
+    throw new MonthlyReportError(MONTHLY_REPORT_ERROR_CODES.invalidFields, '同一附件不能重复添加');
+  }
+  return { sections, ids };
+}
+
+/** 同一项目的月报和期报分别按开始日判重。 */
 export async function createMonthlyReport(
   db: Db,
   scope: ProjectScope,
   input: CreateMonthlyReportInput,
 ): Promise<MonthlyReportRecord> {
   assertValidPeriod(input.periodStart, input.periodEnd);
+  if (input.periodicFields) checkPeriodicFields(input);
+  const attachments = reportAttachments(input);
   try {
     return await db.transaction(async (tx) => {
       const project = await lockProjectForWrite(tx, scope);
@@ -406,9 +475,9 @@ export async function createMonthlyReport(
             safety_supervision_work, progress_control_problem, quality_control_problem,
             safety_management_problem, measurement_payment_problem, contract_management_problem,
             supervision_emphasis, internal_management_emphasis, status, created_by_user_id,
-            submitted_at)
+            submitted_at, formatting, periodic_fields, file_sections)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-                 $17, $18, $19, $20, CASE WHEN $19 = 'submitted' THEN NOW() ELSE NULL END)
+                 $17, $18, $19, $20, CASE WHEN $19 = 'submitted' THEN NOW() ELSE NULL END, $21::jsonb, $22::jsonb, $23::jsonb)
          RETURNING id`,
         [
           scope.tenantId,
@@ -431,12 +500,16 @@ export async function createMonthlyReport(
           textOrNull(input.internalManagementEmphasis),
           input.status,
           input.createdByUserId,
+          documentFormatting(input.formatting, { ...input, ...input.periodicFields }),
+          input.periodicFields ?? null,
+          attachments.sections,
         ],
       );
       const id = result.rows[0]?.id;
       if (id === undefined) {
         throw new Error('创建月报失败：没有返回 id');
       }
+      await syncReportFiles(tx, scope, 'monthly_report_id', id, input.createdByUserId, attachments.ids);
       const created = await findMonthlyReportById(tx, scope, id);
       if (created === null) {
         throw new Error('创建月报后未能读回');
@@ -454,9 +527,12 @@ export async function createMonthlyReport(
 }
 
 export interface ListMonthlyReportsFilter {
+  readonly periodic?: boolean | null;
   readonly from?: string;
   readonly to?: string;
   readonly status?: MonthlyReportStatus;
+  readonly reported?: boolean;
+  readonly returnedTo?: string;
   readonly page: number;
   readonly pageSize: number;
 }
@@ -473,39 +549,25 @@ export async function listMonthlyReports(
   filter: ListMonthlyReportsFilter,
 ): Promise<ListMonthlyReportsResult> {
   const offset = (filter.page - 1) * filter.pageSize;
-  const countResult = await db.query<{ total: number }>(
-    `SELECT count(*)::int AS total
-     FROM monthly_reports
-     WHERE tenant_id = $1 AND project_id = $2
-       AND ($3::date IS NULL OR period_end >= $3::date)
-       AND ($4::date IS NULL OR period_start <= $4::date)
-       AND ($5::text IS NULL OR status = $5)`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      filter.from ?? null,
-      filter.to ?? null,
-      filter.status ?? null,
-    ],
-  );
-
-  const result = await db.query<MonthlyReportListRow>(
-    `${REPORT_LIST_SELECT}
-     WHERE mr.tenant_id = $1 AND mr.project_id = $2
+  const where = `WHERE mr.tenant_id = $1 AND mr.project_id = $2
        AND ($3::date IS NULL OR mr.period_end >= $3::date)
        AND ($4::date IS NULL OR mr.period_start <= $4::date)
        AND ($5::text IS NULL OR mr.status = $5)
-     ORDER BY mr.period_start DESC, mr.id
-     LIMIT $6 OFFSET $7`,
-    [
-      scope.tenantId,
-      scope.projectId,
-      filter.from ?? null,
-      filter.to ?? null,
-      filter.status ?? null,
-      filter.pageSize,
-      offset,
-    ],
+       AND (NOT $6::boolean OR mr.status <> 'draft')
+       AND ($8::boolean IS NULL OR (mr.periodic_fields IS NOT NULL) = $8)
+       AND ($7::uuid IS NULL OR (mr.status = 'returned' AND mr.created_by_user_id = $7))`;
+  const params = [
+    scope.tenantId, scope.projectId, filter.from ?? null, filter.to ?? null,
+    filter.status ?? null, filter.reported ?? false, filter.returnedTo ?? null, filter.periodic === undefined ? false : filter.periodic,
+  ];
+  const countResult = await db.query<{ total: number }>(
+    `SELECT count(*)::int AS total FROM monthly_reports mr ${where}`, params,
+  );
+  const result = await db.query<MonthlyReportListRow>(
+    `${REPORT_LIST_SELECT} ${where}
+     ORDER BY mr.period_start DESC, mr.created_at DESC, mr.id
+     LIMIT $9 OFFSET $10`,
+    [...params, filter.pageSize, offset],
   );
 
   return {
@@ -530,6 +592,10 @@ export async function findMonthlyReportById(
 }
 
 export interface UpdateMonthlyReportInput {
+  readonly fileSections?: Record<string, readonly string[]>;
+  readonly periodicFields?: PeriodicFields;
+  readonly formatting?: Formatting;
+  readonly fileIds?: readonly string[];
   readonly periodStart?: string;
   readonly periodEnd?: string;
   readonly action?: 'draft' | 'submit';
@@ -622,6 +688,13 @@ export async function updateMonthlyReport(
         ),
       };
 
+      if (input.periodicFields && !record.periodicFields) {
+        throw new MonthlyReportError(MONTHLY_REPORT_ERROR_CODES.invalidFields, '月报不能改为期报');
+      }
+      const periodicFields = input.periodicFields ?? record.periodicFields;
+      if (periodicFields) checkPeriodicFields(merged);
+      const attachments = reportAttachments(input, record);
+
       const nextStatus: MonthlyReportStatus =
         input.action === 'submit' ? 'submitted' : input.action === 'draft' ? 'draft' : record.status;
 
@@ -650,6 +723,7 @@ export async function updateMonthlyReport(
              measurement_payment_problem = $16, contract_management_problem = $17,
              supervision_emphasis = $18, internal_management_emphasis = $19,
              status = $20,
+             formatting = $23::jsonb, periodic_fields = $24::jsonb, file_sections = $25::jsonb,
              submitted_at = CASE
                WHEN $21::text = 'submit' AND $22::text <> 'submitted' THEN NOW()
                ELSE submitted_at
@@ -680,6 +754,11 @@ export async function updateMonthlyReport(
           nextStatus,
           input.action ?? null,
           record.status,
+          documentFormatting(input.formatting ?? Object.fromEntries(
+            Object.entries(record.formatting ?? {}).filter(([key]) => !Object.hasOwn(input.textPatch, key)),
+          ), { ...merged, ...periodicFields }),
+          periodicFields ?? null,
+          attachments.sections,
         ],
       );
       const updatedId = updated.rows[0]?.id;
@@ -689,6 +768,7 @@ export async function updateMonthlyReport(
           '月报状态已变更，请刷新后重试',
         );
       }
+      await syncReportFiles(tx, scope, 'monthly_report_id', updatedId, input.actor.userId, attachments.ids);
       const saved = await findMonthlyReportById(tx, scope, updatedId);
       if (saved === null) {
         throw new Error('更新月报后未能读回');

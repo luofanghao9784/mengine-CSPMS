@@ -488,6 +488,24 @@ describe('F-35 公司成员管理接口', () => {
           expect(duplicate.statusCode).toBe(409);
           expect(duplicate.json<{ code: string }>().code).toBe('MEMBER_ALREADY_EXISTS');
 
+          const customPhone = nextUniqueTestPhone();
+          const customPassword = `测试-${crypto.randomUUID()}`;
+          const createCustom = (initialPassword: string) => app.inject({
+            method: 'POST', url: '/company/members', headers,
+            payload: { phone: customPhone, name: '测试-自设口令', roleCode: 'company_user', initialPassword },
+          });
+          expect((await createCustom('测试-短')).statusCode).toBe(400);
+          const custom = await createCustom(customPassword);
+          expect(custom.statusCode).toBe(201);
+          expect(custom.json().customCredentialSet).toBe(true);
+          expect(custom.json()).not.toHaveProperty('temporaryPassword');
+          expect(custom.body).not.toContain(customPassword);
+          const firstLogin = await app.inject({
+            method: 'POST', url: '/auth/login', payload: { phone: customPhone, password: customPassword },
+          });
+          expect(firstLogin.statusCode).toBe(200);
+          expect(firstLogin.json().mustChangePassword).toBe(true);
+
           const existingPhone = fixture.users.otherTenantAdmin.phone;
           const linked = await app.inject({
             method: 'POST',
@@ -495,6 +513,7 @@ describe('F-35 公司成员管理接口', () => {
             headers,
             payload: {
               phone: existingPhone,
+              initialPassword: '测试-不应生效口令',
               name: '测试-关联既有用户（演示）',
               roleCode: 'company_readonly',
               isActive: true,

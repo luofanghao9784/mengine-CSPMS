@@ -4,15 +4,22 @@ import { apiRequest, type ApiResult } from "@/lib/api/client"
 
 export const PLATFORM_TENANT_PAGE_SIZE = 10
 
+export const CUSTOMER_STAGES = {
+  activation: "管理员待激活", project: "待建项", record: "待首项业务", using: "已使用", paused: "已暂停", ended: "已终止",
+}
+export type CustomerStage = keyof typeof CUSTOMER_STAGES
+
 export interface PlatformTenantRow {
+  stage?: CustomerStage
+  canDelete?: boolean
+  serviceUntil?: string | null
   id: string
   name: string
   contactName: string
   contactPhoneMasked: string
   remark: string | null
   projectCount: number
-  /** 我方尚未建模项目价目/收费字段，接口固定返回 null，界面显示「待接入」。 */
-  totalFee: number | null
+  totalFee: string | null
   isActive: boolean
   createdAt: string
 }
@@ -30,6 +37,10 @@ export interface PlatformTenantList {
 }
 
 export interface PlatformTenantListParams {
+  state?: "active" | "inactive"
+  stage?: CustomerStage
+  lifecycle?: boolean
+  q?: string
   page: number
   pageSize: number
 }
@@ -66,15 +77,19 @@ export function createPlatformTenantsApi(
   request: <T>(path: string, init?: { method?: string; body?: unknown }) => Promise<ApiResult<T>> = apiRequest,
 ): PlatformTenantsApi {
   return {
-    list: (params) =>
-      request<PlatformTenantList>(
-        `/platform/tenants?page=${String(params.page)}&pageSize=${String(params.pageSize)}`,
-      ),
+    list: (params) => {
+      const query = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) })
+      if (params.lifecycle) query.set("lifecycle", "1")
+      if (params.state) query.set("state", params.state)
+      if (params.stage) query.set("stage", params.stage)
+      if (params.q) query.set("q", params.q)
+      return request<PlatformTenantList>(`/platform/tenants?${query}`)
+    },
     detail: (tenantId) => request<PlatformTenantDetail>(tenantPath(tenantId)),
     create: (input) =>
       request<PlatformTenantCreateResult>("/platform/tenants", { method: "POST", body: input }),
     update: (tenantId, input) =>
-      request<PlatformTenantRow>(tenantPath(tenantId), { method: "PATCH", body: input }),
+      request<PlatformTenantRow>(tenantPath(tenantId), { method: "PATCH", body: { ...input, profileOnly: true } }),
     setActive: (tenantId, active) =>
       request<PlatformTenantRow>(`${tenantPath(tenantId)}/${active ? "activate" : "deactivate"}`, {
         method: "POST",

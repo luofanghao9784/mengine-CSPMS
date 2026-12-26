@@ -146,7 +146,7 @@ registerDatabaseSuite('平台参建单位资料编辑', (database) => {
       ]);
       const before = await readState();
       const cases = [
-        { party: a.party, payload: { creditCode: '（测试）格式错误' }, message: '统一社会信用代码格式不正确：须为 18 位字母数字' },
+        { party: a.party, payload: { creditCode: '（测试）格式错误' }, message: '统一社会信用代码须为 18 位数字或大写字母，不含 I、O、S、V、Z' },
         { party: a.party, payload: { creditCode: null }, message: '建设单位必须填写统一社会信用代码' },
         { party: a.party, payload: { contactPhone: '（测试）格式错误' }, message: '联系电话格式不正确' },
         { party: a.party, payload: { regionCodes: null }, message: '仅主管部门可设置地区路径' },

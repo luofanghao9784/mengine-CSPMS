@@ -1,0 +1,3 @@
+<view class="switch-target" role="switch" aria-label="{{label}}" aria-checked="{{checked}}" aria-disabled="{{disabled}}" bindtap="toggle">
+  <view class="ly-switch {{checked ? 'checked' : ''}} {{disabled ? 'disabled' : ''}}"/>
+</view>

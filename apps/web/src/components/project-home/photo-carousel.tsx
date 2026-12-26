@@ -1,8 +1,9 @@
+import { usePhotoNavigation } from "@/components/business/use-photo-navigation"
+import { archiveDisplayName } from "@/components/archive/archive-api"
 import { useEffect, useRef, useState } from "react"
-import { ChevronLeft, ChevronRight, ImagePlus, Upload } from "lucide-react"
+import { Camera, ChevronLeft, ChevronRight, ImageIcon, Upload } from "lucide-react"
 
-import { EmptyState } from "@/components/business/empty-state"
-import { Button } from "@/components/ui/button"
+import { Button, IconButton, Loader, Panel, Stack } from "@lanyun/ui"
 
 import { defaultProjectHomeApi } from "./project-home-api"
 import type { ProjectHomeApi, ProjectHomePhoto } from "./types"
@@ -11,6 +12,7 @@ export interface PhotoCarouselProps {
   readonly projectId: string
   readonly photos: readonly ProjectHomePhoto[]
   readonly canUpload: boolean
+  readonly onCapture?: () => void
   readonly api?: ProjectHomeApi
   readonly onUploaded?: () => void
 }
@@ -26,11 +28,13 @@ export function PhotoCarousel({
   projectId,
   photos,
   canUpload,
+  onCapture,
   api = defaultProjectHomeApi,
   onUploaded,
 }: PhotoCarouselProps) {
   const [loaded, setLoaded] = useState<readonly LoadedPhoto[]>([])
   const [index, setIndex] = useState(0)
+  const [loading, setLoading] = useState(photos.length > 0)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | undefined>()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -39,20 +43,32 @@ export function PhotoCarousel({
     let cancelled = false
     const urls: string[] = []
     setLoaded([])
+    setLoading(photos.length > 0)
+    setError(undefined)
     setIndex(0)
     void (async () => {
       const next: LoadedPhoto[] = []
       for (const photo of photos) {
-        const url = await api.loadPhoto(projectId, photo.id)
+        if (cancelled) return
+        let url: string | null
+        try {
+          url = await api.loadPhoto(projectId, photo.id)
+        } catch {
+          if (!cancelled) setError("照片读取失败，请刷新后重试")
+          break
+        }
         if (url === null) continue
         if (cancelled) {
           URL.revokeObjectURL(url)
-          continue
+          return
         }
         urls.push(url)
-        next.push({ id: photo.id, name: photo.fileName, url })
+        next.push({ id: photo.id, name: archiveDisplayName(photo.fileName), url })
       }
-      if (!cancelled) setLoaded(next)
+      if (!cancelled) {
+        setLoaded(next)
+        setLoading(false)
+      }
     })()
     return () => {
       cancelled = true
@@ -61,12 +77,12 @@ export function PhotoCarousel({
   }, [api, photos, projectId])
 
   const current = loaded[index]
+  const navigation = usePhotoNavigation(index, loaded.length, setIndex, true)
 
   const handleFile = async (file: File | undefined) => {
     if (file === undefined) return
-    // 首页轮播只收 jpg（我方白名单）；立达同一上传入口还允许 png/gif。
-    if (!/\.jpe?g$/iu.test(file.name)) {
-      setError("仅支持 jpg 图片")
+    if (!/\.(?:jpe?g|png|gif)$/iu.test(file.name)) {
+      setError("仅支持 JPG、PNG、GIF 图片")
       return
     }
     setError(undefined)
@@ -85,83 +101,72 @@ export function PhotoCarousel({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="relative flex min-h-48 items-center justify-center overflow-hidden rounded-xl bg-muted">
-        {current === undefined ? (
-          <EmptyState
-            title="暂无现场进度照片"
-            description="上传 jpg 照片后会显示在首页轮播。"
-          />
-        ) : (
-          <img
-            src={current.url}
-            alt={current.name}
-            className="max-h-80 w-full object-contain"
-          />
-        )}
-        {loaded.length > 1 ? (
-          <>
-            <Button
-              variant="secondary"
-              size="icon-sm"
-              type="button"
-              aria-label="上一张"
-              className="absolute left-2"
-              onClick={() => setIndex((value) => (value - 1 + loaded.length) % loaded.length)}
-            >
-              <ChevronLeft aria-hidden="true" />
-            </Button>
-            <Button
-              variant="secondary"
-              size="icon-sm"
-              type="button"
-              aria-label="下一张"
-              className="absolute right-2"
-              onClick={() => setIndex((value) => (value + 1) % loaded.length)}
-            >
-              <ChevronRight aria-hidden="true" />
-            </Button>
-          </>
-        ) : null}
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          {loaded.length === 0 ? "暂无照片" : `${index + 1}/${loaded.length}`}
-        </p>
-        {canUpload ? (
-          <>
-            <input
-              ref={fileInput}
-              type="file"
-              accept=".jpg,.jpeg,image/jpeg"
-              className="sr-only"
-              aria-label="上传现场进度照片"
-              onChange={(event) => {
-                void handleFile(event.target.files?.[0])
-              }}
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInput.current?.click()}
-            >
-              {uploading ? (
-                <ImagePlus aria-hidden="true" className="size-3.5" />
-              ) : (
-                <Upload aria-hidden="true" className="size-3.5" />
+    <Panel
+      title={<span className="whitespace-nowrap">现场进度照片</span>}
+      className="project-home-photos"
+      action={
+        <Stack direction="row" gap="sm" justify="end" wrap>
+          {loaded.length > 1 && (
+            <Stack direction="row" gap="xs" className="home-photo-pager" onKeyDown={navigation?.onKeyDown}>
+              <IconButton size="sm" label="上一张"
+                onClick={() => setIndex((value) => (value - 1 + loaded.length) % loaded.length)}>
+                <ChevronLeft aria-hidden size={14} strokeWidth={1.6} />
+              </IconButton>
+              <span className="ly-num whitespace-nowrap" aria-live="polite">{index + 1} / {loaded.length}</span>
+              <IconButton size="sm" label="下一张"
+                onClick={() => setIndex((value) => (value + 1) % loaded.length)}>
+                <ChevronRight aria-hidden size={14} strokeWidth={1.6} />
+              </IconButton>
+            </Stack>
+          )}
+          {(onCapture || canUpload) && (
+            <Stack direction="row" gap="xs">
+              {onCapture && (
+                <Button size="sm" variant="outline" icon={<Camera aria-hidden />} onClick={onCapture}>现场拍照</Button>
               )}
-              上传
-            </Button>
-          </>
-        ) : null}
+              {canUpload && (
+                <>
+                  <input
+                    ref={fileInput}
+                    type="file"
+                    className="hidden"
+                    accept=".jpg,.jpeg,.png,.gif,image/jpeg,image/png,image/gif"
+                    hidden
+                    aria-label="上传现场进度照片"
+                    onChange={(event) => void handleFile(event.target.files?.[0])}
+                  />
+                  <Button variant="outline" size="sm" icon={<Upload aria-hidden />}
+                    onClick={() => fileInput.current?.click()} loading={uploading}>
+                    上传
+                  </Button>
+                </>
+              )}
+            </Stack>
+          )}
+        </Stack>
+      }
+    >
+      <div
+        className="project-photo-view"
+        role="group"
+        aria-label="现场进度照片"
+        aria-busy={loading}
+        tabIndex={navigation ? 0 : undefined}
+        {...navigation}
+      >
+        {loading ? (
+          <Loader label="正在加载现场进度照片" />
+        ) : current === undefined ? (
+          <div className="project-photo-empty">
+            <ImageIcon aria-hidden size={28} strokeWidth={1.4} />
+            {!error && <p role="status">{photos.length ? "照片暂时无法预览" : "暂无现场进度照片"}</p>}
+            {canUpload && <p className="ly-footnote">JPG、PNG、GIF</p>}
+          </div>
+        ) : (
+          <img key={current.id} src={current.url} alt={current.name} />
+        )}
       </div>
-      {error === undefined ? null : (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+      {error && <p role="alert" className="ly-footnote text-destructive">{error}</p>}
+    </Panel>
   )
 }

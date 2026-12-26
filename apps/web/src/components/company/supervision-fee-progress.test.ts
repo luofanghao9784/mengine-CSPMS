@@ -8,15 +8,15 @@ import {
 } from "./supervision-fee-progress"
 
 describe("监理费进度款：显示与输入换算（十进制字符串）", () => {
-  it("显示：千分位、去末尾 0、null 显示 0", () => {
-    expect(formatSupervisionFeeProgress("1234567.5")).toBe("1,234,567.5")
-    expect(formatSupervisionFeeProgress("1234.50")).toBe("1,234.5")
-    expect(formatSupervisionFeeProgress("1234567.50")).toBe("1,234,567.5")
-    expect(formatSupervisionFeeProgress("1234567.00")).toBe("1,234,567")
-    expect(formatSupervisionFeeProgress("0.00")).toBe("0")
-    expect(formatSupervisionFeeProgress("0.50")).toBe("0.5")
-    expect(formatSupervisionFeeProgress("999999999999.99")).toBe("999,999,999,999.99")
-    expect(formatSupervisionFeeProgress(null)).toBe("0")
+  it("金额显示人民币符号、千分位与两位小数，空值显示破折号", () => {
+    expect(formatSupervisionFeeProgress("1234567.5")).toBe("¥1,234,567.50")
+    expect(formatSupervisionFeeProgress("1234.50")).toBe("¥1,234.50")
+    expect(formatSupervisionFeeProgress("1234567.50")).toBe("¥1,234,567.50")
+    expect(formatSupervisionFeeProgress("1234567.00")).toBe("¥1,234,567.00")
+    expect(formatSupervisionFeeProgress("0.00")).toBe("¥0.00")
+    expect(formatSupervisionFeeProgress("0.50")).toBe("¥0.50")
+    expect(formatSupervisionFeeProgress("999999999999.99")).toBe("¥999,999,999,999.99")
+    expect(formatSupervisionFeeProgress(null)).toBe("—")
   })
 
   it("输入框规范化文本：不带千分位，去掉多余末尾 0", () => {

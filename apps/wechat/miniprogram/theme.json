@@ -1,0 +1,4 @@
+{
+  "light": { "paper": "#f5f7fc", "title": "black", "surface": "#ffffff", "refreshText": "dark" },
+  "dark": { "paper": "#1a1816", "title": "white", "surface": "#0c0e14", "refreshText": "light" }
+}

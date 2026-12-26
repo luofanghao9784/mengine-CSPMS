@@ -1,12 +1,12 @@
-import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react"
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from "react"
+import { AffixField, LoginCard, Stack, Stage } from "@lanyun/ui"
 import { cn } from "cn"
-import { ArrowRight, Eye, EyeOff, LoaderCircle, Lock, Phone } from "lucide-react"
+import { ArrowRight, Eye, EyeOff, Lock, Phone } from "lucide-react"
 
-import { BlurText, DotGrid, Magnet, PageTransition, ShinyText, cssTransition } from "@/components/motion"
+import { BlurText, PageTransition, ShinyText } from "@/components/motion"
 import { BrandLogo } from "@/components/brand/brand-logo"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { BRAND_EN, BRAND_ZH } from "@/lib/brand"
 import {
@@ -20,6 +20,12 @@ import {
   type LoginField,
   type LoginValues,
 } from "@/lib/login-validation"
+
+const LocalDemoLogin =
+  import.meta.env.DEV && import.meta.env.MODE === "development" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    ? lazy(() => import("@/dev/local-demo-login"))
+    : null
 
 export interface LoginSubmitPayload extends LoginValues {
   /** 「记住登录」当前状态；勾选时服务端签发 7 天令牌，前端写入 localStorage。 */
@@ -62,13 +68,6 @@ const FIELD_LABELS: Record<LoginField, string> = {
 /** 点击「重置密码」后的固定提示：不暴露手机号是否存在，也不调接口；与 PC-5 的口径一致。 */
 const FORGOT_PASSWORD_NOTICE = "请联系管理员重置密码"
 
-/**
- * DotGrid 只接受 `#rrggbb` 这类字面量（`parseHexColor` 不解析 CSS 变量），
- * 所以这里内联一份与 `index.css` 的 `--brand-500` 同值的色标，供点阵点亮时使用。
- * 主题色改档时两处要一起改，`theme-tokens.test.ts` 管的是 index.css 那一侧。
- */
-const DOT_ACTIVE_COLOR = "#e5671a"
-
 interface FieldRowProps {
   field: LoginField
   id: string
@@ -76,7 +75,6 @@ interface FieldRowProps {
   errorId: string
   error?: string
   icon: ReactNode
-  inputRef: RefObject<HTMLInputElement | null>
   value: string
   type: "tel" | "text" | "password"
   autoComplete: string
@@ -94,7 +92,6 @@ function FieldRow({
   errorId,
   error,
   icon,
-  inputRef,
   value,
   type,
   autoComplete,
@@ -102,33 +99,27 @@ function FieldRow({
   onChange,
   trailing,
 }: FieldRowProps) {
+  const labelId = `${id}-label`
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-[13px]">
+    <Stack gap="xs">
+      <Label id={labelId} htmlFor={id} className="ly-body">
         {FIELD_LABELS[field]}
       </Label>
-      <div className="relative">
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute top-1/2 left-3 flex -translate-y-1/2 text-muted-foreground [&>svg]:size-4"
-        >
-          {icon}
-        </span>
-        <Input
-          ref={inputRef}
-          id={id}
-          type={type}
-          name={field}
-          autoComplete={autoComplete}
-          disabled={disabled}
-          value={value}
-          className={cn("h-10 pl-9", trailing ? "pr-10" : "tnum")}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : hintId}
-          onChange={(event) => onChange(event.target.value)}
-        />
-        {trailing}
-      </div>
+      <AffixField
+        id={id}
+        type={type}
+        name={field}
+        autoComplete={autoComplete}
+        disabled={disabled}
+        value={value}
+        prefix={icon}
+        suffix={trailing}
+        className={cn("min-h-(--ly-control-lg)", field === "phone" && "tnum")}
+        invalid={Boolean(error)}
+        aria-labelledby={labelId}
+        aria-describedby={error ? errorId : hintId}
+        onChange={(event) => onChange(event.target.value)}
+      />
       {/* 说明文字与错误提示叠在同一格：出错时只换文字，不新增一行，卡片高度不变。 */}
       <div className="grid">
         <p
@@ -144,13 +135,13 @@ function FieldRow({
           <p
             id={errorId}
             role="alert"
-            className="col-start-1 row-start-1 text-xs text-destructive"
+            className="col-start-1 row-start-1 ly-footnote text-destructive"
           >
             {error}
           </p>
         ) : null}
       </div>
-    </div>
+    </Stack>
   )
 }
 
@@ -177,10 +168,10 @@ export function LoginPage({
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState<string | undefined>(undefined)
   const [forgotNoticeVisible, setForgotNoticeVisible] = useState(false)
-  const phoneRef = useRef<HTMLInputElement>(null)
-  const passwordRef = useRef<HTMLInputElement>(null)
 
-  const busy = pending || submitting
+  const [demoPending, setDemoPending] = useState(false)
+  const manualPending = pending || submitting
+  const busy = manualPending || demoPending
   const message = submitError ?? failed
   const activeNotice = forgotNoticeVisible ? FORGOT_PASSWORD_NOTICE : notice
   const showNotice = message === undefined && activeNotice !== undefined && activeNotice.length > 0
@@ -208,8 +199,8 @@ export function LoginPage({
     setErrors(nextErrors)
     const firstInvalid = LOGIN_FIELDS.find((field) => nextErrors[field])
     if (firstInvalid) {
-      const target = firstInvalid === "phone" ? phoneRef : passwordRef
-      target.current?.focus()
+      const target = event.currentTarget.elements.namedItem(firstInvalid)
+      if (target instanceof HTMLInputElement) target.focus()
       return
     }
 
@@ -226,90 +217,104 @@ export function LoginPage({
   }
 
   return (
-    <div
-      className={cn(
-        "relative flex min-h-dvh w-full items-center overflow-hidden bg-ink-950 px-6 py-12",
-        className,
-      )}
-    >
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 [mask-image:radial-gradient(ellipse_75%_75%_at_35%_50%,black,transparent)]"
-      >
-        <DotGrid
-          dotSize={3}
-          gap={22}
-          baseColor="#2c3442"
-          activeColor={DOT_ACTIVE_COLOR}
-          proximity={150}
-          strength={0.7}
-        />
-      </div>
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-48 -left-24 size-[560px] rounded-full bg-brand-600/25 blur-[120px]"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-brand-500/70 to-transparent"
-      />
-
-      <div className="relative mx-auto flex w-full max-w-[1120px] flex-col items-center justify-center gap-12 lg:flex-row lg:justify-between lg:gap-16">
-        <div className="max-w-lg text-center lg:text-left">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-500" />
-            <ShinyText text="工程监理 · 数字化作业平台" color="#9aa3b2" shineColor="#ffffff" />
-          </span>
-          <BrandLogo size="md" alt="" className="mt-6" />
+    <Stage scene="architecture" className={cn("cspms-login", className)}>
+      <div className="login-layout">
+        <div className="login-brand">
+          <BrandLogo size="lg" alt="" />
           <BlurText
             as="h1"
             text={BRAND_ZH}
             split="letters"
+            blur={3}
+            distance={4}
             revealOnView={false}
-            className="mt-4 block text-4xl font-semibold tracking-tight text-white sm:text-5xl"
+            className="mt-4 block ly-display font-semibold tracking-tight"
           />
-          <p
-            data-slot="login-brand-en"
-            className="mt-2 whitespace-nowrap text-sm leading-[1.5] text-ink-300"
-          >
+          <p data-slot="login-brand-en" className="mt-1 ly-body leading-[1.5] whitespace-nowrap text-ink-300">
             {BRAND_EN}
           </p>
-          <p className="mt-4 text-base leading-7 text-ink-300">
-            现场巡视、旁站与审批全程留痕，公司统管多项目、项目级支撑现场作业。
-          </p>
+          <ShinyText className="mt-4 ly-headline" text="工程监理 · 数字化作业平台"
+            color="var(--ly-ink-2)" shineColor="var(--ly-blue)" />
         </div>
 
-        <PageTransition className="w-full max-w-[380px] shrink-0">
-          <div className="rounded-xl bg-card p-8 shadow-2xl ring-1 ring-black/10">
-            <h2 id={IDS.title} className="text-lg font-semibold text-card-foreground">
-              登录
-            </h2>
-            {/* 副标题与提交失败提示共用一格：出错时只换文字，卡片高度不变。 */}
-            <div className="mt-0.5 grid text-[13px]">
-              <p
-                className={cn(
-                  "col-start-1 row-start-1 text-muted-foreground",
-                  (message || showNotice) && "invisible",
-                )}
-              >
-                使用公司分配的账号登录
-              </p>
-              {message ? (
-                <p role="alert" className="col-start-1 row-start-1 text-destructive">
-                  {message}
-                </p>
-              ) : showNotice ? (
-                <p role="status" className="col-start-1 row-start-1 text-brand-700">
-                  {activeNotice}
-                </p>
-              ) : null}
-            </div>
+        <PageTransition className="login-form w-full max-w-[360px]">
+          <form noValidate aria-labelledby={IDS.title} onSubmit={handleSubmit} data-ly-transparency="off">
+            <LoginCard
+              title={<span id={IDS.title}>登录</span>}
+              subtitle={
+                <span className="grid ly-body">
+                  <span
+                    className={cn(
+                      "col-start-1 row-start-1 text-muted-foreground",
+                      (message || showNotice) && "invisible",
+                    )}
+                  >
+                    使用公司分配的账号登录
+                  </span>
+                  {message ? (
+                    <span role="alert" className="col-start-1 row-start-1 text-destructive">
+                      {message}
+                    </span>
+                  ) : showNotice ? (
+                    <span role="status" className="col-start-1 row-start-1 text-brand-700">
+                      {activeNotice}
+                    </span>
+                  ) : null}
+                </span>
+              }
+              options={
+                <Stack direction="row" justify="between" wrap gap="sm" className="w-full">
+                  <Stack direction="row" gap="sm">
+                    <Checkbox
+                      id={IDS.remember}
+                      checked={remember}
+                      disabled={busy}
+                      onCheckedChange={setRemember}
+                    />
+                    <Label
+                      htmlFor={IDS.remember}
+                      className="ly-body font-normal text-muted-foreground"
+                    >
+                      记住登录（7 天）
+                    </Label>
+                  </Stack>
 
-            <form
-              className="mt-5 space-y-4"
-              noValidate
-              aria-labelledby={IDS.title}
-              onSubmit={handleSubmit}
+                  {/*
+                    F-94f：恢复立达式「忘记密码？ / 重置密码」入口。点击只在提示区给固定文案，
+                    不发请求、不判断手机号是否存在；「修改密码」入口仍只在登录后右上角菜单。
+                  */}
+                  <Stack direction="row" gap="xs">
+                    <span className="ly-body text-muted-foreground">忘记密码？</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setFailed(undefined)
+                        setForgotNoticeVisible(true)
+                      }}
+                    >
+                      重置密码
+                    </Button>
+                  </Stack>
+                </Stack>
+              }
+              action={
+                <Button
+                  type="submit"
+                  size="lg"
+                  className="w-full"
+                  disabled={demoPending}
+                  loading={manualPending}
+                  aria-label={manualPending ? "登录中…" : undefined}
+                >
+                  登录
+                  <ArrowRight
+                    aria-hidden="true"
+                    className="cspms-action-arrow group-hover/button:translate-x-0.5"
+                  />
+                </Button>
+              }
             >
               <FieldRow
                 field="phone"
@@ -317,23 +322,20 @@ export function LoginPage({
                 hintId={IDS.phoneHint}
                 errorId={IDS.phoneError}
                 error={errors.phone}
-                icon={<Phone />}
-                inputRef={phoneRef}
+                icon={<Phone size={14} strokeWidth={1.6} aria-hidden="true" />}
                 value={values.phone}
                 type="tel"
                 autoComplete="username"
                 disabled={busy}
                 onChange={(value) => updateField("phone", value)}
               />
-
               <FieldRow
                 field="password"
                 id={IDS.password}
                 hintId={IDS.passwordHint}
                 errorId={IDS.passwordError}
                 error={errors.password}
-                icon={<Lock />}
-                inputRef={passwordRef}
+                icon={<Lock size={14} strokeWidth={1.6} aria-hidden="true" />}
                 value={values.password}
                 type={passwordShown ? "text" : "password"}
                 autoComplete="current-password"
@@ -344,7 +346,7 @@ export function LoginPage({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
+                    className="text-muted-foreground"
                     aria-label={passwordShown ? "隐藏密码" : "显示密码"}
                     aria-pressed={passwordShown}
                     aria-controls={IDS.password}
@@ -355,75 +357,16 @@ export function LoginPage({
                   </Button>
                 }
               />
-
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <Checkbox
-                    id={IDS.remember}
-                    checked={remember}
-                    disabled={busy}
-                    onCheckedChange={setRemember}
-                  />
-                  <Label
-                    htmlFor={IDS.remember}
-                    className="text-[13px] font-normal text-muted-foreground"
-                  >
-                    记住登录（7 天）
-                  </Label>
-                </div>
-
-                {/*
-                  F-94f：恢复立达式「忘记密码？ / 重置密码」入口。点击只在提示区给固定文案，
-                  不发请求、不判断手机号是否存在；「修改密码」入口仍只在登录后右上角菜单。
-                */}
-                <div className="flex items-center gap-0.5">
-                  <span className="text-[13px] text-muted-foreground">忘记密码？</span>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="xs"
-                    className="h-auto px-0 text-[13px] font-normal"
-                    onClick={() => {
-                      setFailed(undefined)
-                      setForgotNoticeVisible(true)
-                    }}
-                  >
-                    重置密码
-                  </Button>
-                </div>
-              </div>
-
-              <Magnet
-                className="w-full"
-                innerClassName="w-full"
-                style={{ display: "block" }}
-                padding={40}
-                maxOffset={6}
-                strength={4}
-              >
-                <Button type="submit" className="h-10 w-full" disabled={busy} aria-busy={busy}>
-                  {busy ? (
-                    <>
-                      <LoaderCircle aria-hidden="true" className="animate-spin" />
-                      登录中…
-                    </>
-                  ) : (
-                    <>
-                      登录
-                      <ArrowRight
-                        aria-hidden="true"
-                        style={{ transition: cssTransition("transform", "fast") }}
-                        className="group-hover/button:translate-x-0.5"
-                      />
-                    </>
-                  )}
-                </Button>
-              </Magnet>
-            </form>
-          </div>
+            </LoginCard>
+          </form>
         </PageTransition>
+        {LocalDemoLogin && window.location.pathname === "/login" && (
+          <Suspense fallback={null}>
+            <LocalDemoLogin busy={busy} setPending={setDemoPending} />
+          </Suspense>
+        )}
       </div>
-    </div>
+    </Stage>
   )
 }
 

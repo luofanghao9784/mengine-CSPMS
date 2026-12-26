@@ -1,0 +1,8 @@
+<import src="../../ui/base.wxml"/>
+<view wx:if="{{theme}}" class="ly-page has-dock">
+  <template is="siteBackdrop"/>
+  <include src="../account/menu.wxml"/>
+  <button class="ly-btn danger-text" disabled="{{busy}}" bindtap="logout">退出登录</button>
+</view>
+<view wx:else class="ly-page"><template is="loading"/></view>
+<ly-feedback id="feedback"/>

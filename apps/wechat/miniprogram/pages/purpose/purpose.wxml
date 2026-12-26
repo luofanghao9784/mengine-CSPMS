@@ -1,0 +1,19 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page">
+  <template is="siteBackdrop"/>
+  <view class="ly-search">
+    <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+    <input placeholder="搜索分组或类型" aria-label="搜索分组或类型" value="{{query}}" bindinput="search" maxlength="60" confirm-type="search"/>
+    <view wx:if="{{query}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="reset">清除</view>
+  </view>
+  <view wx:if="{{group}}" class="flex between">
+    <text class="ly-sub">{{group}}</text><view class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="back">全部分组</view>
+  </view>
+  <view class="ly-cells" wx:if="{{rows.length}}">
+    <view wx:for="{{rows}}" wx:key="label" class="ly-row" role="button" data-index="{{index}}" hover-class="pressed" hover-stay-time="80" bindtap="choose">
+      <text class="grow">{{item.label}}</text><view wx:if="{{item.branch}}" class="ly-chev"/>
+    </view>
+  </view>
+  <template wx:if="{{!rows.length}}" is="empty" data="{{title:'未找到拍摄用途'}}"/>
+</view>
+<ly-feedback id="feedback"/>

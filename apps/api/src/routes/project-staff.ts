@@ -40,6 +40,7 @@ const staffCreateBodySchema = z
 
 const staffUpdateBodySchema = z
   .object({
+    destinationProjectId: z.string().uuid().optional(),
     position: staffPositionSchema,
   })
   .strict();
@@ -254,6 +255,7 @@ export function registerProjectStaffRoutes(
           params.projectId,
           params.projectMemberId,
           parsed.data.position,
+          parsed.data.destinationProjectId,
         );
         reply.type('application/json; charset=utf-8').send(member);
       } catch (error) {

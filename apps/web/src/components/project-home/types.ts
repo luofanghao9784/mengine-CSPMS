@@ -1,19 +1,5 @@
 import type { Tone } from "@/lib/status-tones"
 
-/** 立达天气 10 个选项，顺序即下拉顺序。 */
-export const WEATHER_OPTIONS = [
-  "晴",
-  "阴",
-  "小雨",
-  "中雨",
-  "大雨",
-  "雨夹雪",
-  "冰雹",
-  "小雪",
-  "大雪",
-  "凝冻",
-] as const
-
 export const CONSTRUCTION_PURPOSE_OPTIONS = [
   { value: 0, label: "工业" },
   { value: 1, label: "住宅" },
@@ -171,6 +157,7 @@ export type ProjectProfilePayload = Omit<
 >
 
 export interface WeatherRecord {
+  readonly attributions?: readonly string[]
   readonly id: string
   readonly recordDate: string
   readonly weather: string
@@ -179,11 +166,10 @@ export interface WeatherRecord {
   readonly minimumTemperature: string
 }
 
-export interface WeatherInput {
-  readonly weather: string
-  readonly windPower: number
-  readonly maximumTemperature: number
-  readonly minimumTemperature: number
+export interface WeatherRefresh {
+  readonly date: string
+  readonly manual: boolean
+  readonly location?: { latitude: number; longitude: number }
 }
 
 export interface WeatherList {
@@ -194,6 +180,8 @@ export interface WeatherList {
 }
 
 export interface WeatherToday {
+  readonly date: string
+  readonly needsLocation: boolean
   readonly filled: boolean
   readonly record: WeatherRecord | null
 }
@@ -217,6 +205,8 @@ export interface InvestmentSummary {
   readonly ratio: string | null
   readonly payableAmount: string
   readonly actualPaidAmount: string
+  readonly paymentGap: string
+  readonly paidRatio: string | null
 }
 
 export interface ConstructionProgressSummary {
@@ -226,6 +216,7 @@ export interface ConstructionProgressSummary {
 }
 
 export interface DailyWorkItem {
+  readonly notice?: { pending: number; approved: number }
   readonly key: string
   readonly label: string
   readonly pending: boolean
@@ -248,7 +239,40 @@ export interface ProjectHomeHazard {
   readonly status: number
 }
 
+interface RecordDay {
+  day: string
+  groups: Record<string, number>
+  approved: number
+  submitted: number
+  returned: number
+  passed: number
+  failed: number
+  parts: number
+  people: number | null
+  managers: number | null
+  machines: number | null
+}
+
+export interface RecordAnalysisData {
+  today: string
+  days: RecordDay[]
+}
+
+export interface RecordOverview {
+  readonly total: number
+  readonly byDate: Readonly<Record<string, number>>
+  readonly byStatus: Readonly<Partial<Record<"submitted" | "approved" | "returned", number>>>
+}
+
 export interface ProjectHomeData {
+  readonly rectificationCounts?: {
+    readonly open: number
+    readonly overdue: number
+    readonly dispatch: number
+    readonly waiting: number
+    readonly review: number
+  }
+  readonly rectifications?: readonly import("../events/types").ContractorNotice[]
   readonly project: ProjectHomeProject
   readonly companyName: string
   readonly profile: ProjectProfile
@@ -264,6 +288,12 @@ export interface ProjectHomeData {
     readonly title: string
     readonly items: readonly DailyWorkItem[]
   }
+  readonly receivedFiles?: readonly {
+    id: string
+    fileName: string
+    extension: string
+    uploadedAt: string
+  }[]
   readonly photos: readonly ProjectHomePhoto[]
   readonly hazards: {
     readonly title: string
@@ -278,6 +308,10 @@ export type ProjectHomeResult<T> =
   | { readonly ok: false; readonly error: { readonly message: string } }
 
 export interface ProjectHomeApi {
+  getRecordAnalysis?(
+    projectId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectHomeResult<RecordAnalysisData>>
   getHome(projectId: string, signal?: AbortSignal): Promise<ProjectHomeResult<ProjectHomeData>>
   getProfile(projectId: string): Promise<ProjectHomeResult<ProjectProfile>>
   saveProfile(
@@ -293,13 +327,12 @@ export interface ProjectHomeApi {
     page: number,
     pageSize: number,
   ): Promise<ProjectHomeResult<WeatherList>>
-  getTodayWeather(projectId: string): Promise<ProjectHomeResult<WeatherToday>>
-  createWeather(projectId: string, input: WeatherInput): Promise<ProjectHomeResult<WeatherRecord>>
-  updateWeather(
+  getTodayWeather(projectId: string, signal?: AbortSignal): Promise<ProjectHomeResult<WeatherToday>>
+  refreshWeather(
     projectId: string,
-    weatherId: string,
-    input: WeatherInput,
-  ): Promise<ProjectHomeResult<WeatherRecord>>
+    input: WeatherRefresh,
+    signal?: AbortSignal,
+  ): Promise<ProjectHomeResult<{ record: WeatherRecord | null; message?: string }>>
   uploadPhoto(projectId: string, file: File): Promise<ProjectHomeResult<null>>
   loadPhoto(projectId: string, fileId: string): Promise<string | null>
 }
