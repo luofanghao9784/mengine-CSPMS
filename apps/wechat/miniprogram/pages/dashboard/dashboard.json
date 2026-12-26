@@ -1,7 +1,6 @@
 {
   "navigationStyle": "custom",
   "navigationBarTextStyle": "white",
-  "backgroundColorTop": "#316ee4",
-  "backgroundTextStyle": "light",
-  "enablePullDownRefresh": true
+  "disableScroll": true,
+  "enablePullDownRefresh": false
 }

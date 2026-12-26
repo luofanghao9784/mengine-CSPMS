@@ -1,4 +1,7 @@
 <import src="../../ui/base.wxml"/>
+<scroll-view class="home-scroll" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}"
+  scroll-top="{{initialTop}}" bindscroll="trackHomeScroll" capture-bind:touchstart="startPull"
+  capture-bind:touchend="finishPull" capture-bind:touchcancel="cancelPull">
 <view class="ly-page dashboard has-dock" style="--inset: {{inset}}px; --recent-rows: {{records && records.reported < 3 ? records.reported : 3}}">
   <view class="ly-hero" bindtouchstart="hold">
     <swiper class="slides" current="{{slide}}" circular="{{true}}" autoplay="{{visible && motion && !held && !!summary}}"
@@ -34,7 +37,8 @@
     </swiper>
     <button wx:if="{{summary && canCreate && slide === 0}}" class="ly-link weather-update" size="mini"
       disabled="{{weatherBusy}}" catchtap="updateWeather" hover-class="pressed">{{weatherBusy && weatherManual ? '更新中…' : '更新天气'}}</button>
-    <view wx:if="{{summary}}" class="ly-hero__dots" aria-hidden="true">
+    <view wx:if="{{refreshing && summary}}" class="ly-hero__dots refresh-status" role="status" aria-busy="true">刷新中…</view>
+    <view wx:elif="{{summary}}" class="ly-hero__dots" aria-hidden="true">
       <view class="dot {{slide === 0 ? 'on' : ''}}"/><view class="dot {{slide === 1 ? 'on' : ''}}"/>
       <view wx:for="{{photos}}" wx:key="id" class="dot {{slide === index + 2 ? 'on' : ''}}"/>
     </view>
@@ -98,4 +102,5 @@
   <template wx:if="{{recentError}}" is="notice" data="{{tone:'amber',title:'最近填报未更新',action:'retry'}}"/>
   <template wx:if="{{photoError}}" is="notice" data="{{tone:'amber',title:'部分现场照片未加载',detail:photoError,action:'retry'}}"/>
 </view>
+</scroll-view>
 <ly-feedback id="feedback"/>

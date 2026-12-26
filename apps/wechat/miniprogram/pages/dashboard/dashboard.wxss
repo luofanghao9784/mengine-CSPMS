@@ -1,7 +1,11 @@
 /* 岚云 UI 2.1.0 HeroBanner。标题随大图滚动，给微信胶囊留出安全区。 */
+.home-scroll {
+  height: 100vh;
+  overscroll-behavior-y: none;
+}
 .dashboard {
   /* 先用首屏汇总为每行留出 58px，明细返回时不移动新增按钮。 */
-  --hero-room: clamp(0px, 100vh - var(--inset) - 610px - var(--recent-rows) * 58px, 220px);
+  --hero-room: clamp(0px, 100vh - var(--inset) - 610px - var(--recent-rows) * 58px, 144px);
   padding-top: var(--inset);
 }
 .ly-hero {
@@ -73,6 +77,11 @@
   top: calc(var(--inset) + var(--hero-room) + 162px);
   display: flex;
   gap: 5px;
+}
+.refresh-status {
+  font-size: 13px;
+  line-height: 18px;
+  transform: translateY(-6px);
 }
 button.ly-link.weather-update {
   position: absolute;
