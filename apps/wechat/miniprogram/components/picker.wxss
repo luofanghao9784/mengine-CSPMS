@@ -169,7 +169,10 @@
     backdrop-filter: none;
   }
 }
+@keyframes ly-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .ly-listbox { animation: ly-fade-in 150ms var(--ly-ease); }
+  .ly-listbox { animation: ly-pop 150ms var(--ly-ease); }
   .ly-select { transition: background-color 150ms var(--ly-ease), box-shadow 150ms var(--ly-ease); }
 }
