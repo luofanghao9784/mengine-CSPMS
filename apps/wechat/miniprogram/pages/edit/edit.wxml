@@ -184,7 +184,7 @@
         <button class="ly-btn outline" disabled="{{busy}}" bindtap="save" data-action="draft">{{returned || conflict || missing ? '存本机' : '暂存'}}</button>
         <button wx:if="{{conflict}}" class="ly-btn" disabled="{{busy}}" loading="{{busy}}" bindtap="compare">{{busy ? '正在核对' : '核对最新记录'}}</button>
         <button wx:elif="{{missing}}" class="ly-btn" disabled="{{busy}}" bindtap="nextMissing">去补填 {{missing}} 项</button>
-        <button wx:else class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="submit">{{returned ? '重新提交' : '提交审批'}}</button>
+        <button wx:else class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="submit">{{canDecide ? '提交生效' : (returned ? '重新提交' : '提交审批')}}</button>
       </block>
     </view>
   </block>

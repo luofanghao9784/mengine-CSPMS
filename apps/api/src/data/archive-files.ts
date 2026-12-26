@@ -3,6 +3,7 @@ import { PARTY_ACCESS_ARCHIVE, PARTY_ACCESS_HOME } from '@mengine/shared';
 import type { RequestAccess } from '../permissions/request-access.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
+import { dailyRecordVisibility } from './daily-record-visibility.ts';
 
 export const ARCHIVE_PUBLICATIONS = ['public', 'internal', 'specific'] as const;
 export type ArchivePublication = (typeof ARCHIVE_PUBLICATIONS)[number];
@@ -17,10 +18,12 @@ export const ARCHIVE_VISIBILITY = {
 } as const;
 
 /** true 是可见内部资料的项目人员。外部账号按实际成员关系校验，施工单位只收指定文件。 */
-export type ArchiveViewer = boolean | { memberId: string; inbox?: boolean };
+export type ArchiveViewer = boolean | { userId: string } | { memberId: string; inbox?: boolean };
 
 export function archiveViewer(access: RequestAccess | undefined): ArchiveViewer {
-  if (access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission)) return true;
+  if (access?.permissions.includes(ARCHIVE_VISIBILITY.internalPermission)) {
+    return access.permissions.includes('project.approval.view') ? true : { userId: access.userId };
+  }
   if (access?.memberId && access.permissions.includes(ARCHIVE_VISIBILITY.viewPermission)) {
     return { memberId: access.memberId };
   }
@@ -55,6 +58,18 @@ export function archiveVisibilitySql(
     return {
       sql: `(${alias}.publication = 'public' OR (${placeholder}::boolean AND ${alias}.publication IN ('internal','specific')))`,
       value: viewer,
+    };
+  }
+  if ('userId' in viewer) {
+    // 自动归档的记录附件也必须核对来源，不能从资料检索或下载入口绕过记录权限。
+    return {
+      sql: `(${alias}.publication IN ('public','internal','specific') AND NOT EXISTS (
+        SELECT 1 FROM record_attachments a
+        JOIN daily_records d ON d.tenant_id=a.tenant_id AND d.project_id=a.project_id AND d.id=a.daily_record_id
+        WHERE a.id=${alias}.source_record_attachment_id AND a.tenant_id=${alias}.tenant_id
+          AND a.project_id=${alias}.project_id AND NOT ${dailyRecordVisibility(placeholder, false)}
+      ))`,
+      value: viewer.userId,
     };
   }
   const specific = `(${alias}.publication='specific' AND EXISTS (

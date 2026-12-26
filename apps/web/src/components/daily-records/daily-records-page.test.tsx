@@ -123,7 +123,7 @@ describe("DailyRecordsPage 正向与反向权限", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
   })
 
-  it("他人已提交记录只有 update_any 才可编辑；已通过记录任何人不可编辑、不可删除", async () => {
+  it("有管理权限可编辑和删除他人待审批记录，已通过记录只提供查看和作废", async () => {
     const othersSubmitted = makeRow({
       id: "r-other-submitted",
       createdByMe: false,
@@ -146,11 +146,35 @@ describe("DailyRecordsPage 正向与反向权限", () => {
     const otherRow = screen.getByText("他人提交的巡视记录").closest<HTMLElement>('[role="row"]')
     const actions = openActions(within(otherRow as HTMLElement))
     expect(actions.getByRole("button", { name: "编辑" })).toBeInTheDocument()
-    expect(actions.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    expect(actions.getByRole("button", { name: "删除" })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "更多操作" }), { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "更多操作" })).not.toBeInTheDocument())
 
     const approvedRow = screen.getByText("已通过的施工记录").closest<HTMLElement>('[role="row"]')
-    expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
-    expect(within(approvedRow as HTMLElement).queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    const approvedActions = openActions(within(approvedRow as HTMLElement))
+    expect(approvedActions.queryByRole("button", { name: "编辑" })).not.toBeInTheDocument()
+    expect(approvedActions.queryByRole("button", { name: "删除" })).not.toBeInTheDocument()
+    expect(approvedActions.queryByRole("button", { name: "更正" })).not.toBeInTheDocument()
+    fireEvent.click(approvedActions.getByRole("button", { name: "作废" }))
+    const dialog = await screen.findByRole("dialog", { name: "申请作废记录" })
+    expect(within(dialog).getByRole("button", { name: "提交作废申请" })).toBeDisabled()
+  })
+
+  it("本人可删除已退回的记录，不能删除他人、已作废或带已批单据的待审批记录", async () => {
+    await renderPage(OWN_PERMISSIONS, createApi([
+      makeRow({ id: "other", summary: "测试-他人提交", status: "submitted", createdByMe: false }),
+      makeRow({ id: "voided", summary: "测试-已作废记录", status: "voided" }),
+      makeRow({ id: "locked", summary: "测试-单据已批", status: "submitted", hasApprovedForm: true }),
+      makeRow({ id: "pending", summary: "测试-作废审核", status: "approved", pendingChange: "void" }),
+      makeRow({ id: "returned", summary: "测试-退回", status: "returned" }),
+    ]))
+    for (const summary of ["测试-他人提交", "测试-已作废记录", "测试-单据已批", "测试-作废审核"]) {
+      const row = (await screen.findByText(summary)).closest<HTMLElement>('[role="row"]')!
+      expect(within(row).getByRole("button", { name: "查看" })).toBeInTheDocument()
+      expect(within(row).getAllByRole("button")).toHaveLength(1)
+    }
+    const returned = screen.getByText("测试-退回").closest<HTMLElement>('[role="row"]')!
+    expect(openActions(within(returned)).getByRole("button", { name: "删除" })).toBeInTheDocument()
   })
 })
 

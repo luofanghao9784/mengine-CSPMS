@@ -1,3 +1,4 @@
+import { dailyRecordVisibility, type RecordReader } from './daily-record-visibility.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { hazardSteps, type HazardConditions } from './hazard-workflow.ts';
@@ -75,7 +76,7 @@ interface HazardRow extends HazardConditions {
 }
 
 // 同一个项目只查一次。最近一次已审批验收的排序与危大工程详情一致。
-export async function homeHazards(db: Db, scope: ProjectScope) {
+export async function homeHazards(db: Db, scope: ProjectScope, reader: RecordReader) {
   const result = await db.query<HazardRow>(
     `WITH records AS (
        SELECT d.content->>'hazardId' AS hazard, d.group_code, d.status,
@@ -84,7 +85,7 @@ export async function homeHazards(db: Db, scope: ProjectScope) {
        FROM daily_records d
        LEFT JOIN notice_contact_forms f ON f.tenant_id=d.tenant_id AND f.project_id=d.project_id
          AND f.daily_record_id=d.id AND f.approval_status='pending' AND d.status<>'voided'
-       WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.sub_type='hazard'
+       WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.sub_type='hazard' AND ${dailyRecordVisibility('$3', reader.permissions.includes('project.approval.view'))}
      ), work AS (
        SELECT hazard, bool_or(group_code='inspection' AND status='approved') AS inspected,
               bool_or(group_code='side_station' AND status='approved') AS supervised,
@@ -109,7 +110,7 @@ export async function homeHazards(db: Db, scope: ProjectScope) {
      FROM hazard_projects h LEFT JOIN files f ON f.hazard_id=h.id LEFT JOIN work w ON w.hazard=h.id::text
      WHERE h.tenant_id=$1 AND h.project_id=$2 AND h.closed_at IS NULL
      ORDER BY h.status DESC, h.declaration_date, h.id`,
-    [scope.tenantId, scope.projectId],
+    [scope.tenantId, scope.projectId, reader.userId],
   );
   return result.rows.map((row) => {
     const steps = hazardSteps(row, new Set(row.files), row);

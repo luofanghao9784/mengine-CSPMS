@@ -1,3 +1,4 @@
+import { dailyRecordVisibility, type RecordReader } from './daily-record-visibility.ts';
 /**
  * F-45 台账查询数据层。
  *
@@ -278,15 +279,16 @@ export async function listLedgerSummaries(
   db: Db,
   scope: ProjectScope,
   viewer: ArchiveViewer,
+  reader?: RecordReader,
 ): Promise<readonly LedgerSummary[]> {
   const recordsResult = await db.query<RecordAggregateRow>(
     `SELECT d.group_code, d.sub_type, count(*)::int AS count,
             COUNT(*) FILTER (WHERE d.status = 'approved')::int AS approved, max(d.updated_at) AS latest
      FROM daily_records d
      WHERE d.tenant_id = $1 AND d.project_id = $2
-       AND d.status = ANY($3::text[])
+       AND d.status = ANY($3::text[]) AND ${dailyRecordVisibility('$4', reader?.permissions.includes('project.approval.view') === true)}
      GROUP BY d.group_code, d.sub_type`,
-    [scope.tenantId, scope.projectId, LEDGER_RECORD_STATUSES],
+    [scope.tenantId, scope.projectId, LEDGER_RECORD_STATUSES, reader?.userId ?? null],
   );
 
   const ledgerFolderCodes = LEDGER_DEFINITIONS.map((definition) => definition.folderCode);
@@ -461,6 +463,7 @@ export async function listLedgerRecords(
   scope: ProjectScope,
   source: LedgerRecordsSource,
   filter: ListLedgerRecordsFilter,
+  reader?: RecordReader,
 ): Promise<ListLedgerRecordsResult> {
   const params: unknown[] = [
     scope.tenantId,
@@ -476,6 +479,13 @@ export async function listLedgerRecords(
     'd.status = ANY($5::text[])',
   ];
   params.push(LEDGER_RECORD_STATUSES);
+  if (reader) {
+    params.push(reader.userId);
+    conditions.push(dailyRecordVisibility('$6', reader.permissions.includes('project.approval.view')));
+  } else {
+    // 系统生成归档台账时只读已生效记录。
+    conditions.push("d.status = 'approved'");
+  }
 
   if (filter.subType !== undefined) {
     params.push(filter.subType);

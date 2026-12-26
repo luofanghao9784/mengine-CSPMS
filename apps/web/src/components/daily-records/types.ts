@@ -12,6 +12,8 @@ export interface DailyRecordItem {
   readonly content: Readonly<Record<string, unknown>>
   readonly summary: string
   readonly status: DailyRecordStatus
+  readonly hasApprovedForm?: boolean
+  readonly pendingChange?: "correct" | "void" | null
   readonly createdByUserId: string
   readonly createdByName: string
   readonly createdByMe: boolean

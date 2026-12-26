@@ -6,12 +6,16 @@
     <view class="ly-kv"><text>{{title === '每日记录' ? '记录类型' : '单据事由'}}</text><text>{{summary}}</text></view>
     <view class="ly-kv"><text>记录日期</text><text>{{date}}</text></view>
     <view class="ly-kv"><text>填报人</text><text>{{author}}</text></view>
+    <block wx:if="{{application}}">
+      <view class="ly-kv"><text>申请人</text><text>{{application.applicant}}</text></view>
+      <view class="ly-kv"><text>作废原因</text><text>{{application.reason}}</text></view>
+    </block>
     <view wx:if="{{instruction}}" class="ly-pad">{{instruction}}</view>
   </view>
   <view class="ly-group" wx:if="{{needReason}}">
     <view class="ly-row ly-block {{errorField === 'reason' ? 'invalid' : ''}}">
-      <view>退回原因<text class="red"> *</text></view>
-      <textarea class="ly-area" auto-height maxlength="500" aria-label="退回原因" bindinput="input" placeholder="请填写需要修改的内容" disabled="{{busy || checked}}" cursor-spacing="96"/>
+      <view>{{reasonLabel}}<text class="red"> *</text></view>
+      <textarea class="ly-area" auto-height maxlength="500" aria-label="{{reasonLabel}}" bindinput="input" placeholder="{{reasonHint}}" disabled="{{busy || checked}}" cursor-spacing="96"/>
       <view wx:if="{{errorField === 'reason'}}" class="field-error" role="alert">{{error}}</view>
     </view>
   </view>

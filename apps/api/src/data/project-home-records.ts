@@ -1,3 +1,4 @@
+import { dailyRecordVisibility, type RecordReader } from './daily-record-visibility.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { LEDGER_RECORD_STATUSES } from './ledgers.ts';
@@ -17,7 +18,7 @@ interface RecordDay {
 }
 
 // 按项目一次汇总 30 个自然日。仅返回按日计数，不把人员、部位、原始表单发到首页。
-export async function homeRecordAnalysis(db: Db, scope: ProjectScope, today: string) {
+export async function homeRecordAnalysis(db: Db, scope: ProjectScope, today: string, reader: RecordReader) {
   const result = await db.query<RecordDay>(
     `WITH reported AS (
        SELECT d.record_date AS day, d.group_code AS kind, d.sub_type, d.status, d.id, d.updated_at,
@@ -25,7 +26,7 @@ export async function homeRecordAnalysis(db: Db, scope: ProjectScope, today: str
               CASE WHEN d.group_code='construction' AND d.sub_type='progress' THEN d.content END AS progress
        FROM daily_records d
        WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.record_date BETWEEN $3::date-29 AND $3::date
-         AND d.status=ANY($4::text[])
+         AND d.status=ANY($4::text[]) AND ${dailyRecordVisibility('$5', reader.permissions.includes('project.approval.view'))}
      ), counts AS (
        SELECT day, kind, count(*) AS total,
               count(*) FILTER (WHERE status='approved') AS approved,
@@ -71,7 +72,7 @@ export async function homeRecordAnalysis(db: Db, scope: ProjectScope, today: str
             coalesce(r.parts,0) AS parts, r.people, r.managers, r.machines
      FROM composition c LEFT JOIN acceptance a USING(day) LEFT JOIN resources r USING(day)
      ORDER BY c.day`,
-    [scope.tenantId, scope.projectId, today, LEDGER_RECORD_STATUSES],
+    [scope.tenantId, scope.projectId, today, LEDGER_RECORD_STATUSES, reader.userId],
   );
   return { today, days: result.rows };
 }

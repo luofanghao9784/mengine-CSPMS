@@ -857,7 +857,7 @@ const APPROVAL_TABS = [
 
 const DECISION_TABS = [
   ...APPROVAL_TABS,
-  { value: "ledger", label: "台账更正审批", queue: null },
+  { value: "ledger", label: "更正与作废审批", queue: null },
 ] as const
 
 function subscribeToTab(update: () => void) {

@@ -3,8 +3,7 @@ import { formattingSchema } from '../data/formatting.ts';
 /**
  * F-37 每日记录接口（项目级）。
  *
- * 路由声明 `project.record.view / create / update_own`；「他人记录」和
- * 「本人已提交记录」所需的 `project.record.update_any` 由业务层按记录归属二次校验。
+ * 修改或删除他人记录、修改本人待审批记录时，业务层还会校验 update_any。
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -202,6 +201,7 @@ export interface DailyRecordRoutesDeps {
   readonly logger: AppLogger;
   /** F-68 提交时归档尾部附件用的存储根目录。 */
   readonly fileStorageDir: string;
+  readonly fileMaxBytes: number;
 }
 
 interface RequestScope {
@@ -264,7 +264,7 @@ function handleKnownError(
       sendError(reply, requestId, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
       return true;
     case DATA_ERROR_CODES.recordLocked:
-      sendError(reply, requestId, 409, ERROR_CODES.recordLocked, '记录当前状态不允许该操作');
+      sendError(reply, requestId, 409, ERROR_CODES.recordLocked, error.message);
       return true;
     case DATA_ERROR_CODES.recordStatusConflict:
       sendError(
@@ -401,6 +401,8 @@ function presentDailyRecord(record: DailyRecordRecord) {
     content: record.content,
     summary: record.summary,
     status: record.status,
+    hasApprovedForm: record.hasApprovedForm,
+    pendingChange: record.pendingChange,
     createdByUserId: record.createdByUserId,
     createdByName: record.createdByName,
     createdByMe: record.createdByMe,
@@ -490,7 +492,7 @@ export function registerDailyRecordRoutes(
       const context = requestScopeOf(request, reply);
       if (context === null) return;
       const result = await runWithDb(request, reply, async (db) =>
-        dailyRecordOverview(db, context.scope, query, context.userId));
+        dailyRecordOverview(db, context.scope, query, context.userId, context.permissions.includes('project.approval.view')));
       if (result === undefined) return;
       reply.send({ ...result, page: query.page, pageSize: query.pageSize });
     },
@@ -532,6 +534,7 @@ export function registerDailyRecordRoutes(
             pageSize: query.pageSize,
           },
           context.userId,
+          context.permissions.includes('project.approval.view'),
         ));
       if (result === undefined) return;
 
@@ -616,14 +619,19 @@ export function registerDailyRecordRoutes(
       if (context === null) return;
 
       const record = await runWithDb(request, reply, async (db) =>
-        findDailyRecordById(db, context.scope, params.rid, context.userId));
+        findDailyRecordById(db, context.scope, params.rid, context.userId, context.permissions.includes('project.approval.view')));
       if (record === undefined) return;
       if (record === null) {
         sendError(reply, request.id, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
         return;
       }
 
-      reply.type('application/json; charset=utf-8').send(presentDailyRecordDetail(record));
+      const canReviewVoid = context.permissions.includes('project.approval.decide')
+        && context.permissions.includes('project.approval.view');
+      reply.type('application/json; charset=utf-8').send({
+        ...presentDailyRecordDetail(record),
+        ...(canReviewVoid && record.voidApplication ? { voidApplication: record.voidApplication } : {}),
+      });
     },
   );
 
@@ -667,6 +675,8 @@ export function registerDailyRecordRoutes(
           summary: buildDailyRecordSummary(body.groupCode, body.subType, parsed.content),
           status: body.action === 'draft' ? 'draft' : 'submitted',
           createdByUserId: context.userId,
+          actorPermissions: context.permissions,
+          fileMaxBytes: deps.fileMaxBytes,
           contactForm: toNoticeContactFormValues(body.contactForm),
           notice: toNoticeContactFormValues(body.notice),
           ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),
@@ -694,7 +704,7 @@ export function registerDailyRecordRoutes(
       return;
     }
     const existing = await runWithDb(request, reply, async (db) =>
-      findDailyRecordById(db, context.scope, params.rid, context.userId));
+      findDailyRecordById(db, context.scope, params.rid, context.userId, context.permissions.includes('project.approval.view')));
     if (existing === undefined) return;
     if (existing === null) {
       sendError(reply, request.id, 404, ERROR_CODES.recordNotFound, '每日记录不存在');
@@ -726,6 +736,7 @@ export function registerDailyRecordRoutes(
         action: body.action,
         actorUserId: context.userId,
         actorPermissions: context.permissions,
+        fileMaxBytes: deps.fileMaxBytes,
         contactForm: toNoticeContactFormValues(body.contactForm),
         notice: toNoticeContactFormValues(body.notice),
         ...(body.fileIds === undefined ? {} : { fileIds: body.fileIds }),

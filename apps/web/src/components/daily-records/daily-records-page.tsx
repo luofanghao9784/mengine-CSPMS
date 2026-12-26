@@ -120,11 +120,6 @@ const CONTRACTOR_FIELD_IDS: ReadonlySet<string> = new Set([
   "inspectionUnit",
 ])
 
-function hasLedger(group: string, subType?: string) {
-  return !!subType && group !== "construction" && group !== "other"
-    && subType !== "parallel" && subType !== "other_payment"
-}
-
 const STATUS_FILTER_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "all", label: "全部状态" },
   { value: "reported", label: "已填报（不含暂存）" },
@@ -180,8 +175,8 @@ function canDeleteRecord(
   canUpdateOwn: boolean,
   canUpdateAny: boolean,
 ): boolean {
-  if (row.status !== "draft") return false
-  return row.createdByMe ? canUpdateOwn : canUpdateAny
+  if (row.hasApprovedForm || !["draft", "submitted", "returned"].includes(row.status)) return false
+  return canUpdateOwn && (row.createdByMe || canUpdateAny)
 }
 
 const RECORD_DATE_DEF: RecordDateFieldDef = {
@@ -510,7 +505,6 @@ export function DailyRecordsPage({
   const canUpdateAny = permissions.has("project.record.update_any")
   const [voidTarget, setVoidTarget] = useState<DailyRecordItem | null>(null)
   const [changeReason, setChangeReason] = useState("")
-  const canDeleteAny = canUpdateOwn || canUpdateAny
 
   const [hazardEntry] = useState(() => {
     const query = new URLSearchParams(window.location.search)
@@ -569,6 +563,7 @@ export function DailyRecordsPage({
   )
   const [formSubType, setFormSubType] = useState<RecordSubTypeDef | null>(hazardEntry?.definition ?? null)
   const [editing, setEditing] = useState<DailyRecordItem | null>(null)
+  const directSubmit = permissions.has("project.approval.decide") && (!editing || editing.createdByMe)
   const [formatting, setFormatting] = useState<Formatting>({})
   const [formValues, setFormValues] = useState<FormDialogValues>(() => hazardEntry
     ? { ...createEmptyValues(hazardEntry.definition, localDateInUtc8()), hazardId: hazardEntry.id }
@@ -843,14 +838,13 @@ export function DailyRecordsPage({
   }, [correctionRow, openEditRecord])
 
   const openEdit = (row: DailyRecordItem) => {
-    if (row.status === "approved" && api.get) {
-      void api.get(projectId, row.id).then(result => {
-        if (result.ok && result.data.status === "approved") openEditRecord(result.data)
-        else setActionError(result.ok ? "记录状态已变化，请刷新" : result.error.message)
-      })
-      return
-    }
-    loadRecordDetail(row, openEditRecord)
+    loadRecordDetail(row, latest => {
+      if (canEditRecord(latest, canUpdateOwn, canUpdateAny)) openEditRecord(latest)
+      else {
+        setActionError("记录状态已变化，请核对最新记录")
+        reload()
+      }
+    })
   }
 
   const openDetail = (row: DailyRecordItem) => {
@@ -987,7 +981,8 @@ export function DailyRecordsPage({
       setEditing(null)
       setFormDirty(false)
       setActionError(undefined)
-      setWriteNotice(`每日记录已保存，当前状态为「${recordStatusLabel(result.data.status)}」`)
+      setWriteNotice(result.data.status === "approved" ? "每日记录已生效" : `每日记录已保存，当前状态为「${recordStatusLabel(result.data.status)}」`)
+      refreshTasks?.()
       reload()
       return true
     } catch (error) {
@@ -1005,10 +1000,13 @@ export function DailyRecordsPage({
       const result = await api.batchDelete(projectId, ids)
       if (!result.ok) {
         setActionError(result.error.message)
+        setSelectedIds(new Set())
+        reload()
         return
       }
       setDeleteTarget(null)
       setSelectedIds(new Set())
+      setWriteNotice(`已删除 ${ids.length} 条每日记录`)
       reload()
     } finally {
       setDeleteBusy(false)
@@ -1030,12 +1028,15 @@ export function DailyRecordsPage({
         render: (row) => (
           <div className="flex flex-col items-start gap-1">
             <StatusTag
-              status={recordStatusLabel(row.status)}
-              tone={statusTone(row.status)}
+              status={row.pendingChange === "void" ? "作废待审批" : recordStatusLabel(row.status)}
+              tone={statusTone(row.pendingChange === "void" ? "submitted" : row.status)}
             />
             {row.status === "returned" && row.returnReason !== null ? (
               <span className="line-clamp-2 ly-footnote text-destructive" title={row.returnReason}>退回原因：{row.returnReason}</span>
             ) : null}
+            {row.hasApprovedForm && (row.status === "submitted" || row.status === "returned") && (
+              <span className="ly-footnote text-muted-foreground">关联单据已通过，不可删除</span>
+            )}
           </div>
         ),
       },
@@ -1074,17 +1075,17 @@ export function DailyRecordsPage({
               <LanyunButton size="sm" variant="outline" icon={<Eye aria-hidden="true" />} onClick={() => openDetail(row)}>
                 查看
               </LanyunButton>
-              {row.status === "approved" && hasLedger(row.groupCode, row.subType) && canUpdateOwn
+              {row.status === "approved" && !row.pendingChange && canUpdateOwn
                 && (row.createdByMe || permissions.has("project.approval.decide")) && (
-                <>
-                  <LanyunButton variant="outline" size="sm" onClick={() => openEdit(row)}>更正</LanyunButton>
-                  <LanyunButton variant="outline" size="sm" onClick={() => setVoidTarget(row)}>
-                    <span className="text-destructive">作废</span>
-                  </LanyunButton>
-                </>
+                <LanyunButton variant="outline" size="sm" onClick={() => setVoidTarget(row)}>
+                  <span className="text-destructive">作废</span>
+                </LanyunButton>
               )}
               {deletable ? (
-                <LanyunButton size="sm" variant="outline" icon={<Trash2 className="text-destructive" aria-hidden="true" />} onClick={() => setDeleteTarget(row)}>
+                <LanyunButton size="sm" variant="outline" icon={<Trash2 className="text-destructive" aria-hidden="true" />} onClick={() => {
+                  setActionError(undefined)
+                  setDeleteTarget(row)
+                }}>
                   删除
                 </LanyunButton>
               ) : null}
@@ -1119,7 +1120,7 @@ export function DailyRecordsPage({
             onValueChange={(value) => {
               if (value !== null) setStatusInput(value as ReportView | DailyRecordStatus)
             }}
-            options={STATUS_FILTER_OPTIONS.filter(option => option.value !== "voided" || hasLedger(groupCode, activeSubType?.code))}
+            options={STATUS_FILTER_OPTIONS}
           />
         </div>
         <FilterActions onReset={resetFilters} />
@@ -1183,9 +1184,9 @@ export function DailyRecordsPage({
           <ReportNavigation projectId={projectId} current="daily" />
         </>}
         actions={<>
-          {hasLedger(groupCode, activeSubType?.code) && <PaymentChanges permissions={permissions} key={`changes-${projectId}`} projectId={projectId} />}
+          {!activeSpecialTab && canUpdateOwn && <PaymentChanges permissions={permissions} key={`changes-${projectId}`} projectId={projectId} />}
           {canCreate && !activeSpecialTab && activeSubType && (
-            <LanyunButton variant="primary" onClick={() => openCreate()} aria-description="暂存后可继续编辑，提交审批后由总监审核。">
+            <LanyunButton variant="primary" onClick={() => openCreate()} aria-description={permissions.has("project.approval.decide") ? "暂存后可继续编辑，提交后直接生效。" : "暂存后可继续编辑，提交审批后由总监审核。"}>
               <Plus aria-hidden="true" className="size-3.5" />
               添加记录
             </LanyunButton>
@@ -1289,7 +1290,7 @@ export function DailyRecordsPage({
                 rows={rows}
                 onRowOpen={openDetail}
                 pagination={{ total, page, pageSize, onPageChange: setPage }}
-                selectable={canDeleteAny}
+                selectable={canUpdateOwn}
                 selectedIds={selectedIds}
                 onSelectedIdsChange={setSelectedIds}
                 errorDescription={loadError}
@@ -1305,10 +1306,10 @@ export function DailyRecordsPage({
                     id: "delete",
                     label: "批量删除",
                     variant: "destructive",
-                    visible: canDeleteAny,
+                    visible: canUpdateOwn,
                     requireConfirm: true,
                     confirmTitle: "删除所选记录",
-                    confirmDescription: "确认删除所选记录？只有暂存的记录可以删除，批量中任一条不允许时整批都不会删除。",
+                    confirmDescription: "所选记录及其附件将一并删除，无法恢复。若有记录或关联单据已审批通过，整批不会删除。",
                     onAction: (ids) => deleteRecords([...ids]),
                   },
                 ]}
@@ -1340,7 +1341,10 @@ export function DailyRecordsPage({
       )}
       {voidTarget && <VoidPayment projectId={projectId} row={voidTarget} close={submitted => {
         setVoidTarget(null)
-        if (submitted) setWriteNotice("作废申请已提交，审批通过前原台账保持不变。")
+        if (submitted) {
+          setWriteNotice("作废申请已提交，总监审批通过后生效。")
+          reload()
+        }
       }} />}
       <FormDialog
         className={`record-entry daily-record-form${correcting ? " change-dialog" : ""}${inspectionCorrection ? " inspection-correction" : ""}`}
@@ -1358,7 +1362,7 @@ export function DailyRecordsPage({
           }
         }}
         title={editing?.status === "approved" ? "申请更正记录" : editing === null ? "添加记录" : "编辑记录"}
-        saveLabel={editing?.status === "approved" ? "提交更正申请" : submissionLabel(editing?.status)}
+        saveLabel={editing?.status === "approved" ? "提交更正申请" : directSubmit ? "提交生效" : submissionLabel(editing?.status)}
         description={formSubType === null ? undefined : `${formSubType.label} · ${recordGroupLabel(groupCode)}`}
         hideDraftAction={
           editing !== null
@@ -1555,7 +1559,7 @@ export function DailyRecordsPage({
             <DialogTitle>删除记录</DialogTitle>
             <DialogDescription>
               确认删除「{deleteTargetSubType?.label ?? "所选记录"}」？
-              删除后不可恢复，只有暂存的记录可以删除。
+              记录及其附件将一并删除，无法恢复。
             </DialogDescription>
           </DialogHeader>
           {actionError !== undefined ? (
@@ -1568,7 +1572,7 @@ export function DailyRecordsPage({
               取消
             </Button>
             <Button
-              variant="default"
+              variant="destructive"
               loading={deleteBusy}
               onClick={() => {
                 if (deleteTarget !== null) void deleteRecords([deleteTarget.id])

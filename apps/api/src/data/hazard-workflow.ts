@@ -1,3 +1,4 @@
+import { dailyRecordVisibility, type RecordReader } from './daily-record-visibility.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { saveDocument, type DocumentSettings } from './approval-documents.ts';
@@ -47,18 +48,20 @@ export function hazardSteps(hazard: HazardConditions, files: ReadonlySet<string>
 }
 
 /** 施工状态可单独维护。正式销项必须重新核对本工程的材料、审批结果与未闭环通知。 */
-export async function hazardWorkflow(db: Db, scope: ProjectScope, id: string) {
+export async function hazardWorkflow(db: Db, scope: ProjectScope, id: string, reader?: RecordReader) {
   const hazard = await readHazard(db, scope, id);
   if (!hazard) throw new HazardError(HAZARD_ERROR_CODES.notFound, '危大工程不存在');
   const args = [scope.tenantId, scope.projectId, id];
-  const records = await db.query<RecordRow>(
-    `SELECT d.group_code AS kind, d.record_date AS day, d.status, d.content->>'acceptanceResult' AS result,
+  const visibility = reader
+    ? dailyRecordVisibility('$4', reader.permissions.includes('project.approval.view')) : 'TRUE';
+  const records = await db.query<RecordRow & { visible: boolean }>(
+    `SELECT ${visibility} AS visible, d.group_code AS kind, d.record_date AS day, d.status, d.content->>'acceptanceResult' AS result,
             u.display_name AS author, d.summary, d.content->>'part' AS part, a.display_name AS approver,
             to_char(d.decided_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD HH24:MI') AS "approvedAt"
      FROM daily_records d JOIN users u ON u.id=d.created_by_user_id
      LEFT JOIN users a ON a.id=d.decided_by_user_id
      WHERE d.tenant_id=$1 AND d.project_id=$2 AND d.content->>'hazardId'=$3 AND d.sub_type='hazard'
-     ORDER BY d.record_date DESC, d.decided_at DESC, d.created_at DESC, d.id`, args);
+     ORDER BY d.record_date DESC, d.decided_at DESC, d.created_at DESC, d.id`, reader ? [...args, reader.userId] : args);
   const actions = await db.query<{ actor: string; at: Date; description: string }>(
     `SELECT u.display_name AS actor, a.created_at AS at, a.description
      FROM hazard_actions a JOIN users u ON u.id=a.actor_id
@@ -93,7 +96,7 @@ export async function hazardWorkflow(db: Db, scope: ProjectScope, id: string) {
     `SELECT close_document_id AS document, close_note AS note FROM hazard_projects
      WHERE tenant_id=$1 AND project_id=$2 AND id=$3`, args);
   return {
-    steps, records: records.rows, events: events.rows, actions: actions.rows,
+    steps, records: records.rows.filter(row => row.visible).map(({ visible: _visible, ...row }) => row), events: events.rows, actions: actions.rows,
     closedAt: hazard.closedAt, document: closed.rows[0]?.document, note: closed.rows[0]?.note,
     part: hazard.part, content: hazard.content, attachments: hazard.attachments,
     plan: hazard.constructionPlanName, reviewer: hazard.reviewer, audit: hazard.auditConclusion, passedOn: hazard.passingTime,

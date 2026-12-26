@@ -35,9 +35,16 @@ import {
   archiveRecordTailAttachments,
   type RecordTailArchiveOptions,
 } from './record-tail-archive.ts';
+import { approveInTransaction } from './approvals.ts';
+import { dailyRecordVisibility } from './daily-record-visibility.ts';
 import type { DailyRecordRecord as BaseRecord, ProjectStatus } from './types.ts';
 
-export type DailyRecordRecord = Omit<BaseRecord, 'status'> & { readonly status: DailyRecordStatus };
+export type DailyRecordRecord = Omit<BaseRecord, 'status'> & {
+  readonly status: DailyRecordStatus;
+  readonly hasApprovedForm: boolean;
+  readonly pendingChange: 'correct' | 'void' | null;
+  readonly voidApplication: { id: string; reason: string; applicant: string } | null;
+};
 
 interface DailyRecordRow {
   readonly formatting?: Formatting;
@@ -51,6 +58,9 @@ interface DailyRecordRow {
   content: unknown;
   summary: string;
   status: DailyRecordStatus;
+  has_approved_form: boolean;
+  pending_change: DailyRecordRecord['pendingChange'];
+  void_application: DailyRecordRecord['voidApplication'];
   created_by_user_id: string;
   created_by_name: string;
   created_at: Date;
@@ -71,7 +81,18 @@ interface LockedRecordRow {
   created_by_user_id: string;
 }
 
+// 单据独立审批。删除主记录会级联删除单据和整改事件，列表和删除事务使用同一保护条件。
+const HAS_APPROVED_FORM = `EXISTS (
+  SELECT 1 FROM notice_contact_forms f
+  WHERE f.tenant_id = d.tenant_id AND f.project_id = d.project_id
+    AND f.daily_record_id = d.id AND f.approval_status = 'approved'
+)`;
+
 const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, p.name AS project_name,
+                              ${HAS_APPROVED_FORM} AS has_approved_form, c.kind AS pending_change,
+                              CASE WHEN c.kind = 'void' THEN jsonb_build_object(
+                                'id', c.id, 'reason', c.reason, 'applicant', applicant.display_name
+                              ) END AS void_application,
                               d.group_code, d.sub_type,
                               d.record_date, d.formatting, d.content, d.summary, d.status,
                               d.created_by_user_id, u.display_name AS created_by_name,
@@ -79,7 +100,10 @@ const RECORD_SELECT = `SELECT d.id, d.tenant_id, d.project_id, p.name AS project
                               d.decided_by_user_id, d.return_reason, d.watermark
                        FROM daily_records d
                        INNER JOIN users u ON u.id = d.created_by_user_id
-                       INNER JOIN projects p ON p.tenant_id = d.tenant_id AND p.id = d.project_id`;
+                       INNER JOIN projects p ON p.tenant_id = d.tenant_id AND p.id = d.project_id
+                       LEFT JOIN payment_changes c ON c.tenant_id = d.tenant_id AND c.project_id = d.project_id
+                         AND c.record_id = d.id AND c.status = 'pending'
+                       LEFT JOIN users applicant ON applicant.id = c.requested_by`;
 
 const WRITABLE_PROJECT_STATUSES: ReadonlySet<ProjectStatus> = new Set(
   DAILY_RECORD_WRITABLE_PROJECT_STATUSES,
@@ -105,6 +129,9 @@ function toDailyRecordRecord(
     content,
     summary: row.summary,
     status: row.status,
+    hasApprovedForm: row.has_approved_form,
+    pendingChange: row.pending_change,
+    voidApplication: row.void_application,
     createdByUserId: row.created_by_user_id,
     createdByName: row.created_by_name,
     createdByMe: row.created_by_user_id === viewerUserId,
@@ -185,12 +212,14 @@ export async function listDailyRecords(
   scope: ProjectScope,
   filter: ListDailyRecordsFilter,
   viewerUserId: string,
+  canReview = false,
 ): Promise<ListDailyRecordsResult> {
-  const params: unknown[] = [scope.tenantId, scope.projectId, filter.groupCode];
+  const params: unknown[] = [scope.tenantId, scope.projectId, filter.groupCode, viewerUserId];
   const conditions = [
     'd.tenant_id = $1',
     'd.project_id = $2',
     'd.group_code = $3',
+    dailyRecordVisibility('$4', canReview),
   ];
 
   if (filter.subType !== undefined) {
@@ -210,7 +239,7 @@ export async function listDailyRecords(
     conditions.push(`d.status = $${params.length}`);
   }
 
-  if (filter.view === 'reported') conditions.push("d.status <> 'draft'");
+  if (filter.view === 'reported') conditions.push("d.status NOT IN ('draft', 'voided')");
   if (filter.view === 'mineReturned') {
     params.push(viewerUserId);
     conditions.push(`d.status = 'returned' AND d.created_by_user_id = $${params.length}`);
@@ -259,15 +288,16 @@ export async function dailyRecordOverview(
   scope: ProjectScope,
   filter: OverviewFilter,
   viewerUserId: string,
+  canReview = false,
 ): Promise<DailyRecordOverview> {
   const params: unknown[] = [scope.tenantId, scope.projectId, viewerUserId];
   const conditions = [
     'd.tenant_id = $1',
     'd.project_id = $2',
-    "(d.status <> 'draft' OR d.created_by_user_id = $3)",
+    dailyRecordVisibility('$3', canReview),
   ];
-  if (filter.status !== 'voided') conditions.push("d.status <> 'voided'");
-  if (filter.view === 'reported') conditions.push("d.status <> 'draft'");
+  // 状态栏需要显示已作废数量，默认列表和日历仍只统计未作废的记录。
+  if (filter.view === 'reported') conditions.push("d.status NOT IN ('draft', 'voided')");
   if (filter.view === 'mineDraft') conditions.push("d.status = 'draft'");
   if (filter.view === 'mineReturned') conditions.push("d.status = 'returned' AND d.created_by_user_id = $3");
   if (filter.groupCode !== undefined) {
@@ -301,7 +331,8 @@ export async function dailyRecordOverview(
        SELECT d.id, d.group_code, d.sub_type, d.record_date, d.created_at, d.status, d.created_by_user_id
        FROM daily_records d WHERE ${conditions.join(' AND ')}
      ), matching AS (
-       SELECT * FROM visible WHERE $${status}::text IS NULL OR status = $${status}
+       SELECT * FROM visible WHERE CASE WHEN $${status}::text IS NULL
+         THEN status <> 'voided' ELSE status = $${status} END
      ), page AS (
        SELECT * FROM matching ORDER BY record_date DESC, created_at DESC, id DESC
        LIMIT $${limit} OFFSET $${offset}
@@ -332,11 +363,12 @@ export async function findDailyRecordById(
   scope: ProjectScope,
   recordId: string,
   viewerUserId: string,
+  canReview = false,
 ): Promise<DailyRecordRecord | null> {
   const result = await db.query<DailyRecordRow>(
     `${RECORD_SELECT}
-     WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.id = $3`,
-    [scope.tenantId, scope.projectId, recordId],
+     WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.id = $3 AND ${dailyRecordVisibility('$4', canReview)}`,
+    [scope.tenantId, scope.projectId, recordId, viewerUserId],
   );
   const row = result.rows[0];
   if (row === undefined) return null;
@@ -393,6 +425,8 @@ export async function findRecordRequest(
 export class RecordWriteConflict extends Error {}
 
 export interface CreateDailyRecordInput {
+  readonly actorPermissions?: readonly string[];
+  readonly fileMaxBytes?: number;
   readonly createRequest?: { readonly id: string; readonly hash: string };
   readonly formatting?: Formatting;
   readonly groupCode: string;
@@ -574,6 +608,12 @@ export async function createDailyRecord(
       input.recordTailArchive,
       true,
     );
+    if (input.status === 'submitted' && input.actorPermissions?.includes('project.approval.decide')) {
+      await approveInTransaction(tx, scope, {
+        targetType: 'daily_record', ids: [id], expectedStatus: 'submitted', actorUserId: input.createdByUserId,
+        fileStorageDir: input.recordTailArchive?.storageDir, fileMaxBytes: input.fileMaxBytes,
+      });
+    }
     const record = await findDailyRecordById(tx, scope, id, input.createdByUserId);
     if (record === null) {
       throw new Error('新建每日记录后未能读回');
@@ -583,6 +623,7 @@ export async function createDailyRecord(
 }
 
 export interface UpdateDailyRecordInput {
+  readonly fileMaxBytes?: number;
   readonly expectedUpdatedAt?: string;
   readonly formatting?: Formatting;
   readonly recordDate: string;
@@ -645,6 +686,9 @@ export async function updateDailyRecord(
       );
     }
 
+    if (current.status === 'draft' && current.created_by_user_id !== input.actorUserId) {
+      throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权修改他人草稿');
+    }
     const ownSimple = current.created_by_user_id === input.actorUserId
       && (current.status === 'draft' || current.status === 'returned');
     const required = ownSimple ? 'project.record.update_own' : 'project.record.update_any';
@@ -754,7 +798,15 @@ export async function updateDailyRecord(
       current.status !== 'submitted',
     );
 
-    const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId);
+    if (nextStatus === 'submitted' && current.created_by_user_id === input.actorUserId
+      && input.actorPermissions.includes('project.approval.decide')) {
+      await approveInTransaction(tx, scope, {
+        targetType: 'daily_record', ids: [recordId], expectedStatus: 'submitted', actorUserId: input.actorUserId,
+        fileStorageDir: input.recordTailArchive?.storageDir, fileMaxBytes: input.fileMaxBytes,
+      });
+    }
+    const record = await findDailyRecordById(tx, scope, recordId, input.actorUserId,
+      input.actorPermissions.includes('project.approval.view'));
     if (record === null) {
       throw new DataError(DATA_ERROR_CODES.recordNotFound, '每日记录不存在');
     }
@@ -770,7 +822,7 @@ export interface DeleteDailyRecordsInput {
 
 /**
  * 批量删除：同一事务内先锁行并逐条校验，全部通过后才删除。
- * 任一条不是 draft、任一条无权，整批失败且一条都不删。
+ * 仅允许删除尚未通过审批、且不含已通过单据的记录。任一条不符则整批回滚。
  */
 export async function deleteDailyRecords(
   db: Db,
@@ -785,10 +837,10 @@ export async function deleteDailyRecords(
   await db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
 
-    const locked = await tx.query<LockedRecordRow>(
-      `SELECT id, status, created_by_user_id
-       FROM daily_records
-       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[])
+    const locked = await tx.query<LockedRecordRow & { has_approved_form: boolean }>(
+      `SELECT d.id, d.status, d.created_by_user_id, ${HAS_APPROVED_FORM} AS has_approved_form
+       FROM daily_records d
+       WHERE d.tenant_id = $1 AND d.project_id = $2 AND d.id = ANY($3::uuid[])
        FOR UPDATE`,
       [scope.tenantId, scope.projectId, uniqueIds],
     );
@@ -797,14 +849,23 @@ export async function deleteDailyRecords(
     }
 
     for (const row of locked.rows) {
-      if (row.status !== 'draft') {
-        throw new DataError(DATA_ERROR_CODES.recordLocked, '只有暂存的记录可以删除');
+      if (row.status === 'draft' && row.created_by_user_id !== input.actorUserId) {
+        throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权删除他人草稿');
       }
       const required = row.created_by_user_id === input.actorUserId
         ? 'project.record.update_own'
         : 'project.record.update_any';
       if (!hasPermission(input.actorPermissions, required)) {
         throw new DataError(DATA_ERROR_CODES.permissionDenied, '无权删除该记录');
+      }
+      if (row.status === 'voided') {
+        throw new DataError(DATA_ERROR_CODES.recordLocked, '已作废记录需保留，不能删除');
+      }
+      if (!['draft', 'submitted', 'returned'].includes(row.status)) {
+        throw new DataError(DATA_ERROR_CODES.recordLocked, '记录已审批通过，不能删除，请申请作废');
+      }
+      if (row.has_approved_form) {
+        throw new DataError(DATA_ERROR_CODES.recordLocked, '关联单据已审批通过，不能连同记录删除');
       }
     }
 

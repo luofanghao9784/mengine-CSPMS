@@ -362,7 +362,7 @@ describe('F-42 每日记录审查审核与检查分组', () => {
 
           const submitted = await createViaApi(
             handle,
-            fixture.tokens.prof,
+            fixture.tokens.inspector,
             projectId,
             testCase.groupCode,
             testCase.subType,

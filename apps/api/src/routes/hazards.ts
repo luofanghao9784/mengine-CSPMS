@@ -449,7 +449,7 @@ export function registerHazardRoutes(app: FastifyInstance, deps: HazardRoutesDep
   app.get('/projects/:pid/hazards/:hazardId/workflow', { config: { access: VIEW_ACCESS } }, async (request, reply) => {
     const params = parseOrReply(hazardParamSchema, request.params, reply, request.id);
     if (!params) return;
-    return runWithDb(request, reply, (db) => hazardWorkflow(db, projectScopeOf(request), params.hazardId));
+    return runWithDb(request, reply, (db) => hazardWorkflow(db, projectScopeOf(request), params.hazardId, request.access!));
   });
 
   app.post('/projects/:pid/hazards/:hazardId/close', { config: { access: MANAGE_ACCESS } }, async (request, reply) => {

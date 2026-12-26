@@ -528,7 +528,7 @@ Page({
         })
         if (!current()) return
         if (offline) {
-          const note = action === 'submit' ? '当前离线，联网后请重新提交审批' : '当前离线，联网后请重新暂存到项目'
+          const note = action === 'submit' ? '当前离线，联网后请重新提交' : '当前离线，联网后请重新暂存到项目'
           this.setData({ note }, () => {
             toast.ifHidden(this, '#save-feedback', 'note', description => toast.success('已存本机', { description }))
           })
@@ -546,6 +546,7 @@ Page({
         let text = '已核对项目记录'
         if (saved.status === 'draft') text = '已暂存到项目'
         if (saved.status === 'submitted') text = '已提交审批'
+        if (saved.status === 'approved') text = '记录已生效'
         state.savedMessage = { id: saved.id, text }
         wx.disableAlertBeforeUnload()
       }
