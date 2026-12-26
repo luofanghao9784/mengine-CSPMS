@@ -1,6 +1,5 @@
 const { fillFromScene } = require('./photo-scenes')
-const { apiBase } = require('./config')
-const { state, loginPage, toast } = require('./session')
+const { downloadProjectFile, toast } = require('./session')
 const { findRecordSubType, recordTailCapability } = require('./catalog')
 
 function timeText(time) {
@@ -21,25 +20,13 @@ function matchesForm(photo, group, kind) {
 }
 
 function downloadPhoto(id) {
-  const { project, session } = state
-  const path = '/site-photos/' + id
-  return new Promise((resolve, reject) => wx.downloadFile({
-    url: apiBase + '/projects/' + project.projectId + path,
-    header: { Authorization: 'Bearer ' + session.token },
-    success(res) {
-      if (project !== state.project || session !== state.session) return reject(new Error('项目或账号已切换'))
-      if (res.statusCode === 401) loginPage('登录已失效，请重新登录')
-      if (res.statusCode !== 200) return reject(new Error('照片不可用或没有查看权限'))
-      resolve(res.tempFilePath)
-    },
-    fail: () => reject(new Error('照片下载失败，请检查网络')),
-  }))
+  return downloadProjectFile('/site-photos/' + id)
 }
 async function previewPhoto(e) {
   const { id } = e.currentTarget.dataset
   try {
     const path = await downloadPhoto(id)
-    wx.previewImage({ urls: [path] })
+    wx.previewImage({ urls: [path], fail: () => toast.error('图片预览失败，请重试') })
   } catch (error) {
     toast.error(error.message)
   }
