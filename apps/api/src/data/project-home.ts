@@ -776,7 +776,7 @@ export async function getSupervisionLogCounts(
   canSeeInternal: ArchiveViewer,
 ): Promise<Map<string, SupervisionLogCounts>> {
   if (projectIds.length === 0) return new Map();
-  const visibility = archiveVisibilitySql('df', '$3', canSeeInternal);
+  const visibility = archiveVisibilitySql('df', scope, '$3', canSeeInternal);
   const result = await db.query<{ project_id: string; quality: number; safety: number }>(
     `SELECT project_id,
             COUNT(*) FILTER (WHERE folder_code = 'f88')::int AS quality,

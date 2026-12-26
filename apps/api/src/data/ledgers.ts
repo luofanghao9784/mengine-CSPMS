@@ -292,7 +292,7 @@ export async function listLedgerSummaries(
   );
 
   const ledgerFolderCodes = LEDGER_DEFINITIONS.map((definition) => definition.folderCode);
-  const visibility = archiveVisibilitySql('df', '$4', viewer);
+  const visibility = archiveVisibilitySql('df', scope, '$4', viewer);
   const filesResult = await db.query<FileAggregateRow>(
     `SELECT df.folder_code, count(*)::int AS count,
             COALESCE(sum(df.download_count), 0)::bigint AS downloads,
@@ -574,7 +574,7 @@ export async function recordLedgerExport(
       [scope.tenantId, scope.projectId, definition.code],
     );
 
-    const visibility = archiveVisibilitySql('df', '$4', viewer);
+    const visibility = archiveVisibilitySql('df', scope, '$4', viewer);
     const fileDownloads = await tx.query<{ downloads: string | number }>(
       `SELECT COALESCE(sum(df.download_count), 0)::bigint AS downloads
        FROM document_files df
