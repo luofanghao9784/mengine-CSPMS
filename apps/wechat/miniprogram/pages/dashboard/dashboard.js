@@ -1,6 +1,6 @@
 const weatherActions = require('../../lib/weather')
 const { state, bootstrap, guard, context, home, open, url, toast } = require('../../lib/session')
-const { display, restore, trackScroll, pullDown } = require('../../lib/page-cache')
+const { display, readView, trackScroll } = require('../../lib/page-cache')
 const { showDock } = require('../../lib/nav-dock')
 const { loadProjectHome } = require('../../lib/project-home')
 const { overview } = require('../../lib/records')
@@ -32,6 +32,7 @@ Page({
   data: {
     loading: true, summary: null, records: null, photos: [], slide: 0, visible: false,
     tasks: [], recent: [], motion: false, held: false,
+    initialTop: 0, refreshing: false,
   },
   onLoad() {
     this.setData({ progressCover: pickCover(progressCovers), recordCover: pickCover(recordCovers) })
@@ -67,7 +68,11 @@ Page({
       this.project = state.project
       if (!this.owner) {
         this.owner = this.project
-        restore(this, 'dashboard')
+        this.view = readView('dashboard')
+        if (this.view) {
+          this.restoreTop = this.view.top
+          this.setData({ ...this.view.data, loading: false })
+        }
       }
       this.setData({
         visible: true, project: ctx.project, me: ctx.me, theme: ctx.theme, canCreate: ctx.canCreate,
@@ -89,21 +94,52 @@ Page({
   },
   onHide() {
     this.hidden = true
+    this.cancelPull()
+    this.refreshPull = null
     this.project = null
     this.weatherProject = null
     clearTimeout(this.weatherTimer)
     clearTimeout(this.refreshTimer)
-    this.setData({ visible: false })
+    this.setData({ visible: false, refreshing: false })
   },
   onUnload() {
     this.hidden = true
+    this.refreshPull = null
     this.project = null
     this.weatherProject = null
     clearTimeout(this.weatherTimer)
     clearTimeout(this.refreshTimer)
   },
-  onPullDownRefresh: pullDown,
-  onPageScroll: trackScroll,
+  trackHomeScroll({ detail }) {
+    trackScroll.call(this, detail)
+    if (detail.scrollTop > 0) this.pullStart = null
+  },
+  // 只识别从顶部开始的单指下拉。横滑交给轮播，页面本身不跟随手指回弹。
+  startPull({ touches }) {
+    const atTop = !this.view || this.view.top === 0
+    this.pullStart = atTop && !this.data.refreshing && touches.length === 1 ? touches[0] : null
+  },
+  cancelPull() {
+    this.pullStart = null
+  },
+  async finishPull({ changedTouches }) {
+    const start = this.pullStart
+    this.pullStart = null
+    if (!start || !this.data.visible || this.data.loading) return
+    const end = changedTouches[0]
+    const distance = end.clientY - start.clientY
+    if (distance < 64 || distance <= Math.abs(end.clientX - start.clientX)) return
+    this.refreshPull = start
+    this.setData({ refreshing: true })
+    try {
+      await this.retry()
+    } finally {
+      if (this.refreshPull === start) {
+        this.refreshPull = null
+        this.setData({ refreshing: false })
+      }
+    }
+  },
   async retry() {
     clearTimeout(this.refreshTimer)
     if (!this.project) return this.onShow()
@@ -131,6 +167,11 @@ Page({
         await this.loadRecent(records, current)
       } else {
         this.setData({ recent: [], recentError: false })
+      }
+      // 重建首页时等列表有了高度再恢复位置，用户已滚动则保持当前位置。
+      if (current() && this.restoreTop && !this.scrolled) {
+        this.setData({ initialTop: this.restoreTop })
+        this.restoreTop = 0
       }
     } catch (error) {
       if (!current() || error.status === 401) return
