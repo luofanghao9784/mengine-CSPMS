@@ -322,6 +322,12 @@ jobs:
         run: pnpm exec playwright install chromium --with-deps
 
       - *init-db
+      # 编排进程退出后，独立的脱敏和自检步骤仍需读取同一份凭据。
+      - name: 准备种子凭据路径
+        run: |
+          cred_dir=$(mktemp -d)
+          echo "SEED_CREDENTIALS_FILE=${cred_dir}/seed-credentials.json" >> "$GITHUB_ENV"
+
       - name: 执行并核验浏览器分片
         id: browser
         env:
