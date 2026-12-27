@@ -42,7 +42,7 @@ const TEST_FILE_PATTERNS = [
 const TEST_CONFIG_PATTERN = /(?:^|\/)(?:vitest|jest|playwright)\.config\.[cm]?[jt]s$/u;
 
 // 下列匹配都跑在「注释与字符串已被抹成空格」的文本上，避免把注释、字符串里的写法当成代码。
-const TEST_PENDING_PATTERN = /\.(?:skip|only|todo)\b|(?:\bxit|\bxdescribe)\s*\(/u;
+const TEST_PENDING_PATTERN = /\.(?:skip|skipIf|runIf|only|todo)\b|(?:\bxit|\bxdescribe)\s*\(/u;
 // 只把非零重试当作放宽；retry: 0 是收紧，不算违规。
 const RETRY_PATTERN = /\b(?:retry|retries)\s*[:=]\s*([1-9]\d*)/u;
 const EXPECT_PATTERN = /\bexpect\s*(?:\.|\()/gu;

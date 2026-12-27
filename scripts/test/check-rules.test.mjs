@@ -377,6 +377,17 @@ describe('规则三：放宽测试', () => {
     expect(result.report.violations.map((violation) => violation.line)).toEqual([9, 10]);
   });
 
+  it('条件跳过小程序用例也要拒绝', () => {
+    const result = check({
+      baseFiles: { 'README.md': '测试-基准' },
+      changes: {
+        'apps/wechat/test/demo.test.mjs': 'it.runIf(false)("测试-甲", handler);\ntest.skipIf(true)("测试-乙", handler);\n',
+      },
+    });
+    expect(result.code).toBe(1);
+    expect(rulesOf(result.report)).toEqual(['test-relaxation', 'test-relaxation']);
+  });
+
   it('新增 xit 与 test.todo 失败', () => {
     const result = check({
       baseFiles: { 'apps/api/src/task.test.ts': TEST_BASE },

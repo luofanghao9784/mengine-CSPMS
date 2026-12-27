@@ -16,7 +16,7 @@ function mini() {
     setStorageSync: (key, value) => storage.set(key, JSON.parse(JSON.stringify(value))),
     getStorageInfoSync: () => ({ keys: [...storage.keys()] }),
     removeStorageSync: key => storage.delete(key),
-    request: vi.fn(), uploadFile: vi.fn(), reLaunch: vi.fn(),
+    request: vi.fn(), uploadFile: vi.fn(), reLaunch: vi.fn(), pageScrollTo: vi.fn(),
     setNavigationBarTitle: vi.fn(), disableAlertBeforeUnload: vi.fn(), enableAlertBeforeUnload: vi.fn(),
   };
   const cache = new Map([[path.join(root, 'lib/config.js'), { apiBase: 'https://example.invalid' }]]);
@@ -26,7 +26,7 @@ function mini() {
     const module = { exports: {} };
     cache.set(file, module.exports);
     runInNewContext(readFileSync(file, 'utf8'), {
-      module, exports: module.exports, wx, setTimeout, clearTimeout, getCurrentPages: () => pages,
+      module, exports: module.exports, wx, setTimeout, clearTimeout, setInterval, clearInterval, getCurrentPages: () => pages,
       require: child => load(child, path.dirname(file)),
       Page: definition => { module.exports = definition; },
     }, { filename: file });
@@ -204,22 +204,45 @@ describe('微信页面', () => {
     expect(wx.request.mock.calls[0][0].data).toEqual({ ids: ['test-record'] });
   });
 
-  it.each([
-    ['approve', '/approvals/approve', { approvedCount: 1 }],
-    ['return', '/approvals/return', { id: 'test-id', decision: 'returned' }],
-    ['void', '/payment-changes', { id: 'test-change' }],
-    ['approveVoid', '/payment-changes/decision', { generated: 1 }],
-  ])('%s 需要授权、回执并禁止重复提交', async (action, endpoint, reply) => {
-    const { page, state, wx } = mini();
+  const review = { targetType: 'daily_record', expectedStatus: 'submitted', expectedUpdatedAt: '测试-版本' };
+  const actions = [
+    {
+      action: 'approve', endpoint: '/approvals/approve', reply: { approvedCount: 1 }, message: '已通过',
+      body: { ...review, ids: ['test-id'] },
+    },
+    {
+      action: 'return', endpoint: '/approvals/return', reply: { id: 'test-id', decision: 'returned' }, message: '已退回填报人',
+      body: { ...review, id: 'test-id', reason: '测试-原因' },
+    },
+    {
+      action: 'void', endpoint: '/payment-changes', reply: { id: 'test-change' }, message: '作废申请已提交',
+      body: { recordId: 'test-id', updatedAt: '测试-版本', reason: '测试-原因', proposed: null },
+    },
+    {
+      action: 'approveVoid', endpoint: '/payment-changes/decision', reply: { generated: 1 }, message: '记录已作废',
+      body: { id: 'test-change', approve: true, note: '' },
+    },
+  ];
+
+  async function openHandle(action) {
+    const { page, state, wx, session } = mini();
     const record = page('record');
     Object.assign(record, { id: 'test-id', project: state.project, session: state.session, version: '测试-版本' });
     record.setData({ loading: false, reviewable: true, documents: [], voidable: true, voidApplication: { id: 'test-change' } });
     const handle = page('handle');
     handle.onLoad({ action });
+    expect(wx.reLaunch).toHaveBeenCalledWith({ url: '/pages/index/index' });
     await handle.submit();
     expect(wx.request).not.toHaveBeenCalled();
     state.access.permissions.push('project.approval.view', 'project.approval.decide', 'project.record.update_own');
+    state.views.set('record:test-id', {});
+    state.views.set('approval', {});
     handle.onLoad({ action });
+    return { handle, state, wx, session };
+  }
+
+  it.each(actions)('$action 需要授权、回执并禁止重复提交', async ({ action, endpoint, reply, body, message }) => {
+    const { handle, state, wx, session } = await openHandle(action);
     if (handle.data.needReason) {
       await handle.submit();
       expect(handle.data.errorField).toBe('reason');
@@ -229,16 +252,60 @@ describe('微信页面', () => {
     await Promise.all([handle.submit(), handle.submit()]);
     await handle.submit();
     expect(handle.data.checked).toBe(true);
+    expect(handle.data.error).toBe('');
+    expect(session.backWithMessage).toHaveBeenCalledExactlyOnceWith(handle, message);
+    expect(state.views.has('record:test-id')).toBe(false);
+    expect(state.views.has('approval')).toBe(false);
     expect(wx.request).toHaveBeenCalledTimes(1);
     expect(wx.request.mock.calls[0][0].url).toBe('https://example.invalid/projects/test-a' + endpoint);
+    expect(wx.request.mock.calls[0][0].method).toBe('POST');
+    expect(wx.request.mock.calls[0][0].data).toEqual(body);
   });
 
-  it('拍照冻结位置，归档须有权限，上传中断后保留已保存的照片', async () => {
-    const { page, wx, state, load } = mini();
+  it.each(actions)('$action 缺少回执不能提示成功或清除缓存', async ({ action }) => {
+    const { handle, state, wx, session } = await openHandle(action);
+    if (handle.data.needReason) handle.input({ detail: { value: '测试-原因' } });
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {} }));
+    await handle.submit();
+    await handle.submit();
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    expect(handle.data.error).toBe('未收到完整回执，请返回详情核对结果');
+    expect(session.backWithMessage).not.toHaveBeenCalled();
+    expect(state.views.has('record:test-id')).toBe(true);
+    expect(state.views.has('approval')).toBe(true);
+  });
+
+  async function openPhoto(canArchive) {
+    const { page, state, wx, session } = mini();
     state.access.permissions.push('project.record.create');
+    if (canArchive) state.access.permissions.push('project.archive.upload');
     const photo = page('photo');
-    Object.assign(photo, { project: state.project, visible: true, info: { batchId: 'test-batch' } });
-    photo.setData({ live: true, ready: true, location: '测试-位置', scene: load('lib/photo-scenes').initialScene('photo') });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      batchId: 'test-batch', project: '测试-项目', author: '测试-作者', weather: '晴',
+    } }));
+    await photo.onLoad();
+    expect(wx.request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      url: 'https://example.invalid/projects/test-a/site-photos/context', method: 'GET',
+    }));
+    expect(photo.data.canArchive).toBe(canArchive);
+    return { photo, wx, session };
+  }
+
+  it('有拍照权但无归档权时只能填写记录，直接提交不能上传或归档', async () => {
+    const { photo, wx } = await openPhoto(false);
+    photo.append([{ src: 'test-album.jpg', source: 'album' }]);
+    photo.review();
+    expect(photo.data.primary).toBe('填写记录');
+    expect(photo.data.needsPurpose).toBe(true);
+    await photo.submit();
+    expect(wx.uploadFile).not.toHaveBeenCalled();
+    expect(wx.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('拍照冻结位置，有权归档时上传中断后保留已保存的照片', async () => {
+    const { photo, wx, session } = await openPhoto(true);
+    photo.visible = true;
+    photo.setData({ live: true, ready: true, location: '测试-位置' });
     wx.createCameraContext = () => ({ takePhoto: ({ success, complete }) => {
       photo.setData({ location: '测试-新位置' });
       success({ tempImagePath: 'test-camera.jpg' });
@@ -247,10 +314,9 @@ describe('微信页面', () => {
     photo.take();
     expect(photo.data.photos[0].location).toBe('测试-位置');
     photo.append([{ src: 'test-album.jpg', source: 'album' }]);
-    photo.setData({ review: true });
-    await photo.submit();
-    expect(wx.uploadFile).not.toHaveBeenCalled();
-    photo.setData({ canArchive: true });
+    photo.review();
+    expect(photo.data.primary).toBe('确认上传');
+    expect(photo.data.needsPurpose).toBe(false);
     wx.uploadFile.mockImplementationOnce(req => req.success({ statusCode: 201, data: { id: 'test-1' } }))
       .mockImplementationOnce(req => req.fail({ errMsg: 'timeout' }))
       .mockImplementationOnce(req => req.success({ statusCode: 201, data: { id: 'test-2' } }));
@@ -259,13 +325,18 @@ describe('微信页面', () => {
     expect(photo.data.message).toContain('第 2 张未保存');
     await Promise.all([photo.submit(), photo.submit()]);
     expect(wx.uploadFile.mock.calls.map(([req]) => req.filePath)).toEqual(['test-camera.jpg', 'test-album.jpg', 'test-album.jpg']);
-    expect(wx.request.mock.calls[0][0].data).toEqual({ ids: ['test-1', 'test-2'], action: 'archive' });
+    expect(wx.request).toHaveBeenCalledTimes(2);
+    expect(wx.request.mock.calls[1][0]).toMatchObject({
+      method: 'POST', url: 'https://example.invalid/projects/test-a/site-photos/selection',
+    });
+    expect(wx.request.mock.calls[1][0].data).toEqual({ ids: ['test-1', 'test-2'], action: 'archive' });
+    expect(session.backWithMessage).toHaveBeenCalledExactlyOnceWith(photo, '照片已上传至项目首页');
   });
 
-  it('整改从下发、施工单位回复到复查关闭，非施工单位禁止代为回复', async () => {
-    const { load, state, wx, page } = mini();
+  it.each([1, 2])('整改下发、施工单位回复到复查，校验复查通过的回执状态 %i', async status => {
+    const { load, state, wx, page, session } = mini();
     const events = load('lib/rectifications');
-    const item = { id: 'test-event', replies: [] };
+    const item = { id: 'test-event', sourceId: 'test-notice', replies: [] };
     state.access.permissions.push('project.event.view', 'project.event.manage');
     wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { id: item.id, status: 1 } }));
     await events.submitAction(item, '下发整改', { contractorId: 'test-unit' });
@@ -283,6 +354,9 @@ describe('微信页面', () => {
     form.onLoad({ id: item.id });
     await form.submit();
     expect(form.data.errorField).toBe('passed');
+    state.views.set('event:test-event', {});
+    state.views.set('notice:test-notice', {});
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { id: item.id, status } }));
     form.updateField('passed', true);
     form.updateField('text', '测试-复查确认');
     await form.submit();
@@ -291,7 +365,17 @@ describe('微信页面', () => {
       replyId: 'test-reply', passed: true, conclusion: '测试-复查确认', draft: false,
     });
     expect(wx.request.mock.calls.map(([req]) => new URL(req.url).pathname.split('/').pop())).toEqual(['assign', 'reply', 'handle']);
-    item.status = 1;
-    expect(events.actionOf(item)).toBe('');
+    if (status === 1) {
+      expect(form.data.error).toBe('');
+      expect(session.backWithMessage).toHaveBeenCalledExactlyOnceWith(form, '已提交', expect.any(Function));
+      expect(state.views.has('event:test-event')).toBe(false);
+      expect(state.views.has('notice:test-notice')).toBe(false);
+      expect(events.actionOf({ ...item, status })).toBe('');
+    } else {
+      expect(form.data.error).toBe('未收到完整回执，请返回详情核对结果');
+      expect(session.backWithMessage).not.toHaveBeenCalled();
+      expect(state.views.has('event:test-event')).toBe(true);
+      expect(state.views.has('notice:test-notice')).toBe(true);
+    }
   });
 });

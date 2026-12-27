@@ -149,7 +149,7 @@ jobs:
           echo "labels=${labels}" >> "$GITHUB_OUTPUT"
 
       - name: 运行规则检查脚本的单元测试
-        run: pnpm exec vitest run scripts/test e2e/scripts
+        run: node scripts/ci/run-vitest.mjs rules
 
       # 规则检查针对「本次 PR 相对 main 的 diff」；push 到 main 时没有待审的 diff，
       # 该步骤跳过，只保留上面的单元测试，避免把已合并的提交再判一次。

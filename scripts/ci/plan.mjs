@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import seconds from './db-seconds.json' with { type: 'json' };
 
@@ -11,6 +12,39 @@ export function verifySet(expected, actual, name) {
   if (!expected.length || wanted.size !== expected.length || seen.size !== actual.length ||
       missing.length || extra.length) {
     throw new Error(`${name} 为空、重复或不匹配，缺少 ${missing.join(',')}，多出 ${extra.join(',')}`);
+  }
+}
+
+export function verifyVitest(report, cwd, files) {
+  const actual = report.testResults.map(result => relative(cwd, result.name));
+  verifySet(files, actual, 'Vitest 测试文件');
+  let count = 0;
+  for (const result of report.testResults) {
+    if (!result.assertionResults.length) throw new Error('空测试文件：' + result.name);
+    count += result.assertionResults.length;
+    for (const item of result.assertionResults) {
+      if (item.status !== 'passed' || /未启用：没有可用测试库|缺少 APP_DATABASE_URL|给出明确的跳过原因/u.test(item.fullName)) {
+        throw new Error('测试未实际通过：' + item.fullName);
+      }
+    }
+  }
+  if (report.numTotalTests !== count || report.numTotalTests !== report.numPassedTests ||
+      report.numFailedTests || report.numPendingTests || report.numTodoTests) {
+    throw new Error('Vitest 测试计数不匹配');
+  }
+  return actual;
+}
+
+export function runVitest(cwd, files, args) {
+  const dir = mkdtempSync(join(tmpdir(), 'vitest-report-'));
+  try {
+    const output = join(dir, 'results.json');
+    execFileSync('pnpm', [...args, '--reporter=default', '--reporter=json', '--outputFile.json=' + output],
+      { cwd, stdio: 'inherit' });
+    const report = JSON.parse(readFileSync(output, 'utf8'));
+    return { actual: verifyVitest(report, cwd, files), passed: report.numPassedTests };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -44,6 +78,13 @@ export function apiFiles(files) {
   }
   return { unit, database };
 }
+
+export const vitestSuites = {
+  shared: { cwd: 'packages/shared', filters: ['--dir', 'src'] },
+  web: { cwd: 'apps/web', filters: [] },
+  wechat: { cwd: '.', filters: ['apps/wechat/test'] },
+  rules: { cwd: '.', filters: ['scripts/test', 'e2e/scripts'] },
+};
 
 export function listVitest(cwd, args = []) {
   const output = execFileSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', ...args],

@@ -162,7 +162,9 @@ test("进度照片上传、归档后首页实际加载水印图片", async ({ pa
     const canvas = document.createElement("canvas")
     canvas.width = 360
     canvas.height = 240
-    canvas.getContext("2d")?.fillText("测试-进度照片", 40, 40)
+    const context = canvas.getContext("2d")!
+    // 纯黑原图中没有亮色像素，转码或只添加水印背景不能产生白色文字。
+    context.fillRect(0, 0, canvas.width, canvas.height)
     return canvas.toDataURL()
   })
   const buffer = Buffer.from(png.slice(png.indexOf(",") + 1), "base64")
@@ -174,12 +176,41 @@ test("进度照片上传、归档后首页实际加载水印图片", async ({ pa
   })
   expect(upload.status()).toBe(201)
   const { id } = await upload.json()
+  const marked = await page.request.get("/api" + root + "/site-photos/" + id, { headers })
+  expect(marked.status()).toBe(200)
+  expect(marked.headers()["content-type"]).toBe("image/jpeg")
+  const homePhotos = async () => (await read(page, headers, root + "/home")).photos as { id: string }[]
+  const previous = new Set((await homePhotos()).map(photo => photo.id))
   await post(page, headers, root + "/site-photos/selection", { ids: [id], action: "archive" })
+  const added = (await homePhotos()).filter(photo => !previous.has(photo.id))
+  expect(added).toHaveLength(1)
+  const previewPath = root + "/archive/files/" + added[0]!.id + "/preview"
+  const preview = page.waitForResponse(response => response.url().endsWith(previewPath))
   await page.goto(root + "/home")
+  const response = await preview
+  expect(response.status()).toBe(200)
+  expect(await response.body()).toEqual(await marked.body())
   const image = page.getByRole("group", { name: "现场进度照片" }).locator("img")
   await expect(image).toBeVisible()
   await image.evaluate(el => (el as HTMLImageElement).decode())
   expect(await image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(360)
+  const rendered = await image.evaluate(async el => {
+    const photo = el as HTMLImageElement
+    const canvas = document.createElement("canvas")
+    canvas.width = photo.naturalWidth
+    canvas.height = photo.naturalHeight
+    const context = canvas.getContext("2d")!
+    context.drawImage(photo, 0, 0)
+    const pixels = context.getImageData(0, 180, 360, 60).data
+    let brightPixels = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i]! > 180 && pixels[i + 1]! > 180 && pixels[i + 2]! > 180) brightPixels++
+    }
+    const bytes = await (await fetch(photo.src)).arrayBuffer()
+    return { brightPixels, bytes: Array.from(new Uint8Array(bytes)) }
+  })
+  expect(rendered.brightPixels).toBeGreaterThan(20)
+  expect(Buffer.from(rendered.bytes)).toEqual(await marked.body())
 })
 
 for (const cancel of [false, true]) {
@@ -197,15 +228,25 @@ for (const cancel of [false, true]) {
     }, 201)).json()
     await post(page, headers, root + "/approvals/approve",
       { targetType: "daily_record", ids: [record.id], expectedStatus: "submitted" })
-    async function ledger() {
+    const row = page.getByRole("row").filter({ hasText: unit })
+    async function checkLedger(expected: "640" | "600" | null) {
       await page.goto(root + "/ledger")
       const loaded = page.waitForResponse(res => res.url().includes("/ledgers/progress_payment/records"))
       await page.getByText(/^工程进度款支付台账/).first().click()
-      expect((await loaded).status()).toBe(200)
+      const response = await loaded
+      expect(response.status()).toBe(200)
+      const { items } = await response.json() as { items: { id: string; content: { actualPaidAmount: string } }[] }
+      const matches = items.filter(item => item.id === record.id)
+      if (expected === null) {
+        expect(matches).toHaveLength(0)
+        await expect(row).toHaveCount(0)
+      } else {
+        expect(matches).toHaveLength(1)
+        expect(matches[0]!.content.actualPaidAmount).toBe(expected)
+        await expect(row.locator('[data-column="field:actualPaidAmount"]')).toHaveText("¥" + expected + ".00")
+      }
     }
-    await ledger()
-    const row = page.getByRole("row").filter({ hasText: unit })
-    await expect(row).toContainText("640")
+    await checkLedger("640")
     const current = await read(page, staff, root + "/records/" + record.id)
     const change = await (await post(page, staff, root + "/payment-changes", {
       recordId: record.id, updatedAt: current.updatedAt, reason: "测试-复核",
@@ -215,11 +256,7 @@ for (const cancel of [false, true]) {
     await post(page, staff, root + "/payment-changes/decision", decision, 403)
     await post(page, headers, root + "/payment-changes/decision", decision)
     await post(page, headers, root + "/payment-changes/decision", decision, 409)
-    await ledger()
-    const items = (await read(page, headers, root + "/ledgers/progress_payment/records")).items as { id: string }[]
-    expect(items.some(item => item.id === record.id)).toBe(!cancel)
-    if (cancel) await expect(row).toHaveCount(0)
-    else await expect(row).toContainText("600")
+    await checkLedger(cancel ? null : "600")
   })
 }
 

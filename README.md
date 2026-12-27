@@ -51,7 +51,7 @@ pnpm build
 
 以上检查在仓库根目录执行。`pnpm test` 运行共享包、Web、API 单元测试和微信小程序专项测试。单跑小程序用 `pnpm test:wechat`，测试使用模拟微信宿主加载真实页面，不读取本机服务地址。`design/` 不参与工作区检查。
 
-在暂存新文件后运行 `node scripts/ci/check-plan.mjs`，核对 Git 跟踪的测试文件是否都被收集。CI 对业务改动缺少同端测试给出提示，具体改动与用例是否对应仍需审查。`pnpm e2e` 默认跑全量浏览器测试，CI 用 `E2E_SHARD=1/2` 和 `E2E_SHARD=2/2` 分配到两个独立测试库，再校验实际通过的用例标识。CI 复用 Ubuntu 24.04 运行库，按架构和 Playwright 版本缓存无头 Chromium 及中文字体。每次运行都会验证浏览器能启动。页面截图任务仅在设置 `E2E_SCREENSHOT_DIR` 后注册。
+在暂存新文件后运行 `node scripts/ci/check-plan.mjs`，核对 Git 跟踪的测试文件是否都被收集。各组 Vitest 实际报告须与文件清单一致，空文件、跳过、待办和计数不符均会失败。CI 对业务改动缺少同端测试给出提示，具体改动与用例是否对应仍需审查。`pnpm e2e` 默认跑全量浏览器测试，CI 用 `E2E_SHARD=1/2` 和 `E2E_SHARD=2/2` 分配到两个独立测试库，再校验实际通过的用例标识。CI 复用 Ubuntu 24.04 运行库，按架构和 Playwright 版本缓存无头 Chromium 及中文字体。每次运行都会验证浏览器能启动。编排脚本会核对服务退出状态，服务提前退出或关闭报错时任务失败。页面截图任务仅在设置 `E2E_SCREENSHOT_DIR` 后注册。
 
 前端开发服务器：
 

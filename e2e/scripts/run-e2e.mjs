@@ -7,7 +7,7 @@
  */
 import { prepareShard, verifyShard } from "./shards.mjs";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { stopServices } from "./stop-services.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -119,12 +119,10 @@ async function main() {
   const skipStack = process.env.E2E_SKIP_STACK === "1";
   const skipDb = process.env.E2E_SKIP_DB === "1";
   const providedCredentials = process.env.SEED_CREDENTIALS_FILE;
-  const credentialsPath =
-    providedCredentials ??
-    path.join(
-      await mkdtemp(path.join(os.tmpdir(), "mengine-e2e-creds-")),
-      "seed-credentials.json",
-    );
+  const credentialsDir = providedCredentials
+    ? undefined
+    : await mkdtemp(path.join(os.tmpdir(), "mengine-e2e-creds-"));
+  const credentialsPath = providedCredentials || path.join(credentialsDir, "seed-credentials.json");
 
   const reportDir = await mkdtemp(path.join(os.tmpdir(), "e2e-shard-"));
   let apiChild;
@@ -133,20 +131,13 @@ async function main() {
   const webPort = Number(process.env.WEB_PORT ?? (await pickFreePort(DEFAULT_WEB_PORT)));
   const baseURL = `http://127.0.0.1:${webPort}`;
 
-  const shutdown = async () => {
-    await Promise.all([apiChild, webChild].map(async child => {
-      if (!child || child.exitCode !== null || child.signalCode !== null) return;
-      const exited = once(child, "exit");
-      if (!child.killed) child.kill("SIGTERM");
-      await exited;
-    }));
-  };
-  process.on("SIGINT", () => {
-    void shutdown();
-  });
-  process.on("SIGTERM", () => {
-    void shutdown();
-  });
+  function interrupt() {
+    process.exitCode = 1;
+    apiChild?.kill("SIGTERM");
+    webChild?.kill("SIGTERM");
+  }
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
 
   try {
     if (!skipStack) {
@@ -273,10 +264,13 @@ async function main() {
     const elapsedMs = Date.now() - startedAt;
     process.stdout.write(`e2e 编排总耗时：${elapsedMs} ms\n`);
   } finally {
-    await shutdown();
-    await rm(reportDir, { recursive: true, force: true });
-    if (!providedCredentials && credentialsPath.includes("mengine-e2e-creds-")) {
-      await rm(path.dirname(credentialsPath), { recursive: true, force: true });
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    try {
+      await stopServices({ API: apiChild, Web: webChild });
+    } finally {
+      await rm(reportDir, { recursive: true, force: true });
+      if (credentialsDir) await rm(credentialsDir, { recursive: true, force: true });
     }
   }
 

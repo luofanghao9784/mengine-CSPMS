@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFiles, splitDatabase, verifySet } from '../ci/plan.mjs';
+import { apiFiles, splitDatabase, verifySet, verifyVitest } from '../ci/plan.mjs';
 
 describe('CI 覆盖检查', () => {
   it('拒绝空清单、数量相同但漏跑、重复执行和未计划的文件', () => {
@@ -90,5 +90,31 @@ describe('数据库分片内的并行隔离', () => {
   ])('拒绝无效的 %s 配置 %s', async (key, value) => {
     vi.stubEnv(key, value);
     await expect(import('../ci/db-worker.mjs')).rejects.toThrow(/测试库|进程/u);
+  });
+});
+
+describe('Vitest 实际执行报告', () => {
+  function report() {
+    return {
+      testResults: [{ name: '/test/a.test.ts', assertionResults: [{ status: 'passed', fullName: '测试-正常' }] }],
+      numTotalTests: 1, numPassedTests: 1, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0,
+    };
+  }
+
+  it('只接受清单完整、计数一致且确实通过的用例', () => {
+    const check = value => verifyVitest(value, '/test', ['a.test.ts']);
+    expect(check(report())).toEqual(['a.test.ts']);
+    expect(() => check({ ...report(), testResults: [] })).toThrow();
+    expect(() => check({ ...report(), numTotalTests: 2, numPassedTests: 2 })).toThrow();
+    const empty = report();
+    empty.testResults[0].assertionResults = [];
+    expect(() => check(empty)).toThrow();
+  });
+
+  it.each(['pending', 'skipped', 'todo', 'failed'])('即使同文件已有通过项也拒绝 %s', status => {
+    const value = report();
+    value.testResults[0].assertionResults.push({ status, fullName: '测试-异常' });
+    value.numTotalTests = 2;
+    expect(() => verifyVitest(value, '/test', ['a.test.ts'])).toThrow('测试-异常');
   });
 });
