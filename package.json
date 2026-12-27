@@ -11,7 +11,8 @@
   "scripts": {
     "lint": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run lint",
     "typecheck": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run typecheck",
-    "test": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run test",
+    "test": "node scripts/ci/run-vitest.mjs shared && node scripts/ci/run-vitest.mjs web && node scripts/ci/run-api.mjs unit && pnpm test:wechat",
+    "test:wechat": "node scripts/ci/run-vitest.mjs wechat",
     "build": "pnpm --filter \"./apps/*\" --filter \"./packages/*\" run build",
     "dev:api": "pnpm --filter @mengine/api dev",
     "start:api": "pnpm --filter @mengine/api start",

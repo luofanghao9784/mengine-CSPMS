@@ -5,7 +5,9 @@
  * - E2E_SKIP_STACK：设为 1 时假定 API 与前端已在运行，只跑 Playwright。
  * - E2E_SKIP_DB：设为 1 时跳过起库（本地已 db:up）。
  */
+import { prepareShard, verifyShard } from "./shards.mjs";
 import { spawn } from "node:child_process";
+import { stopServices } from "./stop-services.mjs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import os from "node:os";
@@ -116,29 +118,26 @@ async function main() {
   const startedAt = Date.now();
   const skipStack = process.env.E2E_SKIP_STACK === "1";
   const skipDb = process.env.E2E_SKIP_DB === "1";
-  const credentialsPath =
-    process.env.SEED_CREDENTIALS_FILE ??
-    path.join(
-      await mkdtemp(path.join(os.tmpdir(), "mengine-e2e-creds-")),
-      "seed-credentials.json",
-    );
+  const providedCredentials = process.env.SEED_CREDENTIALS_FILE;
+  const credentialsDir = providedCredentials
+    ? undefined
+    : await mkdtemp(path.join(os.tmpdir(), "mengine-e2e-creds-"));
+  const credentialsPath = providedCredentials || path.join(credentialsDir, "seed-credentials.json");
 
+  const reportDir = await mkdtemp(path.join(os.tmpdir(), "e2e-shard-"));
   let apiChild;
   let webChild;
   const apiPort = Number(process.env.PORT ?? (await pickFreePort(DEFAULT_API_PORT)));
   const webPort = Number(process.env.WEB_PORT ?? (await pickFreePort(DEFAULT_WEB_PORT)));
   const baseURL = `http://127.0.0.1:${webPort}`;
 
-  const shutdown = async () => {
-    if (apiChild && !apiChild.killed) apiChild.kill("SIGTERM");
-    if (webChild && !webChild.killed) webChild.kill("SIGTERM");
-  };
-  process.on("SIGINT", () => {
-    void shutdown();
-  });
-  process.on("SIGTERM", () => {
-    void shutdown();
-  });
+  function interrupt() {
+    process.exitCode = 1;
+    apiChild?.kill("SIGTERM");
+    webChild?.kill("SIGTERM");
+  }
+  process.on("SIGINT", interrupt);
+  process.on("SIGTERM", interrupt);
 
   try {
     if (!skipStack) {
@@ -198,8 +197,9 @@ async function main() {
         return;
       }
 
-      apiChild = spawn("pnpm", ["--filter", "@mengine/api", "start"], {
-        cwd: REPO_ROOT,
+      // 直接管理监听端口的进程，避免只结束 pnpm 后留下孤立的 API 和预览服务。
+      apiChild = spawn(process.execPath, ["dist/index.js"], {
+        cwd: path.join(REPO_ROOT, "apps/api"),
         env: {
           ...process.env,
           APP_ENV: "test",
@@ -212,10 +212,10 @@ async function main() {
       });
 
       webChild = spawn(
-        "pnpm",
-        ["--filter", "@mengine/web", "exec", "vite", "preview", "--host", "127.0.0.1", "--port", String(webPort)],
+        process.execPath,
+        ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(webPort)],
         {
-          cwd: REPO_ROOT,
+          cwd: path.join(REPO_ROOT, "apps/web"),
           env: {
             ...process.env,
             API_PORT: String(apiPort),
@@ -234,12 +234,13 @@ async function main() {
       E2E_BASE_URL: process.env.E2E_BASE_URL ?? baseURL,
     };
 
-    // 第16批 CI 加速：设置 E2E_SHARD=<i>/2 时按 Playwright 分片运行。
-    // 分片可能为空（例如当前 main 只有 1 个 spec 文件），用 --pass-with-no-tests 放行空分片；
-    // 未设置 E2E_SHARD 时保持原行为。
     const playwrightArgs = ["exec", "playwright", "test", "-c", "e2e/playwright.config.ts"];
+    let shard;
     if (process.env.E2E_SHARD) {
-      playwrightArgs.push(`--shard=${process.env.E2E_SHARD}`, "--pass-with-no-tests");
+      process.env.SEED_CREDENTIALS_FILE = credentialsPath;
+      shard = prepareShard(process.env.E2E_SHARD, reportDir);
+      playwrightEnv.PLAYWRIGHT_JSON_OUTPUT_FILE = shard.report;
+      playwrightArgs.push("--test-list", shard.list, "--reporter=github,list,json");
     }
 
     const testCode = await run("pnpm", playwrightArgs, playwrightEnv);
@@ -256,14 +257,27 @@ async function main() {
       process.exitCode = sanitizeCode;
     } else if (redact !== 0) {
       process.exitCode = redact;
+    } else if (shard) {
+      verifyShard(shard);
     }
 
     const elapsedMs = Date.now() - startedAt;
     process.stdout.write(`e2e 编排总耗时：${elapsedMs} ms\n`);
   } finally {
-    await shutdown();
-    if (!process.env.SEED_CREDENTIALS_FILE && credentialsPath.includes("mengine-e2e-creds-")) {
-      await rm(path.dirname(credentialsPath), { recursive: true, force: true });
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", interrupt);
+    try {
+      await stopServices({ API: apiChild, Web: webChild });
+    } finally {
+      await rm(reportDir, { recursive: true, force: true });
+      if (credentialsDir) await rm(credentialsDir, { recursive: true, force: true });
+    }
+  }
+
+  // 每次编排都验证端口能立即复用，不碰调用方提供的常驻服务。
+  if (!skipStack) {
+    for (const port of [apiPort, webPort]) {
+      if (await pickFreePort(port) !== port) throw new Error(`测试结束后端口 ${port} 仍被占用`);
     }
   }
 }

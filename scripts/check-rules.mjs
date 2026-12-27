@@ -42,7 +42,7 @@ const TEST_FILE_PATTERNS = [
 const TEST_CONFIG_PATTERN = /(?:^|\/)(?:vitest|jest|playwright)\.config\.[cm]?[jt]s$/u;
 
 // 下列匹配都跑在「注释与字符串已被抹成空格」的文本上，避免把注释、字符串里的写法当成代码。
-const TEST_PENDING_PATTERN = /\.(?:skip|only|todo)\b|(?:\bxit|\bxdescribe)\s*\(/u;
+const TEST_PENDING_PATTERN = /\.(?:skip|skipIf|runIf|only|todo)\b|(?:\bxit|\bxdescribe)\s*\(/u;
 // 只把非零重试当作放宽；retry: 0 是收紧，不算违规。
 const RETRY_PATTERN = /\b(?:retry|retries)\s*[:=]\s*([1-9]\d*)/u;
 const EXPECT_PATTERN = /\bexpect\s*(?:\.|\()/gu;
@@ -815,6 +815,24 @@ function checkProvisioningScopeImports(changedFiles, getContext) {
   return violations;
 }
 
+// 只提示同一端是否同步改过测试，具体场景、权限和回归断言仍由评审核对。
+function testReminders(changes) {
+  const tests = changes.filter(change => change.status !== 'D' &&
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(change.path));
+  const reminders = [];
+  for (const [area, source] of [
+    ['apps/api', 'src/'], ['apps/web', 'src/'], ['apps/wechat', 'miniprogram/'], ['packages/shared', 'src/'],
+  ]) {
+    const business = changes.some(({ path }) => path.startsWith(area + '/' + source) &&
+      !isTestFile(path) && /\.(?:[cm]?[jt]sx?|wxml|wxss|json|css)$/u.test(path));
+    if (!business) continue;
+    const covered = tests.some(({ path }) => path.startsWith(area + '/') ||
+      (area !== 'apps/wechat' && path.startsWith('e2e/tests/')));
+    if (!covered) reminders.push(area + ' 有业务改动，未发现同步新增或修改的测试，请核对回归和双向权限用例');
+  }
+  return reminders;
+}
+
 /**
  * 纯函数核心：给定解析好的 diff 与文件读取函数，返回违规列表。
  * loadBase/loadHead 返回文件内容，文件在该版本不存在时返回 null。
@@ -875,6 +893,7 @@ export function formatReport(report) {
     '',
   ];
 
+  for (const message of report.reminders) lines.push(`::warning::${message}`);
   for (const note of report.notes) lines.push(`[豁免] ${note}`);
   if (report.notes.length > 0) lines.push('');
 
@@ -972,6 +991,7 @@ export function runCheck({ cwd, base, labels }) {
     base,
     mergeBase,
     stats: { changedFiles: changedFiles.length, addedLines: addedLineCount },
+    reminders: testReminders(changedFiles),
     violations,
     notes,
   };
