@@ -64,16 +64,23 @@ async function loginWhileUserLocked(
 
     request = login(app);
     const completed = request.then(() => null);
-    let waitingQuery: string | null | undefined;
-    while (waitingQuery === undefined) {
-      const activity = db.query<{ query: string }>(
-        `SELECT query FROM pg_stat_activity
+    let waitingPid: number | null | undefined;
+    while (waitingPid === undefined) {
+      const activity = db.query<{ pid: number }>(
+        `SELECT pid FROM pg_stat_activity
          WHERE datname = current_database() AND wait_event_type = 'Lock'
            AND $1::int = ANY(pg_blocking_pids(pid))`,
         [row.pid],
       );
-      waitingQuery = await Promise.race([completed, activity.then(({ rows }) => rows[0]?.query)]);
+      waitingPid = await Promise.race([completed, activity.then(({ rows }) => rows[0]?.pid)]);
     }
+    // 等锁状态可能比同一快照中的 SQL 文本更新。确认阻塞后，用新快照读取同一连接的语句。
+    const activity = await db.query<{ query: string }>(
+      `SELECT query FROM pg_stat_activity
+       WHERE pid = $1 AND wait_event_type = 'Lock' AND $2::int = ANY(pg_blocking_pids(pid))`,
+      [waitingPid, row.pid],
+    );
+    const waitingQuery = activity.rows[0]?.query;
     // 用户外键也会等待该行，必须确认阻塞点是签发前的凭据复核。
     expect(waitingQuery, '登录须等到凭据复核取得用户行锁').toMatch(/FROM users WHERE id = \$1 FOR SHARE/u);
 

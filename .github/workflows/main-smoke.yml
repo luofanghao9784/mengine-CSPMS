@@ -1,0 +1,34 @@
+name: main 轻量检查
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  main-smoke:
+    name: main-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+      - name: 构建项目
+        run: pnpm build
+      - name: 检查 API 健康和就绪状态
+        run: pnpm --filter @mengine/api exec vitest run src/app.test.ts
+      - name: 检查网页路由
+        run: pnpm --filter @mengine/web exec vitest run src/app/app-router.test.tsx

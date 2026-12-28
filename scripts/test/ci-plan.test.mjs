@@ -25,6 +25,27 @@ describe('CI 覆盖检查', () => {
     expect(groups.flatMap(group => group.files).sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'new']);
   });
 
+  it('完整 CI 仅用于 main 的 PR 和北京时间每日凌晨三点的计划任务', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const triggers = workflow.split('permissions:')[0];
+    expect(triggers).toMatch(/^  pull_request:\n    branches:\n      - main$/mu);
+    expect(triggers).toContain("  schedule:\n    - cron: '0 19 * * *'");
+    expect(triggers).not.toMatch(/^  push:/mu);
+    expect(workflow).toContain('group: ci-${{ github.workflow }}-${{ github.event_name }}-');
+    const jobs = workflow.split('\njobs:\n')[1];
+    expect(jobs.match(/^  [a-z0-9-]+:$/gmu)).toHaveLength(15);
+  });
+
+  it('推送到 main 只执行构建和基础功能检查，不启动全量测试', () => {
+    const workflow = readFileSync('.github/workflows/main-smoke.yml', 'utf8');
+    expect(workflow).toMatch(/^  push:\n    branches:\n      - main$/mu);
+    expect(workflow).not.toMatch(/^  (pull_request|schedule):/mu);
+    expect(workflow).toContain('run: pnpm build');
+    expect(workflow).toContain('pnpm --filter @mengine/api exec vitest run src/app.test.ts');
+    expect(workflow).toContain('pnpm --filter @mengine/web exec vitest run src/app/app-router.test.tsx');
+    expect(workflow).not.toMatch(/pnpm (test|e2e)\b|run-api\.mjs|services:/u);
+  });
+
   it('工作流声明全部数据库分片，汇总必须等待每一组', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
     const jobs = [...workflow.matchAll(/^  (test-db-shard-\d+):$/gmu)].map(match => match[1]);
