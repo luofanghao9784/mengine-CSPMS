@@ -404,3 +404,150 @@ describe("F-23 登录与守卫", () => {
     expect(window.sessionStorage.getItem(TOKEN_STORAGE_KEY)).toBeNull()
   })
 })
+
+describe("平台与公司工作区", () => {
+  const first = { ...companyAdminMe.tenants[0]!, tenantId: "test-a" }
+  const second = { ...first, tenantId: "test-b", tenantName: "测试-公司乙" }
+  const external = { ...first, tenantId: "test-external", tenantName: "测试-外部公司", kind: "external", role: null, permissions: [] }
+  const dual = { ...platformAdminMe, platformRole: "admin", tenants: [first, second, external] }
+  const platformButton = "当前工作区：平台端，切换工作区"
+  const companyButton = "当前工作区：测试-公司乙，切换工作区"
+
+  function open(me: MeSuccessBody, path = "/", signedIn = true) {
+    const tenantHeaders: (string | null)[] = []
+    const platformHeaders: (string | null)[] = []
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/auth/me")) return jsonResponse(me)
+      if (url.endsWith("/auth/login")) return jsonResponse({ token: DEMO_TOKEN, user: me.user })
+      const tenant = new Headers(init?.headers).get("X-Tenant-Id")
+      if (url.includes("/company/overview")) tenantHeaders.push(tenant)
+      if (url.includes("/platform/")) platformHeaders.push(tenant)
+      return jsonResponse({}, 404)
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    if (signedIn) setToken(DEMO_TOKEN, false)
+    window.history.pushState({}, "", path)
+    const view = render(<App />)
+    act(() => intersection.intersectAll())
+    return { ...view, tenantHeaders, platformHeaders, fetchMock }
+  }
+
+  it("首次进入平台，选择公司后请求带正确租户，刷新并重登恢复公司，切回平台仍沿用原会话", async () => {
+    const user = userEvent.setup()
+    const initial = open(dual)
+    await user.click(await screen.findByRole("button", { name: platformButton }))
+    expect(window.location.pathname).toBe("/platform/home/users")
+    expect(screen.getByRole("link", { name: "监理公司" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "进入项目" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: external.tenantName })).not.toBeInTheDocument()
+    expect(screen.getByRole("option", { name: first.tenantName })).toHaveAttribute("aria-selected", "false")
+    await user.click(screen.getByRole("option", { name: second.tenantName }))
+    expect(await screen.findByRole("button", { name: companyButton })).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/company/overview")
+    expect(screen.queryByRole("link", { name: "监理公司" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "进入项目" })).toBeInTheDocument()
+    await waitFor(() => expect(initial.tenantHeaders[0]).toBe(second.tenantId))
+    expect(initial.fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/login"))).toHaveLength(0)
+    initial.unmount()
+
+    const refreshed = open(dual, "/company/overview")
+    await waitFor(() => expect(refreshed.tenantHeaders[0]).toBe(second.tenantId))
+    refreshed.unmount()
+    clearToken()
+    const restored = open(dual, "/login", false)
+    await user.type(await screen.findByLabelText("电话号"), FAKE_PHONE)
+    await user.type(screen.getByLabelText("密码"), FAKE_PASSWORD)
+    await user.click(screen.getByRole("button", { name: "登录" }))
+    await user.click(await screen.findByRole("button", { name: companyButton }))
+    expect(screen.getByRole("option", { name: second.tenantName })).toHaveAttribute("aria-selected", "true")
+    await user.click(screen.getByRole("button", { name: "切换到平台端" }))
+    expect(await screen.findByRole("button", { name: platformButton })).toBeInTheDocument()
+    await waitFor(() => expect(restored.platformHeaders[0]).toBeNull())
+    expect(getToken()).toBe(DEMO_TOKEN)
+    expect(restored.fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/login"))).toHaveLength(1)
+    restored.unmount()
+    open(dual)
+    expect(await screen.findByRole("button", { name: platformButton })).toBeInTheDocument()
+  })
+
+  it("同一浏览器不跨账号恢复，优先回跳，移除公司授权后忽略旧偏好", async () => {
+    const user = userEvent.setup()
+    const initial = open(dual)
+    await user.click(await screen.findByRole("button", { name: platformButton }))
+    await user.click(screen.getByRole("option", { name: second.tenantName }))
+    expect(await screen.findByRole("button", { name: companyButton })).toBeInTheDocument()
+    initial.unmount()
+    const other = open({ ...dual, user: { ...dual.user, id: "测试-另一账号" } })
+    expect(await screen.findByRole("button", { name: platformButton })).toBeInTheDocument()
+    other.unmount()
+    const revoked = open({ ...dual, tenants: [first, external] })
+    await user.click(await screen.findByRole("button", { name: platformButton }))
+    expect(screen.queryByRole("option", { name: second.tenantName })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("option", { name: first.tenantName }))
+    await waitFor(() => expect(revoked.tenantHeaders[0]).toBe(first.tenantId))
+    revoked.unmount()
+    open(dual, "/login?returnTo=%2Fplatform%2Fhome%2Fusers")
+    expect(await screen.findByRole("button", { name: platformButton })).toBeInTheDocument()
+  })
+
+  it("单公司双身份从折叠侧栏切回收费管理，按平台角色限制菜单", async () => {
+    const user = userEvent.setup()
+    const billing = { ...dual, tenants: [first], platformRole: "billing", landing: { path: "/platform/home/prices" } }
+    open(billing, "/company/overview")
+    await user.click(await screen.findByRole("button", { name: "折叠侧栏" }))
+    await user.click(screen.getByRole("button", { name: `当前工作区：${first.tenantName}，切换工作区` }))
+    await user.click(screen.getByRole("button", { name: "切换到平台端" }))
+    expect(await screen.findByRole("button", { name: platformButton })).toBeInTheDocument()
+    expect(window.location.pathname).toBe("/platform/home/prices")
+    expect(screen.queryByRole("link", { name: "系统管理" })).not.toBeInTheDocument()
+  })
+
+  it("存储不可用时使用平台默认入口，选择公司后仍可切换公司并更新租户头", async () => {
+    const get = Storage.prototype.getItem
+    const set = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, key) {
+      if (key.startsWith("mengine:workspace:")) throw new DOMException("测试-禁止读取", "SecurityError")
+      return get.call(this, key)
+    })
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith("mengine:workspace:")) throw new DOMException("测试-禁止写入", "QuotaExceededError")
+      set.call(this, key, value)
+    })
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const user = userEvent.setup()
+    const view = open(dual)
+    await user.click(await screen.findByRole("button", { name: platformButton }))
+    await user.click(screen.getByRole("option", { name: second.tenantName }))
+    await waitFor(() => expect(view.tenantHeaders[0]).toBe(second.tenantId))
+    await user.click(screen.getByRole("button", { name: companyButton }))
+    await user.type(screen.getByRole("textbox", { name: "搜索公司" }), first.tenantName)
+    expect(screen.queryByRole("option", { name: second.tenantName })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("option", { name: first.tenantName }))
+    await waitFor(() => expect(view.tenantHeaders.at(-1)).toBe(first.tenantId))
+    expect(log).toHaveBeenCalledWith("无法读取工作区偏好", "SecurityError")
+    expect(log).toHaveBeenCalledWith("无法保存工作区偏好", "QuotaExceededError")
+  })
+
+  it("仅平台权限或仅有外部联系人身份时无公司入口，直接访问公司首页被拒绝", async () => {
+    const platform = { ...platformAdminMe, tenants: [external] }
+    const view = open(platform)
+    expect(await screen.findByRole("link", { name: "监理公司" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /切换工作区/ })).not.toBeInTheDocument()
+    view.unmount()
+    const denied = open(platform, "/company/overview")
+    expect(await screen.findByRole("heading", { name: "没有访问权限" })).toBeInTheDocument()
+    expect(denied.tenantHeaders).toHaveLength(0)
+  })
+
+  it("失去平台权限后仍可进入授权公司，不能通过切换器或直链进入平台", async () => {
+    const company = { ...companyAdminMe, user: { ...dual.user, isPlatformAdmin: false } }
+    const user = userEvent.setup()
+    const view = open(company)
+    await user.click(await screen.findByRole("button", { name: "进入项目" }))
+    expect(screen.queryByRole("button", { name: "切换到平台端" })).not.toBeInTheDocument()
+    view.unmount()
+    const denied = open(company, "/platform/home/users")
+    expect(await screen.findByRole("heading", { name: "没有访问权限" })).toBeInTheDocument()
+    expect(denied.platformHeaders).toHaveLength(0)
+  })
+})

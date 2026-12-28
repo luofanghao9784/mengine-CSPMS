@@ -8,6 +8,8 @@ export interface WorkspaceSwitchData {
   readonly currentTenantId: string | null
   readonly primaryStaffTenantId: string | null
   readonly hasCompanyRole: boolean
+  /** 仅双身份账号拥有，始终使用服务端按平台角色返回的入口。 */
+  readonly platformPath?: string
   readonly setCurrentTenantId?: (tenantId: string) => void
   readonly refreshProjects?: () => Promise<void>
   /** 切换项目时按有效权限选可读入口；演示数据未注入时保留历史 `/home` 行为。 */

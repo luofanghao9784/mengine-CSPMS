@@ -173,6 +173,55 @@ describe('F-86 平台接口门闸', () => {
       DATABASE_INTEGRATION_TIMEOUT_MS,
     );
 
+    it('同一会话可进入平台与本人管理的公司，不能跨公司，撤销平台权限后不能继续直调平台', async () => {
+      const schema = `${config.schema}_dual_workspace`;
+      const db = createDb(await migrateFreshSchema(config.migrationUrl, schema));
+      const handle = buildApp({ env: BASE_ENV, db, sink: { write: () => {} } });
+      await handle.app.ready();
+      try {
+        const { tenantA, tenantB } = await seedAccessFixture(db);
+        await db.query('UPDATE users SET is_platform_admin = TRUE WHERE id = $1', [tenantA.ownerUserId]);
+        const token = await loginToken(handle.app, tenantA.ownerPhone);
+        const get = (url: string, tenantId?: string) => handle.app.inject({
+          method: 'GET',
+          url,
+          headers: {
+            authorization: `Bearer ${token}`,
+            ...(tenantId ? { [TENANT_ID_HEADER]: tenantId } : {}),
+          },
+        });
+        const me = await get('/auth/me');
+        expect(me.statusCode).toBe(200);
+        expect(me.json().user.isPlatformAdmin).toBe(true);
+        expect(me.json().landing.path).toBe('/platform/home/users');
+        expect(me.json().tenants).toEqual([
+          expect.objectContaining({
+            tenantId: tenantA.tenantId,
+            role: 'company_admin',
+            permissions: expect.arrayContaining(['company.overview.view']),
+          }),
+        ]);
+        const platform = await get('/platform/home');
+        expect(platform.statusCode).toBe(200);
+        expect(platform.json().user.id).toBe(tenantA.ownerUserId);
+        expect((await get('/company/overview', tenantA.tenantId)).statusCode).toBe(200);
+        expect((await get('/company/overview', tenantB.tenantId)).statusCode).toBe(403);
+        expect((await get('/company/overview')).statusCode).toBe(403);
+
+        await db.query('UPDATE users SET is_platform_admin = FALSE WHERE id = $1', [tenantA.ownerUserId]);
+        const denied = await get('/platform/home', tenantA.tenantId);
+        expect(denied.statusCode).toBe(403);
+        expect(denied.json().code).toBe('FORBIDDEN');
+        expect((await get('/auth/me')).json().landing.path).toBe('/company/overview');
+        expect((await get('/company/overview', tenantA.tenantId)).statusCode).toBe(200);
+      } finally {
+        await handle.app.close();
+        await handle.database.close();
+        await db.close();
+        await dropSchema(config.migrationUrl, schema);
+      }
+    });
+
     it(
       '平台管理员不获得公司业务权限：无租户成员时公司读写接口仍 403',
       async () => {

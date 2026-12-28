@@ -48,7 +48,7 @@ import { ProjectPicker } from "./project-picker"
 import { consumeLoginNotice } from "./login-notice"
 import { firstReadableProjectPath } from "./project-navigation"
 import { isProtectedRoute, matchRoute, projectRootId, type RouteMatch } from "./routes"
-import { useWorkspaceChromeParts } from "./workspace-chrome"
+import { useWorkspaceChromeParts, type WorkspaceChromeMode } from "./workspace-chrome"
 import { WorkspaceCommandHost } from "./workspace-command-host"
 import { canCreateCompanyProject, projectsForTenant } from "./workspace-data"
 
@@ -182,7 +182,7 @@ export interface AppRouterProps {
  */
 function resolveRoleDisplayName(
   accessSource: AccessSource,
-  mode: "company" | "project" | "projects-list" | "none",
+  mode: WorkspaceChromeMode,
   match: RouteMatch,
 ): string | null {
   const workspace = accessSource.workspace
@@ -315,14 +315,10 @@ export function AppRouter({
   const match = useMemo(() => matchRoute(pathname), [pathname])
   const routeFallback = <DashboardLoading />
 
-  const workspaceMode: "company" | "project" | "projects-list" | "none" =
-    match.kind === "company"
-      ? "company"
-      : match.kind === "projects-list"
-        ? "projects-list"
-        : match.kind === "project"
-          ? "project"
-          : "none"
+  const workspaceMode: WorkspaceChromeMode =
+    match.kind === "company" || match.kind === "project" || match.kind === "projects-list" || match.kind === "platform"
+      ? match.kind
+      : "none"
   const { sidebarHeader, sidebarFooter } = useWorkspaceChromeParts(
     accessSource, workspaceMode, match.kind === "project" ? match.pid : null,
   )
@@ -543,7 +539,7 @@ export function AppRouter({
         pageTitle={pageTitle}
         roleName={role ? platformRoles[role] : roleName}
         headerActions={headerActions}
-        sidebarFooter={sidebarFooter}
+        sidebarHeader={sidebarHeader}
       >
         <Suspense fallback={routeFallback}>
           {organization ? <PlatformOrganization section={match.section}>{page}</PlatformOrganization> : page}
