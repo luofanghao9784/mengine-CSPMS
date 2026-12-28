@@ -20,12 +20,12 @@ describe("F-85：品牌文案与浏览器标题", () => {
     expect(BRAND_ZH).toBe("岚云监理管理系统")
     expect(BRAND_EN).toBe("Lanyun CSPMS")
     expect(BRAND_EN_FULL).toBe("Construction Supervision Project Management System")
-    expect(BRAND_DOCUMENT_TITLE).toBe("岚云监理管理系统 · Lanyun CSPMS")
+    expect(BRAND_DOCUMENT_TITLE).toBe("岚云监理管理系统")
   })
 
-  it("正向：index.html 的 title 为中文名 + 英文短名", () => {
+  it("正向：index.html 的 title 只显示中文名", () => {
     expect(html).toContain(`<title>${BRAND_DOCUMENT_TITLE}</title>`)
-    expect(html).toContain("<title>岚云监理管理系统 · Lanyun CSPMS</title>")
+    expect(html).toContain("<title>岚云监理管理系统</title>")
   })
 })
 
