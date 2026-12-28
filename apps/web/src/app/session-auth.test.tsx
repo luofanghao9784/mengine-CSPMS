@@ -151,6 +151,7 @@ describe("F-23 登录与守卫", () => {
     })
     const loginCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes("/auth/login"))
     expect(loginCalls).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: "打开小梦" })).not.toBeInTheDocument()
   })
 
   it("单项目外部联系人落到项目首页", async () => {
@@ -174,6 +175,7 @@ describe("F-23 登录与守卫", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/projects/demo-pid-001/home")
     })
+    expect(screen.queryByRole("button", { name: "打开小梦" })).not.toBeInTheDocument()
   })
 
   it("多项目成员落到 /projects", async () => {
@@ -221,6 +223,7 @@ describe("F-23 登录与守卫", () => {
       expect(window.location.pathname).toBe("/platform/home/users")
     })
     expect(await screen.findByRole("heading", { level: 2, name: "平台概览" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "打开小梦" })).not.toBeInTheDocument()
   })
 
   it("非平台账号深链 /platform/home/users 显示 403", async () => {
