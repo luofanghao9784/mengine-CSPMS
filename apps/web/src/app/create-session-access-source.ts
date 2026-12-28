@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import type { LoginSubmitPayload } from "@/components/auth/login-page"
 import { usePathname } from "@/components/shell/shell-state"
@@ -9,6 +9,7 @@ import {
 import { useSession } from "@/lib/session/session-provider"
 import type { SessionContextValue } from "@/lib/session/types"
 import { useProjectAccess } from "@/lib/session/use-project-access"
+import { canEnterCompany, rememberedCompany, rememberWorkspace } from "@/lib/session/workspace-preference"
 
 import {
   type AccessSource,
@@ -16,7 +17,8 @@ import {
   type ProjectPermissionState,
   unknownAccessSource,
 } from "./access-source"
-import { platformRoleOf } from "./platform-roles"
+import { COMPANY_PAGES } from "./page-config"
+import { canViewPlatform, platformRoleOf } from "./platform-roles"
 import { matchRoute } from "./routes"
 import {
   hasAnyCompanyRole,
@@ -90,7 +92,9 @@ export function createSessionAccessSource(
 
   let workspace: WorkspaceSwitchData | null = null
   if (authenticated) {
+    const canSwitch = isPlatformAdmin && session.state.me.tenants.some(canEnterCompany)
     workspace = {
+      platformPath: canSwitch ? landingPath : undefined,
       tenants: session.state.me.tenants,
       projects: session.state.me.projects,
       currentTenantId: session.currentTenant?.tenantId ?? null,
@@ -133,12 +137,36 @@ export function useSessionAccessSource(): AccessSource {
   }, [])
 
   const pathname = usePathname()
-  const match = matchRoute(pathname)
+  const match = useMemo(() => matchRoute(pathname), [pathname])
   const pathnameProjectId = match.kind === "project" ? match.pid : null
   useProjectAccess(pathnameProjectId)
 
-  return useMemo(
+  const source = useMemo(
     () => createSessionAccessSource(session, bumpProjectAccess),
     [session, bumpProjectAccess],
   )
+  const { state, currentTenant } = session
+  useEffect(() => {
+    if (state.status !== "authenticated" || state.me.user.mustChangePassword) return
+    const { user, tenants } = state.me
+    if (match.kind === "platform" && user.isPlatformAdmin) {
+      if (canViewPlatform(source.platformRole, match.section, match.customerId)) {
+        rememberWorkspace(user.id, null)
+      }
+      return
+    }
+    if (match.kind !== "company" || !currentTenant || !canEnterCompany(currentTenant)) return
+    const page = COMPANY_PAGES[match.section]
+    if (page && currentTenant.permissions.includes(page.requires) && (user.isPlatformAdmin || tenants.length > 1)) {
+      rememberWorkspace(user.id, currentTenant.tenantId)
+    }
+  }, [state, currentTenant, match, source.platformRole])
+
+  // 只改变默认落点，显式直链和登录回跳仍由路由守卫处理。
+  if ((match.kind === "root" || match.kind === "login") && source.workspace?.platformPath &&
+      state.status === "authenticated" && currentTenant &&
+      rememberedCompany(state.me)?.tenantId === currentTenant.tenantId) {
+    return { ...source, landingPath: "/company/overview" }
+  }
+  return source
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react"
 import { BrandLogo, IconButton, ProjectSwitcher, SideBrand, type ProjectRef } from "@lanyun/ui"
-import { Building2, Check, FolderSync } from "lucide-react"
+import { Building2, Check, FolderSync, LayoutDashboard } from "lucide-react"
 import { Popover, PopoverContent, PopoverPortal, PopoverPositioner, PopoverTrigger } from "@/components/ui/popover"
 import { navigateTo } from "@/components/shell/shell-state"
 import { COMPANY_PROJECT_STATUS_LABELS, type CompanyProjectStatus } from "@/lib/api/company-projects"
+import { canEnterCompany } from "@/lib/session/workspace-preference"
 import { BRAND_EN, BRAND_ZH } from "@/lib/brand"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -22,7 +23,7 @@ import {
 
 export type WorkspaceSwitcherLayer = "company" | "project"
 
-export type WorkspaceSurfaceMode = "company" | "project" | "projects-list"
+export type WorkspaceSurfaceMode = "platform" | "company" | "project" | "projects-list"
 
 export interface WorkspaceSwitcherProps {
   readonly data: WorkspaceSwitchData
@@ -59,7 +60,12 @@ export function WorkspaceSwitcher({
   const [showClosed, setShowClosed] = useState(false)
   const [navigationNotice, setNavigationNotice] = useState<string | null>(null)
 
-  const staff = useMemo(() => staffTenants(data.tenants), [data.tenants])
+  const { platformPath } = data
+  const onPlatform = surfaceMode === "platform"
+  const staff = useMemo(
+    () => platformPath ? data.tenants.filter(canEnterCompany) : staffTenants(data.tenants),
+    [data.tenants, platformPath],
+  )
   const canShowCompanyLayer = staff.length > 0 && surfaceMode !== "projects-list"
 
   const currentProjectId = currentProjectIdFromPath(pathname)
@@ -148,6 +154,7 @@ export function WorkspaceSwitcher({
   )
 
   const defaultLayer = (): WorkspaceSwitcherLayer => {
+    if (platformPath && (onPlatform || surfaceMode === "company")) return "company"
     if (!canShowCompanyLayer || currentProjectId !== null || staff.length === 1) {
       return "project"
     }
@@ -163,11 +170,10 @@ export function WorkspaceSwitcher({
     }
   }
 
-  const triggerLabel =
-    currentProjectId !== null
-      ? (data.projects.find((project) => project.projectId === currentProjectId)?.name ??
-        "未命名项目")
-      : (currentTenant?.tenantName ?? "选择项目")
+  const workspaceLabel = onPlatform ? "平台端" : (currentTenant?.tenantName ?? "选择项目")
+  const triggerLabel = currentProjectId === null
+    ? workspaceLabel
+    : (data.projects.find((project) => project.projectId === currentProjectId)?.name ?? "未命名项目")
 
   const projects: ProjectRef[] = visibleProjects.map((project): ProjectRef => {
     const status = project.status as CompanyProjectStatus
@@ -193,17 +199,36 @@ export function WorkspaceSwitcher({
     })
   }
   const companyPanel = (
-    <div role="dialog" aria-label="切换公司" className="ly-switcher ly-glass gap-2 p-3">
-      <Input autoFocus aria-label="搜索公司" placeholder="搜索公司" value={search}
-        onChange={(event) => setSearch(event.target.value)} />
+    <div role="dialog" aria-label={platformPath ? "切换工作区" : "切换公司"} className="ly-switcher ly-glass gap-2 p-3">
+      {platformPath && (
+        <>
+          <button type="button" aria-current={onPlatform} disabled={onPlatform}
+            aria-label={onPlatform ? "当前平台端" : "切换到平台端"}
+            className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-muted disabled:bg-muted"
+            onClick={() => beforeLeave(() => {
+              setOpen(false)
+              navigateTo(platformPath)
+            })}>
+            <LayoutDashboard aria-hidden className="size-4" />
+            平台端
+            {onPlatform && <Check aria-hidden className="ml-auto size-4" />}
+          </button>
+          <div className="border-t px-2 pt-2 text-xs text-muted-foreground">公司端</div>
+        </>
+      )}
+      {(!platformPath || staff.length > 1) && (
+        <Input autoFocus aria-label="搜索公司" placeholder="搜索公司" value={search}
+          onChange={(event) => setSearch(event.target.value)} />
+      )}
       <div role="listbox" aria-label="公司" className="ly-switcher__list">
         {filteredStaffTenants.map((tenant) => (
           <button key={tenant.tenantId} type="button" role="option"
-            aria-selected={activeTenantId === tenant.tenantId}
+            aria-selected={!onPlatform && activeTenantId === tenant.tenantId}
             className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-muted aria-selected:bg-muted"
             onClick={() => beforeLeave(() => handleSelectTenant(tenant.tenantId))}>
+            {platformPath && <Building2 aria-hidden className="size-4 shrink-0" />}
             <span className="truncate">{tenant.tenantName}</span>
-            {activeTenantId === tenant.tenantId && <Check aria-hidden className="ml-auto size-4" />}
+            {!onPlatform && activeTenantId === tenant.tenantId && <Check aria-hidden className="ml-auto size-4" />}
           </button>
         ))}
         {!filteredStaffTenants.length && <p className="ly-switcher__empty">无匹配公司</p>}
@@ -211,7 +236,8 @@ export function WorkspaceSwitcher({
     </div>
   )
 
-  const projectLabel = defaultLayer() === "company" ? "公司" : "项目"
+  const companyLabel = platformPath ? "工作区" : "公司"
+  const projectLabel = defaultLayer() === "company" ? companyLabel : "项目"
   const org = {
     name: currentTenant?.tenantName ?? BRAND_ZH,
     logo: "/logo.png",
@@ -219,9 +245,9 @@ export function WorkspaceSwitcher({
       ? `共 ${companyProjects.length} 个项目 · ${closedCount} 个已结束`
       : `共 ${companyProjects.length} 个项目`,
   }
-  const orgAction = staff.length > 1 && (
+  const orgAction = (platformPath || staff.length > 1) && (
     <Button variant="outline" size="sm" onKeyDown={isolateProjectSelection}
-      onClick={() => { setLayer("company"); setSearch("") }}>切换公司…</Button>
+      onClick={() => { setLayer("company"); setSearch("") }}>切换{companyLabel}…</Button>
   )
   const canCreateHere = canCreate && pathTenantId === data.currentTenantId
   const projectActions = closedCount > 0 || canCreateHere || navigationNotice ? (
@@ -272,7 +298,7 @@ export function WorkspaceSwitcher({
   )
 
   if (collapsed) {
-    const Icon = projectLabel === "公司" ? Building2 : FolderSync
+    const Icon = defaultLayer() === "company" ? Building2 : FolderSync
     const label = `当前${projectLabel}：${triggerLabel}，切换${projectLabel}`
     return (
       <div className="flex flex-col items-center gap-3" data-ly-mode="dark">
@@ -301,7 +327,7 @@ export function WorkspaceSwitcher({
       caption={BRAND_EN}
       projectLabel={projectLabel}
       project={{
-        id: currentProjectId ?? activeTenantId ?? "",
+        id: onPlatform ? "platform" : currentProjectId ?? activeTenantId ?? "",
         name: triggerLabel,
         status: selected?.status,
         meta: currentReadOnly ? "只读进入" : currentProjectId ? currentTenant?.tenantName : undefined,

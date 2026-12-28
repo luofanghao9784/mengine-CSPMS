@@ -28,6 +28,7 @@ import {
 } from "../api/token-store"
 import type { LoginSuccessBody, MeSuccessBody, TenantSummary } from "../api/types"
 import type { SessionContextValue, SessionState } from "./types"
+import { rememberedCompany } from "./workspace-preference"
 
 const SessionContext = createContext<SessionContextValue | null>(null)
 
@@ -81,7 +82,8 @@ export function SessionProvider({ children, onRequireLogin }: SessionProviderPro
   const applyMe = useCallback(
     (me: MeSuccessBody) => {
       const previous = currentTenantRef.current
-      const next = me.tenants.find((tenant) => tenant.tenantId === previous?.tenantId)
+      const next = me.tenants.find((tenant) => tenant.tenantId === previous?.tenantId && tenant.role)
+        ?? rememberedCompany(me)
         ?? pickDefaultTenant(me.tenants)
       applyCurrentTenant(next)
       setState({ status: "authenticated", me })

@@ -113,7 +113,7 @@ export function useWorkspaceChromeParts(
   const [openRequest, setOpenRequest] = useState<OpenRequestState>(null)
 
   const surfaceMode: WorkspaceSurfaceMode | null =
-    mode === "company" || mode === "project" || mode === "projects-list" ? mode : null
+    mode === "none" || (mode === "platform" && !workspace?.platformPath) ? null : mode
 
   return useMemo(() => {
     if (workspace === null || workspace === undefined || surfaceMode === null) {
@@ -134,6 +134,8 @@ export function useWorkspaceChromeParts(
         onOpenRequestConsumed={consumeOpenRequest}
       />
     )
+
+    if (surfaceMode === "platform") return { sidebarHeader }
 
     const sidebarFooter = (
       <WorkspaceSidebarActionsInShell
