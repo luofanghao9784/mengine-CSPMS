@@ -1,9 +1,5 @@
-# CI 基线（F-02）
-# 触发仅限：指向 main 的 pull_request，以及 push 到 main。
-# 不包含 schedule、workflow_dispatch、pull_request_target。
-# GITHUB_TOKEN 只读，不请求写权限。
-# concurrency 按 PR 编号分组；同组出现新运行时，取消仍在进行的旧运行。
-# push 到 main 用 github.ref 分组，不与 PR 运行互相取消。
+# 指向 main 的 PR 和每日定时任务运行完整 CI。main 推送由 main-smoke.yml 检查。
+# 北京时间 03:00 对应前一天 UTC 19:00，计划任务使用默认分支 main。
 name: CI
 
 on:
@@ -18,15 +14,14 @@ on:
       # 否则加 label 之前失败的 rules-check 会一直停在旧结果上。
       - labeled
       - unlabeled
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: '0 19 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -151,7 +146,7 @@ jobs:
       - name: 运行规则检查脚本的单元测试
         run: node scripts/ci/run-vitest.mjs rules
 
-      # 规则检查针对「本次 PR 相对 main 的 diff」；push 到 main 时没有待审的 diff，
+      # 规则检查针对「本次 PR 相对 main 的 diff」；定时运行时没有待审的 diff，
       # 该步骤跳过，只保留上面的单元测试，避免把已合并的提交再判一次。
       # label 走环境变量 PR_LABELS，脚本内部从 process.env.PR_LABELS 读取。
       - name: 运行规则检查（对比 origin/main）
