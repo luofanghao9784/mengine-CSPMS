@@ -3,13 +3,13 @@
 .site-cover {
   opacity: 0.14;
 }
-.project-name {
-  font-size: 17px;
-  font-weight: 600;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+.record-heading { flex-wrap: wrap; row-gap: 0; }
+.record-heading .field-tab:last-child { margin-right: 0; }
+.record-heading .field-more { margin-left: auto; }
+@media (max-width: 349px) {
+  .record-heading { column-gap: 6px; }
+  .record-heading .field-tab:first-child { margin-right: 4px; }
+  .record-heading .field-more { padding-left: 0; }
 }
 
 .ly-page.with-actions {
