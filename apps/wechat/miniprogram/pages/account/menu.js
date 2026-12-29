@@ -31,7 +31,8 @@ module.exports = {
     if (this.data.busy) return
     this.selectComponent('#feedback').confirm({
       title: '退出当前账号？',
-      danger: true, confirmText: '退出',
+      content: '退出后，本机暂存的记录仍会保留。可随时重新登录。',
+      sheet: true, danger: true, confirmText: '确认退出',
       success: async ({ confirm }) => {
         if (!confirm) return
         this.setData({ busy: true })

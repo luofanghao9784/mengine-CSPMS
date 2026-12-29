@@ -178,3 +178,50 @@
     backdrop-filter: none;
   }
 }
+
+.ly-backdrop.account-sheet { padding: 0; place-items: end center; }
+.account-sheet .ly-alert {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: left;
+  padding: 12px 18px calc(16px + env(safe-area-inset-bottom, 0px));
+  border-radius: 22px 22px 0 0;
+  background: var(--ly-surface);
+}
+.account-sheet .ly-alert::before {
+  content: "";
+  display: block;
+  width: 42px;
+  height: 5px;
+  margin: 0 auto 12px;
+  background: var(--ly-border);
+  border-radius: 6px;
+}
+.account-sheet .sheet-close {
+  position: absolute;
+  right: 10px;
+  top: 20px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  line-height: 44px;
+  font-size: 24px;
+  background: transparent;
+  color: var(--ly-ink-3);
+}
+.sheet-close::after { border: 0; }
+.account-sheet .ly-alert__title { font-size: 18px; line-height: 28px; padding-right: 36px; }
+.account-sheet .ly-alert__body { margin-top: 10px; text-align: left; font-size: 14px; line-height: 24px; }
+.account-sheet .ly-alert__actions { gap: 10px; }
+.account-sheet .ly-alert__actions .ly-btn {
+  width: 100%;
+  min-height: 46px;
+  box-shadow: none;
+  border-radius: 12px;
+  font-size: 16px;
+  text-align: center;
+  color: var(--ly-on-dark);
+  background: var(--ly-red-fill);
+}
+.account-sheet .ly-alert__actions .ly-btn.cancel-choice { color: var(--ly-ink-2); background: var(--ly-canvas); }
+.account-sheet .ly-alert__actions .ly-btn:active { opacity: .78; }

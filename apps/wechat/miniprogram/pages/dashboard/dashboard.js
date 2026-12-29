@@ -30,24 +30,12 @@ Page({
   },
   onLoad() {
     this.setData({ recordCover: pickCover(recordCovers) })
-    this.updateInset()
   },
   onReady() {
     // 小程序用 WXSS 的系统动效偏好决定是否自动换图。
     this.createSelectorQuery().select('.ly-hero').fields({ computedStyle: ['transitionDuration'] }, style => {
       if (style && parseFloat(style.transitionDuration) > 0) this.setData({ motion: true })
     }).exec()
-  },
-  onResize() {
-    this.updateInset()
-  },
-  updateInset() {
-    const menu = wx.getMenuButtonBoundingClientRect()
-    const info = wx.getWindowInfo()
-    this.setData({
-      inset: info.statusBarHeight,
-      capsule: menu.left ? Math.max(0, info.windowWidth - menu.left) : menu.width || 0,
-    })
   },
   async onShow() {
     this.hidden = false
@@ -69,12 +57,13 @@ Page({
         }
       }
       this.setData({
+        canProgress: ctx.canCreate && state.access.permissions.includes('project.archive.upload'),
         visible: true, project: ctx.project, me: ctx.me, theme: ctx.theme, canCreate: ctx.canCreate,
         shortcuts: [
           ...(ctx.canCreate ? [{ page: 'photo', label: '相机', icon: 'entry-camera' }] : []),
           { page: 'calendar', label: '记录日历', icon: 'entry-renew' },
           { page: 'records', label: '全部记录', icon: 'entry-all' },
-          ...(ctx.canViewEvents ? [{ page: 'rectifications', label: '整改通知单', icon: 'fix' }] : []),
+          ...(ctx.canViewEvents ? [{ page: 'rectifications', label: '整改管理', icon: 'fix' }] : []),
         ],
       })
       showDock(this)
@@ -186,7 +175,7 @@ Page({
         view: 'reported', from: records.recentFrom, to: records.date, pageSize: 3,
       })
       if (!current()) return
-      const recent = result.items.map(listCell)
+      const recent = result.items.map(row => listCell(row))
       this.setData({ recent, recentError: false })
     } catch (error) {
       if (error.status === 401 || error.status === 403) throw error
@@ -195,7 +184,7 @@ Page({
     }
   },
   updateWeather() {
-    if (!this.project || this.project !== state.project || !context().canViewHome) return
+    if (!this.project || this.project !== state.project || !context().canViewHome || !context().canCreate) return
     return this.refreshWeather(true)
   },
   async refreshTasks(ctx, current) {
@@ -238,15 +227,19 @@ Page({
     if (canCreate && canUpdate && drafts > 0) {
       tasks.push({ title: '继续填写草稿', value: drafts + ' 份', icon: 'file', page: 'records', view: 'mineDraft' })
     }
-    this.setData({ tasks })
+    this.setData({ tasks: tasks.map(item => ({ ...item, n: parseInt(item.value, 10),
+      label: item.stage === 'dispatch' ? '待下发' : item.view === 'mineDraft' ? '项目草稿' : item.title })) })
   },
   async loadPhotos(files, current) {
     // 首页只保留当前项目最近三张实拍。优先展示已下载的图片，不阻塞首屏。
+    const keepProgress = this.progressAdded
+    this.progressAdded = false
     const photos = files.map(file => this.data.photos.find(photo => photo.id === file.id)).filter(Boolean)
     if (this.data.photoError) this.setData({ photoError: '' })
     if (photos.some((photo, i) => photo !== this.data.photos[i]) || photos.length !== this.data.photos.length) {
       this.setData({ photos, slide: 0 })
     }
+    if (keepProgress && photos.length) this.setData({ slide: 2, held: true })
     for (const file of files) {
       if (!current()) return
       if (photos.some(photo => photo.id === file.id)) continue
@@ -256,7 +249,7 @@ Page({
         // 图片解码失败时可能已经被移除，后续下载完成不能把坏路径重新放回去。
         const available = [...this.data.photos, { id: file.id, src }]
         const loaded = files.map(item => available.find(photo => photo.id === item.id)).filter(Boolean)
-        this.setData({ photos: loaded })
+        this.setData({ photos: loaded, ...(keepProgress && loaded.length === 1 ? { slide: 2, held: true } : {}) })
       } catch (error) {
         if (!current() || error.status === 401) return
         this.setData({ photoError: error.message })
@@ -271,6 +264,9 @@ Page({
     if (photos.length === this.data.photos.length) return
     this.setData({ photos, slide: 0, photoError: '照片已失效，请重新加载' })
   },
+  toggleTasks() { this.setData({ expanded: !this.data.expanded }) },
+  toggleMotion() { this.setData({ held: !this.data.held }) },
+  openCell(e) { this.go({ currentTarget: { dataset: { page: 'record', id: e.currentTarget.dataset.id } } }) },
   hold() {
     if (!this.data.held) this.setData({ held: true })
   },
@@ -305,12 +301,20 @@ Page({
     if (page === 'approval' && ctx.canReview) {
       return wx.switchTab({ url: url('approval'), fail: () => toast.error('审批页打开失败，请重试') })
     }
-    if (page === 'photo' && ctx.canCreate) return open('photo')
+    if (page === 'photo' && ctx.canCreate) {
+      if (view === 'progress' && !state.access.permissions.includes('project.archive.upload')) return
+      return open('photo', { entry: view === 'progress' ? 'progress' : 'record' })
+    }
     if (page === 'groups' && ctx.canCreate) {
       state.date = this.data.records.date
       return open('groups')
     }
     if (page === 'records') {
+      if (view === 'week' || view === 'recent') {
+        const records = this.data.records
+        if (!records) return
+        return open('records', { view, day: records.date, from: view === 'week' ? records.weekFrom : records.recentFrom })
+      }
       if (view === 'mineReturned' && !ctx.canUpdate) return
       if (view === 'mineDraft' && (!ctx.canCreate || !ctx.canUpdate)) return
       return open('records', { view, day: view === 'reported' ? this.data.records.date : undefined })

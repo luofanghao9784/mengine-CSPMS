@@ -1,9 +1,21 @@
 <import src="../../ui/base.wxml"/>
-<view wx:if="{{theme}}" class="ly-page">
-  <template is="siteBackdrop"/>
-  <include src="./filters.wxml"/>
-  <template wx:if="{{!scoped && counts.length}}" is="counts" data="{{counts,filter}}"/>
-  <template is="recordList" data="{{sections,theme,loading,more,error,shown,total,failed,empty:'没有匹配的记录'}}"/>
+<view wx:if="{{theme}}" class="ly-page field-page">
+  <block wx:if="{{local}}">
+    <view class="field-heading">本机暂存 · {{drafts.length}}</view>
+    <view class="field-sub">仅在本机当前账号和项目下可见，未计入项目填报。</view>
+    <view wx:for="{{drafts}}" wx:key="key" class="field-card" data-key="{{item.key}}" role="button" hover-class="pressed" bindtap="continueLocal">
+      <image class="field-icon" src="/assets/{{theme}}/{{item.icon}}.png"/>
+      <view class="grow"><view class="field-title">{{item.title}}</view><view class="field-sub">{{item.value}} · {{item.subtitle}}</view></view>
+      <view wx:if="{{item.batch}}" class="ly-link red" role="button" catchtap="removeBatch" data-batch="{{item.batch}}">删除</view><view class="ly-chev"/>
+    </view>
+    <template wx:if="{{!drafts.length}}" is="empty" data="{{title:'没有本机暂存'}}"/>
+  </block>
+  <block wx:else>
+    <view wx:if="{{acceptance}}" class="field-sub">近 30 天已生效的检验批或分项、分部及单位工程验收</view>
+    <block wx:else><include src="./filters.wxml"/></block>
+    <template wx:if="{{!scoped && counts.length}}" is="fieldFilters" data="{{counts,filter,allCount}}"/>
+    <template is="recordList" data="{{sections,theme,loading,more,error,shown,total,failed,empty:'没有匹配的记录'}}"/>
+  </block>
 </view>
 <view wx:else class="ly-page"><template is="loading"/></view>
 <ly-feedback id="feedback"/>

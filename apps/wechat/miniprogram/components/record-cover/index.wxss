@@ -1,0 +1,2 @@
+.cover { width: 60px; height: 60px; display: block; border-radius: 11px; box-sizing: border-box; }
+.fallback { padding: 13px; background: rgba(57,121,239,.10); }

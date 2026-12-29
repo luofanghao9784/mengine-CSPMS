@@ -1,3 +1,4 @@
+const { fieldSearch, searchPage, includesText } = require('../../lib/field-search')
 const { pagedList } = require('../../lib/records')
 const { readView, remember, restore } = require('../../lib/page-cache')
 const { context, state, open } = require('../../lib/session')
@@ -17,19 +18,19 @@ function noticeRow(item) {
   } else if (source.processingTime) {
     fields.push({ label: '处理时间', value: source.processingTime })
   }
-  return { id, title, status: value, tone: tone || 'amber', fields }
+  return { id, title, overdue: !!item.overdue, status: value, tone: tone || 'amber', fields }
 }
 
 Page({
   ...pagedList,
-  data: { filter: 'notices', tabIndex: 0, rows: [], loading: true },
+  ...fieldSearch,
+  data: { query: '', overdue: false, filter: 'notices', tabIndex: 0, rows: [], loading: true },
   onLoad({ stage } = {}) {
     this.project = state.project
     const ctx = context()
     const tabs = Object.keys(stages)
       .filter((code) => !ctx.contractor || code !== 'dispatch')
       .map((code) => ({ code, label: stages[code] }))
-    if (tabs.length >= 5) tabs[0].label = '全部状态'
     if (!checkAccess(this.project)) return
     const previous = readView('noticeFilter')
     const filter = stage || (previous && previous.data.filter)
@@ -42,7 +43,7 @@ Page({
   },
   showFilter(tabIndex) {
     const filter = this.data.tabs[tabIndex].code
-    this.viewKey = 'notices:' + filter
+    this.viewKey = this.filterKey(filter)
     this.page = 0
     this.setData({ filter, tabIndex })
     if (!restore(this, this.viewKey)) {
@@ -50,18 +51,41 @@ Page({
     }
   },
   switchTab(e) {
-    const index = e.detail.value
+    const index = Number(e.currentTarget.dataset.index)
     const tab = this.data.tabs[index]
     if (!tab || tab.code === this.data.filter || !this.canLoad()) return
+    clearTimeout(this.searchTimer)
     remember('noticeFilter', { filter: tab.code })
     this.showFilter(index)
     return this.retry()
   },
-  async fetchPage(page) {
-    const result = await listNotices(this.data.filter, page)
-    return { ...result, items: result.items.map(noticeRow) }
+  onUnload() {
+    clearTimeout(this.searchTimer)
+    pagedList.onUnload.call(this)
+  },
+  toggleLate() {
+    if (!this.canLoad()) return
+    this.setData({ overdue: !this.data.overdue })
+    return this.applyFilter()
+  },
+  filterKey(filter) {
+    return 'notices:' + filter + (this.data.overdue ? ':late' : '') + ':' + this.data.query.trim()
+  },
+  retry() {
+    this.viewKey = this.filterKey(this.data.filter)
+    return this.load(1)
+  },
+  fetchPage(page) {
+    const { filter, overdue, query } = this.data
+    const fetch = async number => {
+      const result = await listNotices(filter, number)
+      return { ...result, items: result.items.map(noticeRow) }
+    }
+    if (!query.trim() && !overdue) return fetch(page)
+    return searchPage(this, page, fetch, row => (!overdue || row.overdue) && includesText(row, query))
   },
   openCell(e) {
+    if (!this.canLoad() || !this.data.rows.some(row => row.id === e.currentTarget.dataset.id)) return
     open('event', { id: e.currentTarget.dataset.id })
   },
 })

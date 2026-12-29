@@ -51,6 +51,10 @@ Page({
     const ctx = context()
     if (!ctx.canViewHome || this.project !== state.project) return home()
     const { page, stage } = e.currentTarget.dataset
+    if (page === 'acceptance' && this.data.records && this.data.records.acceptance.total) {
+      const { date, recentFrom } = this.data.records
+      return open('records', { view: 'acceptance', day: date, from: recentFrom })
+    }
     if (page === 'calendar') open(page)
     if (page === 'rectifications' && ctx.canViewEvents) open(page, { stage })
   },

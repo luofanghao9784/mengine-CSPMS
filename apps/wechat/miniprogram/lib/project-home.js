@@ -32,7 +32,8 @@ function projectSummary({ constructionProgress, profile, investment, rectificati
       .map(item => ({ id: item.id, name: item.categoryName, part: item.part, major: item.isSuperDanger }))
     : []
   const elapsed = '已施工 ' + formatNumber(constructedDays) + ' 天'
-  return { progress, days, payments, events, activeHazards, elapsed }
+  return { progress, days, payments, events, activeHazards, elapsed,
+    totalDays: totalDays == null ? '' : formatNumber(totalDays), progressText: '形象进度 ' + progress[1].value }
 }
 
 // 和电脑端共用北京时间的业务日期。周一为第一天，未来日期不计入本周。
@@ -73,7 +74,8 @@ function recordSummary({ today, days }) {
   }))
   return {
     // 分析接口按业务日期升序返回近 30 天有填报的日期。
-    reported, recentFrom: days.length ? days[0].day : '',
+    reported, recentFrom: new Date(end - 29 * 86400000).toISOString().slice(0, 10),
+    weekFrom: new Date(end - weekday * 86400000).toISOString().slice(0, 10),
     bars, date: today, today: week[weekday], total: approved + submitted + returned, approved, submitted, returned,
     acceptance: {
       total: passed + failed, passed, failed,

@@ -1,0 +1,1 @@
+<image class="cover {{src ? '' : 'fallback'}}" aria-hidden="true" mode="aspectFill" src="{{src || fallback}}" binderror="failed"/>

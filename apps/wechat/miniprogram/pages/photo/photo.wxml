@@ -1,12 +1,18 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page has-foot {{review ? 'reviewing' : ''}} {{photos.length ? 'has-roll' : ''}}">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page has-foot {{review ? 'reviewing' : ''}} {{photos.length ? 'has-roll' : ''}}">
   <template is="loadState" data="{{loading,error}}"/>
-  <block wx:if="{{!loading && !error}}">
+  <block wx:if="{{organizing}}"><include src="./organize.wxml"/></block>
+  <block wx:elif="{{!loading && !error}}">
+    <view wx:if="{{recent && !photos.length}}" class="field-panel field-row resume-card">
+      <view class="grow" bindtap="resumeGroup" role="button">
+        <view class="field-title">继续上次拍摄 · {{recent.count}} 张</view><view class="field-meta">从本机暂存恢复 〉</view>
+      </view>
+      <view class="field-more" role="button" bindtap="newGroup">另拍一组</view>
+    </view>
     <view wx:if="{{!review}}" class="finder {{ready || system ? 'active' : ''}}">
       <camera wx:if="{{live && !system}}" class="lens" device-position="back" flash="auto" resolution="high"
         bindinitdone="cameraReady" binderror="fallback" bindstop="fallback" aria-label="实时取景">
-        <cover-view wx:if="{{ready}}" class="stamp">
+        <cover-view wx:if="{{ready && !hideStamp}}" class="stamp">
           <cover-view class="line" wx:for="{{lines}}" wx:key="*this">{{item}}</cover-view>
         </cover-view>
       </camera>
@@ -27,6 +33,15 @@
       </view>
       <template wx:else is="loading" data="{{label:'正在读取照片'}}"/>
     </block>
+    <view class="field-row shot-tools">
+      <text class="grow field-title">{{review ? index + 1 + ' / ' + photos.length : '本组 ' + photos.length + ' / 12'}}</text>
+      <view wx:if="{{!review && ready && canZoom}}" role="button" class="field-chip" bindtap="toggleZoom">{{zoom}}×</view>
+      <view wx:if="{{!review && ready}}" role="button" class="field-more" bindtap="toggleStamp">{{hideStamp ? '显示水印' : '隐藏预览水印'}}</view>
+      <view wx:if="{{review && !started && !inForm}}" role="button" class="field-more" bindtap="arrange">整理 / 拆分</view>
+      <view wx:if="{{!inForm && photos.length}}" role="button" class="field-more" bindtap="keepGroup">暂存本机</view>
+    </view>
+    <view wx:if="{{past && review}}" class="field-sub">非今日拍摄，请核对记录日期。成片采用拍摄当天的项目天气，缺失时留空。</view>
+    <view wx:if="{{storageWarning}}" class="field-sub red">{{storageWarning}}，离开前请确认照片已保存。</view>
     <view id="photo-error" wx:if="{{message}}">
       <template is="notice" data="{{tone:'red',title:message}}"/>
     </view>
@@ -101,8 +116,8 @@
       </view>
       <view wx:else class="review-actions">
         <button wx:if="{{!started && photos.length < 12}}" class="ly-btn outline" bindtap="continueCapture" disabled="{{busy}}">继续拍</button>
-        <button wx:else class="ly-btn outline" bindtap="dismiss" disabled="{{busy}}">取消</button>
-        <button class="ly-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || needsPurpose || !count || count > capacity}}">{{started && message ? '继续保存' : primary}}</button>
+        <button wx:else class="ly-btn outline" bindtap="dismiss" disabled="{{busy}}">{{started && !inForm ? '稍后继续' : '取消'}}</button>
+        <button class="ly-btn" bindtap="submit" loading="{{busy}}" disabled="{{busy || needsPurpose || !count || count > capacity}}">{{started && completed < count ? '继续上传 ' + completed + '/' + count : inForm ? '带入原记录' : action === 'archive' && canArchive ? '上传至项目首页' : primary}}</button>
       </view>
     </view>
   </block>

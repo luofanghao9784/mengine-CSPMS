@@ -143,7 +143,7 @@ const listQuerySchema = z
 
 const overviewQuerySchema = listQuerySchema.extend({
   groupCode: z.enum(DAILY_RECORD_GROUP_CODES).optional(),
-  view: z.enum(['reported', 'mineReturned', 'mineDraft']).optional(),
+  view: z.enum(['reported', 'mineReturned', 'mineDraft', 'mine', 'acceptance']).optional(),
   q: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().min(1).max(1000000).default(1),
 }).refine(

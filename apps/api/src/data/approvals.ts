@@ -664,6 +664,8 @@ export interface ApprovalLogItem {
   readonly id: string;
   readonly targetType: ApprovalTargetType;
   readonly typeLabel: string;
+  readonly sourceRecordId?: string;
+  readonly sourceFormId?: string;
   readonly targetSummary: string | null;
   readonly hasSummarySnapshot: boolean;
   readonly snapshot: PendingApprovalItem | NoticeSnapshot | null;
@@ -678,6 +680,7 @@ export interface ApprovalLogItem {
 }
 
 export interface ListApprovalLogsInput {
+  readonly fieldReviewerId?: string;
   readonly eventId?: string;
   readonly recordId?: string;
   readonly page: number;
@@ -690,6 +693,8 @@ export interface ListApprovalLogsResult {
 }
 
 interface ApprovalLogRow {
+  source_record_id: string | null;
+  source_form_id: string | null;
   id: string;
   target_type: ApprovalTargetType;
   decision: ApprovalDecision;
@@ -720,7 +725,7 @@ export async function listApprovalLogs(
   input: ListApprovalLogsInput,
 ): Promise<ListApprovalLogsResult> {
   const offset = (input.page - 1) * input.pageSize;
-  const params = [scope.tenantId, scope.projectId, input.eventId ?? null, input.recordId ?? null];
+  const params = [scope.tenantId, scope.projectId, input.eventId ?? null, input.recordId ?? null, input.fieldReviewerId ?? null];
   const where = `al.tenant_id = $1 AND al.project_id = $2 AND ($3::uuid IS NULL OR EXISTS (
     SELECT 1 FROM project_events e
     WHERE e.tenant_id=al.tenant_id AND e.project_id=al.project_id AND e.id=$3 AND NOT e.ledger_void
@@ -731,7 +736,8 @@ export async function listApprovalLogs(
       SELECT 1 FROM notice_contact_forms nf
       WHERE nf.id=al.target_id AND nf.tenant_id=al.tenant_id AND nf.project_id=al.project_id
         AND nf.daily_record_id=$4 AND NOT nf.ledger_void
-    )))`;
+    ))) AND ($5::uuid IS NULL OR (al.decided_by_user_id=$5
+      AND al.target_type IN ('daily_record', 'notice_contact_form')))`;
   const countResult = await db.query<{ total: number }>(
     `SELECT count(*)::int AS total
      FROM approval_logs al
@@ -740,6 +746,7 @@ export async function listApprovalLogs(
   );
   const result = await db.query<ApprovalLogRow>(
     `SELECT al.id, al.target_type, al.decision, al.reason, al.decided_by_user_id,
+            COALESCE(d.id, f.daily_record_id) AS source_record_id, f.id AS source_form_id,
             u.display_name AS decided_by_name, al.decided_at, al.batch_id,
             d.group_code AS daily_group_code, d.sub_type AS daily_sub_type,
             d.summary AS daily_summary, al.summary_snapshot, al.content_snapshot,
@@ -781,7 +788,7 @@ export async function listApprovalLogs(
       AND f.id = al.target_id
      WHERE ${where}
      ORDER BY al.decided_at DESC, al.id DESC
-     LIMIT $5 OFFSET $6`,
+     LIMIT $6 OFFSET $7`,
     [...params, input.pageSize, offset],
   );
 
@@ -825,6 +832,10 @@ export async function listApprovalLogs(
         id: row.id,
         targetType: row.target_type,
         typeLabel,
+        ...(input.fieldReviewerId && row.source_record_id ? {
+          sourceRecordId: row.source_record_id,
+          ...(row.source_form_id ? { sourceFormId: row.source_form_id } : {}),
+        } : {}),
         targetSummary: deleted ? null : row.summary_snapshot ?? targetSummary,
         hasSummarySnapshot: row.summary_snapshot !== null,
         snapshot: row.content_snapshot,

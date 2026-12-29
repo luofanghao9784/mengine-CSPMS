@@ -51,8 +51,7 @@
     </view>
   </view>
 </template>
-<view class="ly-page has-foot editor">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page has-foot editor">
   <template wx:if="{{loading || !kind}}" is="loadState" data="{{loading,error}}"/>
   <block wx:else>
     <view class="ly-sub">{{groupLabel}} · {{project}}</view>

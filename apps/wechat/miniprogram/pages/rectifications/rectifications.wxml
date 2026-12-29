@@ -1,17 +1,23 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page">
-  <template is="siteBackdrop"/>
-  <view class="ly-toolbar">
-    <text wx:if="{{project}}" class="grow notice-project">{{project}}</text>
-    <ly-select wx:if="{{tabs.length}}" class="{{contractor ? 'block-filter' : ''}}" label="整改状态"
-      items="{{tabs}}" range-key="label" selected="{{tabIndex}}" segmented
-      display="{{tabs[tabIndex].label}}" bind:change="switchTab"/>
+<view class="ly-page field-page">
+  <view class="field-heading">
+    <view class="grow field-title">{{project}}</view>
+    <view class="field-chip {{overdue ? 'late' : ''}}" role="button" aria-pressed="{{overdue}}" bindtap="toggleLate">{{overdue ? '✓ ' : ''}}仅逾期</view>
   </view>
+  <view class="ly-search">
+    <image src="/assets/{{theme}}/line-search.png"/>
+    <input value="{{query}}" placeholder="搜索事由、单位或期限" maxlength="100" bindinput="search" confirm-type="search"/>
+    <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
+  </view>
+  <scroll-view scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
+    <view wx:for="{{tabs}}" wx:key="code" class="field-chip {{filter === item.code ? 'active' : ''}}" role="button" data-index="{{index}}" bindtap="switchTab">{{item.label}}</view>
+  </scroll-view>
+  <view class="field-heading">{{contractor ? '本单位收件' : '整改通知单'}}<view class="field-meta">{{loading ? '更新中…' : '共 ' + total + ' 项'}}</view></view>
   <view class="ly-cells ly-pad notice-card" wx:for="{{rows}}" wx:key="id" wx:for-item="notice"
     role="button" data-id="{{notice.id}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
     <view class="ly-heading">
       <text class="grow notice-title">{{notice.title}}</text>
-      <text class="notice-status {{notice.tone}}">{{notice.status}}</text>
+      <text class="field-tag {{notice.tone}}">{{notice.status}}</text>
       <view class="ly-chev" aria-hidden="true"/>
     </view>
     <view class="ly-kv" wx:for="{{notice.fields}}" wx:key="label">

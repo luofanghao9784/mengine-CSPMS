@@ -1,13 +1,18 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page {{action ? 'has-foot' : ''}}">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page {{action ? 'has-foot' : ''}}">
   <template is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
   <block wx:if="{{!loading && !error}}">
+    <view class="field-panel field-stats">
+      <view wx:for="{{steps}}" wx:key="*this" class="field-stat">
+        <view class="field-meta">{{index < stage || stage === 3 ? '已完成' : index === stage ? '当前' : '待办理'}}</view>
+        <text class="field-tag {{index < stage || stage === 3 ? 'green' : index === stage ? 'amber' : ''}}">{{item}}</text>
+      </view>
+    </view>
     <view class="ly-cells ly-pad">
       <view class="ly-heading">
         <text class="grow" user-select="{{true}}">{{title}}</text>
-        <text class="detail-status {{tone}}">{{status}}</text>
+        <text class="field-tag {{tone}}">{{status}}</text>
       </view>
       <view class="ly-kv"><text>所属项目</text><text>{{project}}</text></view>
       <view class="ly-kv" wx:for="{{fields}}" wx:key="label">

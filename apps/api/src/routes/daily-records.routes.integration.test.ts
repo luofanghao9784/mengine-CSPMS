@@ -543,6 +543,13 @@ describe('F-37 每日记录接口', () => {
         expect((await post(tokens.chief, 'approvals/approve', {
           targetType: 'daily_record', ids: [record.id], expectedStatus: 'submitted',
         })).statusCode).toBe(200);
+        const acceptance = () => handle.app.inject({
+          method: 'GET', url: recordsPath(pid) + '/overview?view=acceptance&from=2026-03-01&to=2026-03-01',
+          headers: auth(tokens.inspector),
+        });
+        expect((await acceptance()).json()).toMatchObject({
+          total: 1, items: [{ id: record.id, acceptanceResult: 'pass', coverId: null }],
+        });
         const event = async () => (await db.query<{ id: string; content: string; ledger_void: boolean }>(
           'SELECT id, content, ledger_void FROM project_events WHERE project_id=$1 AND source_record_id=$2',
           [pid, record.id],
@@ -566,6 +573,7 @@ describe('F-37 每日记录接口', () => {
           expect(result.statusCode).toBe(200);
           expect(result.json().generated).toBe(2);
           expect(await event()).toEqual({ id: original.id, content: '测试-新要求', ledger_void: voiding });
+          expect((await acceptance()).json().total).toBe(voiding ? 0 : 1);
         }
       });
     });
@@ -1507,6 +1515,14 @@ describe('F-37 每日记录接口', () => {
         });
         expect((await pcList(tokens.inspector)).json()).toMatchObject({ total: 0, items: [] });
         expect((await pcList(tokens.chief)).json()).toMatchObject({ total: 1, items: [{ id: submitted.id }] });
+        const mine = await overview(tokens.prof, '&view=mine&status=submitted');
+        expect(mine.json()).toMatchObject({
+          total: 1, byStatus: { submitted: 1 },
+          items: [{ id: submitted.id, createdByMe: true, createdByName: expect.any(String), createdAt: expect.any(String) }],
+        });
+        expect((await overview(tokens.chief, '&view=mine')).json().byStatus).toEqual({});
+        expect((await overview(tokens.inspector, '&view=mine')).json().byStatus).toEqual({ draft: 1 });
+        expect((await overview(tokens.extContractor, '&view=mine')).statusCode).toBe(403);
         const other = await overview(tokens.prof);
         expect(other.json().byStatus).toEqual({ submitted: 1 });
         expect(other.json().byDate).toEqual({ [day]: 1 });

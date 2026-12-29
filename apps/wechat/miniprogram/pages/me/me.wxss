@@ -1,1 +1,5 @@
-/* 我的页面复用岚云 CellGroup 和 Button。 */
+.profile { padding: 16px; gap: 12px; position: relative; isolation: isolate; background: linear-gradient(115deg,var(--ly-blue-soft),var(--ly-paper)); }
+.profile-bg { position: absolute; z-index: -1; right: 0; top: 0; width: 48%; height: 100%; opacity: .25; mask-image: linear-gradient(to right,transparent,black); }
+.avatar { width: 60px; height: 60px; border-radius: 50%; padding: 11px; background: var(--ly-surface); }
+.name { flex-wrap: wrap; font-size: 21px; font-weight: 650; overflow-wrap: anywhere; }
+.profile .field-sub { margin-top: 4px; }

@@ -700,6 +700,10 @@ describe('F-39 总监审批', () => {
         const weeklyLogs = (await logsOf(ctx.db, ctx.fixture.tenantA.tenantId, projectId))
           .filter((log) => log.batch_id === weeklyApproved.body.batchId);
         expect(weeklyLogs).toHaveLength(2);
+        const fieldLogs = await logsViaApi(ctx.handle, ctx.tokens.chief, projectId, 'view=myField');
+        expect(fieldLogs.total).toBe(3);
+        expect(fieldLogs.items.map((item) => ('sourceRecordId' in item ? item.sourceRecordId : null)).sort())
+          .toEqual([...ids].sort());
         expect(weeklyLogs.every((log) => log.target_type === 'weekly_report')).toBe(true);
       });
     });

@@ -44,3 +44,5 @@
   margin-top: var(--ly-space-1);
   border: 0;
 }
+
+.field-chip.late { color: var(--ly-red); background: var(--ly-red-soft); }

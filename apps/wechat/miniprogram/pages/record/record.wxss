@@ -91,3 +91,8 @@
   background: var(--ly-surface);
   box-shadow: 0 -0.5px 0 var(--ly-sep);
 }
+
+.record-header { padding: 16px; background: linear-gradient(125deg,var(--ly-blue-soft),transparent),var(--ly-surface); }
+.record-name { font-weight: 650; font-size: 19px; line-height: 27px; }
+.record-header .field-sub { margin-top: 7px; }
+.field-page .ly-foot .ly-btn { border-radius: 13px; }

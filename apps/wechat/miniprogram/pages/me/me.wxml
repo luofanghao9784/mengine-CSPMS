@@ -1,6 +1,47 @@
 <import src="../../ui/base.wxml"/>
-<view wx:if="{{theme}}" class="ly-page has-dock">
-  <template is="siteBackdrop"/>
+<view wx:if="{{theme}}" class="ly-page field-page has-dock">
+  <view class="field-panel">
+    <view class="profile field-row" data-mode="profile" bindtap="go" role="button" hover-class="pressed">
+      <image src="/assets/dashboard/weather/clear.jpg" class="profile-bg" mode="aspectFill"/>
+      <image class="avatar" src="/assets/{{theme}}/user.png"/>
+      <view class="grow">
+        <view class="field-row name">{{me.user}}<text wx:if="{{me.title}}" class="field-tag">{{me.title}}</text></view>
+        <view class="field-sub">{{me.phone}}</view>
+        <view class="field-sub">{{me.unit}}</view>
+      </view>
+      <view class="ly-chev"/>
+    </view>
+    <view class="ly-cell" bindtap="go" role="button" data-mode="projects" hover-class="pressed">
+      <image class="ly-glyph" src="/assets/{{theme}}/building.png"/>
+      <view class="ly-cell__main"><view class="grow field-title">{{project}}</view><text class="field-more">切换项目</text><view class="ly-chev"/></view>
+    </view>
+  </view>
+  <view class="field-heading">我的记录<view class="field-more" role="button" data-page="records" data-view="mine" bindtap="visit">查看全部 〉</view></view>
+  <view class="field-panel field-stats">
+    <view wx:if="{{canCreate || canUpdate}}" class="field-stat" role="button" data-page="records" data-view="local" bindtap="visit"><view class="field-num blue">{{local}}</view><view class="field-sub">本机暂存</view></view>
+    <view class="field-stat" role="button" data-page="records" data-view="mineDraft" bindtap="visit"><view class="field-num">{{mine ? mine.draft || 0 : '—'}}</view><view class="field-sub">项目草稿</view></view>
+    <view class="field-stat" role="button" data-page="records" data-view="minePending" bindtap="visit"><view class="field-num">{{mine ? mine.submitted || 0 : '—'}}</view><view class="field-sub">待审批</view></view>
+    <view class="field-stat" role="button" data-page="records" data-view="mineReturned" bindtap="visit"><view class="field-num {{mine.returned ? 'red' : ''}}">{{mine ? mine.returned || 0 : '—'}}</view><view class="field-sub">退回修改</view></view>
+  </view>
+  <view wx:if="{{statsUnavailable}}" class="field-meta" role="button" bindtap="onShow">部分统计暂不可用，点此刷新</view>
+  <block wx:if="{{canReview || canViewEvents || contractor || canViewHome}}">
+    <view class="field-heading">项目工作</view>
+    <view class="ly-cells">
+      <view wx:if="{{canReview}}" class="ly-cell" hover-class="pressed" role="button" data-page="approval" bindtap="visit">
+        <image class="ly-glyph" src="/assets/{{theme}}/check.png"/>
+        <view class="ly-cell__main"><view class="grow ly-cell__title">审批中心</view><text wx:if="{{pending !== null}}" class="field-tag">{{pending}} 项待审批</text><view class="ly-chev"/></view>
+      </view>
+      <view wx:if="{{canViewEvents || contractor}}" class="ly-cell" hover-class="pressed" role="button" data-page="rectifications" bindtap="visit">
+        <image class="ly-glyph" src="/assets/{{theme}}/guard.png"/>
+        <view class="ly-cell__main"><view class="grow ly-cell__title">整改管理</view><text class="field-sub">{{tasks}}</text><view class="ly-chev"/></view>
+      </view>
+      <view wx:if="{{canViewHome}}" class="ly-cell" hover-class="pressed" role="button" data-page="overview" bindtap="visit">
+        <image class="ly-glyph" src="/assets/{{theme}}/building.png"/>
+        <view class="ly-cell__main"><view class="grow ly-cell__title">工程概况</view><text class="field-sub">{{progress}}</text><view class="ly-chev"/></view>
+      </view>
+    </view>
+  </block>
+  <view class="field-heading">账号设置</view>
   <include src="../account/menu.wxml"/>
   <button class="ly-btn danger-text" disabled="{{busy}}" bindtap="logout">退出登录</button>
 </view>

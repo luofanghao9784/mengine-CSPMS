@@ -152,7 +152,7 @@ const listActions = {
       this.rememberFilters()
       this.setData({
         ...context(), loading: true, failed: false, error: '', sections: [], more: false, total: null,
-        ...(!keepCounts ? { counts: loadingCounts } : {}),
+        ...(!keepCounts ? { counts: loadingCounts, allCount: '—' } : {}),
       })
     } else if (append || this.data.error) {
       this.setData({ loading: append, failed: false, error: '' })
@@ -171,7 +171,9 @@ const listActions = {
         label: labels[key], n: result.byStatus[key] || 0, red: key === 'returned',
       }))
       display(this, this.listKey, {
-        ...this.filters(), counts, hasVoided: result.byStatus.voided > 0,
+        ...this.filters(), counts,
+        allCount: counts.reduce((n, item) => item.label === labels.voided ? n : n + item.n, 0),
+        hasVoided: result.byStatus.voided > 0,
         sections: this.buildSections(this.rows),
         more: result.more, shown: this.rows.length, failed: false,
         total: result.total,

@@ -269,12 +269,14 @@ export async function listDailyRecords(
 
 type OverviewFilter = Omit<ListDailyRecordsFilter, 'groupCode' | 'view'> & {
   readonly groupCode?: string;
-  readonly view?: 'reported' | 'mineReturned' | 'mineDraft';
+  readonly view?: 'reported' | 'mineReturned' | 'mineDraft' | 'mine' | 'acceptance';
   readonly q?: string;
 };
 
 interface DailyRecordOverview {
-  items: Pick<DailyRecordRecord, 'id' | 'groupCode' | 'subType' | 'recordDate' | 'status' | 'summary' | 'createdByMe'>[];
+  items: Array<Pick<DailyRecordRecord,
+    'id' | 'groupCode' | 'subType' | 'recordDate' | 'status' | 'summary' | 'createdByMe' | 'createdAt' | 'createdByName'
+  > & { coverId: string | null; acceptanceResult: string | null }>;
   total: number;
   byDate: Record<string, number>;
   byStatus: Partial<Record<DailyRecordStatus, number>>;
@@ -298,6 +300,12 @@ export async function dailyRecordOverview(
   ];
   // 状态栏需要显示已作废数量，默认列表和日历仍只统计未作废的记录。
   if (filter.view === 'reported') conditions.push("d.status NOT IN ('draft', 'voided')");
+  if (filter.view === 'acceptance') {
+    // 与首页质量验收分母一致，排除报验、未决定和已作废记录。
+    conditions.push("d.group_code = 'acceptance' AND d.sub_type IN ('inspection_lot', 'division', 'unit')",
+      "d.status = 'approved' AND d.content->>'result' IN ('pass', 'fail')");
+  }
+  if (filter.view === 'mine') conditions.push('d.created_by_user_id = $3');
   if (filter.view === 'mineDraft') conditions.push("d.status = 'draft'");
   if (filter.view === 'mineReturned') conditions.push("d.status = 'returned' AND d.created_by_user_id = $3");
   if (filter.groupCode !== undefined) {
@@ -348,9 +356,17 @@ export async function dailyRecordOverview(
        COALESCE((SELECT jsonb_object_agg(status, n) FROM statuses), '{}') AS "byStatus",
        COALESCE((SELECT jsonb_agg(jsonb_build_object(
          'id', p.id, 'groupCode', p.group_code, 'subType', p.sub_type, 'recordDate', p.record_date,
+         'createdAt', p.created_at, 'createdByName', u.display_name,
+         'acceptanceResult', CASE WHEN p.group_code='acceptance' AND p.status='approved'
+           AND p.sub_type IN ('inspection_lot', 'division', 'unit') THEN d.content->>'result' END,
+         'coverId', (SELECT a.id FROM record_attachments a
+           WHERE a.tenant_id=$1 AND a.project_id=$2 AND a.daily_record_id=p.id
+             AND a.slot='record_image' AND a.claimed_at IS NOT NULL AND a.payment_inactive IS NULL
+           ORDER BY a.created_at, a.id LIMIT 1),
          'status', p.status, 'summary', d.summary, 'createdByMe', p.created_by_user_id = $3
        ) ORDER BY p.record_date DESC, p.created_at DESC, p.id DESC)
-       FROM page p JOIN daily_records d ON d.id = p.id AND d.tenant_id = $1 AND d.project_id = $2), '[]') AS items
+       FROM page p JOIN daily_records d ON d.id = p.id AND d.tenant_id = $1 AND d.project_id = $2
+       JOIN users u ON u.id = p.created_by_user_id), '[]') AS items
      FROM matching`,
     params,
   );

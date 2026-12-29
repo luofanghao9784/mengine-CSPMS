@@ -1,11 +1,10 @@
 <import src="./rows.wxml"/>
 <import src="../../ui/base.wxml"/>
-<view wx:if="{{theme}}" class="ly-page">
-  <template is="siteBackdrop"/>
+<view wx:if="{{theme}}" class="ly-page field-page">
   <view class="ly-search"><image src="/assets/{{theme}}/line-search.png"/><input placeholder="搜索分组或记录类型" aria-label="搜索分组或记录类型" value="{{query}}" bindinput="search" confirm-type="search"/>
     <view wx:if="{{query}}" class="ly-link" role="button" hover-class="pressed" hover-stay-time="80" bindtap="reset">清除</view></view>
   <template wx:if="{{groups.length}}" is="groupRows" data="{{title:'选择分组',meta:groups.length + ' 组',groups,theme}}"/>
   <template wx:else is="empty" data="{{title:'没有匹配的分组或类型'}}"/>
 </view>
-<view wx:else class="ly-page"><template is="loading"/></view>
+<view wx:else class="ly-page field-page"><template is="loading"/></view>
 <ly-feedback id="feedback"/>

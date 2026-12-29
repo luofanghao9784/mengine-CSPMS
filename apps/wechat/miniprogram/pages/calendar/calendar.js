@@ -1,6 +1,8 @@
 const { context, state, guard, home } = require('../../lib/session')
 const { formatDate } = require('../../lib/catalog')
-const { overview, pagedList, recordCell, listActions } = require('../../lib/records')
+const { draftsForProject, continueLocal } = require('../../lib/field-drafts')
+const { listCell } = require('../records/list')
+const { overview, pagedList, listActions } = require('../../lib/records')
 const { readView, remember, restore } = require('../../lib/page-cache')
 
 function monthCells(year, month, last, byDate = {}) {
@@ -15,6 +17,7 @@ function monthCells(year, month, last, byDate = {}) {
 
 Page({
   ...pagedList,
+  continueLocal,
   openCell: listActions.openCell,
   data: { rows: [] },
   onLoad() {
@@ -43,6 +46,7 @@ Page({
   },
   month(value) {
     if (this.project !== state.project || !guard()) return
+    this.setData({ drafts: draftsForProject() })
     remember('calendar', { month: value, date: this.selectedDate })
     const date = this.selectedDate.slice(0, 7) === value ? this.selectedDate : ''
     return Promise.all([this.loadMonth(value), this.showDay(date)])
@@ -53,6 +57,11 @@ Page({
     // 月份标记和当天列表独立更新，选日不会中断整月统计。
     const seq = this.monthSequence = (this.monthSequence || 0) + 1
     const current = () => seq === this.monthSequence && this.project === state.project
+    const localDays = {}
+    for (const row of this.data.drafts) {
+      if (row.date) localDays[row.date] = true
+    }
+    this.setData({ localDays })
     const key = 'month:' + value
     if (this.data.month !== value) {
       const cached = readView(key)
@@ -78,6 +87,7 @@ Page({
     }
   },
   showDay(date) {
+    this.setData({ localRows: this.data.drafts.filter(row => date && row.date === date) })
     const key = date ? 'calendar-day:' + date : ''
     if (this.viewKey !== key) {
       this.viewKey = key
@@ -102,7 +112,8 @@ Page({
   async fetchPage(page) {
     const { date } = this.data
     const result = await overview({ from: date, to: date, page, pageSize: 20 })
-    return { ...result, items: result.items.map(recordCell) }
+    const ids = new Set(this.data.localRows.map(row => row.recordId).filter(Boolean))
+    return { ...result, items: result.items.map(row => listCell(row, ids)) }
   },
   switchMonth(e) {
     const [year, month] = this.data.month.split('-').map(Number)
