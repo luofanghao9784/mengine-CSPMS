@@ -32,7 +32,6 @@ import {
 } from "@/components/ui/dialog"
 
 import { PublicationDialog } from "./archive-publication"
-import { PreviewCache } from "./preview-cache"
 import { archiveDisplayName, defaultArchiveApi } from "./archive-api"
 import { ArchiveUploadDialog, findFolderPath, leafFolderOptions } from "./archive-upload-dialog"
 import type { ArchiveApi, ArchiveFileItem, ArchiveFolderNode } from "./types"
@@ -473,7 +472,6 @@ export function ArchivePage({ projectId, permissions, api = defaultArchiveApi }:
                 <Toolbar className="page-toolbar"
                   actions={<>
                     <PageHelp>按目录归档项目资料，公开方式决定可见范围。</PageHelp>
-                    {canBatchDownload && permissions.has("project.approval.decide") && <PreviewCache key={projectId} projectId={projectId} />}
                     {canUpload ? (
                       <PrimaryButton
                         variant="primary"

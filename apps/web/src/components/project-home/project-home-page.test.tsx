@@ -91,6 +91,7 @@ function makeHome(overrides: Partial<ProjectHomeData> = {}): ProjectHomeData {
       latest: {
         id: "w1",
         recordDate: "2026-03-01",
+        attributions: ["测试-天气数据来源"],
         weather: "晴",
         windPower: 3,
         maximumTemperature: "25.0",
@@ -99,6 +100,7 @@ function makeHome(overrides: Partial<ProjectHomeData> = {}): ProjectHomeData {
       today: {
         id: "w1",
         recordDate: "2026-03-01",
+        attributions: ["测试-天气数据来源"],
         weather: "晴",
         windPower: 3,
         maximumTemperature: "25.0",
@@ -213,6 +215,8 @@ describe("ProjectHomePage", () => {
     ).toEqual(["工程进度对比", "天气", "危大工程管理", "现场进度照片", "投资支付分析", "监理日常工作", "项目信息"])
 
     const weather = sectionOf("天气")
+    expect(within(weather).queryByText("和风天气")).not.toBeInTheDocument()
+    expect(within(weather).queryByRole("link")).not.toBeInTheDocument()
     expect(within(weather).getByText("2026-03-01")).toBeInTheDocument()
     expect(within(weather).getByText("25")).toBeInTheDocument()
     expect(within(weather).getByText("18")).toBeInTheDocument()
