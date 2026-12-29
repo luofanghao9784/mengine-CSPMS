@@ -1,6 +1,5 @@
 <import src="../../ui/base.wxml"/>
 <view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
-  <view wx:if="{{project}}" class="field-title">{{project}}</view>
   <view class="field-row" role="tablist">
     <view class="field-tab {{!handled ? 'active' : ''}}" role="tab" aria-selected="{{!handled}}" data-mode="pending" bindtap="switchTab">{{canDecide ? '待我审批' : '待审批'}} {{pendingTotal === 0 ? 0 : pendingTotal || '—'}}</view>
     <view class="field-tab {{handled ? 'active' : ''}}" role="tab" aria-selected="{{handled}}" data-mode="handled" bindtap="switchTab">我已处理</view>

@@ -480,7 +480,7 @@ describe('微信现场工作区', () => {
     }
   });
 
-  it.each([true, false])('每日记录只读展示项目，旧入口不可用，记录查看权限=%s', async allowed => {
+  it.each([true, false])('每日记录隐藏项目名，旧入口不可用，记录查看权限=%s', async allowed => {
     const { state, page, session, wx } = projectScene();
     if (!allowed) state.access.permissions = [];
     session.bootstrap = vi.fn().mockResolvedValue(true);
@@ -494,7 +494,9 @@ describe('微信现场工作区', () => {
     expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual([allowed ? '/pages/calendar/calendar' : '/pages/account/account']);
     const template = readFileSync(path.join(root, 'pages/index/index.wxml'), 'utf8');
     expect(template).not.toMatch(/切换项目|data-mode="projects"/);
-    expect(template).toContain('<view class="project-name grow">{{project}}</view>');
+    expect(template).not.toMatch(/{{\s*project\s*}}/);
+    expect(template).toContain('data-page="calendar" bindtap="go">记录日历 〉</view>');
+    expect(template).toContain('wx:if="{{total !== null}}" class="field-meta">共 {{total}} 份</text>');
   });
 
   it.each(['index', 'approval', 'edit', 'record'])('从 %s 直接打开项目选择或触发切换，不读取列表也不换项目', async name => {
@@ -844,6 +846,10 @@ describe('微信现场工作区', () => {
     });
     const approval = page('approval');
     await approval.onShow();
+    expect(approval.data.project).toBe(state.project.name);
+    const template = readFileSync(path.join(root, 'pages/approval/approval.wxml'), 'utf8');
+    expect(template).not.toMatch(/{{\s*project\s*}}/);
+    expect(template).toMatch(/class="ly-page field-page [^"]*">\s*<view class="field-row" role="tablist">/);
     expect(approval.data.rows.map(item => item.id)).toEqual(['records-test-a', 'forms-test-doc1', 'forms-test-doc2']);
     approval.switchQueue(event({ queue: 'voids' }));
     expect(approval.data.queue).toBe('all');

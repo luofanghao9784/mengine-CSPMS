@@ -1,11 +1,6 @@
 .site-cover {
   opacity: 0.14;
 }
-.approval-project {
-  font-size: 15px;
-  color: var(--ly-ink-2);
-  overflow-wrap: anywhere;
-}
 .ly-seg .ly-count-badge {
   min-width: 16px;
   padding: 0 var(--ly-space-1);
