@@ -3,7 +3,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import App from "./App"
 import { mountHints } from "./components/ui/hints"
-import { MOTION_DURATION_MS, MOTION_EASING } from "./components/motion/tokens"
+import { MOTION_DURATION_MS, MOTION_EASING, MOTION_STAGGER_MS } from "./components/motion/tokens"
 import { isDevGalleryRoute } from "./lib/dev-gallery-route"
 import "./index.css"
 
@@ -16,6 +16,8 @@ if (!rootElement) {
 document.documentElement.style.setProperty("--ly-duration", `${MOTION_DURATION_MS.fast}ms`)
 document.documentElement.style.setProperty("--ly-ease", MOTION_EASING)
 document.documentElement.style.setProperty("--cspms-normal", `${MOTION_DURATION_MS.normal}ms`)
+document.documentElement.style.setProperty("--cspms-slow", `${MOTION_DURATION_MS.slow}ms`)
+document.documentElement.style.setProperty("--cspms-stagger", `${MOTION_STAGGER_MS}ms`)
 const unmountHints = mountHints(document)
 if (import.meta.hot) import.meta.hot.dispose(unmountHints)
 const root = createRoot(rootElement)

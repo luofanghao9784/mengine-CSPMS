@@ -102,6 +102,49 @@ svg.lucide { stroke-width: 1.6; }
 [data-slot="tabs-list"][data-variant="line"] [aria-selected="true"] { color: var(--ly-blue-text); }
 [data-slot="tabs-list"][data-variant="line"] [aria-selected="true"]::after { background: var(--ly-blue); }
 
+/* 工作台与业务页沿用相同的标题、留白和层次。空状态不与业务标题争夺注意力。 */
+@media screen {
+  .shell-main .ly-panel__head {
+    padding: var(--ly-space-3) var(--ly-space-4) var(--ly-space-1);
+    flex-wrap: wrap;
+  }
+  @media (max-width: 520px) {
+    .shell-main .ly-panel__head { padding-inline: var(--ly-space-3); }
+  }
+  .shell-main .ly-panel__head h3 {
+    font-size: var(--text-base);
+    line-height: var(--text-base--line-height);
+    text-wrap: balance;
+    min-width: min(100%, 6em);
+    overflow-wrap: anywhere;
+  }
+  .shell-main .ly-empty h3 {
+    color: var(--ly-ink-2);
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+    font-weight: 500;
+  }
+  .shell-main :is(.ly-panel, .ly-stat, [data-slot="card"], .overview-card:where(:not(:focus-within)), .overview-filters) {
+    box-shadow: var(--ly-shadow-tile);
+  }
+  .shell-main .ly-stat__value {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.02em;
+  }
+  .shell-main .ly-stat__label, .shell-main .ly-kv dt {
+    color: var(--ly-ink-2);
+    font-size: var(--text-sm);
+  }
+  .ly-panel__body .ly-kv dd { font-weight: 600; }
+  .shell-main .ly-page[data-scene] .ly-list {
+    --ly-zebra: color-mix(in srgb, var(--ly-ink) 3%, var(--ly-surface));
+  }
+  .shell-main :is(button.ly-stat, .ly-todo__row, .ly-list__row[data-clickable="true"]):focus-visible {
+    outline: 2px solid var(--ly-theme-accent);
+    outline-offset: -2px;
+  }
+}
+
 /* 同一套列表适配每日记录的固定列与标准列表。 */
 [data-slot="table"] {
   font-size: 13px;
@@ -169,12 +212,21 @@ td[data-slot="table-cell"] {
   color: var(--ly-ink-2);
 }
 .cspms-data [role="columnheader"][aria-sort] { color: var(--ly-blue-text); }
-.cspms-data > [role="row"]:first-child {
+.shell-main .ly-list > .ly-list__head, .cspms-data > [role="row"]:first-child {
   min-height: var(--ly-control-lg);
   height: auto;
   padding-block: var(--ly-space-1);
   background: var(--ly-paper);
   border-radius: var(--ly-radius-sm);
+}
+/* 岚云列表、业务表格与固定列共用同一层底色。 */
+@media screen {
+  .shell-main .ly-list > .ly-list__head, [data-slot="table-head"], .cspms-data > [role="row"]:first-child {
+    color: var(--ly-ink-2);
+    background-color: color-mix(in srgb, var(--ly-blue) 5%, var(--ly-paper));
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
 }
 .cspms-data [data-slot="table-row"]:is(:focus-within, :has(.action-trigger[aria-expanded="true"])):not([aria-selected="true"]) {
   background-color: color-mix(in srgb, var(--ly-blue-soft) 62%, var(--ly-surface));
@@ -317,6 +369,34 @@ td[data-slot="table-cell"] {
 /* 原生外壳负责布局和配色，折叠和抽屉共用同一组导航。 */
 .cspms-shell { height: 100dvh; min-width: 0; }
 .cspms-shell:has([data-slot="shell-sidebar"][data-collapsed="true"]) { --ly-sidebar: 64px; }
+[data-slot="shell-nav"] .ly-nav-group > span {
+  color: color-mix(in srgb, var(--ly-on-dark) 64%, transparent);
+  padding-bottom: var(--ly-space-2);
+}
+[data-slot="shell-nav"] .ly-nav-item {
+  height: var(--ly-control-lg);
+  gap: var(--ly-space-3);
+}
+/* 用同一块底板承接前后两个选中项，链接和焦点框保持原位。 */
+[data-slot="shell-nav"] { isolation: isolate; }
+[data-slot="shell-nav"] .ly-nav-item[aria-current="page"] {
+  background: transparent;
+  box-shadow: none;
+}
+[data-slot="shell-nav-indicator"] {
+  z-index: -1;
+  border-radius: var(--ly-radius-sm);
+  box-shadow: inset var(--ly-space-1) 0 var(--ly-theme-highlight);
+  background-color: color-mix(in srgb, var(--ly-blue) 32%, transparent);
+  background-image: linear-gradient(105deg, var(--ly-blue-ring), transparent);
+}
+[data-slot="shell-nav"] .ly-nav-item[aria-current="page"] svg { color: var(--ly-on-dark); }
+[data-slot="shell-nav"] .ly-nav-item:focus-visible { outline-color: var(--ly-theme-highlight); }
+@media (forced-colors: active) {
+  [data-slot="shell-nav"] .ly-nav-item[aria-current="page"] { outline: 2px solid Highlight; }
+}
+.shell-pages .ly-tab[aria-selected="true"] { color: var(--ly-blue-text); }
+
 [data-slot="shell-sidebar"] { position: relative; min-height: 0; }
 [data-slot="shell-sidebar-header"] { width: 100%; min-width: 0; }
 [data-slot="shell-drawer"] { --ly-sidebar: 100%; }
@@ -410,6 +490,7 @@ td[data-slot="table-cell"] {
   :is(.page-toolbar, .record-toolbar) > div { flex-shrink: 1; }
   .page-toolbar > div > .flex { flex-wrap: wrap; }
 }
+[data-slot="list-page-filters"] > .flex-col > .page-toolbar { align-self: stretch; }
 [data-slot="list-page-filters"] { min-width: 0; container: filters / inline-size; }
 [data-slot="list-page-filters"] > :is(form, div).bg-card {
   padding: 0;
@@ -1214,6 +1295,100 @@ body:has([data-xm-docked]:not([hidden])[data-detached="false"]) .shell-page:has(
   border-color: var(--ly-theme-accent);
 }
 
+.login-form .ly-stack:has(> .ly-input-wrap:focus-within) > [data-slot="label"],
+.ly-input-wrap:focus-within > span:first-child > svg,
+.ly-search:focus-within > svg,
+.cspms-form-cell .ly-row:focus-within:not(:has([aria-invalid="true"])) > .ly-row__label {
+  color: var(--ly-blue-text);
+}
+
+.login-form .ly-stack:has(> .ly-input-wrap[data-invalid="true"]) > [data-slot="label"],
+.ly-input-wrap[data-invalid="true"] > span:first-child > svg {
+  color: var(--ly-red);
+}
+
+/* 统计面板的短选项等宽，选中背景独立移动，数字和按钮始终留在原位。 */
+.ly-seg button:is([aria-pressed="true"], [aria-selected="true"]),
+.view-segments button[aria-pressed="true"] { color: var(--ly-blue-text); }
+@media screen and (forced-colors: none) {
+  .ly-panel__head .ly-seg[data-size="sm"]:has(> [aria-pressed="true"]):not(:has(> :nth-child(4))) {
+    --step-gap: calc(var(--ly-space-1) / 2);
+    position: relative;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: var(--step-gap);
+    isolation: isolate;
+
+    & > button {
+      justify-content: center;
+      font-weight: 600;
+    }
+    & > button[aria-pressed="true"] { background: transparent; box-shadow: none; }
+    &::before {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      grid-area: 1 / 1 / 2 / 2;
+      z-index: -1;
+      border-radius: var(--ly-radius-pill);
+      background: var(--ly-surface);
+      box-shadow: var(--ly-shadow-control);
+      translate: calc(var(--step, 0) * (100% + var(--step-gap))) 0;
+      transition-property: none;
+    }
+    &:has(> :nth-child(2)[aria-pressed="true"]) { --step: 1; }
+    &:has(> :nth-child(3)[aria-pressed="true"]) { --step: 2; }
+    @media (prefers-reduced-motion: no-preference) {
+      &::before { transition: translate var(--cspms-normal) var(--ly-ease); }
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .shell-main button.ly-stat:enabled:hover,
+  .shell-main .overview-card:has(a:hover, button:hover) { box-shadow: var(--ly-shadow-raise); }
+  .ly-todo__row:enabled:hover .ly-todo__chev { color: var(--ly-blue-text); }
+  .shell-main .ly-list__row:hover:not([aria-selected="true"]),
+  [data-slot="table-body"] > tr:hover:not([data-state="selected"], [aria-selected="true"]) {
+    background-color: color-mix(in srgb, var(--ly-blue-soft) 60%, var(--ly-surface));
+  }
+  .ly-search:hover:not(:focus-within, :has(:disabled)) { background-color: var(--ly-fill-strong); }
+  :is(.ly-btn[data-variant="primary"], [data-slot="button"][data-variant="default"]):enabled:hover:not(:focus-visible, [aria-busy="true"]) {
+    box-shadow: var(--ly-shadow-raise);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shell-pages .ly-tab[aria-selected="true"] .ly-tab__icon,
+  .ly-nav-item[aria-current="page"] > svg {
+    animation: cspms-activate var(--cspms-normal) var(--ly-ease);
+  }
+  .shell-main .ly-list__row { transition: background-color var(--ly-duration) var(--ly-ease); }
+  .ly-search {
+    transition: background-color var(--ly-duration) var(--ly-ease), box-shadow var(--ly-duration) var(--ly-ease);
+  }
+  .ly-search > svg, .cspms-form-cell .ly-row__label, .login-form [data-slot="label"],
+  .ly-input-wrap > span:first-child > svg {
+    transition: color var(--ly-duration) var(--ly-ease);
+  }
+  .ly-btn[data-variant="primary"], .ly-brand__proj, .ly-todo__chev,
+  .ly-stat__icon, .ly-nav-item > svg {
+    transition: color var(--ly-duration) var(--ly-ease), background-color var(--ly-duration) var(--ly-ease),
+      box-shadow var(--ly-duration) var(--ly-ease), transform var(--ly-duration) var(--ly-ease),
+      translate var(--cspms-normal) var(--ly-ease);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ly-todo__row:enabled:hover .ly-todo__chev,
+    .ly-nav-item:not([aria-current]):hover > svg { translate: calc(var(--ly-space-1) / 2) 0; }
+    button.ly-stat:enabled:hover .ly-stat__icon { transform: scale(1.08); }
+  }
+}
+@keyframes cspms-activate {
+  from { opacity: .65; scale: .8; }
+}
+
 /* 弹层沿触发点开合。表单保留岚云面板的入场，仅在退出时淡出。 */
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="dialog-overlay"], [data-slot="dialog-content"],
@@ -1340,4 +1515,61 @@ body:has([data-xm-docked]:not([hidden])[data-detached="false"]) .shell-page:has(
   .login-brand { display: flex; flex-direction: column; align-items: center; text-align: center; }
   .login-brand > span:last-child { display: none; }
   .login-layout > section { margin-top: 0; }
+}
+
+@keyframes cspms-arrive {
+  from { opacity: .4; translate: 0 var(--ly-space-3); scale: .98; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes cspms-rise {
+  from { transform: scaleY(.1); }
+}
+@keyframes cspms-draw {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes cspms-theme-reveal {
+  from { clip-path: circle(0 at var(--theme-origin)); }
+  to { clip-path: circle(var(--theme-radius) at var(--theme-origin)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 只编排首排概览，不逐条播放列表，后续列不再累加延迟。 */
+  .shell-main .ly-grid > .ly-stat,
+  .project-home > .ly-grid:first-child > :is(.ly-stack, .ly-panel) {
+    animation: cspms-arrive var(--cspms-slow) var(--ly-ease) backwards;
+    &:nth-child(2) { animation-delay: var(--cspms-stagger); }
+    &:nth-child(3) { animation-delay: calc(2 * var(--cspms-stagger)); }
+    &:nth-child(n+4) { animation-delay: calc(3 * var(--cspms-stagger)); }
+  }
+  .shell-main .ly-line__svg {
+    animation: cspms-draw var(--cspms-slow) var(--ly-ease) var(--ly-duration) backwards;
+  }
+  /* 相同采样点的折线平滑变形，切换跨度时保留图表自身的刻度与提示。 */
+  .shell-main :is(.ly-line__path, .ly-line__area) {
+    transition: d var(--cspms-slow) var(--ly-ease);
+  }
+  .shell-main .ly-bars__bar {
+    transform-origin: bottom;
+    animation: cspms-rise var(--cspms-slow) var(--ly-ease) backwards;
+    transition: height var(--cspms-slow) var(--ly-ease), background-color var(--ly-duration) var(--ly-ease);
+  }
+  .project-home .ly-progress__track > i {
+    transform-origin: left;
+    animation: cspms-meter var(--cspms-slow) var(--ly-ease) var(--cspms-stagger) backwards;
+  }
+
+  /* 明暗两张快照按圆形边界交接，避免叠色和二次淡入。 */
+  :root[data-theme-reveal] .shell-main :is(.ly-list__row, .ly-stat, .ly-panel, [data-slot="table-row"]) {
+    transition-property: none;
+  }
+  :root[data-theme-reveal]::view-transition-group(root) { animation: none; }
+  :root[data-theme-reveal]::view-transition-old(root),
+  :root[data-theme-reveal]::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+  :root[data-theme-reveal]::view-transition-new(root) {
+    animation: cspms-theme-reveal var(--cspms-slow) var(--ly-ease) both;
+  }
 }
