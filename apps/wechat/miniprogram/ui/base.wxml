@@ -65,9 +65,30 @@
   <template wx:if="{{loading}}" is="loading"/>
   <template wx:elif="{{error}}" is="notice" data="{{tone:'red',title:'加载失败',detail:error,action:'retry'}}"/>
 </template>
+<template name="fieldFilters">
+  <scroll-view class="field-chips" scroll-x enhanced show-scrollbar="{{false}}">
+    <view class="field-chip {{!filter ? 'active' : ''}}" role="button" data-label="" bindtap="filterStatus">全部 {{allCount === 0 ? 0 : allCount || '—'}}</view>
+    <view wx:for="{{counts}}" wx:key="label" class="field-chip {{filter === item.label ? 'active' : ''}}" role="button"
+      aria-pressed="{{filter === item.label}}" data-label="{{item.label}}" bindtap="filterStatus">{{item.label === '已通过' ? '已生效' : item.label}} {{item.n}}</view>
+  </scroll-view>
+</template>
+<template name="fieldCards">
+  <view wx:for="{{rows}}" wx:key="key" class="field-card" data-id="{{item.id}}" data-notice="{{item.notice}}" role="button" bindtap="openCell" hover-class="pressed">
+    <record-cover wx:if="{{item.coverId}}" file="{{item.coverId}}" fallback="/assets/{{theme}}/{{item.icon}}.png"/>
+    <image wx:else class="field-icon" src="/assets/{{theme}}/{{item.icon}}.png"/>
+    <view class="grow">
+      <view class="field-row"><view class="grow field-title">{{item.title}}</view><text class="field-tag {{item.tone}}">{{item.value === '已通过' ? '已生效' : item.value}}</text></view>
+      <view wx:if="{{item.subtitle}}" class="field-sub">{{item.subtitle}}</view>
+      <view wx:if="{{item.meta}}" class="field-meta">{{item.meta}}<text wx:if="{{item.modified}}" class="field-local"> · 有本机修改</text></view>
+    </view>
+    <view class="ly-chev"/>
+  </view>
+</template>
 <template name="recordList">
   <block wx:for="{{sections}}" wx:key="title">
-    <template is="rows" data="{{title:item.title,rows:item.rows,theme,more,skipMore:index !== sections.length - 1,shown,total,loading,failed}}"/>
+    <view class="field-heading">{{item.title === '已通过' ? '已生效' : item.title}}<text class="field-meta">{{item.rows.length}} 份</text></view>
+    <template is="fieldCards" data="{{rows:item.rows,theme}}"/>
+    <template wx:if="{{more && index === sections.length - 1}}" is="loadMore" data="{{shown,total,loading,failed}}"/>
   </block>
   <template wx:if="{{!more || !sections.length || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{!sections.length && !loading && !error}}" is="empty" data="{{title:empty}}"/>

@@ -4,6 +4,7 @@ const { actionOf, checkAccess, submitAction } = require('../../lib/rectification
 
 Page({
   data: {
+    phrases: ['已按要求完成整改，请复查。', '已组织现场复核，具体情况如下。', '正在整改，预计完成时间为'],
     busy: false, checked: false, text: '', error: '', unitIndex: -1,
     decisions: ['通过', '不通过'], passed: null,
   },
@@ -32,6 +33,11 @@ Page({
       text: review ? item.draftConclusion || '' : '',
       unavailable: assign && !recipients.length,
     })
+  },
+  insertPhrase(e) {
+    const phrase = this.data.phrases[e.currentTarget.dataset.index]
+    if (!phrase || this.data.review || this.data.assign || this.data.busy || this.data.checked) return
+    this.updateField('text', (this.data.text + phrase).slice(0, 2000))
   },
   updateField(field, value) {
     if (this.data.busy || this.data.checked) return

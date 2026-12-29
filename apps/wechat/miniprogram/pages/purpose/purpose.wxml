@@ -1,6 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page">
   <view class="ly-search">
     <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
     <input placeholder="搜索分组或类型" aria-label="搜索分组或类型" value="{{query}}" bindinput="search" maxlength="60" confirm-type="search"/>

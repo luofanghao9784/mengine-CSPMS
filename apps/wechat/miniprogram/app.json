@@ -21,6 +21,7 @@
     "pages/rectify/rectify"
   ],
   "usingComponents": {
+    "record-cover": "/components/record-cover/index",
     "ly-feedback": "/components/ly-feedback/index"
   },
   "tabBar": {

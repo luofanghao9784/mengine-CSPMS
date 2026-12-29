@@ -1,0 +1,18 @@
+<view class="field-heading">整理本组照片<text class="field-meta">已选 {{chosen.length}} / {{photos.length}}</text></view>
+<view class="field-sub">勾选照片拆到新组，未选的留在原组。不选照片可直接另拍一组。</view>
+<view class="arrange-grid">
+  <view wx:for="{{photos}}" wx:key="src" class="arrange-shot {{marks[index] ? 'marked' : ''}}"
+    data-index="{{index}}" bindtap="pickShot" role="checkbox" aria-checked="{{!!marks[index]}}" aria-label="第 {{index+1}} 张">
+    <image mode="aspectFill" src="{{item.src}}"/>
+    <text>{{marks[index] ? '✓' : index + 1}}</text>
+  </view>
+</view>
+<view wx:if="{{partLabel}}" class="field-panel ly-row">
+  <text>新组{{partLabel}}</text><input class="ly-field" placeholder="请填写" maxlength="100" value="{{newPart}}" disabled="{{busy}}" bindinput="inputPart"/>
+</view>
+<view class="field-sub">{{chosen.length === photos.length ? '请至少留一张在原组' : '原组保留 ' + (photos.length - chosen.length) + ' 张，新组 ' + chosen.length + ' 张。请核对新组的用途和其他信息。'}}</view>
+<view wx:if="{{message}}" class="field-sub red" role="alert">{{message}}</view>
+<view class="ly-foot">
+  <button class="ly-btn secondary" disabled="{{busy}}" bindtap="cancelArrange">取消</button>
+  <button class="ly-btn" loading="{{busy}}" disabled="{{busy || chosen.length === photos.length || (partLabel && !newPart)}}" bindtap="separate">{{chosen.length ? '确认拆分' : '保存并另拍'}}</button>
+</view>

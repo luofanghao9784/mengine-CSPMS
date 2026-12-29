@@ -1,7 +1,4 @@
 {
-  "navigationBarTitleText": "整改通知单",
-  "enablePullDownRefresh": true,
-  "usingComponents": {
-    "ly-select": "/components/ly-select/index"
-  }
+  "navigationBarTitleText": "整改管理",
+  "enablePullDownRefresh": true
 }

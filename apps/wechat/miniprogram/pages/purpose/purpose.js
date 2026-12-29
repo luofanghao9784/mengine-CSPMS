@@ -36,7 +36,7 @@ Page({
   choose(e) {
     const row = this.data.rows[e.currentTarget.dataset.index]
     if (row.branch) return this.update(row.label, this.data.query)
-    if (this.owner && this.owner.setPurpose) this.owner.setPurpose(row.value)
+    if (this.owner && this.owner.setPurpose) this.owner.pendingPurpose = row.value
     wx.navigateBack()
   },
 })

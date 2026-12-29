@@ -65,18 +65,18 @@ Component({
       this.resetTimers()
       if (this.data.toasts.length) this.setData({ toasts: [] })
     },
-    confirm({ title, content = '', confirmText, cancelText = '取消', danger = false, success }) {
+    confirm({ title, content = '', confirmText, cancelText = '取消', danger = false, sheet = false, success }) {
       if (this.data.open) return success({ confirm: false })
       this.clearToasts()
       clearTimeout(this.closeTimer)
       this.respond = success
-      this.setData({ open: true, leaving: false, title, content, confirmText, cancelText, danger })
+      this.setData({ open: true, leaving: false, title, content, confirmText, cancelText, danger, sheet })
     },
     accept() {
-      this.finish(true)
+      return this.finish(true)
     },
     cancel() {
-      this.finish(false)
+      return this.finish(false)
     },
     finish(confirm, immediate = false) {
       if (!this.respond && !(immediate && this.data.leaving)) return

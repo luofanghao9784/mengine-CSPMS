@@ -1,7 +1,7 @@
 const { detailError, restore, display, trackScroll, pullDown } = require('../../lib/page-cache')
 const { context, state, open, home } = require('../../lib/session')
 const { timeText } = require('../../lib/site-photos')
-const { noticeCell, actionOf, checkAccess, loadNotice } = require('../../lib/rectifications')
+const { noticeCell, stageOf, actionOf, checkAccess, loadNotice } = require('../../lib/rectifications')
 
 function infoOf(item) {
   const source = item.source || item
@@ -55,6 +55,8 @@ Page({
         reviewedAt: reply.reviewedAt && timeText(reply.reviewedAt),
       }))
       display(this, this.viewKey, {
+        steps: ['下发', '回复', '复查', '完成'],
+        stage: ['dispatch', 'waiting', 'review', 'completed_notices'].indexOf(stageOf(item)),
         stale: '', title: notice.title, status: notice.value, tone: notice.tone || 'amber',
         project: ctx.project, fields: infoOf(item), instruction: (item.source || item).content || '',
         canOpenRecord: !!(ctx.canView && item.recordId && !ctx.contractor),

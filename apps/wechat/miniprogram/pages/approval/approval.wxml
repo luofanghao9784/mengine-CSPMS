@@ -1,30 +1,34 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page has-dock">
-  <template is="siteBackdrop"/>
-  <view wx:if="{{project}}" class="approval-project">{{project}}</view>
-  <view class="ly-seg" role="tablist" aria-label="审批类型">
-    <view class="ly-option {{queue === 'records' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'records'}}"
-      data-queue="records" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">每日记录<text class="ly-count-badge">{{total || 0}}</text></view>
-    <view class="ly-option {{queue === 'forms' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'forms'}}"
-      data-queue="forms" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">单据<text class="ly-count-badge">{{forms.length}}</text></view>
-    <view wx:if="{{canDecide}}" class="ly-option {{queue === 'voids' ? 'selected' : ''}}" role="tab" aria-selected="{{queue === 'voids'}}"
-      data-queue="voids" hover-class="pressed" hover-stay-time="80" bindtap="switchQueue">作废<text class="ly-count-badge">{{voids.length}}</text></view>
+<view class="ly-page field-page has-dock">
+  <view wx:if="{{project}}" class="field-title">{{project}}</view>
+  <view class="field-row" role="tablist">
+    <view class="field-tab {{!handled ? 'active' : ''}}" role="tab" aria-selected="{{!handled}}" data-mode="pending" bindtap="switchTab">{{canDecide ? '待我审批' : '待审批'}} {{pendingTotal === 0 ? 0 : pendingTotal || '—'}}</view>
+    <view class="field-tab {{handled ? 'active' : ''}}" role="tab" aria-selected="{{handled}}" data-mode="handled" bindtap="switchTab">我已处理</view>
   </view>
-  <view class="ly-cells ly-pad approval-card" wx:for="{{queue === 'records' ? records : queue === 'forms' ? forms : voids}}" wx:key="key" wx:for-item="entry"
-    role="button" data-id="{{entry.id}}" data-notice="{{entry.notice}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
-    <view class="ly-heading">
-      <text class="grow approval-title">{{entry.title}}</text>
-      <text class="approval-status amber">待审批</text>
-      <view class="ly-chev" aria-hidden="true"/>
-    </view>
-    <view class="ly-kv" wx:for="{{entry.fields}}" wx:key="label">
-      <text>{{item.label}}</text><text>{{item.value}}</text>
-    </view>
+  <view class="ly-search">
+    <image src="/assets/{{theme}}/line-search.png"/>
+    <input value="{{query}}" placeholder="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" maxlength="100" bindinput="search" confirm-type="search"/>
+    <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
   </view>
-  <view wx:if="{{queue === 'records' && more}}" class="ly-cells">
-    <template is="loadMore" data="{{shown:records.length,total,loading,failed}}"/>
+  <scroll-view scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
+    <view class="field-chip {{queue === 'all' ? 'active' : ''}}" role="button" data-queue="all" bindtap="switchQueue">全部</view>
+    <view class="field-chip {{queue === 'records' ? 'active' : ''}}" role="button" data-queue="records" bindtap="switchQueue">每日记录 {{handled ? '' : recordCount === 0 ? 0 : recordCount || '—'}}</view>
+    <view class="field-chip {{queue === 'forms' ? 'active' : ''}}" role="button" data-queue="forms" bindtap="switchQueue">单据 {{handled ? '' : formCount === 0 ? 0 : formCount || '—'}}</view>
+    <view wx:if="{{canDecide && !handled}}" class="field-chip {{queue === 'voids' ? 'active' : ''}}" role="button" data-queue="voids" bindtap="switchQueue">作废 {{voidCount === 0 ? 0 : voidCount || '—'}}</view>
+  </scroll-view>
+  <view wx:if="{{handled}}" class="field-meta">仅显示我处理的每日记录和关联单据</view>
+  <view class="ly-cells ly-pad approval-card" wx:for="{{rows}}" wx:key="id" wx:for-item="entry"
+    role="button" data-id="{{entry.id}}" bindtap="openCell" hover-class="pressed">
+    <view class="ly-heading"><view class="grow approval-title">{{entry.title}}</view>
+      <text class="field-tag {{entry.tone}}">{{entry.status}}</text><view wx:if="{{entry.recordId}}" class="ly-chev"/>
+    </view>
+    <view class="field-meta">{{entry.type}}</view>
+    <view class="ly-kv" wx:for="{{entry.fields}}" wx:key="label"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+  </view>
+  <view wx:if="{{more}}" class="ly-cells">
+    <template is="loadMore" data="{{shown:rows.length,total:!handled && !query && queue === 'all' ? pendingTotal : total,loading,failed}}"/>
   </view>
   <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
-  <template wx:if="{{!loading && !error && !(queue === 'records' ? records.length : queue === 'forms' ? forms.length : voids.length)}}" is="empty" data="{{title:'暂无待审批事项'}}"/>
+  <template wx:if="{{!loading && !error && !rows.length}}" is="empty" data="{{title:query ? '没有匹配的事项' : handled ? '暂无处理记录' : '暂无待审批事项'}}"/>
 </view>
 <ly-feedback id="feedback"/>

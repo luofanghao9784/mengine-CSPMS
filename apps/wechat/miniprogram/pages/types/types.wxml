@@ -1,6 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page">
   <view class="ly-cells">
     <view class="ly-heading">
       <text class="grow">{{label}}</text>

@@ -289,10 +289,11 @@ describe('F-65 每日记录尾部附件', () => {
         const { createCanvas } = await import('@napi-rs/canvas');
         const image = createCanvas(360, 240);
         const original = await image.encode('png');
-        const uploadOne = async (token: string, position: number, bytes: Buffer) => {
+        const uploadOne = async (token: string, position: number, bytes: Buffer, capturedAt?: string) => {
           const form = new FormData();
           form.append('metadata', JSON.stringify({
-            id, position, category: 'photo', part: '测试部位', subject: '', source: 'album',
+            id, position, category: 'photo', part: '测试部位', subject: '',
+            ...(capturedAt ? { source: 'camera', capturedAt, location: '测试-部位' } : { source: 'album' }),
           }));
           form.append('original', new Blob([new Uint8Array(bytes)]), 'sample.png');
           const body = new Response(form);
@@ -322,6 +323,20 @@ describe('F-65 每日记录尾部附件', () => {
         );
         expect(photos.rows.map((item) => item.position)).toEqual([0, 1]);
         expect(photos.rows[0]).toMatchObject({ id: photoId, source: 'album', weather: '', location: '' });
+        await ctx.db.query(
+          `INSERT INTO project_weather
+             (tenant_id, project_id, record_date, weather, wind_power, maximum_temperature,
+              minimum_temperature, created_by_user_id)
+           VALUES ($1, $2, '2025-01-02', '阴', 1, 10, 5, $3)`,
+          [ctx.fixture.tenantA.tenantId, projectAId, ctx.fixture.users.chief.id],
+        );
+        expect((await uploadOne(inspector, 2, original, '2025-01-01T17:00:00Z')).statusCode).toBe(201);
+        expect((await uploadOne(inspector, 3, original, '2025-01-01T15:00:00Z')).statusCode).toBe(201);
+        const resumed = await ctx.db.query<{ weather: string }>(
+          'SELECT weather FROM site_photos WHERE project_id=$1 AND batch_id=$2 AND position >= 2 ORDER BY position',
+          [projectAId, id],
+        );
+        expect(resumed.rows.map(row => row.weather)).toEqual(['阴 5～10℃ 风力1级', '']);
         expect(await readStoredFile(ctx.storageDir, photos.rows[0]!.original_storage_key)).toEqual(original);
         for (const token of [inspector, chief]) {
           expect((await read(token, '')).statusCode).toBe(404);
@@ -400,6 +415,10 @@ describe('F-65 每日记录尾部附件', () => {
         });
         const submitted = await getRecord(ctx, chief, projectAId, record.id);
         expect(submitted.images.map((image) => image.id)).toEqual([second]);
+        const overview = await ctx.app.inject({
+          method: 'GET', url: '/projects/' + projectAId + '/records/overview', headers: auth(chief),
+        });
+        expect(overview.json().items).toContainEqual(expect.objectContaining({ id: record.id, coverId: second }));
         expect((await attach(inspector)).statusCode).toBe(409);
         expect((await read(chief, preview)).rawPayload).toEqual(marked);
       });

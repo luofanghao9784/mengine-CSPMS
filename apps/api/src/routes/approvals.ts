@@ -49,6 +49,7 @@ const pendingQuerySchema = z
 
 const pageQuerySchema = z
   .object({
+    view: z.literal('myField').optional(),
     eventId: z.string().uuid().optional(),
     recordId: z.string().uuid().optional(),
     page: z.coerce.number().int().min(1).default(1),
@@ -338,6 +339,7 @@ export function registerApprovalRoutes(
 
       const result = await runWithDb(request, reply, async (db) =>
         listApprovalLogs(db, context.scope, {
+          fieldReviewerId: query.view === 'myField' ? context.userId : undefined,
           eventId: query.eventId,
           recordId: query.recordId,
           page: query.page,

@@ -1,6 +1,5 @@
 {
-  "navigationStyle": "custom",
-  "navigationBarTextStyle": "white",
+  "navigationBarTitleText": "项目首页",
   "disableScroll": true,
   "enablePullDownRefresh": false
 }

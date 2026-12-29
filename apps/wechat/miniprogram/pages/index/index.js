@@ -2,8 +2,8 @@ const { showDock } = require('../../lib/nav-dock')
 const { icons, context, bootstrap, state, open, loginPage, home } = require('../../lib/session')
 const { approvalOverview } = require('../../lib/approvals')
 const { taskCount } = require('../../lib/rectifications')
-const { localCopies } = require('../../lib/record-editor')
-const { DAILY_RECORD_GROUPS, formatDate, findRecordSubType } = require('../../lib/catalog')
+const { draftsForProject } = require('../../lib/field-drafts')
+const { DAILY_RECORD_GROUPS, formatDate } = require('../../lib/catalog')
 const { listActions, loadingCounts } = require('../../lib/records')
 const { initialFilters, listCell, recordList } = require('../records/list')
 
@@ -97,16 +97,7 @@ Page({
       wx.stopPullDownRefresh()
     }
   },
-  drafts() {
-    return localCopies().map((row) => ({
-      key: row.key, icon: icons[row.groupCode], title: findRecordSubType(row.groupCode, row.typeCode).label,
-      status: row.pending ? '待核对' : row.conflict ? '有冲突' : '仅存本机',
-    }))
-  },
-  continueLocal(e) {
-    const { key } = e.currentTarget.dataset
-    if (localCopies().some(row => row.key === key)) open('edit', { local: key })
-  },
+  drafts: draftsForProject,
   choose(e) {
     if (this.project !== state.project || !context().canCreate) return
     const group = this.data.createGroups.find(item => item.code === e.currentTarget.dataset.code)
@@ -127,13 +118,14 @@ Page({
     return { ...params, from: state.date, to: state.date }
   },
   buildSections(rows) {
-    if (!this.data.daily) return recordList.buildSections(rows)
+    if (!this.data.daily) return recordList.buildSections.call(this, rows)
+    const localIds = new Set((this.data.drafts || []).map(item => item.recordId).filter(Boolean))
     const mine = []
     const rest = []
     for (const row of rows) {
       const pending = this.data.canUpdate && row.createdByMe && ['draft', 'returned'].includes(row.status)
       const group = pending && !this.data.filter ? mine : rest
-      group.push(listCell(row))
+      group.push(listCell(row, localIds))
     }
     return [
       { title: '待我完善', rows: mine },
@@ -147,6 +139,8 @@ Page({
     if (page === 'rectifications' && !ctx.contractor && !ctx.canViewEvents) return
     if ((page === 'photo' || page === 'groups') && !ctx.canCreate) return
     if (page === 'calendar' && !ctx.canView) return
+    if (page === 'photo') return open('photo', { entry: 'record' })
+    if (page === 'records') return open('records', { view: 'local' })
     open(page, { mode })
   },
   signIn() {

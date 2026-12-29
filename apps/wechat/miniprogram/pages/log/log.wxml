@@ -1,6 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page">
   <view class="ly-cells ly-pad log" wx:for="{{rows}}" wx:key="id">
     <view class="flex log-heading">
       <text class="grow">{{item.title}}</text>

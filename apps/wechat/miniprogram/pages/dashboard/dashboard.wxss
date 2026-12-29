@@ -1,254 +1,31 @@
-/* 岚云 UI 2.1.0 HeroBanner。标题随大图滚动，给微信胶囊留出安全区。 */
-.home-scroll {
-  height: 100vh;
-  overscroll-behavior-y: none;
-}
-.dashboard {
-  /* 先用首屏汇总为每行留出 58px，明细返回时不移动新增按钮。 */
-  --hero-room: clamp(0px, 100vh - var(--inset) - 610px - var(--recent-rows) * 58px, 144px);
-  padding-top: var(--inset);
-}
-.ly-hero {
-  position: absolute;
-  inset: 0 0 auto;
-  height: calc(var(--inset) + var(--hero-room) + 430px);
-  color: var(--ly-on-dark);
-  text-shadow: 0 1px 10px rgba(20, 32, 56, 0.28);
-  -webkit-mask-image: linear-gradient(#000 56%, transparent 98%);
-}
-.slides,
-.ly-hero__card,
-.cover {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.ly-hero__card {
-  position: relative;
-  /* 封面解码前让标题下方的蓝色渐变融入页面，避免单独露出深色遮罩。 */
-  background: linear-gradient(165deg, var(--ly-blue-action), transparent 80%);
-}
-/* 实拍图在快捷入口后淡出，照片水印不透入下方列表。 */
-.site-photo {
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 210px), transparent calc(100% - 90px));
-}
-.ly-hero__card:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, rgba(24, 44, 78, 0.46), rgba(24, 44, 78, 0.1) 62%, transparent);
-}
-/* 首屏保留右侧建筑轮廓，浅色天空下也能读清项目名和天气。 */
-.weather-card .cover {
-  height: calc(var(--inset) + var(--hero-room) + 286px);
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 86px), transparent);
-}
-.weather-card:after {
-  background: linear-gradient(100deg, rgba(24, 44, 78, 0.68), rgba(24, 44, 78, 0.5) 55%, rgba(24, 44, 78, 0.16));
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 240px), transparent calc(100% - 100px));
-}
-.ly-hero__text,
-.ly-hero__dots {
-  position: absolute;
-  z-index: 1;
-  left: calc(var(--ly-gutter-touch) + 4px);
-  right: calc(var(--ly-gutter-touch) + 4px);
-  pointer-events: none;
-}
-.ly-hero__text {
-  top: calc(var(--inset) + var(--hero-room) + 88px);
-}
-.headline {
-  font-size: 26px;
-  line-height: 34px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.headline .ly-chev {
-  border-color: currentColor;
-}
-.headline-meta {
-  margin-top: 4px;
-  font-size: 15px;
-  line-height: 22px;
-  opacity: 0.92;
-}
-.ly-hero__dots {
-  top: calc(var(--inset) + var(--hero-room) + 162px);
-  display: flex;
-  gap: 5px;
-}
-.refresh-status {
-  font-size: 13px;
-  line-height: 18px;
-  transform: translateY(-6px);
-}
-button.ly-link.weather-update {
-  position: absolute;
-  z-index: 1;
-  top: calc(var(--inset) + var(--hero-room) + 148px);
-  right: calc(var(--ly-gutter-touch) + 4px);
-  margin: 0;
-  background: transparent;
-  color: var(--ly-on-dark);
-  text-shadow: inherit;
-  line-height: 20px;
-}
-button.weather-update::after { border: 0; }
-.dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 3px;
-  background: currentColor;
-  opacity: 0.45;
-}
-.dot.on {
-  width: 16px;
-  opacity: 1;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ly-hero { transition: opacity 300ms var(--ly-ease); }
-  .dot { transition: width 150ms var(--ly-ease); }
-}
-.ly-hero__bar {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 60px;
-  color: var(--ly-on-dark);
-  text-shadow: 0 1px 10px rgba(20, 32, 56, 0.28);
-}
-.hero-project {
-  min-height: var(--ly-touch);
-}
-.ly-hero__space {
-  height: calc(140px + var(--hero-room));
-  pointer-events: none;
-}
-.ly-focus {
-  box-shadow: var(--ly-ios-key-shadow);
-  background: var(--ly-ios-key-tint), var(--ly-ios-tile-over);
-  backdrop-filter: blur(22px) saturate(1.8);
-}
-.dashboard > .ly-loading {
-  position: relative;
-  align-self: center;
-  padding: 8px 14px;
-  border-radius: var(--ly-radius-pill);
-  background: var(--ly-surface);
-  color: var(--ly-ink-2);
-}
-.dashboard > .ly-cells,
-.dashboard > .ly-group,
-.dashboard > .ly-notice {
-  position: relative;
-}
-.ly-cell .ly-sub,
-.ly-cell__title {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.logo {
-  width: 34px;
-  height: 34px;
-}
-.project {
-  display: flex;
-  align-items: center;
-  font-size: 16px;
-  font-weight: 600;
-}
-.project-name {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.down {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  transform: rotate(45deg);
-  margin: 0 4px 4px 9px;
-  border-right: 1.5px solid;
-  border-bottom: 1.5px solid;
-}
-.caption {
-  font-size: 12px;
-  line-height: 16px;
-  opacity: 0.9;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-button.ly-btn.add {
-  align-self: center;
-  height: 30px;
-  min-height: 30px;
-  min-width: 60px;
-  padding: 0 12px;
-  border-radius: 15px;
-  font-size: 13px;
-  line-height: 18px;
-}
-button.ly-btn.add:after {
-  position: absolute;
-  inset: -7px 0;
-  width: 100%;
-  height: 44px;
-  transform: none;
-}
-.add image {
-  width: 16px;
-  height: 16px;
-}
-.focus-icon {
-  width: 42px;
-  height: 42px;
-}
-.focus-title {
-  font-size: 16px;
-  font-weight: 600;
-}
-.ly-entries {
-  display: flex;
-  padding: 4px 0;
-  position: relative;
-}
-.entry {
-  font-weight: 500;
-  border-radius: 16px;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  min-height: 68px;
-  padding: 6px 2px;
-  font-size: 13px;
-  line-height: 18px;
-}
-.entry image {
-  width: 34px;
-  height: 34px;
-}
-.today {
-  min-height: var(--ly-touch);
-}
-@media (max-width: 350px) {
-  .focus-icon {
-    width: 36px;
-    height: 36px;
-  }
-  .focus-title {
-    font-size: 15px;
-  }
-  .today .ly-sub {
-    font-size: 12px;
-  }
-  button.ly-btn.add {
-    padding: 0 9px;
-  }
-}
+.home-scroll { height: 100vh; }
+.home-heading { min-height: 38px; }
+.home-name { font-weight: 650; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-down { flex: none; width: 7px; height: 7px; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg); margin-bottom: 5px; }
+.weather { background: var(--ly-blue-soft); color: var(--ly-blue-text); font-size: 13px; padding: 6px 11px; border-radius: 18px; }
+.ly-hero, .slides { height: 154px; border-radius: 17px; overflow: hidden; position: relative; }
+.ly-hero { background: #204880; color: white; }
+@media (prefers-reduced-motion: no-preference) { .ly-hero { transition-duration: 300ms; } }
+.hero-card, .cover, .hero-text { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero-text { padding: 16px; background: linear-gradient(95deg,rgba(8,35,80,.81),rgba(12,46,96,.18)); }
+.hero-caption, .hero-dots, .hero-weather, .pause, .corner { font-size: 12px; }
+.headline { font-size: 23px; font-weight: 650; line-height: 32px; margin: 5px 0 3px; }
+.plan, .headline-meta { font-size: 14px; font-weight: 500; }
+.home-meter { margin-top: 7px; height: 5px; width: 60%; border-radius: 5px; overflow: hidden; background: rgba(255,255,255,.26); }
+.home-meter view { height: 100%; background: #84dfff; }
+.hero-dots, .hero-weather, .pause, .corner { position: absolute; display: flex; align-items: center; justify-content: center; }
+.hero-weather, .corner { top: 11px; right: 12px; background: rgba(7,24,53,.35); border-radius: 18px; padding: 4px 9px; }
+.hero-dots { bottom: 10px; left: 0; width: 100%; gap: 5px; pointer-events: none; }
+.dot { height: 5px; width: 5px; border-radius: 5px; background: rgba(255,255,255,.55); }
+.dot.on { background: white; width: 16px; }
+.pause { right: 0; bottom: 0; height: 40px; width: 44px; }
+.intro { margin: 0 14px; padding: 12px 0; }
+.intro .field-title { font-size: 16px; margin-bottom: 3px; }
+.intro .ly-btn.add { width: auto; min-height: 36px; padding: 0 15px; border-radius: 12px; font-size: 14px; }
+.entries { margin: 0 8px; padding: 12px 0; border-top: 1px solid var(--ly-sep); display: flex; }
+.entry { display: flex; flex: 1; align-items: center; flex-direction: column; gap: 5px; font-size: 13px; }
+.entry image { width: 32px; height: 32px; }
+.tasks { flex-wrap: wrap; row-gap: 14px; }
+.tasks .field-stat { min-width: 25%; }
+.tasks .field-stat:nth-child(5) { flex: 0 0 25%; }
+.tasks .field-stat:nth-child(5)::before { display: none; }

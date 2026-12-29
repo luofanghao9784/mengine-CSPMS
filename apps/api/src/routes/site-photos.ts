@@ -152,14 +152,14 @@ const path = '/projects/:pid/site-photos';
 const view = { access: { permission: 'project.record.view', scope: 'project', projectParam: 'pid' } } as const;
 const write = { access: { permission: 'project.record.create', scope: 'project', projectParam: 'pid' } } as const;
 
-async function context(db: Db, scope: ProjectScope, actor: string) {
+async function context(db: Db, scope: ProjectScope, actor: string, date = localDateInUtc8()) {
   const [project, conditions] = await Promise.all([
     db.query<{ project: string; author: string; status: string }>(
       `SELECT p.name AS project, p.status, u.display_name AS author FROM projects p JOIN users u ON u.id=$3
        WHERE p.tenant_id=$1 AND p.id=$2`,
       [scope.tenantId, scope.projectId, actor],
     ),
-    findWeatherByDate(db, scope, localDateInUtc8()),
+    findWeatherByDate(db, scope, date),
   ]);
   const weather = conditions
     ? `${conditions.weather} ${Number(conditions.minimumTemperature)}～${Number(conditions.maximumTemperature)}℃ 风力${conditions.windPower}级`
@@ -323,9 +323,10 @@ export function registerSitePhotoRoutes(app: FastifyInstance, deps: RecordAttach
           const item = singleSchema.parse(JSON.parse(metadata));
           photoSlot(item.category, item.fieldCode, 0);
           const bytes = await original.readHead(original.sizeBytes);
-          const info = await context(db, scope, user);
           const album = item.source === 'album';
           const capturedAt = album ? new Date().toISOString() : item.capturedAt;
+          // 跨日续传也按拍摄当地业务日取天气，缺失时留空。
+          const info = await context(db, scope, user, localDateInUtc8(new Date(capturedAt)));
           const location = album ? '' : item.location;
           const weather = album ? '' : info.weather;
           const markedBytes = await markSitePhoto(bytes, mime, { ...info, ...item, capturedAt, location, weather });

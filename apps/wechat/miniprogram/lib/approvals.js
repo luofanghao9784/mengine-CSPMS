@@ -1,4 +1,4 @@
-const { state, projectRequest } = require('./session')
+const { state, context, projectRequest } = require('./session')
 const { timeText } = require('./site-photos')
 
 async function pendingRecords(page) {
@@ -37,7 +37,7 @@ function approvalOverview() {
           ].filter(field => field.value),
         }
       })
-      const voids = (instant.voids || []).map(item => ({
+      const voids = (context().canDecide && instant.voids || []).map(item => ({
         id: item.recordId, key: item.id, title: item.title || '每日记录',
         fields: [
           { label: '申请人', value: item.applicant },
@@ -45,7 +45,7 @@ function approvalOverview() {
           { label: '作废原因', value: item.reason },
         ],
       }))
-      cache.first = { ...records, forms, voids, pending: records.total + instant.total + voids.length }
+      cache.first = { ...records, forms, voids, pending: records.total + forms.length + voids.length }
       return cache.first
     })
     .catch(error => {

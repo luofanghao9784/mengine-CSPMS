@@ -15,15 +15,16 @@
 </root-portal>
 <root-portal wx:if="{{open || leaving}}">
   <view class="ly-portal">
-    <view class="ly-backdrop {{leaving ? 'leaving' : ''}}">
+    <view class="ly-backdrop {{sheet ? 'account-sheet' : ''}} {{leaving ? 'leaving' : ''}}">
       <view class="scrim" catchtap="cancel" catchtouchmove="preventScroll"/>
       <view class="ly-alert" role="alertdialog" aria-modal="true" aria-label="{{title}}">
-        <view wx:if="{{danger}}" class="ly-alert__icon" aria-hidden="true">!</view>
+        <button wx:if="{{sheet}}" class="sheet-close" bindtap="cancel" aria-label="关闭">×</button>
+        <view wx:elif="{{danger}}" class="ly-alert__icon" aria-hidden="true">!</view>
         <view class="ly-alert__title">{{title}}</view>
         <scroll-view wx:if="{{content}}" class="ly-alert__body" scroll-y>{{content}}</scroll-view>
         <view class="ly-alert__actions">
-          <button class="ly-btn {{danger ? 'danger-text' : ''}}" bindtap="accept">{{confirmText}}</button>
-          <button class="ly-btn {{danger ? '' : 'secondary'}}" bindtap="cancel">{{cancelText}}</button>
+          <button class="ly-btn {{danger && !sheet ? 'danger-text' : ''}}" bindtap="accept">{{confirmText}}</button>
+          <button class="ly-btn cancel-choice {{danger ? '' : 'secondary'}}" bindtap="cancel">{{cancelText}}</button>
         </view>
       </view>
     </view>

@@ -26,9 +26,11 @@ function mini() {
     const module = { exports: {} };
     cache.set(file, module.exports);
     runInNewContext(readFileSync(file, 'utf8'), {
-      module, exports: module.exports, wx, setTimeout, clearTimeout, setInterval, clearInterval, getCurrentPages: () => pages,
+      // 微信的页面和工具模块共用日期构造器，保证目录中的日期校验遵循宿主时钟。
+      module, exports: module.exports, wx, Date, setTimeout, clearTimeout, setInterval, clearInterval, getCurrentPages: () => pages,
       require: child => load(child, path.dirname(file)),
       Page: definition => { module.exports = definition; },
+      Component: definition => { module.exports = definition; },
     }, { filename: file });
     cache.set(file, module.exports);
     return module.exports;
@@ -377,5 +379,356 @@ describe('微信页面', () => {
       expect(state.views.has('event:test-event')).toBe(true);
       expect(state.views.has('notice:test-notice')).toBe(true);
     }
+  });
+});
+
+describe('微信现场工作区', () => {
+  const event = dataset => ({ currentTarget: { dataset } });
+  const time = '2026-01-04T23:00:00.000Z';
+  const info = { batchId: 'test-batch', project: '测试-项目', author: '测试-作者', weather: '晴' };
+  const photoFiles = [
+    { src: 'test-one.jpg', source: 'camera', capturedAt: time, location: '测试-位置' },
+    { src: 'test-two.jpg', source: 'album', capturedAt: time },
+  ];
+  function host() {
+    const env = mini();
+    env.state.access.permissions.push('project.record.create', 'project.archive.upload');
+    const fs = { copyFileSync: vi.fn(), unlinkSync: vi.fn() };
+    env.wx.env = { USER_DATA_PATH: 'test-files' };
+    env.wx.getFileSystemManager = () => fs;
+    env.wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { ...info } }));
+    return { ...env, fs };
+  }
+
+  it('退出底部弹层的取消、关闭与切走均不注销，重复点确认只发出一次请求', async () => {
+    vi.useFakeTimers();
+    const { page, load, session } = mini();
+    session.request = vi.fn().mockResolvedValue({});
+    session.loginPage = vi.fn();
+    const user = page('me');
+    const def = load('components/ly-feedback/index');
+    const feedback = {
+      data: { ...def.data }, ...def.methods,
+      setData(patch) { Object.assign(this.data, patch); },
+    };
+    user.selectComponent = () => feedback;
+    user.logout();
+    expect(feedback.data).toMatchObject({ sheet: true, confirmText: '确认退出', cancelText: '取消', danger: true });
+    feedback.cancel();
+    feedback.accept();
+    expect(feedback.data.open).toBe(false);
+    user.logout();
+    def.pageLifetimes.hide.call(feedback);
+    expect(session.request).not.toHaveBeenCalled();
+    expect(session.loginPage).not.toHaveBeenCalled();
+    user.logout();
+    await Promise.all([feedback.accept(), feedback.accept()]);
+    expect(session.request).toHaveBeenCalledExactlyOnceWith('/auth/logout', 'POST');
+    expect(session.loginPage).toHaveBeenCalledTimes(1);
+    const tpl = readFileSync(path.join(root, 'components/ly-feedback/index.wxml'), 'utf8');
+    expect(tpl).toMatch(/<button class="ly-btn cancel-choice [^>]*bindtap="cancel">\{\{cancelText\}\}<\/button>/u);
+    expect(tpl).toContain('class="sheet-close" bindtap="cancel"');
+  });
+
+  it('我的只读取本人状态，权限不足不请求审批、不跳转，切换项目后旧响应不回填', async () => {
+    const { page, state, load, session, wx } = mini();
+    session.identify = vi.fn().mockResolvedValue(true);
+    wx.switchTab = vi.fn();
+    const approvals = load('lib/approvals').approvalOverview = vi.fn().mockResolvedValue({ pending: 3 });
+    const fetch = load('lib/records').overview = vi.fn().mockResolvedValue({ byStatus: { submitted: 2 } });
+    const user = page('me');
+    await user.onShow();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith({ view: 'mine', page: 1, pageSize: 1 });
+    expect(user.data.mine).toEqual({ submitted: 2 });
+    expect(approvals).not.toHaveBeenCalled();
+    user.visit(event({ page: 'approval' }));
+    expect(wx.switchTab).not.toHaveBeenCalled();
+    state.access.permissions.push('project.approval.view');
+    await user.onShow();
+    expect(user.data.pending).toBe(3);
+    user.visit(event({ page: 'approval' }));
+    expect(wx.switchTab).toHaveBeenCalledWith({ url: '/pages/approval/approval' });
+    const old = user.onShow();
+    state.project = { ...state.project, projectId: 'test-b' };
+    await old;
+    expect(user.data.mine).toBeNull();
+    expect(user.data.pending).toBeNull();
+  });
+
+  it('周卡、日历、普通拍摄、进度照分开，归档受上传权限限制', async () => {
+    const { page, state, load, wx } = mini();
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({
+      ...homeData, records: { date: '2026-01-06', weekFrom: '2026-01-05' },
+    });
+    wx.navigateTo = vi.fn();
+    state.access.permissions.push('project.record.create');
+    const home = page('dashboard');
+    home.refreshWeather = vi.fn();
+    await home.onShow();
+    home.go(event({ page: 'records', view: 'week' }));
+    home.go(event({ page: 'calendar' }));
+    home.go(event({ page: 'photo' }));
+    home.go(event({ page: 'photo', view: 'progress' }));
+    expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual([
+      '/pages/records/records?view=week&day=2026-01-06&from=2026-01-05',
+      '/pages/calendar/calendar', '/pages/photo/photo?entry=record',
+    ]);
+    state.access.permissions.push('project.archive.upload');
+    home.go(event({ page: 'photo', view: 'progress' }));
+    expect(wx.navigateTo.mock.calls[3][0].url).toBe('/pages/photo/photo?entry=progress');
+    home.onHide();
+  });
+
+  it('个人待批按本人和状态查询，本周只查已填报，全部计数排除作废', async () => {
+    const { page, wx } = mini();
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {
+      items: [], total: 0, byStatus: { draft: 1, voided: 3, submitted: 2 }, pageSize: 20,
+    } }));
+    const list = page('records');
+    list.onLoad({ view: 'minePending' });
+    await list.onShow();
+    expect(list.listParams()).toEqual({ view: 'mine', status: 'submitted', pageSize: 20 });
+    expect(list.data.allCount).toBe(3);
+    const week = page('records');
+    week.onLoad({ view: 'week', day: '2026-01-06', from: '2026-01-05' });
+    await week.onShow();
+    expect(week.listParams()).toEqual({ view: 'reported', from: '2026-01-05', to: '2026-01-06', pageSize: 20 });
+  });
+
+  it('暂存照片跨账号、项目不可见，复制失败不覆盖原组，关闭项目后不可恢复', async () => {
+    const { page, state, load, fs } = host();
+    const camera = page('photo');
+    await camera.onLoad({ entry: 'record' });
+    expect(camera.data.scene.category).toBe('inspection.safety');
+    camera.append(photoFiles.slice(0, 1));
+    expect(camera.checkpoint()).toBe(true);
+    const storage = load('lib/camera-drafts');
+    const first = storage.readBatch(info.batchId);
+    expect(first.photos).toHaveLength(1);
+    camera.append(photoFiles.slice(1));
+    fs.copyFileSync.mockImplementationOnce(() => { throw new Error('测试-空间不足'); });
+    expect(camera.checkpoint()).toBe(false);
+    expect(camera.data.photos).toHaveLength(2);
+    expect(storage.readBatch(info.batchId)).toEqual(first);
+    expect(fs.unlinkSync).not.toHaveBeenCalled();
+    for (const [object, key] of [[state.me.user, 'id'], [state.project, 'tenantId'], [state.project, 'projectId']]) {
+      const old = object[key];
+      object[key] = '测试-另一范围';
+      expect(storage.batches()).toEqual([]);
+      expect(storage.readBatch(info.batchId)).toBeNull();
+      object[key] = old;
+    }
+    state.project.status = 'closed';
+    expect(storage.readBatch(info.batchId)).toBeNull();
+  });
+
+  it('关闭相机后从本机恢复上传，沿用原批次，回执确认后清理文件', async () => {
+    const { page, load, wx, fs } = host();
+    const camera = page('photo');
+    await camera.onLoad({ entry: 'progress' });
+    camera.append(photoFiles.map(photo => ({ ...photo })));
+    camera.review();
+    wx.uploadFile.mockImplementationOnce(req => req.success({ statusCode: 201, data: { id: 'test-1' } }))
+      .mockImplementationOnce(req => req.fail({ errMsg: 'timeout' }))
+      .mockImplementationOnce(req => req.success({ statusCode: 201, data: { id: 'test-2' } }));
+    await camera.submit();
+    expect(camera.data.completed).toBe(1);
+    camera.onUnload();
+    const local = page('records');
+    local.onLoad({ view: 'local' });
+    await local.onShow();
+    expect(local.data.drafts[0].value).toBe('待续传 1/2');
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { ...info, batchId: 'test-new' } }));
+    const continued = page('photo');
+    await continued.onLoad({ batch: info.batchId });
+    expect(continued.data).toMatchObject({ review: true, started: true, completed: 1 });
+    await continued.submit();
+    expect(wx.uploadFile.mock.calls.map(([req]) => {
+      const meta = JSON.parse(req.formData.metadata);
+      return [meta.id, meta.position];
+    })).toEqual([['test-batch', 0], ['test-batch', 1], ['test-batch', 1]]);
+    expect(wx.request.mock.calls.at(-1)[0].data).toEqual({ ids: ['test-1', 'test-2'], action: 'archive' });
+    expect(load('lib/camera-drafts').batches()).toEqual([]);
+    expect(fs.unlinkSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('审批跨页检索，保留同一原单的两份单据，历史按本人查询，只读不可打开作废', async () => {
+    const { page, load, state, wx } = mini();
+    state.access.permissions.push('project.approval.view');
+    const row = { id: 'test-a', key: 'test-a', title: '测试-记录', fields: [] };
+    load('lib/approvals').approvalOverview = vi.fn().mockResolvedValue({
+      total: 2, items: [row], pageSize: 1, voids: [row],
+      forms: ['test-doc1', 'test-doc2'].map(key => ({ ...row, key, notice: key })),
+    });
+    load('lib/approvals').pendingRecords = vi.fn().mockResolvedValue({
+      total: 2, pageSize: 1, items: [{ ...row, id: 'test-b', key: 'test-b', fields: [{ value: '测试-乙' }] }],
+    });
+    const approval = page('approval');
+    await approval.onShow();
+    expect(approval.data.rows.map(item => item.id)).toEqual(['records-test-a', 'forms-test-doc1', 'forms-test-doc2']);
+    approval.switchQueue(event({ queue: 'voids' }));
+    expect(approval.data.queue).toBe('all');
+    approval.setData({ query: '测试-乙' });
+    await approval.applyFilter();
+    expect(approval.data.rows.map(item => item.recordId)).toEqual(['test-b']);
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      items: [{ id: 'test-log', targetType: 'daily_record', decision: 'approved', sourceRecordId: 'test-a',
+        decidedAt: time, typeLabel: '测试-巡视' }], total: 1,
+    } }));
+    await approval.switchTab(event({ mode: 'handled' }));
+    expect(wx.request.mock.calls[0][0].data).toEqual({ view: 'myField', page: 1, pageSize: 20 });
+    expect(approval.data.rows[0].status).toBe('已通过');
+    state.access.permissions = ['project.record.view'];
+    expect(approval.canLoad()).toBe(false);
+    await approval.retry();
+    expect(wx.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('整改支持逾期和单位组合筛选，施工单位没有下发入口，只查本单位收件', async () => {
+    const { page, state, wx } = mini();
+    state.access = { role: 'ext_contractor', permissions: ['project.home.view'] };
+    const notice = { reason: '测试-整改', assignedAt: time, dueAt: time, status: 0, contractor: '测试-单位' };
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { rectifications: [
+      { ...notice, id: 'test-1', overdue: true }, { ...notice, id: 'test-2', overdue: false },
+      { ...notice, id: 'test-3', overdue: true, contractor: '测试-其他' },
+    ] } }));
+    const list = page('rectifications');
+    list.onLoad({ stage: 'waiting' });
+    await list.onShow();
+    expect(list.data.tabs.map(item => item.code)).toEqual(['notices', 'waiting', 'review', 'completed_notices']);
+    list.setData({ query: '测试-单位' });
+    await list.toggleLate();
+    expect(list.data.rows.map(row => row.id)).toEqual(['test-1']);
+    expect(wx.request.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/projects/test-a/home', '/projects/test-a/home']);
+    state.access.permissions = [];
+    expect(list.canLoad()).toBe(false);
+    await list.retry();
+    expect(wx.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('拆分照片保留两批独立文件，开始上传后不能再分组', async () => {
+    const { page, load, wx, fs } = host();
+    const camera = page('photo');
+    await camera.onLoad({ entry: 'record' });
+    camera.append(photoFiles.map(photo => ({ ...photo })));
+    camera.review();
+    camera.arrange();
+    camera.pickShot(event({ index: 0 }));
+    camera.inputPart({ detail: { value: '测试-新部位' } });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { ...info, batchId: 'test-new' } }));
+    await camera.separate();
+    expect(camera.data.scene.part).toBe('测试-新部位');
+    const storage = load('lib/camera-drafts');
+    expect(storage.batches()).toHaveLength(2);
+    expect(storage.readBatch('test-new').photos[0].source).toBe('camera');
+    expect(storage.readBatch(info.batchId).photos[0].source).toBe('album');
+    expect(fs.copyFileSync).toHaveBeenCalledTimes(2);
+    camera.setData({ started: true });
+    camera.arrange();
+    expect(camera.data.organizing).toBe(false);
+    storage.discardBatch('test-new');
+    expect(storage.readBatch(info.batchId).photos).toHaveLength(1);
+    expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('拆分原组写入失败时撤销新组并保留两张照片', async () => {
+    const { page, load, wx, fs } = host();
+    const camera = page('photo');
+    await camera.onLoad({ entry: 'record' });
+    camera.append(photoFiles.map(photo => ({ ...photo })));
+    camera.review();
+    camera.arrange();
+    camera.pickShot(event({ index: 1 }));
+    camera.inputPart({ detail: { value: '测试-部位' } });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { ...info, batchId: 'test-new' } }));
+    fs.copyFileSync.mockImplementationOnce(() => {}).mockImplementationOnce(() => { throw new Error('测试-空间不足'); });
+    await camera.separate();
+    expect(load('lib/camera-drafts').batches()).toEqual([]);
+    expect(fs.unlinkSync).toHaveBeenCalledTimes(1);
+    expect(camera.data.photos.map(photo => photo.src)).toEqual(['test-one.jpg', 'test-two.jpg']);
+    expect(camera.data.message).toContain('暂存失败');
+  });
+
+  it('验收通过率进入同一统计日期范围，显示验收结果，撤权后阻断', async () => {
+    const { page, state, wx, load } = mini();
+    const records = { date: '2026-01-05', recentFrom: '2025-12-07', acceptance: { total: 1 } };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ records, summary: {} });
+    wx.navigateTo = vi.fn();
+    const overview = page('overview');
+    overview.onLoad();
+    await overview.onShow();
+    overview.go(event({ page: 'acceptance' }));
+    expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/records/records?view=acceptance&day=2026-01-05&from=2025-12-07');
+    const list = page('records');
+    list.onLoad({ view: 'acceptance', day: records.date, from: records.recentFrom });
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {
+      total: 1, pageSize: 20, byStatus: { approved: 1 },
+      items: [{ id: 'test-a', groupCode: 'acceptance', subType: 'unit', summary: '测试-部位',
+        recordDate: records.date, status: 'approved', acceptanceResult: 'fail' }],
+    } }));
+    await list.onShow();
+    expect(list.listParams()).toEqual({ view: 'acceptance', from: records.recentFrom, to: records.date, pageSize: 20 });
+    expect(list.data.sections[0].rows[0].subtitle).toBe('验收不通过 · 测试-部位');
+    state.access.permissions = ['project.record.view'];
+    overview.go(event({ page: 'acceptance' }));
+    expect(wx.navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('日历把本机标记与服务器计数分开，切换日期清除旧暂存行', async () => {
+    const { page, state, wx, load } = mini();
+    state.access.permissions.push('project.record.create');
+    state.date = '2026-01-05';
+    const editor = load('lib/record-editor');
+    editor.keepLocal(editor.editRow('construction', 'environment'));
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {
+      total: 0, items: [], pageSize: 20, byDate: { '2026-01-06': 2 },
+    } }));
+    const calendar = page('calendar');
+    await calendar.onLoad();
+    expect(calendar.data.localDays).toEqual({ '2026-01-05': true });
+    expect(calendar.data.localRows).toHaveLength(1);
+    expect(calendar.data.cells.find(cell => cell.date === state.date).count).toBe(0);
+    await calendar.choose(event({ date: '2026-01-06' }));
+    expect(calendar.data.localRows).toEqual([]);
+    expect(calendar.data.cells.find(cell => cell.date === '2026-01-06').count).toBe(2);
+  });
+
+  it('列表图片只展示当前账号、项目的附件预览，过期响应不会回填', async () => {
+    const { state, load } = mini();
+    const download = load('lib/record-editor').downloadAttachment = vi.fn().mockResolvedValue('test-preview.jpg');
+    const def = load('components/record-cover/index');
+    const cover = { ...def.methods, data: { file: 'test-file' }, setData(data) { Object.assign(this.data, data); } };
+    def.lifetimes.attached.call(cover);
+    await cover.show();
+    expect(cover.data.src).toBe('test-preview.jpg');
+    cover.failed();
+    const pending = cover.show();
+    state.project = { ...state.project, projectId: 'test-b' };
+    await pending;
+    expect(cover.data.src).toBe('');
+    await cover.show();
+    expect(download).toHaveBeenCalledTimes(2);
+  });
+
+  it('每日记录默认优先显示本人待完善，切换全部后按日分组，保留本机修改提示', async () => {
+    const { page, state, session, wx } = mini();
+    session.bootstrap = vi.fn().mockResolvedValue(true);
+    state.access.permissions.push('project.record.update_own');
+    const rows = ['approved', 'returned'].map((status, index) => ({
+      id: 'test-' + index, status, summary: '测试-事项', recordDate: '2026-01-05',
+      groupCode: 'inspection', subType: 'safety', createdByMe: true,
+    }));
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {
+      items: rows, total: 2, pageSize: 20, byStatus: { approved: 1, returned: 1 },
+    } }));
+    const list = page('index');
+    list.drafts = () => [{ recordId: 'test-1' }];
+    await list.onShow();
+    expect(list.data.sections.map(item => item.title)).toEqual(['待我完善', '其他记录']);
+    expect(list.data.sections[0].rows[0].modified).toBe(true);
+    await list.switchRange(event({ range: 'all' }));
+    expect(list.data.sections[0].title).toBe('2026-01-05');
+    expect(list.data.sections[0].rows.map(row => row.modified)).toEqual([false, true]);
+    expect(list.data.allCount).toBe(2);
   });
 });

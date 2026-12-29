@@ -31,3 +31,5 @@
   background: currentColor;
   border-radius: 50%;
 }
+
+.dot.local { left: 23px; background: var(--ly-amber); }

@@ -10,7 +10,8 @@ function stamp(info, scene, shot, location) {
   const album = shot && shot.source === 'album'
   const lines = [info.project, watermarkDetails(scene),
     [album ? '相册导入' : '现场拍摄', info.author, stampTime(shot && shot.capturedAt)].join(' · ')]
-  if (!album) lines.push([shot ? shot.location : location, info.weather].filter(Boolean).join(' · '))
+  const sameDay = !shot || stampTime(shot.capturedAt).slice(0, 10) === stampTime().slice(0, 10)
+  if (!album) lines.push([shot ? shot.location : location, sameDay && info.weather].filter(Boolean).join(' · '))
   return lines.filter(Boolean)
 }
 
@@ -59,8 +60,21 @@ const capture = {
       },
     })
   },
-  cameraReady() {
-    if (this.data.live) this.setData({ ready: true })
+  cameraReady(e) {
+    if (this.data.live) this.setData({ ready: true, zoom: 1, canZoom: !!(e && e.detail && e.detail.maxZoom >= 2) })
+  },
+  toggleZoom() {
+    if (!this.data.ready || !this.data.canZoom || this.data.busy) return
+    const zoom = this.data.zoom === 2 ? 1 : 2
+    const camera = wx.createCameraContext()
+    if (!camera.setZoom) return this.setData({ canZoom: false })
+    camera.setZoom({
+      zoom, success: () => { if (this.data.live) this.setData({ zoom }) },
+      fail: () => this.setData({ canZoom: false }),
+    })
+  },
+  toggleStamp() {
+    this.setData({ hideStamp: !this.data.hideStamp })
   },
   fallback() {
     if (this.visible && this.data.live) this.setData({ system: true, ready: false })
@@ -116,7 +130,7 @@ const capture = {
   append(files) {
     const photos = this.data.photos.concat(files)
     if (photos.length > 12) return toast('每组最多 12 张')
-    this.setData({ photos, index: photos.length - 1, message: '' })
+    this.setData({ photos, index: photos.length - 1, recent: null, message: '' })
     wx.enableAlertBeforeUnload({ message: '照片尚未保存，确定离开吗？' })
     this.updateSelection()
     if (photos.length === 12) this.review()

@@ -1,6 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page">
-  <template is="siteBackdrop"/>
+<view class="ly-page field-page">
   <view class="title">{{project}}</view>
   <template wx:if="{{loading}}" is="loading"/>
   <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:summary ? '更新失败，当前显示上次数据' : '工程概况加载失败',detail:error,action:'retry'}}"/>
@@ -66,11 +65,11 @@
 
   <view wx:if="{{records}}" class="ly-cells">
     <view class="ly-heading">质量验收<text class="ly-meta">近 30 天</text></view>
-    <view wx:if="{{records.acceptance.total}}" class="ly-counts">
+    <view wx:if="{{records.acceptance.total}}" class="ly-counts" data-page="acceptance" role="button" bindtap="go" hover-class="pressed" aria-label="查看质量验收明细">
       <view class="ly-count"><view class="ly-number">{{records.acceptance.total}}</view><view class="ly-count__label">已审批</view></view>
       <view class="ly-count"><view class="ly-number">{{records.acceptance.passed}}</view><view class="ly-count__label">通过</view></view>
       <view class="ly-count"><view class="ly-number {{records.acceptance.failed ? 'red' : ''}}">{{records.acceptance.failed}}</view><view class="ly-count__label">不通过</view></view>
-      <view class="ly-count"><view class="ly-number">{{records.acceptance.rate}}</view><view class="ly-count__label">通过率</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.acceptance.rate}}</view><view class="ly-count__label">通过率 〉</view></view>
     </view>
     <view wx:else class="ly-pad ly-sub">暂无已审批的质量验收记录</view>
   </view>

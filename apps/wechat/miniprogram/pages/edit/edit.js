@@ -76,6 +76,13 @@ Page({
         const camera = pages[pages.length - 2]
         if (!camera || !camera.transfer || camera.project !== this.project) return home()
         this.acceptPhotos(camera.transfer, true)
+        // 照片先随新表单持久化，成功后才能移除原拍摄组。
+        try {
+          await this.snapshot()
+          if (this.project === state.project && this.session === state.session) camera.finishGroup()
+        } catch (error) {
+          this.setData({ note: error.message + '，请在离开前完成保存。' })
+        }
       }
     } catch (error) {
       if (this.project === state.project && error.status !== 401) this.setData({ error: error.message })
