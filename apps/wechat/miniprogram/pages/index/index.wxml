@@ -11,14 +11,13 @@
   <button class="ly-btn outline" bindtap="signIn">重新登录</button>
 </view>
 <view wx:elif="{{ready && canView}}" class="ly-page {{dockVisible ? 'has-dock' : ''}} field-page {{canCreate ? 'with-actions' : ''}}">
-  <view class="flex">
-    <view class="project-name grow">{{project}}</view>
+  <view class="field-row record-heading">
+    <view class="field-row" role="tablist">
+      <view class="field-tab {{daily ? 'active' : ''}}" role="tab" aria-selected="{{daily}}" data-range="today" bindtap="switchRange">今日记录</view>
+      <view class="field-tab {{!daily ? 'active' : ''}}" role="tab" aria-selected="{{!daily}}" data-range="all" bindtap="switchRange">全部记录</view>
+    </view>
+    <text wx:if="{{total !== null}}" class="field-meta">共 {{total}} 份</text>
     <view class="field-more" role="button" data-page="calendar" bindtap="go">记录日历 〉</view>
-  </view>
-  <view class="field-row" role="tablist">
-    <view class="field-tab {{daily ? 'active' : ''}}" role="tab" aria-selected="{{daily}}" data-range="today" bindtap="switchRange">今日记录</view>
-    <view class="field-tab {{!daily ? 'active' : ''}}" role="tab" aria-selected="{{!daily}}" data-range="all" bindtap="switchRange">全部记录</view>
-    <view class="grow"/><text wx:if="{{total !== null}}" class="field-meta">{{total}} 份项目记录</text>
   </view>
   <template wx:if="{{daily && canCreate && !drafts.length && total === 0 && !hasVoided && !filter && !group && !query && !loading && !error}}"
     is="groupRows" data="{{title:'选择分组新增记录',meta:'今日暂无记录',groups:createGroups,theme}}"/>
@@ -43,7 +42,6 @@
 </view>
 <view wx:elif="{{ready}}" class="ly-page">
   <template is="siteBackdrop"/>
-  <view wx:if="{{project}}" class="ly-sub">{{project}}</view>
   <view wx:if="{{contractor || canViewEvents}}" class="ly-cells">
     <template is="rectificationEntry" data="{{rectificationCount}}"/>
   </view>
