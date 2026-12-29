@@ -12,10 +12,7 @@
 </view>
 <view wx:elif="{{ready && canView}}" class="ly-page {{dockVisible ? 'has-dock' : ''}} field-page {{canCreate ? 'with-actions' : ''}}">
   <view class="flex">
-    <view class="project grow" data-page="account" data-mode="projects" hover-class="pressed" hover-stay-time="80"
-      bindtap="go" role="button" aria-label="{{project}}，切换项目">
-      <text class="project-name">{{project}}</text><view class="down"/>
-    </view>
+    <view class="project-name grow">{{project}}</view>
     <view class="field-more" role="button" data-page="calendar" bindtap="go">记录日历 〉</view>
   </view>
   <view class="field-row" role="tablist">
@@ -51,8 +48,7 @@
     <template is="rectificationEntry" data="{{rectificationCount}}"/>
   </view>
   <template wx:else is="empty" data="{{title:project ? '当前项目没有每日记录查看权限' : '暂无可访问项目'}}"/>
-  <button class="ly-btn" bindtap="go" data-page="account" data-mode="projects">切换项目</button>
-  <button class="ly-btn outline" bindtap="go" data-page="account">我的</button>
+  <button class="ly-btn" bindtap="go" data-page="account">我的</button>
 </view>
 <view wx:else class="ly-page"><template is="loading"/></view>
 <ly-feedback id="feedback" raised="{{ready && canView && canCreate && dockVisible}}"/>

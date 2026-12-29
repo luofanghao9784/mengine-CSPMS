@@ -3,12 +3,16 @@
   scroll-top="{{initialTop}}" bindscroll="trackHomeScroll" capture-bind:touchstart="startPull"
   capture-bind:touchend="finishPull" capture-bind:touchcancel="cancelPull">
 <view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
-  <view class="field-row home-heading">
-    <view wx:if="{{project}}" class="field-row grow" hover-class="pressed" role="button" bindtap="go" data-page="account" aria-label="{{project}}，切换项目">
-      <view class="home-name">{{project}}</view><view class="home-down"/>
+  <view wx:if="{{project || summary}}" class="home-heading">
+    <view wx:if="{{project}}" class="project-switch" role="button" bindtap="go" data-page="account"
+      hover-class="pressed" hover-stay-time="80" aria-label="{{project}}，切换项目">
+      <image class="project-mark" src="/assets/{{theme}}/building.png" aria-hidden="true"/>
+      <view class="home-name">{{project}}</view>
+      <view class="home-down" aria-hidden="true"/>
     </view>
     <view wx:if="{{summary}}" class="weather" role="button" bindtap="updateWeather" aria-label="{{canCreate ? '更新天气' : '天气'}}">
-      {{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '更新天气' : '天气暂无')}}{{canCreate ? ' ↻' : ''}}
+      <text>{{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '更新天气' : '天气暂无')}}</text>
+      <view wx:if="{{canCreate}}" class="weather-refresh" aria-hidden="true"/>
     </view>
   </view>
   <view class="ly-hero">

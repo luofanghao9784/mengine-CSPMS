@@ -135,13 +135,17 @@ Page({
   go(e) {
     const { page, mode } = e.currentTarget.dataset
     const ctx = context()
-    if (page !== 'account' && (!this.project || this.project !== state.project)) return
+    if (page === 'account') {
+      if (!ctx.canView && !mode) open('account')
+      return
+    }
+    if (!this.project || this.project !== state.project) return
     if (page === 'rectifications' && !ctx.contractor && !ctx.canViewEvents) return
     if ((page === 'photo' || page === 'groups') && !ctx.canCreate) return
     if (page === 'calendar' && !ctx.canView) return
     if (page === 'photo') return open('photo', { entry: 'record' })
     if (page === 'records') return open('records', { view: 'local' })
-    open(page, { mode })
+    if (['rectifications', 'groups', 'calendar'].includes(page)) open(page)
   },
   signIn() {
     loginPage()

@@ -430,6 +430,140 @@ describe('微信现场工作区', () => {
     expect(tpl).toContain('class="sheet-close" bindtap="cancel"');
   });
 
+  function projectScene() {
+    const env = mini();
+    const { state, wx } = env;
+    const first = { ...state.project, via: 'member', role: 'chief', name: '测试-当前工程' };
+    const next = { ...first, projectId: 'test-b', name: '测试-下一项工程' };
+    state.me = { ...state.me, projects: [first, next], tenants: [{ tenantId: first.tenantId, tenantName: '测试-单位' }] };
+    state.project = first;
+    state.access.via = first.via;
+    state.session.projectId = first.projectId;
+    wx.navigateTo = vi.fn();
+    wx.request.mockImplementation(req => {
+      const url = new URL(req.url);
+      if (url.pathname === '/auth/me') return req.success({ statusCode: 200, data: state.me });
+      if (url.pathname === '/projects/test-b/access') {
+        return req.success({ statusCode: 200, data: { ...next, permissions: ['project.record.view'] } });
+      }
+      throw new Error('未预期的测试请求 ' + url.pathname);
+    });
+    return { ...env, first, next };
+  }
+
+  it.each(['dashboard', 'me', 'account'])('从 %s 的首页或我的入口切换项目，核验权限并更新当前项目', async name => {
+    const { state, page, load, wx, next } = projectScene();
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue(homeData);
+    load('lib/records').overview = vi.fn().mockResolvedValue({ items: [], byStatus: {} });
+    const source = page(name);
+    if (name === 'account') {
+      state.access.permissions = [];
+      source.onLoad({});
+    }
+    await source.onShow();
+    try {
+      if (name === 'dashboard') source.go(event({ page: 'account' }));
+      else source.go(event({ mode: 'projects' }));
+      expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual(['/pages/account/account?mode=projects']);
+      const chooser = page('account');
+      chooser.onLoad({ mode: 'projects' });
+      await chooser.onShow();
+      expect(chooser.data.projects.map(item => [item.id, item.active])).toEqual([['test-a', true], ['test-b', false]]);
+      await chooser.switchProject(event({ id: next.projectId }));
+      expect(new URL(wx.request.mock.lastCall[0].url).pathname).toBe('/projects/test-b/access');
+      expect(state.session.projectId).toBe('test-b');
+      expect(state.project.name).toBe('测试-下一项工程');
+      expect(state.access.permissions).toEqual(['project.record.view']);
+      expect(wx.reLaunch).toHaveBeenCalledExactlyOnceWith({ url: '/pages/dashboard/dashboard' });
+    } finally {
+      source.onUnload?.();
+    }
+  });
+
+  it.each([true, false])('每日记录只读展示项目，旧入口不可用，记录查看权限=%s', async allowed => {
+    const { state, page, session, wx } = projectScene();
+    if (!allowed) state.access.permissions = [];
+    session.bootstrap = vi.fn().mockResolvedValue(true);
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [], total: 0, byStatus: {} } }));
+    const daily = page('index');
+    await daily.onShow();
+    expect(daily.data.project).toBe('测试-当前工程');
+    daily.go(event({ page: 'account', mode: 'projects' }));
+    expect(wx.navigateTo).not.toHaveBeenCalled();
+    daily.go(event({ page: allowed ? 'calendar' : 'account' }));
+    expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual([allowed ? '/pages/calendar/calendar' : '/pages/account/account']);
+    const template = readFileSync(path.join(root, 'pages/index/index.wxml'), 'utf8');
+    expect(template).not.toMatch(/切换项目|data-mode="projects"/);
+    expect(template).toContain('<view class="project-name grow">{{project}}</view>');
+  });
+
+  it.each(['index', 'approval', 'edit', 'record'])('从 %s 直接打开项目选择或触发切换，不读取列表也不换项目', async name => {
+    const { state, page, wx, first } = projectScene();
+    page(name);
+    const chooser = page('account');
+    chooser.onLoad({ mode: 'projects' });
+    await chooser.onShow();
+    expect(chooser.data.projects).toEqual([]);
+    chooser.setData({ projects: [{ id: 'test-b' }] });
+    await chooser.switchProject(event({ id: 'test-b' }));
+    expect(wx.request).not.toHaveBeenCalled();
+    expect(state.project).toBe(first);
+    expect(state.session.projectId).toBe('test-a');
+  });
+
+  it('已有项目时不能直接启动选择页', async () => {
+    const { state, page, wx, first } = projectScene();
+    const chooser = page('account');
+    chooser.onLoad({ mode: 'projects' });
+    await chooser.onShow();
+    expect(wx.reLaunch).toHaveBeenCalledExactlyOnceWith({ url: '/pages/index/index' });
+    expect(chooser.data.projects).toEqual([]);
+    expect(wx.request).not.toHaveBeenCalled();
+    expect(state.project).toBe(first);
+  });
+
+  it('从首页切换时目标权限被撤回，保持原项目并更新列表', async () => {
+    const { state, page, wx, first } = projectScene();
+    page('dashboard');
+    const chooser = page('account');
+    chooser.onLoad({ mode: 'projects' });
+    await chooser.onShow();
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 403, data: { message: '测试-权限已撤回' } }));
+    await chooser.switchProject(event({ id: 'test-b' }));
+    expect(state.project).toBe(first);
+    expect(state.session.projectId).toBe('test-a');
+    expect(chooser.data.projects.map(item => [item.id, item.active])).toEqual([['test-a', true]]);
+    expect(wx.reLaunch).not.toHaveBeenCalled();
+  });
+
+  it('无当前项目仍可首次选择，列表外项目和服务端撤权均不能切入', async () => {
+    const { state, page, wx } = projectScene();
+    state.project = null;
+    state.access = null;
+    delete state.session.projectId;
+    const chooser = page('account');
+    chooser.onLoad({ mode: 'projects' });
+    await chooser.onShow();
+    expect(chooser.data.projects.map(item => item.active)).toEqual([false, false]);
+    await chooser.switchProject(event({ id: 'test-denied' }));
+    expect(wx.request.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/auth/me', '/auth/me']);
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 403, data: { message: '测试-权限已撤回' } }));
+    await chooser.switchProject(event({ id: 'test-b' }));
+    expect(state.project).toBeNull();
+    expect(state.session.projectId).toBeUndefined();
+    expect(chooser.data.projects.map(item => item.id)).toEqual(['test-a']);
+  });
+
+  it('首页项目名和天气为独立操作区，长名称可收缩，减少动态效果时保留按压反馈', () => {
+    const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+    const styles = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxss'), 'utf8');
+    expect(template).toMatch(/class="project-switch"[^>]*data-page="account"[^>]*aria-label="\{\{project\}\}，切换项目"/);
+    expect(template).toContain('bindtap="updateWeather"');
+    expect(styles).toMatch(/\.project-switch\s*\{[^}]*min-width: 0;[^}]*min-height: var\(--ly-touch\);/);
+    expect(styles).toMatch(/\.home-name\s*\{[^}]*-webkit-line-clamp: 2;/);
+    expect(styles).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{[^@]*\.project-switch\.pressed\s*\{[^}]*transform: scale\(0\.98\)/);
+  });
+
   it('我的只读取本人状态，权限不足不请求审批、不跳转，切换项目后旧响应不回填', async () => {
     const { page, state, load, session, wx } = mini();
     session.identify = vi.fn().mockResolvedValue(true);
