@@ -3,27 +3,13 @@
 .site-cover {
   opacity: 0.14;
 }
-.project {
-  min-height: var(--ly-touch);
-  display: flex;
-  align-items: center;
+.project-name {
   font-size: 17px;
   font-weight: 600;
-}
-.project-name {
-  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.down {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  transform: rotate(45deg);
-  margin: 0 4px 4px 9px;
-  border-right: 1.5px solid;
-  border-bottom: 1.5px solid;
 }
 
 .ly-page.with-actions {

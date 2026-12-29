@@ -7,6 +7,15 @@ function enterDashboard() {
   wx.reLaunch({ url: url('dashboard') })
 }
 
+// 已有项目只能从首页或“我的”切换。无已选项目时保留登录流程的首次选择。
+function canChooseProject() {
+  const pages = getCurrentPages()
+  const source = pages[pages.length - 2]
+  if (!source) return !state.project
+  return source.route === 'pages/dashboard/dashboard' || source.route === 'pages/me/me' ||
+    (source.route === 'pages/account/account' && source.data.mode === 'me')
+}
+
 const titles = {
   me: '我的', projects: '切换项目', profile: '个人信息', password: '修改密码', login: '登录',
 }
@@ -30,6 +39,7 @@ Page({
     }
     if (!checkSession()) return
     if (!state.me || (state.me.user.mustChangePassword && mode !== 'password')) return home()
+    if (mode === 'projects' && !canChooseProject()) return home()
     this.setData({ ...context(), forced: state.me.user.mustChangePassword })
     if (mode === 'profile' || mode === 'me') return refreshProfile.call(this)
     if (mode !== 'projects') return
@@ -77,6 +87,7 @@ Page({
   },
   go,
   switchProject(e) {
+    if (this.hidden || this.data.mode !== 'projects' || !canChooseProject()) return
     if (!checkSession() || this.data.busy) return
     const id = e.currentTarget.dataset.id
     const project = state.me.projects.find((p) => p.projectId === id)
