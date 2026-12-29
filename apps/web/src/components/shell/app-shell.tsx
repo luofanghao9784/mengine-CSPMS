@@ -163,10 +163,10 @@ function SidebarNav({ groups, activeId, collapsed, onNavigate }: SidebarNavProps
           data-active-id={activeId}
           data-motion-state={reduced ? "static" : "animated"}
           className={cn(
-            "pointer-events-none absolute left-0 top-0 w-0.5 rounded-full bg-primary",
+            "pointer-events-none absolute left-0 top-0 w-full",
             reduced ? "" : "shell-nav-indicator",
           )}
-          style={motionVars("normal") as CSSProperties}
+          style={motionVars("slow") as CSSProperties}
         />
       )}
 
