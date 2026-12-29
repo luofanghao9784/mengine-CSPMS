@@ -539,12 +539,9 @@ export function ProjectHomePage({
             </span>
             <span className="ly-body">风力 <span>{weather.windPower} 级</span></span>
           </Stack>
-          <Stack direction="row" gap="sm" wrap className="ly-footnote text-muted-foreground">
-            <span>{isToday ? "今日" : "最近"} · <span>{weather.recordDate}</span></span>
-            {weather.attributions && (
-              <a href="https://developer.qweather.com/attribution.html" target="_blank" rel="noopener noreferrer">和风天气</a>
-            )}
-          </Stack>
+          <span className="ly-footnote text-muted-foreground">
+            {isToday ? "今日" : "最近"} · <span>{weather.recordDate}</span>
+          </span>
         </Stack>
       )}
       {liveWeather?.error && <p role="alert" className="ly-footnote text-destructive">{liveWeather.error}</p>}

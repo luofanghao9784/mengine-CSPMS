@@ -120,6 +120,14 @@ afterEach(() => {
 })
 
 describe("ArchivePage 资料归档页", () => {
+  it("有审批权限的用户可正常上传和预览资料，无需管理预览缓存", async () => {
+    await renderPage(new Set([...FULL_PERMISSIONS, "project.approval.decide"]))
+    await screen.findByText("演示-监理通知（测试）.pdf")
+    expect(screen.queryByRole("button", { name: "预览管理" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "上传资料" })).toBeEnabled()
+    expect(openActions().getByRole("button", { name: "预览 演示-监理通知（测试）" })).toBeEnabled()
+  })
+
   it("正向：目录树与计数、列表各列、下载量 0 显示 0、本人文件有删除；上传按钮按权限显示", async () => {
     const harness = await renderPage()
 
