@@ -8,6 +8,8 @@
 /* root-portal 独立于 page，弹层需要同一套主题变量。 */
 page,
 .ly-portal {
+  --ly-button-height: 46px;
+  --ly-foot-safe: max(20px, env(safe-area-inset-bottom, 0px));
   --ly-ink: var(--ly-ios-ink);
   --ly-ink-2: var(--ly-ios-ink-2);
   --ly-ink-3: var(--ly-ios-ink-3);
@@ -71,20 +73,22 @@ image {
   gap: 10px;
   max-width: var(--ly-page-form);
   margin: auto;
-  padding: 12px var(--ly-gutter-touch) calc(24px + env(safe-area-inset-bottom));
+  --actions-bottom: env(safe-area-inset-bottom, 0px);
+  padding: 12px var(--ly-gutter-touch) max(20px, calc(var(--actions-bottom) + var(--ly-space-3)));
 }
-/* 手机底部和宽屏右侧为岚云 NavDock 留出滚动空间。 */
+/* 手机导航独立渲染，页面按导航上沿留出一份间距。宽屏导航移到右侧。 */
 .has-dock {
-  padding-bottom: calc(var(--ly-dock) + 44px + env(safe-area-inset-bottom, 0px));
+  --actions-bottom: calc(var(--ly-dock) + max(20px, calc(env(safe-area-inset-bottom, 0px) - 8px)));
 }
 @media (min-width: 600px) {
   .has-dock {
-    padding-right: calc(var(--ly-gutter-touch) + max(var(--ly-dock-col), env(safe-area-inset-right, 0px)));
-    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    --actions-bottom: env(safe-area-inset-bottom, 0px);
+    --dock-side: max(var(--ly-dock-col), env(safe-area-inset-right, 0px));
+    padding-right: calc(var(--ly-gutter-touch) + var(--dock-side));
   }
 }
 .has-foot {
-  padding-bottom: calc(74px + max(20px, env(safe-area-inset-bottom)));
+  padding-bottom: calc(var(--foot-height, var(--ly-button-height)) + var(--ly-space-3) + var(--ly-foot-safe));
 }
 .ly-sub,
 .ly-meta,
@@ -170,7 +174,8 @@ image {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 40px var(--ly-space-6);
+  padding: var(--ly-space-5) var(--ly-gutter-touch);
+  overflow-wrap: anywhere;
   text-align: center;
   color: var(--ly-ink-3);
 }

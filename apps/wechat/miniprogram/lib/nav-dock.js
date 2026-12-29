@@ -24,6 +24,7 @@ function showDock(page) {
     update.origin = items.findIndex(item => item.page === state.dockOrigin)
     state.dockOrigin = null
   }
+  if (page.data.dockVisible !== update.visible) page.setData({ dockVisible: update.visible })
   dock.setData(update)
 }
 

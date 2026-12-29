@@ -20,7 +20,6 @@
 .dot.on { background: white; width: 16px; }
 .pause { right: 0; bottom: 0; height: 40px; width: 44px; }
 .intro { margin: 0 14px; padding: 12px 0; }
-.recent-empty { padding: var(--ly-space-5) var(--ly-gutter-touch); text-align: center; }
 .intro .field-title { font-size: 16px; margin-bottom: 3px; }
 .intro .ly-btn.add { width: auto; min-height: 36px; padding: 0 15px; border-radius: 12px; font-size: 14px; }
 .entries { margin: 0 8px; padding: 12px 0; border-top: 1px solid var(--ly-sep); display: flex; }

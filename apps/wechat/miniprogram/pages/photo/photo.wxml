@@ -1,5 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page field-page has-foot {{review ? 'reviewing' : ''}} {{photos.length ? 'has-roll' : ''}}">
+<view class="ly-page field-page {{organizing ? 'has-foot' : !loading && !error ? 'has-foot camera-page' : ''}} {{review ? 'reviewing' : ''}} {{photos.length ? 'has-roll' : ''}}">
   <template is="loadState" data="{{loading,error}}"/>
   <block wx:if="{{organizing}}"><include src="./organize.wxml"/></block>
   <block wx:elif="{{!loading && !error}}">
@@ -122,4 +122,4 @@
     </view>
   </block>
 </view>
-<ly-feedback id="feedback" raised="{{photos.length > 0}}"/>
+<ly-feedback id="feedback" raised="{{!organizing && !loading && !error && photos.length > 0}}"/>

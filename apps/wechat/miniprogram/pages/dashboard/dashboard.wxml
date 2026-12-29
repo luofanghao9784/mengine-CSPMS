@@ -2,7 +2,7 @@
 <scroll-view class="home-scroll" scroll-y enhanced bounces="{{false}}" show-scrollbar="{{false}}"
   scroll-top="{{initialTop}}" bindscroll="trackHomeScroll" capture-bind:touchstart="startPull"
   capture-bind:touchend="finishPull" capture-bind:touchcancel="cancelPull">
-<view class="ly-page field-page has-dock">
+<view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
   <view class="field-row home-heading">
     <view wx:if="{{project}}" class="field-row grow" hover-class="pressed" role="button" bindtap="go" data-page="account" aria-label="{{project}}，切换项目">
       <view class="home-name">{{project}}</view><view class="home-down"/>
@@ -88,7 +88,7 @@
   <block wx:if="{{records}}">
     <view class="field-heading">最近填报<view class="field-more" role="button" data-page="records" data-view="recent" bindtap="go">近 30 天 〉</view></view>
     <template is="fieldCards" data="{{rows:recent,theme}}"/>
-    <view wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub recent-empty">近 30 天暂无填报记录</view>
+    <view wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub ly-empty">近 30 天暂无填报记录</view>
   </block>
   <template wx:if="{{taskError}}" is="notice" data="{{tone:'amber',title:'部分待办未更新',action:'retry'}}"/>
   <template wx:if="{{recentError}}" is="notice" data="{{tone:'amber',title:'最近填报未更新',action:'retry'}}"/>

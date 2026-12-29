@@ -1,5 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view wx:if="{{theme}}" class="ly-page field-page has-dock">
+<view wx:if="{{theme}}" class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
   <view class="field-panel">
     <view class="profile field-row" data-mode="profile" bindtap="go" role="button" hover-class="pressed">
       <image src="/assets/dashboard/weather/clear.jpg" class="profile-bg" mode="aspectFill"/>

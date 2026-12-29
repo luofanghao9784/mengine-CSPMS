@@ -17,7 +17,7 @@
     </view>
   </view>
 </template>
-<view class="ly-page field-page {{editable || reviewable || voidApplication ? 'has-foot' : ''}}">
+<view class="ly-page field-page {{title && !loading && !error && !stale && (editable || reviewable || voidApplication) ? 'has-foot' : ''}}">
   <template is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
   <block wx:if="{{title && !error && !loading}}">
