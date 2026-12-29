@@ -66,12 +66,12 @@
   overflow-wrap: anywhere;
 }
 /* 拍摄与预览共用照片条，首拍前后快门保持在同一位置。 */
-.ly-page.has-foot {
+.camera-page {
   --shutter-size: calc(3 * var(--ly-space-6));
-  padding-bottom: calc(var(--action-height, var(--shutter-size)) + var(--ly-space-8) + var(--roll-height, 0px) + max(20px, env(safe-area-inset-bottom)));
+  --foot-height: calc(var(--action-height, var(--shutter-size)) + var(--roll-height, 0px));
 }
-.reviewing {
-  --action-height: var(--ly-touch);
+.camera-page.reviewing {
+  --action-height: var(--ly-button-height);
 }
 .camera-foot {
   flex-direction: column;
@@ -129,13 +129,10 @@ button.shutter::after {
   align-items: center;
   min-height: var(--ly-touch);
 }
-.has-roll {
+.camera-page.has-roll {
   --shot-size: calc(var(--ly-touch) + var(--ly-space-3));
-  --roll-height: calc(var(--shot-size) + var(--ly-space-5));
-}
-.has-roll .camera-foot {
-  background: linear-gradient(transparent, var(--ly-ios-paper) var(--ly-space-5));
-  padding-top: var(--ly-space-5);
+  /* 照片条包含缩略图、上下内边距和到操作按钮的间距。 */
+  --roll-height: calc(var(--shot-size) + 2 * var(--ly-space-1) + var(--ly-space-3));
 }
 .photo-roll .ly-photos {
   display: flex;

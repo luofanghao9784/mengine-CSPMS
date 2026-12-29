@@ -5,12 +5,12 @@
     <text class="grow">整改管理</text><text class="ly-sub">{{rectificationCount}}</text><view class="ly-chev"/>
   </view>
 </template>
-<view wx:if="{{startupError}}" class="ly-page">
+<view wx:if="{{startupError}}" class="ly-page {{dockVisible ? 'has-dock' : ''}}">
   <template is="siteBackdrop"/>
   <template is="notice" data="{{tone:'red',title:'项目加载失败',detail:startupError,action:'onShow'}}"/>
   <button class="ly-btn outline" bindtap="signIn">重新登录</button>
 </view>
-<view wx:elif="{{ready && canView}}" class="ly-page has-dock field-page {{canCreate ? 'with-actions' : ''}}">
+<view wx:elif="{{ready && canView}}" class="ly-page {{dockVisible ? 'has-dock' : ''}} field-page {{canCreate ? 'with-actions' : ''}}">
   <view class="flex">
     <view class="project grow" data-page="account" data-mode="projects" hover-class="pressed" hover-stay-time="80"
       bindtap="go" role="button" aria-label="{{project}}，切换项目">
@@ -55,4 +55,4 @@
   <button class="ly-btn outline" bindtap="go" data-page="account">我的</button>
 </view>
 <view wx:else class="ly-page"><template is="loading"/></view>
-<ly-feedback id="feedback"/>
+<ly-feedback id="feedback" raised="{{ready && canView && canCreate && dockVisible}}"/>

@@ -455,6 +455,151 @@ describe('微信现场工作区', () => {
     expect(user.data.pending).toBeNull();
   });
 
+  it('首页最近填报空提示独立居中，近 30 天入口、记录和失败提示保留各自状态', async () => {
+    const { page, load, wx } = mini();
+    const records = { date: '2026-01-30', recentFrom: '2026-01-01', reported: 0 };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ ...homeData, records });
+    load('lib/records').overview = vi.fn()
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [{ id: 'test-recent', summary: '测试-摘要', status: 'submitted' }] })
+      .mockRejectedValueOnce(new Error('测试-请求失败'));
+    wx.navigateTo = vi.fn();
+    const home = page('dashboard');
+    try {
+      await home.onShow();
+      expect(home.data.recent).toEqual([]);
+      expect(home.data.recentError).toBe(false);
+      home.go(event({ page: 'records', view: 'recent' }));
+      expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/records/records?view=recent&day=2026-01-30&from=2026-01-01');
+      await home.retry();
+      expect(home.data.recent.map(row => row.id)).toEqual(['test-recent']);
+      await home.retry();
+      expect(home.data.recentError).toBe(true);
+    } finally {
+      home.onHide();
+    }
+    const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub ly-empty"');
+    const css = readFileSync(path.join(root, 'app.wxss'), 'utf8');
+    expect(css).toMatch(/\.ly-empty\s*\{[^}]*padding: var\(--ly-space-5\) var\(--ly-gutter-touch\);[^}]*text-align: center;/);
+  });
+
+  it.each([true, false])('记录页按新增权限显示操作栏和预留空间，能新增和拍照=%s', async allowed => {
+    const { page, state, session, wx } = mini();
+    if (allowed) state.access.permissions.push('project.record.create');
+    session.bootstrap = vi.fn().mockResolvedValue(true);
+    wx.navigateTo = vi.fn();
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [], total: 0, byStatus: {} } }));
+    const daily = page('index');
+    await daily.onShow();
+    expect(daily.data.canCreate).toBe(allowed);
+    daily.go(event({ page: 'groups' }));
+    daily.go(event({ page: 'photo' }));
+    expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual(allowed
+      ? ['/pages/groups/groups', '/pages/photo/photo?entry=record'] : []);
+    const template = readFileSync(path.join(root, 'pages/index/index.wxml'), 'utf8');
+    expect(template).toContain("{{canCreate ? 'with-actions' : ''}}");
+    expect(template).toContain('wx:if="{{canCreate}}" class="daily-actions field-row"');
+  });
+
+  it('记录操作栏紧贴手机导航上沿，宽屏侧栏仅保留底部安全区', () => {
+    const dock = readFileSync(path.join(root, 'custom-tab-bar/index.wxss'), 'utf8');
+    const offset = dock.match(/\.ly-dock\s*\{[^}]*bottom: ([^;]+);/)[1];
+    const css = readFileSync(path.join(root, 'pages/index/index.wxss'), 'utf8');
+    const app = readFileSync(path.join(root, 'app.wxss'), 'utf8');
+    expect(app).toContain(`--actions-bottom: calc(var(--ly-dock) + ${offset});`);
+    expect(css).toContain('bottom: var(--actions-bottom);');
+    expect(app).toContain('--ly-button-height: 46px;');
+    expect(readFileSync(path.join(root, 'ui/tokens.wxss'), 'utf8')).toContain('--ly-space-3: 12px;');
+    expect(css).toContain('padding-bottom: calc(var(--actions-bottom) + var(--ly-button-height) + 2 * var(--ly-space-3));');
+    expect(css).toContain('right: var(--dock-side, 0px);');
+    expect(app).toMatch(/@media \(min-width: 600px\)[\s\S]*--actions-bottom: env\(safe-area-inset-bottom, 0px\);/);
+  });
+
+  it('工程概况无验收和施工投入时使用卡内空提示，不能进入空验收明细', async () => {
+    const { page, load, wx } = mini();
+    const records = { acceptance: { total: 0 }, resources: null };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ records, summary: {} });
+    wx.navigateTo = vi.fn();
+    const overview = page('overview');
+    overview.onLoad();
+    await overview.onShow();
+    expect(overview.data.records).toEqual(records);
+    overview.go(event({ page: 'acceptance' }));
+    expect(wx.navigateTo).not.toHaveBeenCalled();
+    const template = readFileSync(path.join(root, 'pages/overview/overview.wxml'), 'utf8');
+    expect(template).toContain('wx:else class="ly-empty ly-sub">暂无已审批的质量验收记录</view>');
+    expect(template).toContain('wx:else class="ly-empty ly-sub">暂无施工进展记录</view>');
+    const base = readFileSync(path.join(root, 'ui/base.wxml'), 'utf8');
+    expect(base).toContain('<view class="field-panel ly-empty">');
+  });
+
+  it('记录页导航预留随查看权限同步增减，隐藏后不占底部空间', async () => {
+    const { page, state, session, wx } = mini();
+    session.bootstrap = vi.fn().mockResolvedValue(true);
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [], total: 0, byStatus: {} } }));
+    const daily = page('index');
+    const dock = { setData: vi.fn() };
+    daily.getTabBar = () => dock;
+    for (const allowed of [true, false, true]) {
+      state.access.permissions = allowed ? ['project.home.view', 'project.record.view'] : ['project.home.view'];
+      await daily.onShow();
+      expect(daily.data.canView).toBe(allowed);
+      expect(dock.setData.mock.lastCall[0].visible).toBe(allowed);
+      expect(daily.data.dockVisible).toBe(allowed);
+    }
+    const app = JSON.parse(readFileSync(path.join(root, 'app.json'), 'utf8'));
+    for (const tab of app.tabBar.list) {
+      const template = readFileSync(path.join(root, tab.pagePath + '.wxml'), 'utf8');
+      expect(template).toContain("{{dockVisible ? 'has-dock' : ''}}");
+    }
+  });
+
+  it.each([
+    ['edit', 'kind && !loading && !comparing'],
+    ['event', 'action && !loading && !error && !stale'],
+    ['record', 'title && !loading && !error && !stale && (editable || reviewable || voidApplication)'],
+  ])('%s 页面仅在底部操作可见时预留按钮高度', (name, condition) => {
+    const template = readFileSync(path.join(root, 'pages', name, name + '.wxml'), 'utf8');
+    expect(template).toContain("{{" + condition + " ? 'has-foot' : ''}}");
+  });
+
+  it('编辑页核对内容相同时沿用卡内空提示并保留附件提醒', () => {
+    const template = readFileSync(path.join(root, 'pages/edit/edit.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{!changes.length}}" class="ly-empty ly-sub">填写内容相同，请核对项目最新附件。</view>');
+  });
+
+  it('固定操作栏和滚动区共用按钮高度、安全区和内容间距', () => {
+    const app = readFileSync(path.join(root, 'app.wxss'), 'utf8');
+    const forms = readFileSync(path.join(root, 'ui/forms.wxss'), 'utf8');
+    expect(app).toContain('--ly-button-height: 46px;');
+    expect(app).toContain('--ly-foot-safe: max(20px, env(safe-area-inset-bottom, 0px));');
+    expect(app).toContain('padding-bottom: calc(var(--foot-height, var(--ly-button-height)) + var(--ly-space-3) + var(--ly-foot-safe));');
+    expect(forms).toMatch(/\.ly-foot\s*\{[^}]*padding: var\(--ly-space-3\) var\(--ly-gutter-touch\) var\(--ly-foot-safe\);/);
+    // 底栏背景会盖住滚动内容，不允许点击穿透到下方的记录操作。
+    expect(forms).not.toMatch(/\.ly-foot\s*\{[^}]*pointer-events:\s*none/);
+    expect(forms).toMatch(/button\.ly-btn\s*\{[^}]*height: var\(--ly-button-height\);/);
+  });
+
+  it('从预览进入整理再返回，整理只预留普通操作栏，照片条随预览恢复', async () => {
+    const { page } = host();
+    const camera = page('photo');
+    await camera.onLoad({ entry: 'record' });
+    camera.append(photoFiles.map(photo => ({ ...photo })));
+    camera.review();
+    camera.arrange();
+    expect(camera.data.organizing).toBe(true);
+    expect(camera.data.photos).toHaveLength(2);
+    camera.cancelArrange();
+    expect(camera.data.organizing).toBe(false);
+    expect(camera.data.review).toBe(true);
+    const template = readFileSync(path.join(root, 'pages/photo/photo.wxml'), 'utf8');
+    expect(template).toContain("{{organizing ? 'has-foot' : !loading && !error ? 'has-foot camera-page' : ''}}");
+    const css = readFileSync(path.join(root, 'pages/photo/photo.wxss'), 'utf8');
+    expect(css).toContain('--foot-height: calc(var(--action-height, var(--shutter-size)) + var(--roll-height, 0px));');
+    expect(css).toContain('--roll-height: calc(var(--shot-size) + 2 * var(--ly-space-1) + var(--ly-space-3));');
+  });
+
   it('周卡、日历、普通拍摄、进度照分开，归档受上传权限限制', async () => {
     const { page, state, load, wx } = mini();
     load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({

@@ -134,8 +134,10 @@
   bottom: 0;
   left: 0;
   right: 0;
-  padding: 0 var(--ly-gutter-touch) max(20px, env(safe-area-inset-bottom));
-  pointer-events: none;
+  max-width: var(--ly-page-form);
+  margin: auto;
+  padding: var(--ly-space-3) var(--ly-gutter-touch) var(--ly-foot-safe);
+  background: linear-gradient(transparent, var(--ly-ios-paper) var(--ly-space-3));
 }
 button.ly-btn {
   display: flex;
@@ -144,7 +146,7 @@ button.ly-btn {
   gap: 6px;
   width: auto;
   margin: 0;
-  height: 46px;
+  height: var(--ly-button-height);
   padding: 0 18px;
   border-radius: var(--ly-radius-pill);
   background: var(--ly-theme-accent);

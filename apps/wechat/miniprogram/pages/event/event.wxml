@@ -1,5 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page field-page {{action ? 'has-foot' : ''}}">
+<view class="ly-page field-page {{action && !loading && !error && !stale ? 'has-foot' : ''}}">
   <template is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{stale}}" is="notice" data="{{tone:'amber',title:'暂时显示上次内容',detail:stale,action:'retry'}}"/>
   <block wx:if="{{!loading && !error}}">

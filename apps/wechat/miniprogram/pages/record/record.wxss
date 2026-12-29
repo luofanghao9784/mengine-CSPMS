@@ -85,12 +85,6 @@
   margin-top: var(--ly-space-3);
   border-top: 0.5px solid var(--ly-sep);
 }
-.ly-foot {
-  pointer-events: auto;
-  padding-top: var(--ly-space-2);
-  background: var(--ly-surface);
-  box-shadow: 0 -0.5px 0 var(--ly-sep);
-}
 
 .record-header { padding: 16px; background: linear-gradient(125deg,var(--ly-blue-soft),transparent),var(--ly-surface); }
 .record-name { font-weight: 650; font-size: 19px; line-height: 27px; }

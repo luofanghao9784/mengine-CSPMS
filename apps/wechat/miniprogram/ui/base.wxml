@@ -29,7 +29,7 @@
   </view>
 </template>
 <template name="empty">
-  <view class="ly-empty">
+  <view class="field-panel ly-empty">
     <view class="ly-empty__title">{{title}}</view>
     <view wx:if="{{note}}" class="ly-sub">{{note}}</view>
   </view>
