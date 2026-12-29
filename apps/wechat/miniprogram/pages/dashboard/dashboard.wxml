@@ -88,7 +88,7 @@
   <block wx:if="{{records}}">
     <view class="field-heading">最近填报<view class="field-more" role="button" data-page="records" data-view="recent" bindtap="go">近 30 天 〉</view></view>
     <template is="fieldCards" data="{{rows:recent,theme}}"/>
-    <view wx:if="{{!records.reported && !recentError}}" class="field-panel intro field-sub">近 30 天还没有填报记录</view>
+    <view wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub recent-empty">近 30 天暂无填报记录</view>
   </block>
   <template wx:if="{{taskError}}" is="notice" data="{{tone:'amber',title:'部分待办未更新',action:'retry'}}"/>
   <template wx:if="{{recentError}}" is="notice" data="{{tone:'amber',title:'最近填报未更新',action:'retry'}}"/>

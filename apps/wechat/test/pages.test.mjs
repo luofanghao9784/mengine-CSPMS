@@ -455,6 +455,63 @@ describe('微信现场工作区', () => {
     expect(user.data.pending).toBeNull();
   });
 
+  it('首页最近填报空提示独立居中，近 30 天入口、记录和失败提示保留各自状态', async () => {
+    const { page, load, wx } = mini();
+    const records = { date: '2026-01-30', recentFrom: '2026-01-01', reported: 0 };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ ...homeData, records });
+    load('lib/records').overview = vi.fn()
+      .mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [{ id: 'test-recent', summary: '测试-摘要', status: 'submitted' }] })
+      .mockRejectedValueOnce(new Error('测试-请求失败'));
+    wx.navigateTo = vi.fn();
+    const home = page('dashboard');
+    try {
+      await home.onShow();
+      expect(home.data.recent).toEqual([]);
+      expect(home.data.recentError).toBe(false);
+      home.go(event({ page: 'records', view: 'recent' }));
+      expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/records/records?view=recent&day=2026-01-30&from=2026-01-01');
+      await home.retry();
+      expect(home.data.recent.map(row => row.id)).toEqual(['test-recent']);
+      await home.retry();
+      expect(home.data.recentError).toBe(true);
+    } finally {
+      home.onHide();
+    }
+    const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub recent-empty"');
+    const css = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxss'), 'utf8');
+    expect(css).toMatch(/\.recent-empty\s*\{[^}]*text-align: center;/);
+  });
+
+  it.each([true, false])('记录页按新增权限显示操作栏和预留空间，能新增和拍照=%s', async allowed => {
+    const { page, state, session, wx } = mini();
+    if (allowed) state.access.permissions.push('project.record.create');
+    session.bootstrap = vi.fn().mockResolvedValue(true);
+    wx.navigateTo = vi.fn();
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [], total: 0, byStatus: {} } }));
+    const daily = page('index');
+    await daily.onShow();
+    expect(daily.data.canCreate).toBe(allowed);
+    daily.go(event({ page: 'groups' }));
+    daily.go(event({ page: 'photo' }));
+    expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual(allowed
+      ? ['/pages/groups/groups', '/pages/photo/photo?entry=record'] : []);
+    const template = readFileSync(path.join(root, 'pages/index/index.wxml'), 'utf8');
+    expect(template).toContain("{{canCreate ? 'with-actions' : ''}}");
+    expect(template).toContain('wx:if="{{canCreate}}" class="daily-actions field-row"');
+  });
+
+  it('记录操作栏紧贴手机导航上沿，宽屏侧栏仅保留底部安全区', () => {
+    const dock = readFileSync(path.join(root, 'custom-tab-bar/index.wxss'), 'utf8');
+    const offset = dock.match(/\.ly-dock\s*\{[^}]*bottom: ([^;]+);/)[1];
+    const css = readFileSync(path.join(root, 'pages/index/index.wxss'), 'utf8');
+    expect(css).toContain(`--actions-bottom: calc(var(--ly-dock) + ${offset});`);
+    expect(css).toContain('bottom: var(--actions-bottom);');
+    expect(css).toContain('padding-bottom: calc(var(--actions-bottom) + 70px);');
+    expect(css).toMatch(/@media \(min-width: 600px\)[\s\S]*--actions-bottom: env\(safe-area-inset-bottom, 0px\);/);
+  });
+
   it('周卡、日历、普通拍摄、进度照分开，归档受上传权限限制', async () => {
     const { page, state, load, wx } = mini();
     load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({

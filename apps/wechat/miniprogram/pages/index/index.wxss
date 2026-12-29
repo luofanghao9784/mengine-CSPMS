@@ -26,19 +26,24 @@
   border-bottom: 1.5px solid;
 }
 
-.has-dock.with-actions { padding-bottom: calc(var(--ly-dock) + 118px + env(safe-area-inset-bottom,0px)); }
+.has-dock.with-actions {
+  /* 对齐独立渲染的底部导航上沿，滚动区再留出按钮 46px 和上下各 12px。 */
+  --actions-bottom: calc(var(--ly-dock) + max(20px, calc(env(safe-area-inset-bottom, 0px) - 8px)));
+  padding-bottom: calc(var(--actions-bottom) + 70px);
+}
 .daily-actions {
   z-index: 10;
   position: fixed;
-  bottom: calc(var(--ly-dock) + 20px + env(safe-area-inset-bottom,0px));
+  bottom: var(--actions-bottom);
   left: 0;
   right: 0;
-  padding: 12px var(--ly-gutter-touch);
-  background: linear-gradient(transparent,var(--ly-paper) 24%);
+  padding: var(--ly-space-3) var(--ly-gutter-touch);
+  background: linear-gradient(transparent, var(--ly-ios-paper) 18%, var(--ly-ios-paper) 82%, transparent);
 }
 .daily-actions .ly-btn { flex: 1.5; border-radius: 13px; }
 .daily-actions .ly-btn.secondary { flex: 1; background: var(--ly-surface); color: var(--ly-blue-action); }
 .daily-actions image { width: 21px; height: 21px; }
 @media (min-width: 600px) {
-  .daily-actions { right: var(--ly-dock-col); bottom: env(safe-area-inset-bottom,0px); }
+  .has-dock.with-actions { --actions-bottom: env(safe-area-inset-bottom, 0px); }
+  .daily-actions { right: var(--ly-dock-col); }
 }
