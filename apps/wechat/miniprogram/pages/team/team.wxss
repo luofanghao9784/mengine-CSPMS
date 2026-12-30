@@ -19,3 +19,15 @@
 .team-choice.chosen { color: var(--ly-blue-action); background: var(--ly-fill); font-weight: 600; }
 .team-buttons .ly-btn { flex: 1; }
 .team-edit { padding: 9px 4px; margin-block: -7px; }
+.team-mark {
+  flex: none;
+  margin-left: 8px;
+  width: 18px;
+  height: 18px;
+  line-height: 18px;
+  text-align: center;
+  border: 1px solid var(--ly-ink-3);
+  border-radius: 5px;
+}
+.team-mark.round { border-radius: 50%; }
+.chosen .team-mark { background: var(--ly-blue-action); border-color: var(--ly-blue-action); color: #fff; }

@@ -1,6 +1,10 @@
-const { state, request, checkSession, home } = require('../../lib/session')
+const { state, request, checkSession, home, toast } = require('../../lib/session')
 const { positions } = require('../../lib/project-team')
 
+const saved = {
+  addMember: '监理已添加', removeMember: '已移出项目', position: '岗位已更新',
+  area: '区域已保存', retire: '区域已删除', specialty: '专业已保存', removeSpecialty: '专业已删除', assign: '分工已保存',
+}
 const jobs = Object.keys(positions).filter(key => key !== 'chief_supervisor')
 const editLabels = { areas: '区域', specialties: '专业', members: '监理' }
 const checked = (options, ids) => options.map(o => ({ ...o, checked: ids.includes(o.id) }))
@@ -170,6 +174,7 @@ module.exports = {
       if (!this.valid()) return this.clearTeam()
       if (!result || !result.version) throw new Error('未收到最新团队信息')
       this.applyTeam(result, { search: '', vacant: false })
+      toast.success(saved[change.action])
       wx.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch (error) {
       if (this.team !== team) return

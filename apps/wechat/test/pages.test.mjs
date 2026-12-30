@@ -96,6 +96,7 @@ describe('微信项目团队', () => {
   async function manager() {
     const env = scenario();
     const { data, page } = env;
+    env.session.toast.success = vi.fn();
     data.areas[0].id = 'a';
     data.areas[1].id = 'b';
     Object.assign(data, {
@@ -109,7 +110,7 @@ describe('微信项目团队', () => {
   }
 
   it('总监检索专业，保留原有区域改名，成功后从回执更新并清除首页缓存', async () => {
-    const { team, wx, data, state } = await manager();
+    const { team, wx, data, state, session } = await manager();
     state.views.set('dashboard', {});
     team.selectTab(event({ tab: 'specialties' }));
     team.search({ detail: { value: '土建' } });
@@ -127,6 +128,7 @@ describe('微信项目团队', () => {
       url: 'https://example.invalid/projects/test-a/team', method: 'POST',
       data: { version: 'version-1', action: 'specialty', specialtyId: 's1', name: '测试-结构', areaIds: ['a'] },
     });
+    expect(session.toast.success).toHaveBeenCalledExactlyOnceWith('专业已保存');
     expect(team.data.rows[0]).toEqual({ id: 's1', title: '测试-结构', description: '测试-甲区' });
     expect(team.data.editor).toBeNull();
     expect(state.views.has('dashboard')).toBe(false);
@@ -192,13 +194,14 @@ describe('微信项目团队', () => {
   });
 
   it.each([403, 409, 200])('已失权、版本过期或回执不完整时不能沿用旧表单 %s', async statusCode => {
-    const { team, wx } = await manager();
+    const { team, wx, session } = await manager();
     team.selectTab(event({ tab: 'areas' }));
     team.openEdit(event({ id: 'a' }));
     team.editName({ detail: { value: '测试-新名称' } });
     wx.request.mockImplementationOnce(req => req.success({ statusCode, data: {} }));
     await team.saveEdit(event({}));
     expect(team.data.canManage).toBe(false);
+    expect(session.toast.success).not.toHaveBeenCalled();
     expect(team.team).toBeNull();
     expect(team.data.editor).toBeNull();
     expect(team.data.rows).toEqual([]);

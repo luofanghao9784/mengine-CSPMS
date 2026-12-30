@@ -14,7 +14,7 @@
         <view wx:if="{{!editor.candidates.length}}" class="field-sub">暂无匹配人员</view>
         <view wx:for="{{editor.candidates}}" wx:key="id" role="radio" aria-checked="{{item.id === editor.candidateId}}"
           class="team-choice {{item.id === editor.candidateId ? 'chosen' : ''}}" data-id="{{item.id}}" bindtap="chooseCandidate">
-          <text class="grow">{{item.name}}</text><text wx:if="{{item.id === editor.candidateId}}">✓</text>
+          <text class="grow">{{item.name}}</text><text class="team-mark round">{{item.id === editor.candidateId ? '✓' : ''}}</text>
         </view>
       </scroll-view>
     </block>
@@ -34,7 +34,7 @@
     <block wx:for="{{editor.choices}}" wx:key="id">
       <view wx:if="{{item.id !== editor.lead}}" role="checkbox" aria-checked="{{item.checked}}" data-id="{{item.id}}" bindtap="toggleChoice"
         class="team-choice {{item.checked ? 'chosen' : ''}}">
-        <text class="grow">{{item.name}}</text><text wx:if="{{item.checked}}">✓</text>
+        <text class="grow">{{item.name}}</text><text class="team-mark">{{item.checked ? '✓' : ''}}</text>
       </view>
     </block>
   </block>
