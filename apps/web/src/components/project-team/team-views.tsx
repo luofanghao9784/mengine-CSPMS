@@ -31,7 +31,11 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
   return (
     <Panel title="区域分工" className="team-coverage" flush
       meta={requiredCount > 0 && `已分配 ${requiredCount - vacantCount} / ${requiredCount} 项`}
-      action={requiredCount > 0 && <Segmented label="筛选责任" size="sm" items={items} value={filter} onChange={onFilter} />}>
+      action={requiredCount > 0 && <>
+        {filter !== "all" && team.canManage && vacantCount > 0 &&
+          <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}
+        <Segmented label="筛选责任" size="sm" items={items} value={filter} onChange={onFilter} />
+      </>}>
       {!requiredCount ? (
         <div className="team-empty">
           <ClipboardList size={32} />
@@ -123,7 +127,7 @@ function Pending({ team, show, entries, review = false }: ViewProps & { entries:
 
 export function Assignments({ team, show, filter, onFilter }: ViewProps & { filter: string; onFilter: (value: string) => void }) {
   const mine = team.me ? [...team.me.leads, ...team.me.assists] : []
-  const hasSidebar = team.review.length + team.vacancies.length + mine.length > 0
+  const hasSidebar = filter === "all" && team.review.length + team.vacancies.length + mine.length > 0
   return (
     <div className="team-layout">
       <CoveragePanel team={team} show={show} filter={filter} onFilter={onFilter} />
