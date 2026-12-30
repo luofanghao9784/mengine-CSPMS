@@ -75,6 +75,37 @@ describe("项目团队", () => {
     }
   })
 
+  it("多人取消只在各自的勾选行标记，恢复后去掉标记并保留该人", async () => {
+    const data = example()
+    data.areas[0]!.scopes[0]!.assistantIds = ["prof", "one", "two"]
+    const { user, api } = await setup(data)
+    await user.click(button(/^测试-甲区 土建 /))
+    const form = within(edit())
+    const checks = form.getAllByRole("checkbox")
+    for (const check of checks) await user.click(check)
+    expect(form.getByText("已选 0 人")).toBeVisible()
+    expect(form.getAllByText("取消协作")).toHaveLength(3)
+    expect(form.getByRole("checkbox", { name: "测试-专监 取消协作 专业监理工程师" })).not.toBeChecked()
+    expect(form.getByRole("checkbox", { name: "测试-同名（1） 取消协作 监理员" })).not.toBeChecked()
+    expect(form.getByRole("checkbox", { name: "测试-同名（2） 取消协作 监理员" })).not.toBeChecked()
+    expect(edit()).not.toHaveTextContent("测试-专监、测试-同名（1）")
+    await user.click(checks[1]!)
+    expect(form.getByRole("checkbox", { name: "测试-同名（1） 监理员" })).toBeChecked()
+    expect(form.getAllByText("取消协作")).toHaveLength(2)
+    await user.click(button("保存分工"))
+    expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
+      action: "assign", scopeId: "civil", leadId: "chief", assistantIds: ["one"],
+    })
+  })
+
+  it("只读区域按项显示适用专业，不拼接为一个长名称", async () => {
+    const { user } = await setup({ ...example(), canManage: false })
+    await user.click(screen.getByRole("tab", { name: "区域与专业" }))
+    const links = screen.getByRole("list", { name: "测试-甲区的适用专业" })
+    expect(within(links).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["土建", "机电"])
+    expect(screen.queryByRole("button", { name: "编辑区域 测试-甲区" })).toBeNull()
+  })
+
   it("独立新增、搜索和删除专业，删除前核对受影响协作人", async () => {
     const { user, api } = await setup()
     await user.click(screen.getByRole("tab", { name: "区域与专业" }))
@@ -182,8 +213,9 @@ describe("项目团队", () => {
     expect(within(edit()).queryByText(/仅限本项目|协作\s+无/)).toBeNull()
     await user.click(lead)
     await user.click(await screen.findByRole("option", { name: "测试-专监 专业监理工程师" }))
-    expect(within(edit()).getByText(/主责变更/)).toHaveTextContent("主责变更 测试-总监 → 测试-专监")
-    expect(within(edit()).getByText("保存即生效")).toBeVisible()
+    expect(within(edit()).getByText("原主责 测试-总监")).toBeVisible()
+    expect(lead).toHaveTextContent("测试-专监 专业监理工程师")
+    expect(button("确认更换主责")).toBeEnabled()
     await user.click(button("确认更换主责"))
     expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
       action: "assign", scopeId: "civil", leadId: "prof", assistantIds: [],
@@ -318,15 +350,17 @@ describe("项目团队", () => {
     }
     await selectLead("测试-专监 专业监理工程师")
     expect(screen.queryByRole("checkbox", { name: /测试-专监/ })).toBeNull()
-    expect(within(edit()).getByText(/取消协作/)).toHaveTextContent("取消协作 测试-专监")
+    expect(within(edit()).getByText("协作转主责")).toBeVisible()
+    expect(screen.getByRole("combobox", { name: "主责人" })).toHaveTextContent("测试-专监 专业监理工程师")
     await selectLead("暂不指定")
+    expect(within(edit()).queryByText("协作转主责")).toBeNull()
     expect(screen.getByRole("checkbox", { name: /测试-专监/ })).toBeChecked()
     expect(button("保存分工")).toBeDisabled()
     await selectLead("测试-同名（2） 监理员")
     expect(screen.getByRole("checkbox", { name: /测试-专监/ })).toBeChecked()
     expect(within(edit()).queryByText(/取消协作/)).toBeNull()
     await user.click(screen.getByRole("checkbox", { name: /测试-同名（1）/ }))
-    expect(within(edit()).getByText(/新增协作/)).toHaveTextContent("新增协作 测试-同名（1）")
+    expect(screen.getByRole("checkbox", { name: "测试-同名（1） 新增协作 监理员" })).toBeChecked()
     await user.click(screen.getByRole("checkbox", { name: /测试-同名（1）/ }))
     expect(within(edit()).queryByText(/新增协作/)).toBeNull()
     await user.click(button("保存分工"))

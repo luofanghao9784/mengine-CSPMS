@@ -25,11 +25,15 @@
       aria-label="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}" placeholder="{{editor.type === 'areas' ? '输入区域名称' : '输入专业名称'}}"/>
   </block>
   <picker wx:else range="{{editor.options}}" value="{{editor.index}}" bindchange="chooseOption">
-    <view class="team-label">{{editor.type === 'members' ? '项目岗位' : '主责人'}}</view>
+    <view class="team-label field-row">
+      <text>{{editor.type === 'members' ? '项目岗位' : '主责人'}}</text>
+      <text wx:if="{{editor.promoted}}" class="field-tag">协作转主责</text>
+    </view>
     <view class="team-input field-row">
       <text class="grow">{{editor.options[editor.index]}}</text><view class="ly-chev"/>
     </view>
   </picker>
+  <view wx:if="{{editor.previousLead}}" class="field-sub">原主责 {{editor.previousLead}}</view>
   <view wx:if="{{editor.type === 'members' && editor.duties.length}}" class="team-detail">
     <view wx:for="{{editor.duties}}" wx:key="*this" class="field-sub">{{item}}</view>
   </view>
@@ -43,6 +47,7 @@
       <view wx:if="{{item.id !== editor.lead}}" role="checkbox" aria-checked="{{item.checked}}" data-id="{{item.id}}" bindtap="toggleChoice"
         class="team-choice {{item.checked ? 'chosen' : ''}}">
         <view class="grow">{{item.name}}<view wx:if="{{item.position}}" class="team-secondary">{{item.position}}</view></view>
+        <text wx:if="{{item.change}}" class="field-tag {{item.checked ? 'green' : 'amber'}}">{{item.change}}</text>
         <text class="team-mark">{{item.checked ? '✓' : ''}}</text>
       </view>
     </block>

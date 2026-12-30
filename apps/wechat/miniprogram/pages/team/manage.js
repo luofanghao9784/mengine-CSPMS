@@ -44,13 +44,24 @@ function form(team, tab, id) {
   const people = team.members.map(m => ({ id: m.id, name: m.title, position: m.position }))
   return {
     ...editor, title: entry.title, type: 'assign', field: '协作人', lead: duty.leadId, selected: duty.assistantIds,
+    initialLead: duty.leadId, initialAssistants: duty.assistantIds,
     choices: checked(people, duty.assistantIds), index: people.findIndex(m => m.id === duty.leadId) + 1,
     options: ['暂不指定', ...team.members.map(personLabel)],
   }
 }
 
 function counted(editor) {
-  return { ...editor, selectedCount: editor.selected.filter(id => id !== editor.lead).length }
+  const { selected, lead, initialLead, initialAssistants, choices } = editor
+  if (editor.type !== 'assign') return { ...editor, selectedCount: selected.length }
+  const previous = choices.find(person => person.id === initialLead && person.id !== lead)
+  return {
+    ...editor, selectedCount: selected.filter(id => id !== lead).length,
+    previousLead: previous ? previous.name : '', promoted: initialAssistants.includes(lead),
+    choices: choices.map(person => ({
+      ...person, change: person.id === lead || person.checked === initialAssistants.includes(person.id)
+        ? '' : person.checked ? '新增协作' : '取消协作',
+    })),
+  }
 }
 
 function buildChange(team, editor, remove) {
@@ -90,7 +101,10 @@ function impact(team, editor, change, remove) {
     const entry = team.entries.find(s => s.id === id)
     const before = team.source.areas.flatMap(a => a.scopes).find(s => s.id === id)
     if (before.leadId && before.leadId !== change.leadId) {
-      return { title: '确认变更主责？', content: entry.title + '　' + entry.lead + ' → ' + editor.options[editor.index] }
+      return {
+        title: '确认变更主责？',
+        content: [entry.title, '原主责 ' + entry.lead, '新主责 ' + editor.options[editor.index]].join('\n'),
+      }
     }
     return
   }
@@ -101,11 +115,13 @@ function impact(team, editor, change, remove) {
     ? a.id === id && (remove || !change.specialties.includes(s.specialty))
     : old.name === s.specialty && (remove || !change.areaIds.includes(a.id))).map(s => s.id)))
   if (!ids.size && !remove) return
-  const lines = team.entries.filter(entry => ids.has(entry.id)).map(entry =>
-    entry.title + '　主责 ' + entry.lead + (entry.helpers ? '，协作 ' + entry.helpers : ''))
+  const lines = team.entries.filter(entry => ids.has(entry.id)).map(entry => [
+    entry.title, '主责 ' + entry.lead,
+    ...entry.details.filter(person => person.role === '协作').map(person => '协作 ' + person.title),
+  ].join('\n'))
   return {
     title: remove ? '删除「' + old.name + '」？' : '确认取消范围？',
-    content: lines.length ? '将结束以下分工\n' + lines.join('\n') : '',
+    content: lines.length ? '将结束以下分工\n' + lines.join('\n\n') : '',
   }
 }
 
@@ -164,7 +180,7 @@ module.exports = {
       if (warning) {
         const answer = await new Promise(resolve => this.selectComponent('#feedback').confirm({
           ...warning, confirmText: remove ? (editor.type === 'members' ? '移出' : '删除') : '确认',
-          danger: remove, success: resolve,
+          danger: remove, sheet: remove, success: resolve,
         }))
         if (!answer.confirm || this.team !== team) return
         if (!checkSession() || !this.valid()) return this.clearTeam()

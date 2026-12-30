@@ -58,7 +58,10 @@
           <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this">协作　{{area}}</view>
         </view>
       </block>
-      <view wx:elif="{{tab === 'areas' || tab === 'specialties'}}" class="field-sub">{{item.description}}</view>
+      <view wx:elif="{{tab === 'areas' || tab === 'specialties'}}" class="team-links">
+        <text wx:for="{{item.links}}" wx:for-item="link" wx:key="*this">{{link}}</text>
+        <view wx:if="{{!item.links.length}}" class="field-sub">未关联</view>
+      </view>
       <block wx:else>
         <view wx:if="{{item.vacant}}" class="field-sub team-amber">主责待分配</view>
         <block wx:if="{{expanded !== item.id}}">
@@ -66,7 +69,10 @@
           <view wx:if="{{tab === 'mine' ? item.peers : item.helpers}}" class="field-sub">协作　{{tab === 'mine' ? item.peerSummary : item.helperSummary}}</view>
         </block>
         <view wx:if="{{expanded === item.id}}" class="team-detail">
-          <view wx:for="{{item.details}}" wx:for-item="person" wx:key="*this">{{person}}</view>
+          <view wx:for="{{item.details}}" wx:for-item="person" wx:key="id" class="field-row team-person">
+            <text class="field-tag {{person.role === '协作' ? 'green' : ''}}">{{person.role}}</text>
+            <view class="grow">{{person.title}}<view class="team-secondary">{{person.position}}</view></view>
+          </view>
         </view>
       </block>
     </view>

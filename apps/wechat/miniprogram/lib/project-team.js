@@ -63,7 +63,9 @@ function teamView(data) {
         peers: peers.map(item => item.title).join('、'),
         helperSummary: summaryOf(helpers), peerSummary: summaryOf(peers),
         expandable: assigned.length > 0,
-        details: assigned.map(item => (lead === item ? '主责　' : '协作　') + personLabel(item)),
+        details: assigned.map(item => ({
+          id: item.id, role: lead === item ? '主责' : '协作', title: item.title, position: item.position,
+        })),
       })
     }
   }
@@ -86,14 +88,13 @@ function results(team, tab, search, vacant) {
         links: team.source.areas.filter(a => a.scopes.some(s => s.specialty === item.name)).map(a => a.name),
       }))
     return rows.filter(row => [row.title, ...row.links].some(value => value.toLowerCase().includes(query)))
-      .map(row => ({ id: row.id, title: row.title, description: row.links.join('、') || '未关联' }))
   }
   if (tab === 'members') {
     return team.members.filter(member =>
       [member.title, member.position, ...member.leads, ...member.assists].some(value => value.toLowerCase().includes(query)))
   }
   return team.entries.filter(item => (tab !== 'mine' || item.mine) && (!vacant || item.vacant) &&
-    [item.title, item.lead, item.helpers, ...item.details].some(value => value.toLowerCase().includes(query)))
+    [item.title, item.lead, item.helpers, ...item.details.map(person => person.role + '　' + personLabel(person))].some(value => value.toLowerCase().includes(query)))
 }
 
 module.exports = { canViewTeam, teamView, results, positions, personLabel }

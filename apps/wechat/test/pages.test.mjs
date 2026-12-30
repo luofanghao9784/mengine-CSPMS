@@ -114,7 +114,7 @@ describe('微信项目团队', () => {
     state.views.set('dashboard', {});
     team.selectTab(event({ tab: 'specialties' }));
     team.search({ detail: { value: '土建' } });
-    expect(team.data.rows).toEqual([{ id: 's1', title: '土建', description: '测试-甲区' }]);
+    expect(team.data.rows).toEqual([{ id: 's1', title: '土建', links: ['测试-甲区'] }]);
     team.openEdit(event({ id: 's1' }));
     expect(team.data.editor.selected).toEqual(['a']);
     team.editName({ detail: { value: '测试-结构' } });
@@ -129,7 +129,7 @@ describe('微信项目团队', () => {
       data: { version: 'version-1', action: 'specialty', specialtyId: 's1', name: '测试-结构', areaIds: ['a'] },
     });
     expect(session.toast.success).toHaveBeenCalledExactlyOnceWith('专业已保存');
-    expect(team.data.rows[0]).toEqual({ id: 's1', title: '测试-结构', description: '测试-甲区' });
+    expect(team.data.rows[0]).toEqual({ id: 's1', title: '测试-结构', links: ['测试-甲区'] });
     expect(team.data.editor).toBeNull();
     expect(state.views.has('dashboard')).toBe(false);
     team.selectTab(event({ tab: 'areas' }));
@@ -152,6 +152,7 @@ describe('微信项目团队', () => {
     const confirm = vi.fn(({ success }) => success({ confirm: false }));
     team.selectComponent = () => ({ confirm });
     await team.saveEdit(event({ remove: true }));
+    expect(confirm.mock.calls[0][0]).toMatchObject({ sheet: true, danger: true });
     expect(confirm.mock.calls[0][0].content).toContain(line);
     expect(wx.request).toHaveBeenCalledTimes(1);
     expect(team.data.editor.id).toBe(id);
@@ -159,6 +160,38 @@ describe('微信项目团队', () => {
     await Promise.all([team.saveEdit(event({ remove: true })), team.saveEdit(event({ remove: true }))]);
     expect(wx.request).toHaveBeenCalledTimes(2);
     expect(wx.request.mock.calls[1][0].data).toEqual({ ...expected, version: 'version-1' });
+  });
+
+  it('按人员标记增减，协作转主责后改回可恢复，并逐人列出删除影响', async () => {
+    const { team, data, wx } = await manager();
+    data.areas[0].scopes[0].assistantIds = ['prof', 'inspector'];
+    await team.onShow();
+    team.selectTab(event({ tab: 'all' }));
+    team.openEdit(event({ id: 'civil' }));
+    team.toggleChoice(event({ id: 'prof' }));
+    team.toggleChoice(event({ id: 'inspector' }));
+    expect(team.data.editor.choices.map(row => [row.id, row.change])).toEqual([
+      ['chief', ''], ['inspector', '取消协作'], ['prof', '取消协作'],
+    ]);
+    team.toggleChoice(event({ id: 'prof' }));
+    expect(team.data.editor.choices[2].change).toBe('');
+    team.chooseOption({ detail: { value: '3' } });
+    expect(team.data.editor.promoted).toBe(true);
+    expect(team.data.editor.previousLead).toBe('测试-甲');
+    team.chooseOption({ detail: { value: '1' } });
+    expect(team.data.editor.promoted).toBe(false);
+    expect(team.data.editor.previousLead).toBe('');
+    expect(team.data.editor.selectedCount).toBe(1);
+    team.cancelEdit();
+    team.selectTab(event({ tab: 'specialties' }));
+    team.openEdit(event({ id: 's1' }));
+    const confirm = vi.fn(({ success }) => success({ confirm: false }));
+    team.selectComponent = () => ({ confirm });
+    await team.saveEdit(event({ remove: true }));
+    expect(confirm.mock.calls[0][0].content.split('\n')).toEqual([
+      '将结束以下分工', '测试-甲区（土建）', '主责 测试-甲', '协作 测试-同名（2）', '协作 测试-同名（1）',
+    ]);
+    expect(wx.request).toHaveBeenCalledTimes(2);
   });
 
   it('分工只汇总多人协作，展开可查完整人员，改选主责时协作计数同步变化', async () => {
@@ -177,12 +210,18 @@ describe('微信项目团队', () => {
     expect(team.data.editor.selectedCount).toBe(1);
     team.toggleChoice(event({ id: 'inspector' }));
     expect(team.data.editor.selectedCount).toBe(2);
+    expect(team.data.editor.choices[1].change).toBe('新增协作');
+    team.toggleChoice(event({ id: 'inspector' }));
+    expect(team.data.editor.choices[1].change).toBe('');
+    expect(team.data.editor.selectedCount).toBe(1);
     team.cancelEdit();
     team.selectTab(event({ tab: 'areas' }));
     team.openEdit(event({ id: 'a' }));
     expect(team.data.editor.selectedCount).toBe(2);
     const template = readFileSync(path.join(root, 'pages/team/manage.wxml'), 'utf8');
     expect(template).toContain('{{editor.selectedCount}}');
+    expect(template).toContain('{{item.change}}');
+    expect(template).toContain('wx:if="{{editor.promoted}}"');
   });
 
   it('总监不能调整本人，搜索公司员工加人、改岗和更换主责，主责不能兼协作', async () => {
@@ -299,8 +338,13 @@ describe('微信项目团队', () => {
     team.reset();
     team.search({ detail: { value: '乙区' } });
     expect(team.data.rows.map(row => [row.id, row.review])).toEqual([['water', true]]);
+    team.search({ detail: { value: '协作　测试-同名（2）' } });
+    expect(team.data.rows.map(row => row.id)).toEqual(['civil']);
     team.search({ detail: { value: '测试-同名（2）' } });
-    expect(team.data.rows.map(row => row.details)).toEqual([['主责　测试-甲 总监理工程师', '协作　测试-同名（2） 专业监理工程师']]);
+    expect(team.data.rows.map(row => row.details)).toEqual([[
+      { id: 'chief', role: '主责', title: '测试-甲', position: '总监理工程师' },
+      { id: 'prof', role: '协作', title: '测试-同名（2）', position: '专业监理工程师' },
+    ]]);
     team.selectTab(event({ tab: 'members' }));
     team.search({ detail: { value: '给排水' } });
     expect(team.data.rows.map(row => row.title)).toEqual(['测试-同名（1）']);
@@ -332,7 +376,10 @@ describe('微信项目团队', () => {
     ]);
     team.expand(event({ id: 'electric' }));
     expect(team.data.expanded).toBe('electric');
-    expect(team.data.rows[1].details).toEqual(['协作　测试-甲 总监理工程师', '协作　测试-同名（2） 专业监理工程师']);
+    expect(team.data.rows[1].details).toEqual([
+      { id: 'chief', role: '协作', title: '测试-甲', position: '总监理工程师' },
+      { id: 'prof', role: '协作', title: '测试-同名（2）', position: '专业监理工程师' },
+    ]);
     team.selectTab(event({ tab: 'all' }));
     expect(team.data.rows[1].helpers).toBe('测试-甲、测试-同名（2）');
     expect(team.data.rows[1].helperSummary).toBe('2 人');

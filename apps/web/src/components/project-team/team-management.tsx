@@ -38,7 +38,14 @@ export function Catalog({ team, show }: { team: Team; show: Show }) {
           {!matches.length && <div className="team-empty">{query ? "没有匹配的" : "暂无"}{label}</div>}
           {matches.map((item) => (
             <div key={item.id} className="team-row team-catalog-row">
-              <span><strong>{item.name}</strong><small>{item.links.join("、") || "未关联"}</small></span>
+              <div className="team-catalog-info">
+                <strong>{item.name}</strong>
+                {item.links.length ? (
+                  <ul className="team-links" aria-label={`${item.name}的适用${label === "区域" ? "专业" : "区域"}`}>
+                    {item.links.map((name) => <li key={name}>{name}</li>)}
+                  </ul>
+                ) : <small>未关联</small>}
+              </div>
               {team.canManage && <>
                 <IconButton label={`编辑${label} ${item.name}`} onClick={() => item.open(false)}><Pencil size={15} /></IconButton>
                 <IconButton label={`删除${label} ${item.name}`} onClick={() => item.open(true)}><Trash2 size={15} /></IconButton>

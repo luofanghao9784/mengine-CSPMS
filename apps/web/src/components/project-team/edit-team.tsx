@@ -46,13 +46,10 @@ export function EditorFrame({ close, busy, error, conflict, refresh, dirty, titl
 export function ImpactRow({ name, duty, team }: { name: string; duty: Duty; team: Team }) {
   return <div className="team-impact">
     <strong>{name}</strong>
-    <div>
-      <p>主责 {team.nameOf(duty.leadId)}</p>
-      {duty.assistantIds.length > 0 && <p className="team-assistants">
-        协作 {team.nameOf(duty.assistantIds[0]!)}
-        {duty.assistantIds.slice(1).map((id) => <span key={id}>{team.nameOf(id)}</span>)}
-      </p>}
-    </div>
+    <ul className="team-people" aria-label={`${name}的分工`}>
+      <li>主责 {team.nameOf(duty.leadId)}</li>
+      {duty.assistantIds.map((id) => <li key={id}>协作 {team.nameOf(id)}</li>)}
+    </ul>
   </div>
 }
 
@@ -145,10 +142,9 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
   const [selected, setSelected] = useState(entry.assistantIds)
   // 试选主责时只排除当前人，改选后仍保留原来的协作勾选。
   const assistants = selected.filter((id) => id !== leadId)
-  const added = assistants.filter((id) => !entry.assistantIds.includes(id))
-  const removed = entry.assistantIds.filter((id) => !assistants.includes(id))
+  const original = new Set(entry.assistantIds)
   const changed = entry.leadId !== leadId
-  const dirty = changed || added.length > 0 || removed.length > 0
+  const dirty = changed || assistants.length !== original.size || assistants.some((id) => !original.has(id))
   const submit = () => save({ action: "assign", scopeId: entry.id, leadId, assistantIds: assistants })
   return (
     <EditorFrame {...props} title={rangeLabel(entry)} dirty={dirty}
@@ -157,30 +153,36 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
       </Button>}>
       {entry.needsReview && <p className="team-caution">人员岗位已变动，请复核分工。</p>}
       <div className="team-field">
-        <label htmlFor="team-lead">主责人</label>
+        <div className="team-row">
+          <label htmlFor="team-lead">主责人</label>
+          {leadId && original.has(leadId) && <Tag size="sm" tone="blue">协作转主责</Tag>}
+          {dirty && !leadId && <Tag size="sm" tone="amber">待分配</Tag>}
+        </div>
         <OptionSelect id="team-lead" aria-label="主责人" className="w-full" value={leadId ?? "none"}
           options={[{ value: "none", label: "暂不指定" }, ...team.people.map((member) => ({
             value: member.id, label: `${member.label} ${positionLabels[member.position]}`,
           }))]}
           onValueChange={(value) => setLead(value === "none" ? null : value)} />
+        {changed && entry.leadId && <small>原主责 {team.nameOf(entry.leadId)}</small>}
       </div>
       <fieldset>
         <legend>协作人<small>已选 {assistants.length} 人</small></legend>
         <div className="team-checks team-helpers">
-          {team.people.filter((member) => member.id !== leadId).map((member) => (
-            <Checkbox key={member.id} label={member.label} description={positionLabels[member.position]}
-              checked={assistants.includes(member.id)} onChange={() => setSelected(toggle(selected, member.id))} />
-          ))}
+          {team.people.filter((member) => member.id !== leadId).map((member) => {
+            const active = assistants.includes(member.id)
+            const change = active === original.has(member.id) ? "" : active ? "新增协作" : "取消协作"
+            const position = positionLabels[member.position]
+            return <Checkbox key={member.id} checked={active} description={position}
+              aria-label={[member.label, change, position].filter(Boolean).join(" ")}
+              label={<span className="team-person-label">
+                <span>{member.label}</span>
+                {change && <Tag size="sm" tone={active ? "green" : "amber"}>{change}</Tag>}
+              </span>}
+              onChange={() => setSelected(toggle(selected, member.id))} />
+          })}
           {team.people.length === 1 && leadId && <p className="team-muted">暂无其他在册人员</p>}
         </div>
       </fieldset>
-      {dirty && <div className="team-change">
-        {changed && <p>主责变更　{team.nameOf(entry.leadId)} → <strong>{team.nameOf(leadId)}</strong></p>}
-        {added.length > 0 && <p>新增协作　{added.map(team.nameOf).join("、")}</p>}
-        {removed.length > 0 && <p>取消协作　{removed.map(team.nameOf).join("、")}</p>}
-        {changed && entry.leadId && <small>保存即生效</small>}
-        {!leadId && <Tag tone="amber">未指定主责，仍计入待分配</Tag>}
-      </div>}
     </EditorFrame>
   )
 }

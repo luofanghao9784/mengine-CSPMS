@@ -70,15 +70,17 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
                       </td>
                     )
                     const owner = team.nameOf(entry.leadId)
-                    const helpers = entry.assistantIds.map(team.nameOf).join("、")
-                    const count = entry.assistantIds.length
+                    const names = entry.assistantIds.map(team.nameOf)
+                    const helpers = names.join("、")
+                    const count = names.length
+                    const tooltip = helpers ? [`主责 ${owner}`, ...names.map((name) => `协作 ${name}`)].join("\n") : owner
                     return (
                       <td key={specialty}>
                         <button type="button" className="team-cell" data-gap={!entry.leadId || undefined}
                           disabled={!visible(entry)} onClick={() => show({ kind: "assign", entry })}
                           aria-label={`${entry.area} ${specialty} ${owner}${helpers ? " 协作 " + helpers : ""}${entry.needsReview ? " 待复核" : ""}`}>
                           <span className="team-mobile-label">{specialty}</span>
-                          <span className="team-duty" title={helpers ? `主责 ${owner}\n协作 ${helpers}` : owner}>
+                          <span className="team-duty" title={tooltip}>
                             <strong>{!entry.leadId && <UserRoundPlus size={15} />}{owner}</strong>
                             {helpers && <small>协作 {count > 1 ? `${count} 人` : helpers}</small>}
                             {entry.needsReview && <Tag size="sm" tone="amber">待复核</Tag>}
@@ -110,7 +112,7 @@ function Pending({ team, show, entries, review = false }: ViewProps & { entries:
             <span>
               <strong>{rangeLabel(entry)}</strong>
               {review ? <small>主责　{team.nameOf(entry.leadId)}</small> : entry.assistantIds.length > 0 &&
-                <small title={entry.assistantIds.map(team.nameOf).join("、")}>
+                <small title={entry.assistantIds.map(team.nameOf).join("\n")}>
                   协作　{entry.assistantIds.length > 1 ? `${entry.assistantIds.length} 人` : team.nameOf(entry.assistantIds[0]!)}
                 </small>}
             </span>
@@ -157,7 +159,7 @@ export function Assignments({ team, show, filter, onFilter }: ViewProps & { filt
 function Ranges({ label, entries }: { label: string; entries: Entry[] }) {
   const names = entries.map(rangeLabel)
   return (
-    <span className="team-range" title={names.join("、")}>
+    <span className="team-range" title={names.join("\n")}>
       <span className="team-mobile-label">{label}</span>
       <span>
         {names.length ? names.slice(0, 2).map((name) => <span key={name}>{name}</span>) : "—"}

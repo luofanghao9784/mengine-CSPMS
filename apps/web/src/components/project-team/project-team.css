@@ -132,20 +132,12 @@
 .team-staff { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .team-impact { display: grid; grid-template-columns: minmax(58px, 24%) 1fr; gap: 12px; border-top: 1px solid var(--ly-border); padding-top: 12px; }
 .team-impact p + p { margin-top: 4px; }
-.team-impact .team-assistants { color: var(--ly-ink-2); padding-left: 2.3em; text-indent: -2.3em; }
-.team-assistants span { display: block; text-indent: 0; }
+.team-people { display: grid; gap: 4px; }
+.team-people li { padding-inline-start: 2.3em; text-indent: -2.3em; }
+.team-people li + li { color: var(--ly-ink-2); }
 .team-form .team-line { border-bottom: 1px solid var(--ly-border); }
 .team-form .team-line:last-child { border: 0; }
-.team-change, .team-caution {
-  padding: 12px;
-  border-radius: var(--ly-radius-md);
-  background: var(--ly-fill);
-  display: grid;
-  gap: 4px;
-  max-height: 180px;
-  overflow: auto;
-}
-.team-caution { background: var(--ly-amber-soft); color: var(--ly-amber-text); }
+.team-caution { padding: 12px; border-radius: var(--ly-radius-md); background: var(--ly-amber-soft); color: var(--ly-amber-text); }
 .team-checks, .team-candidates {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
@@ -173,6 +165,15 @@
 }
 .team-helpers .ly-choice > span { flex: 1; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; justify-content: space-between; }
 .team-helpers .ly-choice small { margin: 0; }
+.team-person-label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.team-person-label > span:first-child { min-width: 0; }
+@media (max-width: 520px) {
+  .team-helpers .ly-choice > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .team-person-label { display: contents; }
+  .team-person-label > span:first-child { grid-column: 1 / -1; }
+  .team-person-label .ly-tag { grid-area: 2 / 2; }
+  .team-helpers .ly-choice small { grid-area: 2 / 1; }
+}
 @container team (width < 1180px) {
   .team-layout { grid-template-columns: minmax(0, 1fr); }
   .team-side { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
@@ -214,7 +215,9 @@
 .team-catalog { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--ly-space-3); }
 .team-catalog-row { padding-block: 14px; border-bottom: 1px solid var(--ly-border); }
 .team-catalog-row:last-child { border: 0; padding-bottom: 0; }
-.team-catalog-row > span { flex: 1; }
+.team-catalog-info { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.team-links { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.team-links li { font-size: 12px; color: var(--ly-ink-2); background: var(--ly-fill); padding: 2px 7px; border-radius: var(--ly-radius-sm); }
 .team-catalog-row small { display: block; color: var(--ly-ink-2); font-size: 12px; }
 @container team (width < 680px) {
   .team-catalog { grid-template-columns: minmax(0, 1fr); }

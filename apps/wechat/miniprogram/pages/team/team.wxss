@@ -34,3 +34,6 @@
 }
 .team-mark.round { border-radius: 50%; }
 .chosen .team-mark { background: var(--ly-blue-action); border-color: var(--ly-blue-action); color: #fff; }
+.team-person + .team-person { margin-top: 8px; }
+.team-links { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.team-links text { padding: 2px 7px; background: var(--ly-fill); color: var(--ly-ink-2); font-size: 13px; border-radius: 5px; }
