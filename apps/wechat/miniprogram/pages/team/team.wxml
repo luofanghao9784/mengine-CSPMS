@@ -5,7 +5,8 @@
   <block wx:if="{{canManage && editor}}"><include src="./manage.wxml"/></block>
   <block wx:elif="{{summary}}">
     <view class="field-row">
-      <view class="field-title grow">{{project}}{{snapshot ? ' · 结束时快照' : ''}}</view>
+      <view class="field-title grow">{{project}}</view>
+      <text wx:if="{{snapshot}}" class="field-tag">结束时快照</text>
       <view class="field-more team-refresh" role="button" aria-label="刷新团队" hover-class="pressed" bindtap="retry">刷新</view>
     </view>
     <view class="ly-seg team-tabs" role="tablist">
@@ -21,11 +22,11 @@
       <view wx:if="{{search}}" class="ly-link" role="button" hover-class="pressed" bindtap="reset">清除</view>
     </view>
     <view class="field-heading">
-      <text wx:if="{{tab === 'mine'}}">主责 {{me.lead}} 项 · 协作 {{me.assist}} 项</text>
-      <text wx:elif="{{tab === 'members'}}">监理成员 · {{total}} 人</text>
-      <text wx:elif="{{tab === 'areas'}}">区域 · {{total}} 个</text>
-      <text wx:elif="{{tab === 'specialties'}}">专业 · {{total}} 个</text>
-      <text wx:else>责任范围 · {{total}} 项</text>
+      <text wx:if="{{tab === 'mine'}}">主责 {{me.lead}} 项　协作 {{me.assist}} 项</text>
+      <text wx:elif="{{tab === 'members'}}">监理成员 {{total}} 人</text>
+      <text wx:elif="{{tab === 'areas'}}">区域 {{total}} 个</text>
+      <text wx:elif="{{tab === 'specialties'}}">专业 {{total}} 个</text>
+      <text wx:else>责任范围 {{total}} 项</text>
       <view wx:if="{{tab === 'all'}}" class="field-chip {{vacant ? 'active' : ''}}" role="button" aria-pressed="{{vacant}}" bindtap="toggleVacant">待分配 {{summary.vacantCount}}</view>
       <view wx:if="{{canManage && (tab === 'areas' || tab === 'specialties' || tab === 'members')}}" class="ly-link" role="button" bindtap="openEdit">
         {{tab === 'areas' ? '新增区域' : tab === 'specialties' ? '新增专业' : '添加监理'}}
@@ -51,7 +52,7 @@
         <view wx:if="{{item.expandable}}" class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
       </view>
       <block wx:if="{{tab === 'members'}}">
-        <view class="field-sub">{{item.position}}<text wx:if="{{item.leads.length}}"> · 主责 {{item.leads.length}} 项</text><text wx:if="{{item.assists.length}}"> · 协作 {{item.assists.length}} 项</text></view>
+        <view class="field-sub">{{item.position}}<text wx:if="{{item.leads.length}}">　主责 {{item.leads.length}} 项</text><text wx:if="{{item.assists.length}}">　协作 {{item.assists.length}} 项</text></view>
         <view wx:if="{{expanded === item.id}}" class="team-detail">
           <view wx:for="{{item.leads}}" wx:for-item="area" wx:key="*this">主责　{{area}}</view>
           <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this">协作　{{area}}</view>

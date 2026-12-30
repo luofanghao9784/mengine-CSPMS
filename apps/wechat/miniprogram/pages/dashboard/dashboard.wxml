@@ -84,7 +84,7 @@
     <image class="field-icon" src="/assets/{{theme}}/user.png" aria-hidden="true"/>
     <view class="grow">
       <view class="field-title">项目团队</view>
-      <view class="field-sub">在册监理 {{summary.team.memberCount}} 人 · {{summary.team.requiredCount ? '待分配 ' + summary.team.vacantCount + ' 项' : '待设置分工'}}</view>
+      <view class="field-sub">在册监理 {{summary.team.memberCount}} 人　{{summary.team.requiredCount ? '待分配 ' + summary.team.vacantCount + ' 项' : '待设置分工'}}</view>
     </view>
     <text class="field-more">查看团队</text><view class="ly-chev"/>
   </view>

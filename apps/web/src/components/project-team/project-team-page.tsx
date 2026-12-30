@@ -138,8 +138,8 @@ export function ProjectTeamPage({ projectId, api = teamApi }: { projectId: strin
       <div className="team-toolbar">
         <Segmented role="tabs" label="项目团队栏目" items={tabs} value={tab} onChange={setTab} />
         <div className="team-overview">
-          {team.snapshot ? <Tag>结束时快照 · 只读</Tag>
-            : !team.canManage && <Tag>{team.project.status === "closed" ? "项目已结束 · 只读" : "仅查看"}</Tag>}
+          {team.snapshot ? <Tag>结束时快照（只读）</Tag>
+            : !team.canManage && <Tag>{team.project.status === "closed" ? "项目已结束（只读）" : "仅查看"}</Tag>}
           {notice && <span role="status" className="team-success">{notice}</span>}
         </div>
         <div className="team-actions">

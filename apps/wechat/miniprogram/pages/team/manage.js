@@ -1,5 +1,5 @@
 const { state, request, checkSession, home, toast } = require('../../lib/session')
-const { positions } = require('../../lib/project-team')
+const { positions, personLabel } = require('../../lib/project-team')
 
 const saved = {
   addMember: '监理已添加', removeMember: '已移出项目', position: '岗位已更新',
@@ -45,7 +45,7 @@ function form(team, tab, id) {
   return {
     ...editor, title: entry.title, type: 'assign', field: '协作人', lead: duty.leadId, selected: duty.assistantIds,
     choices: checked(people, duty.assistantIds), index: people.findIndex(m => m.id === duty.leadId) + 1,
-    options: ['暂不指定', ...people.map(m => m.name + ' · ' + m.position)],
+    options: ['暂不指定', ...team.members.map(personLabel)],
   }
 }
 

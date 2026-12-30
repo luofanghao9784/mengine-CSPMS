@@ -160,7 +160,7 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
         <label htmlFor="team-lead">主责人</label>
         <OptionSelect id="team-lead" aria-label="主责人" className="w-full" value={leadId ?? "none"}
           options={[{ value: "none", label: "暂不指定" }, ...team.people.map((member) => ({
-            value: member.id, label: `${member.label} · ${positionLabels[member.position]}`,
+            value: member.id, label: `${member.label} ${positionLabels[member.position]}`,
           }))]}
           onValueChange={(value) => setLead(value === "none" ? null : value)} />
       </div>

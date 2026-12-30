@@ -26,7 +26,7 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
           {!person.leads.length && !person.assists.length && <p className="team-muted">暂无个人分工</p>}
           {([["主责", person.leads], ["协作", person.assists]] as const).map(([name, entries]) => entries.length > 0 && (
             <section key={name}>
-              <strong>{name}范围 · {entries.length} 项</strong>
+              <strong>{name}范围（{entries.length} 项）</strong>
               {entries.map((entry) => (
                 <button key={entry.id} type="button" className="team-line"
                   onClick={() => show({ kind: "assign", entry })}>

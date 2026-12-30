@@ -33,6 +33,10 @@ function summaryOf(people) {
   return people.length > 1 ? people.length + ' 人' : people.length ? people[0].title : ''
 }
 
+function personLabel(member) {
+  return member.title + ' ' + member.position
+}
+
 function teamView(data) {
   const members = displayNames(data.members).map(item => {
     return {
@@ -45,7 +49,7 @@ function teamView(data) {
   const entries = []
   for (const area of data.areas) {
     for (const duty of area.scopes) {
-      const title = area.name + ' · ' + duty.specialty
+      const title = area.name + '（' + duty.specialty + '）'
       const lead = people.get(duty.leadId)
       const helpers = duty.assistantIds.map(id => people.get(id)).filter(Boolean)
       if (lead) lead.leads.push(title)
@@ -59,7 +63,7 @@ function teamView(data) {
         peers: peers.map(item => item.title).join('、'),
         helperSummary: summaryOf(helpers), peerSummary: summaryOf(peers),
         expandable: assigned.length > 0,
-        details: assigned.map(item => (lead === item ? '主责　' : '协作　') + item.title + ' · ' + item.position),
+        details: assigned.map(item => (lead === item ? '主责　' : '协作　') + personLabel(item)),
       })
     }
   }
@@ -92,4 +96,4 @@ function results(team, tab, search, vacant) {
     [item.title, item.lead, item.helpers, ...item.details].some(value => value.toLowerCase().includes(query)))
 }
 
-module.exports = { canViewTeam, teamView, results, positions }
+module.exports = { canViewTeam, teamView, results, positions, personLabel }

@@ -144,7 +144,7 @@ describe('微信项目团队', () => {
   it.each([
     ['areas', 'a', { action: 'retire', areaId: 'a' }, '协作 测试-同名（2）'],
     ['specialties', 's1', { action: 'removeSpecialty', specialtyId: 's1' }, '主责 测试-甲'],
-    ['members', 'prof', { action: 'removeMember', memberId: 'prof' }, '协作　测试-甲区 · 土建'],
+    ['members', 'prof', { action: 'removeMember', memberId: 'prof' }, '协作　测试-甲区（土建）'],
   ])('删除 %s 列出影响，取消不写，确认后仅提交一次', async (tab, id, expected, line) => {
     const { team, wx } = await manager();
     team.selectTab(event({ tab }));
@@ -164,7 +164,12 @@ describe('微信项目团队', () => {
   it('分工只汇总多人协作，展开可查完整人员，改选主责时协作计数同步变化', async () => {
     const { team } = await manager();
     team.selectTab(event({ tab: 'all' }));
+    expect(team.data.rows[0].title).toBe('测试-甲区（土建）');
     team.openEdit(event({ id: 'civil' }));
+    expect(team.data.editor.title).toBe('测试-甲区（土建）');
+    expect(team.data.editor.options).toEqual([
+      '暂不指定', '测试-甲 总监理工程师', '测试-同名（1） 监理员', '测试-同名（2） 专业监理工程师',
+    ]);
     expect(team.data.editor.selectedCount).toBe(1);
     team.chooseOption({ detail: { value: '3' } });
     expect(team.data.editor.selectedCount).toBe(0);
@@ -270,8 +275,11 @@ describe('微信项目团队', () => {
     expect(template).not.toContain('project-switch');
     expect(template).not.toContain('data-page="account"');
     expect(template).not.toContain('保存分工');
+    expect(template).toContain('主责 {{me.lead}} 项　协作 {{me.assist}} 项');
+    expect(template).toContain('监理成员 {{total}} 人');
     const home = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
     expect(home).toContain('wx:if="{{canViewTeam && summary && summary.team}}"');
+    expect(home).toContain('在册监理 {{summary.team.memberCount}} 人　{{summary.team.requiredCount');
   });
 
   it('默认看本人主责与协作，按区域、专业、姓名和岗位搜索，查成员详情，全程只发一次 GET', async () => {
@@ -292,14 +300,14 @@ describe('微信项目团队', () => {
     team.search({ detail: { value: '乙区' } });
     expect(team.data.rows.map(row => [row.id, row.review])).toEqual([['water', true]]);
     team.search({ detail: { value: '测试-同名（2）' } });
-    expect(team.data.rows.map(row => row.details)).toEqual([['主责　测试-甲 · 总监理工程师', '协作　测试-同名（2） · 专业监理工程师']]);
+    expect(team.data.rows.map(row => row.details)).toEqual([['主责　测试-甲 总监理工程师', '协作　测试-同名（2） 专业监理工程师']]);
     team.selectTab(event({ tab: 'members' }));
     team.search({ detail: { value: '给排水' } });
     expect(team.data.rows.map(row => row.title)).toEqual(['测试-同名（1）']);
     team.search({ detail: { value: '专业监理工程师' } });
     team.expand(event({ id: 'prof' }));
     expect(team.data.expanded).toBe('prof');
-    expect(team.data.rows[0].assists).toEqual(['测试-甲区 · 土建']);
+    expect(team.data.rows[0].assists).toEqual(['测试-甲区（土建）']);
     expect(wx.request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       method: 'GET', url: 'https://example.invalid/projects/test-a/team', data: {},
     }));
@@ -324,7 +332,7 @@ describe('微信项目团队', () => {
     ]);
     team.expand(event({ id: 'electric' }));
     expect(team.data.expanded).toBe('electric');
-    expect(team.data.rows[1].details).toEqual(['协作　测试-甲 · 总监理工程师', '协作　测试-同名（2） · 专业监理工程师']);
+    expect(team.data.rows[1].details).toEqual(['协作　测试-甲 总监理工程师', '协作　测试-同名（2） 专业监理工程师']);
     team.selectTab(event({ tab: 'all' }));
     expect(team.data.rows[1].helpers).toBe('测试-甲、测试-同名（2）');
     expect(team.data.rows[1].helperSummary).toBe('2 人');

@@ -60,7 +60,7 @@ export const teamApi = {
 
 export type Entry = Duty & { area: string }
 export type Person = Member & { label: string; leads: Entry[]; assists: Entry[] }
-export const rangeLabel = (entry: Entry) => `${entry.area} · ${entry.specialty}`
+export const rangeLabel = (entry: Entry) => `${entry.area}（${entry.specialty}）`
 
 /** 同名只增加本项目显示序号，提交始终使用任职 ID。 */
 function withLabels<T extends Named>(members: T[]) {
