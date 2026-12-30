@@ -1008,13 +1008,36 @@ describe('微信现场工作区', () => {
     expect(chooser.data.projects.map(item => item.id)).toEqual(['test-a']);
   });
 
+  it('首页只在显示时省略超长名称，项目切换列表保留完整名称', async () => {
+    const { first, page, load, wx } = projectScene();
+    const fullName = '测试-超长项目名称-东区一期配套工程及地下车库监理服务（演示）';
+    first.name = fullName;
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue(homeData);
+    load('lib/records').overview = vi.fn().mockResolvedValue({ items: [], byStatus: {} });
+    const dashboard = page('dashboard');
+    dashboard.onLoad();
+    await dashboard.onShow();
+    try {
+      expect(dashboard.data.project).toBe(fullName);
+      dashboard.go(event({ page: 'account' }));
+      expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual(['/pages/account/account?mode=projects']);
+      const chooser = page('account');
+      chooser.onLoad({ mode: 'projects' });
+      await chooser.onShow();
+      expect(chooser.data.projects.find(item => item.active).name).toBe(fullName);
+    } finally {
+      dashboard.onHide();
+    }
+  });
+
   it('首页项目名和天气为独立操作区，长名称可收缩，减少动态效果时保留按压反馈', () => {
     const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
     const styles = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxss'), 'utf8');
     expect(template).toMatch(/class="project-switch"[^>]*data-page="account"[^>]*aria-label="\{\{project\}\}，切换项目"/);
     expect(template).toContain('bindtap="updateWeather"');
     expect(styles).toMatch(/\.project-switch\s*\{[^}]*min-width: 0;[^}]*min-height: var\(--ly-touch\);/);
-    expect(styles).toMatch(/\.home-name\s*\{[^}]*-webkit-line-clamp: 2;/);
+    expect(styles).toMatch(/\.home-name\s*\{[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+    expect(styles).toMatch(/\.weather\s*\{[^}]*flex: none;[^}]*min-height: var\(--ly-touch\);/);
     expect(styles).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{[^@]*\.project-switch\.pressed\s*\{[^}]*transform: scale\(0\.98\)/);
   });
 

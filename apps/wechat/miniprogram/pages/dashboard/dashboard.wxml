@@ -11,7 +11,7 @@
       <view class="home-down" aria-hidden="true"/>
     </view>
     <view wx:if="{{summary}}" class="weather" role="button" bindtap="updateWeather" aria-label="{{canCreate ? '更新天气' : '天气'}}">
-      <text>{{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '更新天气' : '天气暂无')}}</text>
+      <text class="weather-label">{{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '天气' : '暂无天气')}}</text>
       <view wx:if="{{canCreate}}" class="weather-refresh" aria-hidden="true"/>
     </view>
   </view>
