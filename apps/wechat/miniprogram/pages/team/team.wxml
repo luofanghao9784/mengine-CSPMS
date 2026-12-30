@@ -61,8 +61,8 @@
       <block wx:else>
         <view wx:if="{{item.vacant}}" class="field-sub team-amber">主责待分配</view>
         <block wx:if="{{expanded !== item.id}}">
-          <view wx:if="{{!item.vacant && (tab !== 'mine' || item.mine !== '主责')}}" class="field-sub">主责　{{item.lead}}</view>
-          <view wx:if="{{tab === 'mine' ? item.peers : item.helpers}}" class="field-sub">协作　{{tab === 'mine' ? item.peers : item.helpers}}</view>
+          <view wx:if="{{!item.vacant && (tab !== 'mine' || item.mine !== '主责')}}" class="field-sub">主责　<text class="team-lead">{{item.lead}}</text></view>
+          <view wx:if="{{tab === 'mine' ? item.peers : item.helpers}}" class="field-sub">协作　{{tab === 'mine' ? item.peerSummary : item.helperSummary}}</view>
         </block>
         <view wx:if="{{expanded === item.id}}" class="team-detail">
           <view wx:for="{{item.details}}" wx:for-item="person" wx:key="*this">{{person}}</view>

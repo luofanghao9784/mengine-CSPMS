@@ -29,6 +29,10 @@ function displayNames(list) {
   })
 }
 
+function summaryOf(people) {
+  return people.length > 1 ? people.length + ' 人' : people.length ? people[0].title : ''
+}
+
 function teamView(data) {
   const members = displayNames(data.members).map(item => {
     return {
@@ -46,12 +50,14 @@ function teamView(data) {
       const helpers = duty.assistantIds.map(id => people.get(id)).filter(Boolean)
       if (lead) lead.leads.push(title)
       helpers.forEach(item => item.assists.push(title))
+      const peers = helpers.filter(item => !item.mine)
       const assigned = lead ? [lead, ...helpers] : helpers
       entries.push({
         id: duty.id, title, vacant: !lead, review: duty.needsReview,
         mine: lead && lead.mine ? '主责' : helpers.some(item => item.mine) ? '协作' : '',
         lead: lead ? lead.title : '待分配', helpers: helpers.map(item => item.title).join('、'),
-        peers: helpers.filter(item => !item.mine).map(item => item.title).join('、'),
+        peers: peers.map(item => item.title).join('、'),
+        helperSummary: summaryOf(helpers), peerSummary: summaryOf(peers),
         expandable: assigned.length > 0,
         details: assigned.map(item => (lead === item ? '主责　' : '协作　') + item.title + ' · ' + item.position),
       })

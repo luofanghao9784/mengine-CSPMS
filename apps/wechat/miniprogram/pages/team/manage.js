@@ -41,12 +41,16 @@ function form(team, tab, id) {
   const entry = team.entries.find(s => s.id === id)
   if (!entry) return
   const duty = areas.flatMap(a => a.scopes).find(s => s.id === id)
-  const people = team.members.map(m => ({ id: m.id, name: m.title + ' · ' + m.position }))
+  const people = team.members.map(m => ({ id: m.id, name: m.title, position: m.position }))
   return {
     ...editor, title: entry.title, type: 'assign', field: '协作人', lead: duty.leadId, selected: duty.assistantIds,
     choices: checked(people, duty.assistantIds), index: people.findIndex(m => m.id === duty.leadId) + 1,
-    options: ['暂不指定', ...people.map(m => m.name)],
+    options: ['暂不指定', ...people.map(m => m.name + ' · ' + m.position)],
   }
+}
+
+function counted(editor) {
+  return { ...editor, selectedCount: editor.selected.filter(id => id !== editor.lead).length }
 }
 
 function buildChange(team, editor, remove) {
@@ -118,14 +122,14 @@ module.exports = {
     if (!this.editable()) return
     const editor = form(this.team, this.data.tab, event.currentTarget.dataset.id || null)
     if (!editor) return
-    this.setData({ editor, issue: '' })
+    this.setData({ editor: counted(editor), issue: '' })
     wx.pageScrollTo({ scrollTop: 0, duration: 0 })
   },
   cancelEdit() {
     if (!this.data.saving) this.setData({ editor: null, issue: '' })
   },
   updateEditor(values) {
-    if (this.editable() && this.data.editor) this.setData({ editor: { ...this.data.editor, ...values }, issue: '' })
+    if (this.editable() && this.data.editor) this.setData({ editor: counted({ ...this.data.editor, ...values }), issue: '' })
   },
   editName(event) { this.updateEditor({ name: event.detail.value }) },
   findCandidate(event) {

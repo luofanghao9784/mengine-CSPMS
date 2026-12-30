@@ -51,6 +51,30 @@ const tab = () => screen.getByRole("tab", { name: "监理成员" })
 const edit = () => screen.getByRole("dialog")
 
 describe("项目团队", () => {
+  it.each([true, false])("多人协作显示人数，点开可核对全部同名人员，管理权限 %s", async (canManage) => {
+    const data = example()
+    data.canManage = canManage
+    data.areas[0]!.scopes[0]!.assistantIds = ["prof", "one", "two"]
+    const { user } = await setup(data)
+    const cell = button("测试-甲区 土建 测试-总监 协作 测试-专监、测试-同名（1）、测试-同名（2）")
+    expect(cell).toHaveTextContent("测试-总监协作 3 人")
+    expect(cell).not.toHaveTextContent("测试-同名")
+    await user.click(cell)
+    if (canManage) {
+      expect(within(edit()).getByText("已选 3 人")).toBeVisible()
+      const checks = within(edit()).getAllByRole("checkbox")
+      expect(checks).toHaveLength(3)
+      for (const check of checks) expect(check).toBeChecked()
+      await user.click(screen.getByRole("checkbox", { name: /测试-同名（2）/ }))
+      expect(within(edit()).getByText("已选 2 人")).toBeVisible()
+    } else {
+      expect(button("协作 测试-专监 专业监理工程师")).toBeEnabled()
+      expect(button("协作 测试-同名（1） 监理员")).toBeEnabled()
+      expect(button("协作 测试-同名（2） 监理员")).toBeEnabled()
+      expect(within(edit()).queryByRole("checkbox")).toBeNull()
+    }
+  })
+
   it("独立新增、搜索和删除专业，删除前核对受影响协作人", async () => {
     const { user, api } = await setup()
     await user.click(screen.getByRole("tab", { name: "区域与专业" }))

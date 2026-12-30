@@ -13,10 +13,13 @@
 }
 
 .team-tabs .ly-option { padding-inline: 3px; }
-.team-input { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--ly-fill); font-size: 15px; }
+.team-lead { color: var(--ly-ink); font-weight: 600; }
+.team-label { margin: 18px 0 7px; font-size: 14px; font-weight: 600; }
+.team-secondary { font-size: 13px; line-height: 20px; font-weight: 400; color: var(--ly-ink-2); }
+.team-input { padding: 10px 12px; border-radius: 10px; background: var(--ly-fill); font-size: 15px; }
 .team-candidates { height: 220px; }
-.team-choice { margin-top: 4px; padding: 0 12px; display: flex; align-items: center; min-height: 44px; border-radius: 10px; font-size: 15px; }
-.team-choice.chosen { color: var(--ly-blue-action); background: var(--ly-fill); font-weight: 600; }
+.team-choice { margin-top: 6px; padding: 8px 12px; border: 1px solid var(--ly-sep); box-sizing: border-box; display: flex; align-items: center; min-height: 44px; border-radius: 10px; font-size: 15px; }
+.team-choice.chosen { color: var(--ly-blue-action); background: var(--ly-blue-soft); border-color: var(--ly-blue-action); font-weight: 600; }
 .team-buttons .ly-btn { flex: 1; }
 .team-edit { padding: 9px 4px; margin-block: -7px; }
 .team-mark {

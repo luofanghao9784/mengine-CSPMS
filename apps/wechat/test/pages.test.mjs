@@ -161,6 +161,25 @@ describe('微信项目团队', () => {
     expect(wx.request.mock.calls[1][0].data).toEqual({ ...expected, version: 'version-1' });
   });
 
+  it('分工只汇总多人协作，展开可查完整人员，改选主责时协作计数同步变化', async () => {
+    const { team } = await manager();
+    team.selectTab(event({ tab: 'all' }));
+    team.openEdit(event({ id: 'civil' }));
+    expect(team.data.editor.selectedCount).toBe(1);
+    team.chooseOption({ detail: { value: '3' } });
+    expect(team.data.editor.selectedCount).toBe(0);
+    team.chooseOption({ detail: { value: '1' } });
+    expect(team.data.editor.selectedCount).toBe(1);
+    team.toggleChoice(event({ id: 'inspector' }));
+    expect(team.data.editor.selectedCount).toBe(2);
+    team.cancelEdit();
+    team.selectTab(event({ tab: 'areas' }));
+    team.openEdit(event({ id: 'a' }));
+    expect(team.data.editor.selectedCount).toBe(2);
+    const template = readFileSync(path.join(root, 'pages/team/manage.wxml'), 'utf8');
+    expect(template).toContain('{{editor.selectedCount}}');
+  });
+
   it('总监不能调整本人，搜索公司员工加人、改岗和更换主责，主责不能兼协作', async () => {
     const { team, wx } = await manager();
     team.selectTab(event({ tab: 'members' }));
@@ -308,6 +327,11 @@ describe('微信项目团队', () => {
     expect(team.data.rows[1].details).toEqual(['协作　测试-甲 · 总监理工程师', '协作　测试-同名（2） · 专业监理工程师']);
     team.selectTab(event({ tab: 'all' }));
     expect(team.data.rows[1].helpers).toBe('测试-甲、测试-同名（2）');
+    expect(team.data.rows[1].helperSummary).toBe('2 人');
+    expect(team.data.rows[0].helperSummary).toBe('测试-同名（2）');
+    team.search({ detail: { value: '同名（2）' } });
+    expect(team.data.rows.map(row => row.id)).toEqual(['civil', 'electric']);
+    team.reset();
     expect(team.data.rows[2].vacant).toBe(true);
     team.expand(event({ id: 'water' }));
     expect(team.data.expanded).toBe('');

@@ -5,10 +5,10 @@
   </view>
   <block wx:if="{{editor.type === 'members'}}">
     <block wx:if="{{editor.id}}">
-      <view class="team-detail">{{editor.name}}</view>
-      <view wx:for="{{editor.duties}}" wx:key="*this" class="field-sub">{{item}}</view>
+      <view class="team-detail team-lead">{{editor.name}}</view>
     </block>
     <block wx:else>
+      <view class="team-label">公司人员</view>
       <input class="team-input" value="{{editor.query}}" bindinput="findCandidate" placeholder="搜索公司人员" aria-label="搜索公司人员"/>
       <scroll-view scroll-y class="team-candidates">
         <view wx:if="{{!editor.candidates.length}}" class="field-sub">暂无匹配人员</view>
@@ -20,21 +20,30 @@
     </block>
   </block>
   <block wx:if="{{editor.type === 'areas' || editor.type === 'specialties'}}">
+    <view class="team-label">{{editor.type === 'areas' ? '区域名称' : '专业名称'}}</view>
     <input class="team-input" value="{{editor.name}}" maxlength="{{editor.type === 'areas' ? 40 : 24}}" bindinput="editName"
-      aria-label="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}" placeholder="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}"/>
+      aria-label="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}" placeholder="{{editor.type === 'areas' ? '输入区域名称' : '输入专业名称'}}"/>
   </block>
   <picker wx:else range="{{editor.options}}" value="{{editor.index}}" bindchange="chooseOption">
-    <view class="team-detail field-row">
-      <text class="field-sub">{{editor.type === 'members' ? '项目岗位' : '主责人'}}</text>
+    <view class="team-label">{{editor.type === 'members' ? '项目岗位' : '主责人'}}</view>
+    <view class="team-input field-row">
       <text class="grow">{{editor.options[editor.index]}}</text><view class="ly-chev"/>
     </view>
   </picker>
+  <view wx:if="{{editor.type === 'members' && editor.duties.length}}" class="team-detail">
+    <view wx:for="{{editor.duties}}" wx:key="*this" class="field-sub">{{item}}</view>
+  </view>
   <block wx:if="{{editor.choices.length}}">
-    <view class="team-detail field-sub">{{editor.field}}</view>
+    <view class="team-label field-row">
+      <text class="grow">{{editor.field}}</text>
+      <text class="team-secondary">已选 {{editor.selectedCount}} {{editor.type === 'assign' ? '人' : '项'}}</text>
+    </view>
+    <view wx:if="{{editor.lead && editor.choices.length === 1}}" class="field-sub">暂无其他在册人员</view>
     <block wx:for="{{editor.choices}}" wx:key="id">
       <view wx:if="{{item.id !== editor.lead}}" role="checkbox" aria-checked="{{item.checked}}" data-id="{{item.id}}" bindtap="toggleChoice"
         class="team-choice {{item.checked ? 'chosen' : ''}}">
-        <text class="grow">{{item.name}}</text><text class="team-mark">{{item.checked ? '✓' : ''}}</text>
+        <view class="grow">{{item.name}}<view wx:if="{{item.position}}" class="team-secondary">{{item.position}}</view></view>
+        <text class="team-mark">{{item.checked ? '✓' : ''}}</text>
       </view>
     </block>
   </block>

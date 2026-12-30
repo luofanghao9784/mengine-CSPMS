@@ -5,7 +5,7 @@ import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
-import { positionLabels, rangeLabel, type Area, type Entry, type Person, type Team, type TeamChange } from "./team-api"
+import { positionLabels, rangeLabel, type Area, type Duty, type Entry, type Person, type Team, type TeamChange } from "./team-api"
 
 export interface EditorProps {
   team: Team
@@ -24,7 +24,7 @@ export function EditorFrame({ close, busy, error, conflict, refresh, dirty, titl
   return (
     <>
       <Dialog open onOpenChange={(open) => { if (!open) requestClose() }}>
-        <DialogContent kind="form">
+        <DialogContent kind="form" className="team-dialog">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
@@ -41,6 +41,19 @@ export function EditorFrame({ close, busy, error, conflict, refresh, dirty, titl
       {discardDialog}
     </>
   )
+}
+
+export function ImpactRow({ name, duty, team }: { name: string; duty: Duty; team: Team }) {
+  return <div className="team-impact">
+    <strong>{name}</strong>
+    <div>
+      <p>主责 {team.nameOf(duty.leadId)}</p>
+      {duty.assistantIds.length > 0 && <p className="team-assistants">
+        协作 {team.nameOf(duty.assistantIds[0]!)}
+        {duty.assistantIds.slice(1).map((id) => <span key={id}>{team.nameOf(id)}</span>)}
+      </p>}
+    </div>
+  </div>
 }
 
 const presets = ["土建", "机电", "安全", "道路", "桥梁", "给排水", "暖通", "电气", "装饰", "园林"]
@@ -94,12 +107,7 @@ export function AreaEditor({ area, deleting, ...props }: EditorProps & { area?: 
       {confirm ? (
         <div className="team-fields">
           <p>{removed.length ? `将结束「${area?.name}」以下 ${removed.length} 个范围的分工，保留历史。` : `确认删除「${area?.name}」？`}</p>
-          {removed.map((item) => (
-            <div key={item.id}>
-              <strong>{item.specialty}</strong>　主责 {team.nameOf(item.leadId)}
-              {item.assistantIds.length > 0 && `，协作 ${item.assistantIds.map(team.nameOf).join("、")}`}
-            </div>
-          ))}
+          {removed.map((item) => <ImpactRow key={item.id} name={item.specialty} duty={item} team={team} />)}
         </div>
       ) : <>
         <div>
@@ -111,20 +119,20 @@ export function AreaEditor({ area, deleting, ...props }: EditorProps & { area?: 
           </div>
         </div>
         <fieldset>
-          <legend>适用专业</legend>
+          <legend>适用专业<small>已选 {specialties.length} 项</small></legend>
           <div className="team-checks">{options.map((item) => (
             <Checkbox key={item} label={item} checked={specialties.includes(item)}
               onChange={() => { setSpecialties(toggle(specialties, item)); setWarning("") }} />
           ))}</div>
+          <div className="team-row mt-2">
+            <Input aria-label="自定义专业" placeholder="输入其他专业" maxLength={24} value={custom}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addCustom() }
+              }}
+              onChange={(event) => { setCustom(event.target.value); setWarning("") }} />
+            <Button variant="outline" onClick={addCustom}>添加专业</Button>
+          </div>
         </fieldset>
-        <div className="team-row">
-          <Input aria-label="自定义专业" placeholder="输入其他专业" maxLength={24} value={custom}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addCustom() }
-            }}
-            onChange={(event) => { setCustom(event.target.value); setWarning("") }} />
-          <Button variant="outline" onClick={addCustom}>添加专业</Button>
-        </div>
         {warning && <p role="alert" className="text-destructive">{warning}</p>}
       </>}
     </EditorFrame>
@@ -148,7 +156,7 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
         {changed && entry.leadId ? (leadId ? "确认更换主责" : "确认释放主责") : entry.needsReview ? "确认复核" : "保存分工"}
       </Button>}>
       {entry.needsReview && <p className="team-caution">人员岗位已变动，请复核分工。</p>}
-      <div className="team-fields gap-1">
+      <div className="team-field">
         <label htmlFor="team-lead">主责人</label>
         <OptionSelect id="team-lead" aria-label="主责人" className="w-full" value={leadId ?? "none"}
           options={[{ value: "none", label: "暂不指定" }, ...team.people.map((member) => ({
@@ -157,7 +165,7 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
           onValueChange={(value) => setLead(value === "none" ? null : value)} />
       </div>
       <fieldset>
-        <legend>协作人（可多选）</legend>
+        <legend>协作人<small>已选 {assistants.length} 人</small></legend>
         <div className="team-checks team-helpers">
           {team.people.filter((member) => member.id !== leadId).map((member) => (
             <Checkbox key={member.id} label={member.label} description={positionLabels[member.position]}
@@ -170,8 +178,8 @@ export function AssignmentEditor({ entry, person, ...props }: EditorProps & { en
         {changed && <p>主责变更　{team.nameOf(entry.leadId)} → <strong>{team.nameOf(leadId)}</strong></p>}
         {added.length > 0 && <p>新增协作　{added.map(team.nameOf).join("、")}</p>}
         {removed.length > 0 && <p>取消协作　{removed.map(team.nameOf).join("、")}</p>}
-        {!leadId && <Tag tone="amber">未指定主责，仍计入待分配</Tag>}
         {changed && entry.leadId && <small>保存即生效</small>}
+        {!leadId && <Tag tone="amber">未指定主责，仍计入待分配</Tag>}
       </div>}
     </EditorFrame>
   )

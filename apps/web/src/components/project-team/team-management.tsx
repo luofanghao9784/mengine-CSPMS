@@ -5,7 +5,7 @@ import { useState } from "react"
 import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
 import { PROJECT_STAFF_POSITION_LABELS, type ProjectStaffPosition } from "@/lib/api/company-projects"
-import { EditorFrame, toggle, type EditorProps } from "./edit-team"
+import { EditorFrame, ImpactRow, toggle, type EditorProps } from "./edit-team"
 import { positionLabels, rangeLabel, type Named, type Person, type Show, type Team } from "./team-api"
 
 export function Catalog({ team, show }: { team: Team; show: Show }) {
@@ -76,12 +76,11 @@ export function SpecialtyEditor({ item, deleting, ...props }: EditorProps & { it
       <p>{deleting ? `确认删除「${item?.name}」？` : `取消「${item?.name}」以下范围？`}{removed.length > 0 && "对应分工将结束。"}</p>
       {removed.map((a) => {
         const entry = a.scopes.find((s) => s.specialty === item?.name)!
-        return <div key={a.id}><strong>{a.name}</strong>　主责 {team.nameOf(entry.leadId)}
-          {entry.assistantIds.length > 0 && `，协作 ${entry.assistantIds.map(team.nameOf).join("、")}`}</div>
+        return <ImpactRow key={a.id} name={a.name} duty={entry} team={team} />
       })}
     </> : <>
-      <label>专业名称<Input maxLength={24} value={name} onChange={(event) => setName(event.target.value)} /></label>
-      {team.areas.length > 0 && <fieldset><legend>适用区域</legend><div className="team-checks">
+      <label className="team-field">专业名称<Input placeholder="输入专业名称" maxLength={24} value={name} onChange={(event) => setName(event.target.value)} /></label>
+      {team.areas.length > 0 && <fieldset><legend>适用区域<small>已选 {areaIds.length} 项</small></legend><div className="team-checks">
         {team.areas.map((a) => <Checkbox key={a.id} label={a.name} checked={areaIds.includes(a.id)}
           onChange={() => setAreas(toggle(areaIds, a.id))} />)}
       </div></fieldset>}
@@ -111,13 +110,10 @@ export function StaffEditor({ person, removing, ...props }: EditorProps & { pers
       disabled={!removing && (!position || (person ? !dirty : !id))} onClick={submit}>
       {removing ? "确认移出" : person ? "保存岗位" : "确认添加"}
     </Button>}>
-    {person ? <>
-      <strong>{person.label} · {positionLabels[person.position]}</strong>
-      {removing && <p className="team-caution">将取消本项目访问权限，结束当前分工。</p>}
-      {person.leads.length > 0 && <p>主责　{person.leads.map(rangeLabel).join("、")}</p>}
-      {person.assists.length > 0 && <p>协作　{person.assists.map(rangeLabel).join("、")}</p>}
-      {!removing && !!(person.leads.length + person.assists.length) && <p className="team-caution">改岗后需复核以上分工。</p>}
-    </> : <>
+    {person ? <div className="team-staff">
+      <strong>{person.label}</strong><small>{positionLabels[person.position]}</small>
+    </div> : <fieldset>
+      <legend>公司人员</legend>
       <Input type="search" aria-label="搜索公司人员" placeholder="搜索公司人员" value={search}
         onChange={(event) => { setId(""); setSearch(event.target.value) }} />
       <div className="team-candidates">
@@ -127,11 +123,20 @@ export function StaffEditor({ person, removing, ...props }: EditorProps & { pers
           {m.label}
         </label>)}
       </div>
-    </>}
-    {!removing && <div className="team-fields gap-1">
+    </fieldset>}
+    {!removing && <div className="team-field">
       <label htmlFor="team-position">项目岗位</label>
       <OptionSelect id="team-position" aria-label="项目岗位" className="w-full" value={position}
         options={person ? positions : [{ label: "请选择岗位", value: "" }, ...positions]} onValueChange={(next) => setPosition(next as ProjectStaffPosition)} />
     </div>}
+    {person && <>
+      {removing && <p className="team-caution">将取消本项目访问权限，结束当前分工。</p>}
+      {!removing && !!(person.leads.length + person.assists.length) && <p className="team-caution">改岗后需复核以下分工。</p>}
+      {([["主责", person.leads], ["协作", person.assists]] as const).map(([role, entries]) =>
+        entries.length > 0 && <div key={role} className="team-impact">
+          <strong>{role} </strong>
+          <div>{entries.map((entry) => <p key={entry.id}>{rangeLabel(entry)}</p>)}</div>
+        </div>)}
+    </>}
   </EditorFrame>
 }

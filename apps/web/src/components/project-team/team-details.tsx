@@ -17,18 +17,12 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
   const gap = team.vacancies.find((item) => item.id === selected)
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent kind="form" showCloseButton>
+      <DialogContent kind="form" className="team-dialog" showCloseButton>
         <DialogHeader>
           <DialogTitle>{person.label}</DialogTitle>
           <DialogDescription>{positionLabels[person.position]}</DialogDescription>
         </DialogHeader>
         <div className="team-form team-fields">
-          {team.canManage && person.position !== "chief_supervisor" && (
-            <div className="team-row">
-              <Button variant="outline" onClick={() => show({ kind: "staff", person })}>调整岗位</Button>
-              <Button variant="danger-text" onClick={() => show({ kind: "staff", person, removing: true })}>移出项目</Button>
-            </div>
-          )}
           {!person.leads.length && !person.assists.length && <p className="team-muted">暂无个人分工</p>}
           {([["主责", person.leads], ["协作", person.assists]] as const).map(([name, entries]) => entries.length > 0 && (
             <section key={name}>
@@ -41,8 +35,14 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
               ))}
             </section>
           ))}
+          {team.canManage && person.position !== "chief_supervisor" && (
+            <div className="team-row">
+              <Button variant="outline" onClick={() => show({ kind: "staff", person })}>调整岗位</Button>
+              <Button variant="danger-text" onClick={() => show({ kind: "staff", person, removing: true })}>移出项目</Button>
+            </div>
+          )}
           {team.canManage && gap && (
-            <div className="team-fields">
+            <div className="team-field">
               <label htmlFor="team-gap">选择待分配范围</label>
               <OptionSelect id="team-gap" aria-label="选择待分配范围" className="w-full"
                 options={team.vacancies.map((entry) => ({ value: entry.id, label: rangeLabel(entry) }))}
@@ -64,7 +64,7 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
 export function AssignmentDetail({ team, entry, close, show }: DetailProps & { entry: Entry }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close() }}>
-      <DialogContent kind="form">
+      <DialogContent kind="form" className="team-dialog">
         <DialogHeader>
           <DialogTitle>{rangeLabel(entry)}</DialogTitle>
         </DialogHeader>
@@ -76,7 +76,10 @@ export function AssignmentDetail({ team, entry, close, show }: DetailProps & { e
             return <button key={id} type="button" className="team-line"
               aria-label={`${id === entry.leadId ? "主责" : "协作"} ${person.label} ${positionLabels[person.position]}`}
               onClick={() => show({ kind: "member", person })}>
-              <span>{id === entry.leadId ? "主责" : "协作"}　{person.label}<small>{positionLabels[person.position]}</small></span>
+              <span className="team-row">
+                <Tag tone={id === entry.leadId ? "blue" : "green"}>{id === entry.leadId ? "主责" : "协作"}</Tag>
+                <span><strong>{person.label}</strong><small>{positionLabels[person.position]}</small></span>
+              </span>
               <ChevronRight size={15} />
             </button>
           })}

@@ -1,6 +1,6 @@
 import { Avatar, Button, IconButton, Panel, SearchField, Segmented, Tag } from "@lanyun/ui"
-import { Building2, ChevronRight, CircleCheck, ClipboardList, Pencil, UserRoundPlus, Users } from "lucide-react"
-import { useState } from "react"
+import { ChevronRight, CircleCheck, ClipboardList, Pencil, UserRoundPlus, Users } from "lucide-react"
+import { useState, type CSSProperties } from "react"
 
 import { OptionSelect } from "@/components/ui/select"
 import { positionLabels, rangeLabel, type Entry, type Show, type Team } from "./team-api"
@@ -45,7 +45,8 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
         </div>
       ) : (
         <div className="team-table-wrap">
-          <table className="team-matrix" aria-label="区域专业分工表" data-filtered={filter !== "all" || undefined}>
+          <table className="team-matrix" aria-label="区域专业分工表"
+            style={{ "--team-columns": team.specialties.length } as CSSProperties} data-filtered={filter !== "all" || undefined}>
             <thead><tr>
               <th scope="col">责任区域</th>
               {team.specialties.map((item) => <th key={item} scope="col">{item}</th>)}
@@ -56,7 +57,7 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
                 <tr key={area.id}>
                   <th scope="row">
                     <div className="team-row">
-                      <Building2 size={16} /><span>{area.name}</span>
+                      <span>{area.name}</span>
                       {team.canManage && <IconButton size="sm" label={`编辑区域 ${area.name}`}
                         onClick={() => show({ kind: "area", area })}><Pencil size={14} /></IconButton>}
                     </div>
@@ -64,22 +65,22 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
                   {team.specialties.map((specialty) => {
                     const entry = row.get(specialty)
                     if (!entry) return (
-                      <td key={specialty} className="team-inactive">
-                        <span className="team-mobile-label">{specialty}</span>不涉及
+                      <td key={specialty} className="team-inactive" title="不涉及">
+                        <span className="team-mobile-label">{specialty}</span><span className="sr-only">不涉及</span><span aria-hidden="true">—</span>
                       </td>
                     )
                     const owner = team.nameOf(entry.leadId)
                     const helpers = entry.assistantIds.map(team.nameOf).join("、")
+                    const count = entry.assistantIds.length
                     return (
                       <td key={specialty}>
                         <button type="button" className="team-cell" data-gap={!entry.leadId || undefined}
                           disabled={!visible(entry)} onClick={() => show({ kind: "assign", entry })}
                           aria-label={`${entry.area} ${specialty} ${owner}${helpers ? " 协作 " + helpers : ""}${entry.needsReview ? " 待复核" : ""}`}>
                           <span className="team-mobile-label">{specialty}</span>
-                          {!entry.leadId && <UserRoundPlus size={16} />}
-                          <span>
-                            <strong>{owner}</strong>
-                            {helpers && <small>协作　{helpers}</small>}
+                          <span className="team-duty" title={helpers ? `主责 ${owner}\n协作 ${helpers}` : owner}>
+                            <strong>{!entry.leadId && <UserRoundPlus size={15} />}{owner}</strong>
+                            {helpers && <small>协作 {count > 1 ? `${count} 人` : helpers}</small>}
                             {entry.needsReview && <Tag size="sm" tone="amber">待复核</Tag>}
                           </span>
                           {team.canManage && entry.leadId
@@ -109,7 +110,9 @@ function Pending({ team, show, entries, review = false }: ViewProps & { entries:
             <span>
               <strong>{rangeLabel(entry)}</strong>
               {review ? <small>主责　{team.nameOf(entry.leadId)}</small> : entry.assistantIds.length > 0 &&
-                <small>协作　{entry.assistantIds.map(team.nameOf).join("、")}</small>}
+                <small title={entry.assistantIds.map(team.nameOf).join("、")}>
+                  协作　{entry.assistantIds.length > 1 ? `${entry.assistantIds.length} 人` : team.nameOf(entry.assistantIds[0]!)}
+                </small>}
             </span>
             <ChevronRight size={15} />
           </button>
@@ -123,7 +126,7 @@ export function Assignments({ team, show, filter, onFilter }: ViewProps & { filt
   const mine = team.me ? [...team.me.leads, ...team.me.assists] : []
   const hasSidebar = filter === "all" && team.review.length + team.vacancies.length + mine.length > 0
   return (
-    <div className="team-layout">
+    <div className="team-layout" data-wide={team.specialties.length > 4 || undefined}>
       <CoveragePanel team={team} show={show} filter={filter} onFilter={onFilter} />
       {hasSidebar && <aside className="team-side">
         {team.review.length > 0 && <Pending team={team} show={show} entries={team.review} review />}
@@ -148,6 +151,19 @@ export function Assignments({ team, show, filter, onFilter }: ViewProps & { filt
         </Panel>}
       </aside>}
     </div>
+  )
+}
+
+function Ranges({ label, entries }: { label: string; entries: Entry[] }) {
+  const names = entries.map(rangeLabel)
+  return (
+    <span className="team-range" title={names.join("、")}>
+      <span className="team-mobile-label">{label}</span>
+      <span>
+        {names.length ? names.slice(0, 2).map((name) => <span key={name}>{name}</span>) : "—"}
+        {names.length > 2 && <small>另 {names.length - 2} 项</small>}
+      </span>
+    </span>
   )
 }
 
@@ -179,8 +195,8 @@ export function Roster({ team, show }: ViewProps) {
             onClick={() => show({ kind: "member", person })}>
             <span className="team-row"><Avatar name={person.name} /><strong>{person.label}</strong></span>
             <span>{positionLabels[person.position]}</span>
-            <span className="team-range"><span>主责</span>{person.leads.map(rangeLabel).join("、") || "—"}</span>
-            <span className="team-range"><span>协作</span>{person.assists.map(rangeLabel).join("、") || "—"}</span>
+            <Ranges label="主责" entries={person.leads} />
+            <Ranges label="协作" entries={person.assists} />
             <span>{person.position === "chief_supervisor" ? <Tag tone="blue">项目统筹</Tag> :
               person.leads.length + person.assists.length > 0 ? <Tag tone="green">已分工</Tag> : <Tag tone="amber">待分工</Tag>}</span>
             <ChevronRight size={16} />
