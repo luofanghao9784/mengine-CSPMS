@@ -1,12 +1,9 @@
 import { Button, Tag } from "@lanyun/ui"
-import { ChevronRight, Copy } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { useState } from "react"
 
-import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
 import { positionLabels, rangeLabel, type Entry, type Person, type Show, type Team } from "./team-api"
 
 interface DetailProps {
@@ -88,75 +85,5 @@ export function AssignmentDetail({ team, entry, close, show }: DetailProps & { e
         <DialogFooter><Button onClick={close}>关闭</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-export function StaffingRequest({ team, close }: Pick<DetailProps, "team" | "close">) {
-  const [position, setPosition] = useState("")
-  const [count, setCount] = useState("")
-  const [arrival, setArrival] = useState("")
-  const [draft, setDraft] = useState<string | null>(null)
-  const [status, setStatus] = useState("")
-  const [copied, setCopied] = useState(false)
-  const dirty = !copied && (!!position || !!count || !!arrival || draft !== null)
-  const { requestClose, discardDialog } = useFormDismiss({ open: true, dirty, onClose: close })
-
-  function generate() {
-    if (!position.trim() || !/^[1-9]\d{0,3}$/u.test(count) || !arrival.trim()) {
-      return setStatus("请补全岗位、人数和到岗时间，人数应为正整数")
-    }
-    const lines = team.vacancies.map((item, index) => `${index + 1}. ${rangeLabel(item)}（缺主责）`)
-    setDraft([
-      `${team.project.name} · 用人需求`,
-      `现有 ${team.vacancies.length} 项分工待指定主责`,
-      ...lines,
-      `申请增派 ${position.trim()} ${count} 人，期望 ${arrival.trim()} 到岗。`,
-    ].join("\n"))
-    setStatus("")
-    setCopied(false)
-  }
-  async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-      setStatus("摘要已复制")
-      setCopied(true)
-    } catch {
-      setStatus("自动复制失败，请选中摘要手动复制")
-      const field = document.getElementById("team-request")
-      if (field instanceof HTMLTextAreaElement) field.select()
-    }
-  }
-  return (
-    <>
-      <Dialog open onOpenChange={(open) => { if (!open) requestClose() }}>
-        <DialogContent kind="form">
-          <DialogHeader>
-            <DialogTitle>用人需求</DialogTitle>
-            <DialogDescription>{team.vacancies.length} 项待分配主责</DialogDescription>
-          </DialogHeader>
-          <div className="team-form team-fields">
-            {draft === null ? <>
-              <div className="team-change">{team.vacancies.map((entry) => <p key={entry.id}>{rangeLabel(entry)}</p>)}</div>
-              <label>所需岗位<Input value={position} maxLength={60} placeholder="如 专业监理工程师"
-                onChange={(event) => setPosition(event.target.value)} /></label>
-              <label>所需人数<Input value={count} inputMode="numeric" maxLength={4}
-                onChange={(event) => setCount(event.target.value)} /></label>
-              <label>到岗时间<Input value={arrival} maxLength={60} placeholder="如 下周一上午"
-                onChange={(event) => setArrival(event.target.value)} /></label>
-            </> : (
-              <label>需求摘要<Textarea id="team-request" rows={9} value={draft}
-                onChange={(event) => { setDraft(event.target.value); setStatus(""); setCopied(false) }} /></label>
-            )}
-            {status && <p role="status">{status}</p>}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={requestClose}>关闭</Button>
-            {draft === null ? <Button variant="primary" onClick={generate}>生成摘要</Button>
-              : <Button variant="primary" icon={<Copy size={14} />} disabled={!draft.trim()} onClick={() => void copy(draft)}>复制摘要</Button>}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      {discardDialog}
-    </>
   )
 }

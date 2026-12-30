@@ -101,5 +101,4 @@ export type TeamDialog =
   | { kind: "staff"; person?: Person; removing?: boolean }
   | { kind: "assign"; entry: Entry; person?: Person }
   | { kind: "member"; person: Person }
-  | { kind: "request" }
 export type Show = (dialog: TeamDialog) => void

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -188,22 +188,24 @@ describe("项目团队", () => {
     expect(screen.queryByRole("complementary")).toBeNull()
   })
 
-  it("筛选时收起重复的清单，总监可直接查看缺口并生成用人需求", async () => {
+  it("筛选时收起重复清单，总监可直接安排空缺分工，各筛选下都没有用人需求", async () => {
     const { user, api } = await setup()
     await user.click(button(/^待分配/))
     expect(screen.queryByRole("complementary")).toBeNull()
     expect(button("测试-甲区 机电 待分配 协作 测试-专监")).toBeEnabled()
-    await user.click(button("用人需求"))
-    expect(edit()).toHaveAccessibleName("用人需求")
-    expect(within(edit()).getByText("测试-甲区 · 机电")).toBeVisible()
-    await user.click(button("关闭"))
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
+    await user.click(button("测试-甲区 机电 待分配 协作 测试-专监"))
+    expect(edit()).toHaveAccessibleName("测试-甲区 · 机电")
+    expect(screen.getByRole("combobox", { name: "主责人" })).toHaveTextContent("暂不指定")
+    await user.click(button("取消"))
     await user.click(button("与我有关"))
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
     expect(screen.queryByRole("complementary")).toBeNull()
     expect(button("测试-甲区 土建 测试-总监")).toBeEnabled()
     await user.click(button("全部"))
     expect(screen.getByRole("region", { name: "我的分工" })).toBeVisible()
     expect(screen.getByRole("region", { name: "待分配" })).toBeVisible()
-    expect(button("用人需求")).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
     expect(api.change).not.toHaveBeenCalled()
   })
 
@@ -350,28 +352,23 @@ describe("项目团队", () => {
     expect(api.change).not.toHaveBeenCalled()
   })
 
-  it("复制摘要只带未分配范围、手动填报人数和补充内容，剪贴板失败时保留全文", async () => {
+  it("存在空缺时总监可从待分配清单直接补位，成员页只保留添加监理入口", async () => {
     const { user, api } = await setup()
-    const copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("测试-拒绝")).mockResolvedValue(undefined)
-    await user.click(button("用人需求"))
-    await user.type(screen.getByRole("textbox", { name: "所需岗位" }), "测试-专监")
-    const count = screen.getByRole("textbox", { name: "所需人数" })
-    expect(count).toHaveValue("")
-    await user.type(count, "2")
-    await user.type(screen.getByRole("textbox", { name: "到岗时间" }), "下周一")
-    await user.click(button("生成摘要"))
-    const field = screen.getByRole("textbox", { name: "需求摘要" })
-    const text = "测试-团队项目 · 用人需求\n现有 1 项分工待指定主责\n1. 测试-甲区 · 机电（缺主责）\n申请增派 测试-专监 2 人，期望 下周一 到岗。"
-    expect(field).toHaveValue(text)
-    fireEvent.change(field, { target: { value: text + "\n测试-补充" } })
-    await user.click(button("复制摘要"))
-    expect(await screen.findByText("自动复制失败，请选中摘要手动复制")).toBeVisible()
-    expect(field).toHaveValue(text + "\n测试-补充")
-    await user.click(button("复制摘要"))
-    expect(copy).toHaveBeenLastCalledWith(text + "\n测试-补充")
-    expect(await screen.findByText("摘要已复制")).toBeVisible()
-    expect(api.change).not.toHaveBeenCalled()
-    copy.mockRestore()
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
+    const pending = screen.getByRole("region", { name: "待分配" })
+    await user.click(within(pending).getByRole("button", { name: "测试-甲区 · 机电协作　测试-专监" }))
+    expect(edit()).toHaveAccessibleName("测试-甲区 · 机电")
+    await user.click(screen.getByRole("combobox", { name: "主责人" }))
+    await user.click(await screen.findByRole("option", { name: "测试-总监 · 总监理工程师" }))
+    await user.click(button("保存分工"))
+    expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
+      action: "assign", scopeId: "me", leadId: "chief", assistantIds: ["prof"],
+    })
+    await user.click(tab())
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
+    await user.click(button("添加监理"))
+    expect(edit()).toHaveAccessibleName("添加监理")
+    expect(screen.getByRole("radio", { name: "测试-候选" })).toBeEnabled()
   })
 
   it("过期提交停止重试，刷新后按服务端结果重建候选和权限", async () => {

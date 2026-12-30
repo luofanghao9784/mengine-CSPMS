@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api/errors"
 import { AreaEditor, AssignmentEditor } from "./edit-team"
 import { describeTeam, teamApi, type TeamChange, type TeamData, type TeamDialog } from "./team-api"
 import { Catalog, SpecialtyEditor, StaffEditor } from "./team-management"
-import { AssignmentDetail, MemberDetail, StaffingRequest } from "./team-details"
+import { AssignmentDetail, MemberDetail } from "./team-details"
 import { Assignments, Roster } from "./team-views"
 import "./project-team.css"
 
@@ -147,8 +147,6 @@ export function ProjectTeamPage({ projectId, api = teamApi }: { projectId: strin
           {team.canManage && tab === "assignments" && (
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => show({ kind: "area" })}>新增区域</Button>
           )}
-          {team.canManage && tab === "members" && team.vacancies.length > 0 &&
-            <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}
           {team.canManage && tab === "members" &&
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => show({ kind: "staff" })}>添加监理</Button>}
         </div>
@@ -162,7 +160,6 @@ export function ProjectTeamPage({ projectId, api = teamApi }: { projectId: strin
       {dialog?.kind === "assign" && (team.canManage
         ? <AssignmentEditor {...editor} entry={dialog.entry} person={dialog.person} />
         : <AssignmentDetail {...details} entry={dialog.entry} />)}
-      {dialog?.kind === "request" && team.canManage && <StaffingRequest team={team} close={close} />}
     </div>
   )
 }

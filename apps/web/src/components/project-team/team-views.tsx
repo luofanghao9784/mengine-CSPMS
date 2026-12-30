@@ -30,11 +30,8 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
 
   return (
     <Panel title="区域分工" className="team-coverage" flush
-      action={requiredCount > 0 && <>
-        {filter !== "all" && team.canManage && vacantCount > 0 &&
-          <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}
-        <Segmented label="筛选责任" size="sm" items={items} value={filter} onChange={onFilter} />
-      </>}>
+      action={requiredCount > 0 &&
+        <Segmented label="筛选责任" size="sm" items={items} value={filter} onChange={onFilter} />}>
       {!requiredCount ? (
         <div className="team-empty">
           <ClipboardList size={32} />
@@ -105,9 +102,7 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
 function Pending({ team, show, entries, review = false }: ViewProps & { entries: Entry[]; review?: boolean }) {
   const title = review ? "待复核" : "待分配"
   return (
-    <Panel title={title} meta={`${entries.length} 项`}
-      action={!review && team.canManage &&
-        <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}>
+    <Panel title={title} meta={`${entries.length} 项`}>
       <div className="team-pending" role="region" aria-label={title}>
         {entries.map((entry) => (
           <button className="team-line" key={entry.id} type="button" onClick={() => show({ kind: "assign", entry })}>
