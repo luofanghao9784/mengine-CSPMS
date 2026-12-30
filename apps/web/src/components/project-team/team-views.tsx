@@ -36,18 +36,16 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
         <div className="team-empty">
           <ClipboardList size={32} />
           <strong>待设置分工</strong>
-          <p>{team.canManage ? "先添加楼栋、标段或桩号，也可以用“全项目”统一安排专业。" : "本项目暂未划分责任范围，可先查看监理成员。"}</p>
-          {team.canManage && <Button onClick={() => show({ kind: "area" })}>设置首个区域</Button>}
         </div>
       ) : !areas.length ? (
         <div className="team-empty">
           <CircleCheck size={26} />
-          {filter === "mine" ? "暂无与我有关的分工" : filter === "review" ? "暂无需要复核的分工" : "所有责任范围均已指定主责"}
+          {filter === "mine" ? "暂无个人分工" : filter === "review" ? "暂无待复核分工" : "已全部分配"}
           <Button variant="plain" onClick={() => onFilter("all")}>查看全部</Button>
         </div>
       ) : (
         <div className="team-table-wrap">
-          <table className="team-matrix" aria-label="区域专业分工表">
+          <table className="team-matrix" aria-label="区域专业分工表" data-filtered={filter !== "all" || undefined}>
             <thead><tr>
               <th scope="col">责任区域</th>
               {team.specialties.map((item) => <th key={item} scope="col">{item}</th>)}
@@ -78,12 +76,15 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
                           disabled={!visible(entry)} onClick={() => show({ kind: "assign", entry })}
                           aria-label={`${entry.area} ${specialty} ${owner}${helpers ? " 协作 " + helpers : ""}${entry.needsReview ? " 待复核" : ""}`}>
                           <span className="team-mobile-label">{specialty}</span>
-                          {entry.leadId ? <Avatar name={owner} size="sm" /> : <UserRoundPlus size={16} />}
+                          {!entry.leadId && <UserRoundPlus size={16} />}
                           <span>
                             <strong>{owner}</strong>
-                            {helpers && <small>{helpers} 协作</small>}
+                            {helpers && <small>协作　{helpers}</small>}
                             {entry.needsReview && <Tag size="sm" tone="amber">待复核</Tag>}
                           </span>
+                          {team.canManage && entry.leadId
+                            ? <Pencil className="team-cell-action" size={14} />
+                            : !team.canManage && <ChevronRight className="team-cell-action" size={15} />}
                         </button>
                       </td>
                     )
@@ -94,52 +95,60 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
           </table>
         </div>
       )}
-      <p className="team-note">
-        {team.canManage ? "点击单元格安排主责与协作，点击区域旁的编辑按钮调整适用专业。" : "点击分工查看主责和协作人员。"}
-        现场分工不改变正式岗位和系统权限。
-      </p>
     </Panel>
   )
 }
 
 function Pending({ team, show, entries, review = false }: ViewProps & { entries: Entry[]; review?: boolean }) {
+  const title = review ? "待复核" : "待分配"
   return (
-    <Panel title={review ? "岗位变动" : "待分配"} meta={`${entries.length} 项`}
-      action={!review && team.canManage && entries.length > 0 &&
+    <Panel title={title} meta={`${entries.length} 项`}
+      action={!review && team.canManage &&
         <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}>
-      {review && <p className="team-muted">公司调整了人员岗位，请复核下列分工。</p>}
-      {entries.length ? <div className="team-pending">
+      <div className="team-pending" role="region" aria-label={title}>
         {entries.map((entry) => (
           <button className="team-line" key={entry.id} type="button" onClick={() => show({ kind: "assign", entry })}>
             <span>
               <strong>{rangeLabel(entry)}</strong>
-              <small>{review ? `主责 · ${team.nameOf(entry.leadId)}` : entry.assistantIds.length
-                ? `${entry.assistantIds.map(team.nameOf).join("、")} 协作` : "尚无主责人"}</small>
+              {review ? <small>主责　{team.nameOf(entry.leadId)}</small> : entry.assistantIds.length > 0 &&
+                <small>协作　{entry.assistantIds.map(team.nameOf).join("、")}</small>}
             </span>
             <ChevronRight size={15} />
           </button>
         ))}
-      </div> : <p className="team-muted">{team.entries.length ? "所有责任范围均已指定主责" : "设置区域和专业后显示空缺"}</p>}
+      </div>
     </Panel>
   )
 }
 
 export function Assignments({ team, show, filter, onFilter }: ViewProps & { filter: string; onFilter: (value: string) => void }) {
+  const mine = team.me ? [...team.me.leads, ...team.me.assists] : []
+  const hasSidebar = team.review.length + team.vacancies.length + mine.length > 0
   return (
     <div className="team-layout">
       <CoveragePanel team={team} show={show} filter={filter} onFilter={onFilter} />
-      <aside className="team-side">
+      {hasSidebar && <aside className="team-side">
         {team.review.length > 0 && <Pending team={team} show={show} entries={team.review} review />}
-        <Pending team={team} show={show} entries={team.vacancies} />
-        {team.me && <Panel title="我的分工" action={<Button variant="plain"
-          onClick={() => show({ kind: "member", person: team.me! })}>查看范围</Button>}>
-          <div className="team-row">
-            <Avatar name={team.me.name} />
-            <span><strong>{team.me.label}</strong><small>{positionLabels[team.me.position]}</small></span>
+        {team.vacancies.length > 0 && <Pending team={team} show={show} entries={team.vacancies} />}
+        {mine.length > 0 && <Panel title="我的分工" meta={`${mine.length} 项`}>
+          <div className="team-pending" role="region" aria-label="我的分工">
+            {mine.map((entry) => {
+              const lead = entry.leadId === team.meId
+              const role = lead ? "主责" : "协作"
+              return (
+                <button className="team-line" key={entry.id} type="button" aria-label={`${role} ${rangeLabel(entry)}`}
+                  onClick={() => show({ kind: "assign", entry })}>
+                  <span className="team-row">
+                    <Tag size="sm" tone={lead ? "blue" : "green"}>{role}</Tag>
+                    <span>{rangeLabel(entry)}</span>
+                  </span>
+                  <ChevronRight size={15} />
+                </button>
+              )
+            })}
           </div>
-          <p className="mt-3">主责 {team.me.leads.length} 项　协作 {team.me.assists.length} 项</p>
         </Panel>}
-      </aside>
+      </aside>}
     </div>
   )
 }
@@ -165,7 +174,7 @@ export function Roster({ team, show }: ViewProps) {
       </div>}>
       {people.length ? <>
         <div className="team-roster team-roster-header" aria-hidden="true">
-          <span>姓名</span><span>公司任命岗位</span><span>主责范围</span><span>协作范围</span><span>分工状态</span>
+          <span>姓名</span><span>岗位</span><span>主责范围</span><span>协作范围</span><span>状态</span>
         </div>
         {people.map((person) => (
           <button key={person.id} className="team-roster" type="button" aria-label={`查看成员 ${person.label}`}
@@ -189,7 +198,6 @@ export function Roster({ team, show }: ViewProps) {
           }}>清空筛选</Button>}
         </div>
       )}
-      <p className="team-note">名单和岗位随公司派驻同步。总监统筹全项目，可另行承担具体范围。</p>
     </Panel>
   )
 }

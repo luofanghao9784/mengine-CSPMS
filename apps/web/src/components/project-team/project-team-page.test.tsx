@@ -49,6 +49,61 @@ const tab = () => screen.getByRole("tab", { name: "监理成员" })
 const edit = () => screen.getByRole("dialog")
 
 describe("项目团队", () => {
+  it("我的分工直接列出主责和协作，打开指定范围核对后再更换主责", async () => {
+    const data = example()
+    data.areas[1]!.scopes[0]!.assistantIds = ["chief"]
+    const { user, api } = await setup(data)
+    const mine = screen.getByRole("region", { name: "我的分工" })
+    expect(within(mine).queryByText("测试-总监")).toBeNull()
+    expect(within(mine).getAllByRole("button").map((item) => item.textContent)).toEqual([
+      "主责测试-甲区 · 土建", "协作测试-乙区 · 安全",
+    ])
+    expect(screen.queryByText(/点击单元格|现场分工不改变/)).toBeNull()
+    await user.click(within(mine).getByRole("button", { name: "主责 测试-甲区 · 土建" }))
+    expect(edit()).toHaveAccessibleName("测试-甲区 · 土建")
+    const lead = screen.getByRole("combobox", { name: "主责人" })
+    expect(lead).toHaveTextContent("测试-总监 · 总监理工程师")
+    expect(within(edit()).queryByText(/仅限本项目|协作\s+无/)).toBeNull()
+    await user.click(lead)
+    await user.click(await screen.findByRole("option", { name: "测试-专监 · 专业监理工程师" }))
+    expect(within(edit()).getByText(/主责变更/)).toHaveTextContent("主责变更 测试-总监 → 测试-专监")
+    expect(within(edit()).getByText("保存即生效")).toBeVisible()
+    await user.click(button("确认更换主责"))
+    expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
+      action: "assign", scopeId: "civil", leadId: "prof", assistantIds: [],
+    })
+    await user.click(tab())
+    expect(screen.queryByText(/名单和岗位随公司派驻/)).toBeNull()
+    expect(screen.getByRole("heading", { name: "在册监理4 人" })).toBeVisible()
+    expect(screen.getAllByRole("button", { name: /^查看成员 / })).toHaveLength(4)
+  })
+
+  it("普通成员从我的协作进入只读详情，待分配清单只展示实际协作人", async () => {
+    const { user, api } = await setup({ ...example(), canManage: false, meId: "prof" })
+    const pending = screen.getByRole("region", { name: "待分配" })
+    expect(within(pending).getByRole("button")).toHaveTextContent("测试-甲区 · 机电协作 测试-专监")
+    const mine = screen.getByRole("region", { name: "我的分工" })
+    await user.click(within(mine).getByRole("button", { name: "协作 测试-甲区 · 机电" }))
+    expect(edit()).toHaveAccessibleName("测试-甲区 · 机电")
+    expect(within(edit()).getByText("主责待分配")).toBeVisible()
+    expect(button("协作 测试-专监 专业监理工程师")).toBeEnabled()
+    expect(screen.queryByRole("combobox", { name: "主责人" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "保存分工" })).toBeNull()
+    expect(api.change).not.toHaveBeenCalled()
+  })
+
+  it("隐藏空清单和无意义的说明，保留有用的分工状态和按本人筛选", async () => {
+    const data = example()
+    data.areas[0]!.scopes[1]!.leadId = "one"
+    data.areas[1]!.scopes[0]!.needsReview = false
+    data.summary.vacantCount = data.summary.reviewCount = 0
+    await setup({ ...data, canManage: false, meId: "two" })
+    expect(screen.queryByRole("complementary")).toBeNull()
+    expect(screen.queryByText(/点击分工|所有责任范围均已指定主责/)).toBeNull()
+    expect(screen.getByText("已分配 3 / 3 项")).toBeVisible()
+    expect(button("与我有关")).toBeEnabled()
+  })
+
   it("空项目可直接查看公司派驻名单，从全项目起步并增加专业", async () => {
     const empty = example()
     empty.areas = []
@@ -98,6 +153,32 @@ describe("项目团队", () => {
     expect(await screen.findByRole("button", { name: "查看全部" })).toBeVisible()
     await user.click(button("查看全部"))
     expect(button("测试-甲区 机电 测试-专监 协作 测试-同名（1）、测试-同名（2）")).toBeVisible()
+  })
+
+  it("试选协作人为主责再改选，保留原协作并只提交最终变更", async () => {
+    const { user, api } = await setup()
+    await user.click(button("测试-甲区 机电 待分配 协作 测试-专监"))
+    const selectLead = async (name: string) => {
+      await user.click(screen.getByRole("combobox", { name: "主责人" }))
+      await user.click(await screen.findByRole("option", { name }))
+    }
+    await selectLead("测试-专监 · 专业监理工程师")
+    expect(screen.queryByRole("checkbox", { name: /测试-专监/ })).toBeNull()
+    expect(within(edit()).getByText(/取消协作/)).toHaveTextContent("取消协作 测试-专监")
+    await selectLead("暂不指定")
+    expect(screen.getByRole("checkbox", { name: /测试-专监/ })).toBeChecked()
+    expect(button("保存分工")).toBeDisabled()
+    await selectLead("测试-同名（2） · 监理员")
+    expect(screen.getByRole("checkbox", { name: /测试-专监/ })).toBeChecked()
+    expect(within(edit()).queryByText(/取消协作/)).toBeNull()
+    await user.click(screen.getByRole("checkbox", { name: /测试-同名（1）/ }))
+    expect(within(edit()).getByText(/新增协作/)).toHaveTextContent("新增协作 测试-同名（1）")
+    await user.click(screen.getByRole("checkbox", { name: /测试-同名（1）/ }))
+    expect(within(edit()).queryByText(/新增协作/)).toBeNull()
+    await user.click(button("保存分工"))
+    expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
+      action: "assign", scopeId: "me", leadId: "two", assistantIds: ["prof"],
+    })
   })
 
   it("按范围和岗位检索，从成员详情指定一项待分配主责，保留其余协作人", async () => {

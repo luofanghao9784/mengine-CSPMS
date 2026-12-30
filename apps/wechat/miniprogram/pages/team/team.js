@@ -97,7 +97,9 @@ Page({
       return home()
     }
     const { id } = event.currentTarget.dataset
-    if (this.data.rows.some(row => row.id === id)) this.setData({ expanded: this.data.expanded === id ? '' : id })
+    if (this.data.rows.some(row => row.id === id && row.expandable)) {
+      this.setData({ expanded: this.data.expanded === id ? '' : id })
+    }
   },
   more() {
     if (this.data.more) this.display({}, this.data.rows.length + pageSize)

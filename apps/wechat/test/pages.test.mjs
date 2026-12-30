@@ -158,6 +158,36 @@ describe('微信项目团队', () => {
     team.onUnload();
   });
 
+  it('我的分工只列协作同事，展开可查完整岗位，空缺和待分工人员没有空详情', async () => {
+    const { page, data } = scenario();
+    data.areas[0].scopes[1].assistantIds = ['chief', 'prof'];
+    data.areas[1].scopes[0].leadId = null;
+    data.areas[1].scopes[0].needsReview = false;
+    data.summary = { ...data.summary, vacantCount: 2, reviewCount: 0 };
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    expect(team.data.rows.map(row => [row.mine, row.lead, row.peers])).toEqual([
+      ['主责', '测试-甲', '测试-同名（2）'], ['协作', '待分配', '测试-同名（2）'],
+    ]);
+    team.expand(event({ id: 'electric' }));
+    expect(team.data.expanded).toBe('electric');
+    expect(team.data.rows[1].details).toEqual(['协作　测试-甲 · 总监理工程师', '协作　测试-同名（2） · 专业监理工程师']);
+    team.selectTab(event({ tab: 'all' }));
+    expect(team.data.rows[1].helpers).toBe('测试-甲、测试-同名（2）');
+    expect(team.data.rows[2].vacant).toBe(true);
+    team.expand(event({ id: 'water' }));
+    expect(team.data.expanded).toBe('');
+    team.selectTab(event({ tab: 'members' }));
+    team.expand(event({ id: 'inspector' }));
+    expect(team.data.expanded).toBe('');
+    const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
+    expect(template).not.toContain('下拉可刷新团队分工');
+    expect(template).not.toContain('暂无具体范围');
+    expect(template).toContain('wx:if="{{item.expandable}}" class="ly-chev');
+    expect(template).toContain('item.peers');
+  });
+
   it('未派驻管理员默认看全项目，返回后重取，结束快照不显示个人分工', async () => {
     const { page, state, data, wx } = scenario();
     state.me.tenants[0].role = 'company_admin';

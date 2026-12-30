@@ -45,10 +45,13 @@ function teamView(data) {
         id: duty.id, title, vacant: !lead, review: duty.needsReview,
         mine: lead && lead.mine ? '主责' : helpers.some(item => item.mine) ? '协作' : '',
         lead: lead ? lead.title : '待分配', helpers: helpers.map(item => item.title).join('、'),
+        peers: helpers.filter(item => !item.mine).map(item => item.title).join('、'),
+        expandable: assigned.length > 0,
         details: assigned.map(item => (lead === item ? '主责　' : '协作　') + item.title + ' · ' + item.position),
       })
     }
   }
+  for (const member of members) member.expandable = member.leads.length + member.assists.length > 0
   return {
     members, entries, me: people.get(data.meId),
     chief: (members.find(person => person.chief) || {}).title || '待公司指定',

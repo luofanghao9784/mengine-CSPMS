@@ -2,7 +2,7 @@ import { Button, Checkbox, Tag } from "@lanyun/ui"
 import { useState, type ReactNode } from "react"
 
 import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
 import { positionLabels, rangeLabel, type Area, type Entry, type Person, type Team, type TeamChange } from "./team-api"
@@ -17,8 +17,8 @@ interface EditorProps {
   refresh: () => void
 }
 
-function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, hint, children, actions }: EditorProps & {
-  dirty: boolean; title: string; hint: string; children: ReactNode; actions: ReactNode
+function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, children, actions }: EditorProps & {
+  dirty: boolean; title: string; children: ReactNode; actions: ReactNode
 }) {
   const { requestClose, discardDialog } = useFormDismiss({ open: true, busy, dirty: dirty && !conflict, onClose: close })
   return (
@@ -27,7 +27,6 @@ function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, hint
         <DialogContent kind="form">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{hint}</DialogDescription>
           </DialogHeader>
           <div className="team-form">
             <fieldset disabled={busy || conflict} className="team-fields">{children}</fieldset>
@@ -83,7 +82,6 @@ export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
   }
   return (
     <EditorFrame {...props} dirty={dirty} title={area ? "编辑区域" : "新增区域"}
-      hint="仅勾选需要安排主责的专业。同一专业可按分区或全项目安排。"
       actions={confirm ? <>
         <Button disabled={busy} onClick={() => setConfirm(null)}>返回编辑</Button>
         <Button variant="danger" loading={busy} onClick={submit}>
@@ -136,43 +134,45 @@ export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
 export function AssignmentEditor({ entry, person, ...props }: EditorProps & { entry: Entry; person?: Person }) {
   const { team, busy, save } = props
   const [leadId, setLead] = useState(person?.id ?? entry.leadId)
-  const [assistants, setAssistants] = useState(() => entry.assistantIds.filter((id) => id !== leadId))
+  const [selected, setSelected] = useState(entry.assistantIds)
+  // 试选主责时只排除当前人，改选后仍保留原来的协作勾选。
+  const assistants = selected.filter((id) => id !== leadId)
+  const added = assistants.filter((id) => !entry.assistantIds.includes(id))
+  const removed = entry.assistantIds.filter((id) => !assistants.includes(id))
   const changed = entry.leadId !== leadId
-  const dirty = changed || assistants.length !== entry.assistantIds.length ||
-    entry.assistantIds.some((id) => !assistants.includes(id))
+  const dirty = changed || added.length > 0 || removed.length > 0
   const submit = () => save({ action: "assign", scopeId: entry.id, leadId, assistantIds: assistants })
   return (
-    <EditorFrame {...props} title={rangeLabel(entry)} dirty={dirty} hint="仅限本项目在册监理。保存后立即生效，其他范围保持不变。"
+    <EditorFrame {...props} title={rangeLabel(entry)} dirty={dirty}
       actions={<Button variant="primary" disabled={!dirty && !entry.needsReview} loading={busy} onClick={submit}>
         {changed && entry.leadId ? (leadId ? "确认更换主责" : "确认释放主责") : entry.needsReview ? "确认复核" : "保存分工"}
       </Button>}>
-      {entry.needsReview && <p className="team-caution">人员岗位有变化，请确认当前分工是否仍然适用。</p>}
+      {entry.needsReview && <p className="team-caution">人员岗位已变动，请复核分工。</p>}
       <div className="team-fields gap-1">
         <label htmlFor="team-lead">主责人</label>
         <OptionSelect id="team-lead" aria-label="主责人" className="w-full" value={leadId ?? "none"}
           options={[{ value: "none", label: "暂不指定" }, ...team.people.map((member) => ({
             value: member.id, label: `${member.label} · ${positionLabels[member.position]}`,
           }))]}
-          onValueChange={(value) => {
-            setLead(value === "none" ? null : value)
-            setAssistants((values) => values.filter((id) => id !== value))
-          }} />
+          onValueChange={(value) => setLead(value === "none" ? null : value)} />
       </div>
       <fieldset>
         <legend>协作人（可多选）</legend>
         <div className="team-checks team-helpers">
           {team.people.filter((member) => member.id !== leadId).map((member) => (
             <Checkbox key={member.id} label={member.label} description={positionLabels[member.position]}
-              checked={assistants.includes(member.id)} onChange={() => setAssistants(toggle(assistants, member.id))} />
+              checked={assistants.includes(member.id)} onChange={() => setSelected(toggle(selected, member.id))} />
           ))}
           {team.people.length === 1 && leadId && <p className="team-muted">暂无其他在册人员</p>}
         </div>
       </fieldset>
-      <div className="team-change">
+      {dirty && <div className="team-change">
         {changed && <p>主责变更　{team.nameOf(entry.leadId)} → <strong>{team.nameOf(leadId)}</strong></p>}
-        <p>协作　{assistants.map(team.nameOf).join("、") || "无"}</p>
+        {added.length > 0 && <p>新增协作　{added.map(team.nameOf).join("、")}</p>}
+        {removed.length > 0 && <p>取消协作　{removed.map(team.nameOf).join("、")}</p>}
         {!leadId && <Tag tone="amber">未指定主责，仍计入待分配</Tag>}
-      </div>
+        {changed && entry.leadId && <small>保存即生效</small>}
+      </div>}
     </EditorFrame>
   )
 }

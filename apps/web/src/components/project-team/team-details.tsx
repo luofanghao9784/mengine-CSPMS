@@ -23,15 +23,13 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
       <DialogContent kind="form" showCloseButton>
         <DialogHeader>
           <DialogTitle>{person.label}</DialogTitle>
-          <DialogDescription>
-            {positionLabels[person.position]}{person.position === "chief_supervisor" ? " · 统筹全项目" : ""}
-          </DialogDescription>
+          <DialogDescription>{positionLabels[person.position]}</DialogDescription>
         </DialogHeader>
         <div className="team-form team-fields">
-          {([["主责", person.leads], ["协作", person.assists]] as const).map(([name, entries]) => (
+          {!person.leads.length && !person.assists.length && <p className="team-muted">暂无个人分工</p>}
+          {([["主责", person.leads], ["协作", person.assists]] as const).map(([name, entries]) => entries.length > 0 && (
             <section key={name}>
               <strong>{name}范围 · {entries.length} 项</strong>
-              {!entries.length && <p className="team-muted mt-1">暂无{name}安排</p>}
               {entries.map((entry) => (
                 <button key={entry.id} type="button" className="team-line"
                   onClick={() => show({ kind: "assign", entry })}>
@@ -66,7 +64,6 @@ export function AssignmentDetail({ team, entry, close, show }: DetailProps & { e
       <DialogContent kind="form">
         <DialogHeader>
           <DialogTitle>{rangeLabel(entry)}</DialogTitle>
-          <DialogDescription>本项目现场分工</DialogDescription>
         </DialogHeader>
         <div className="team-form">
           {!entry.leadId && <p className="team-caution">主责待分配</p>}
@@ -80,7 +77,6 @@ export function AssignmentDetail({ team, entry, close, show }: DetailProps & { e
               <ChevronRight size={15} />
             </button>
           })}
-          {!entry.assistantIds.length && <p className="team-muted mt-2">暂无协作人</p>}
           {entry.needsReview && <p className="team-muted mt-2">岗位变动，待总监复核</p>}
         </div>
         <DialogFooter><Button onClick={close}>关闭</Button></DialogFooter>
@@ -130,14 +126,14 @@ export function StaffingRequest({ team, close }: Pick<DetailProps, "team" | "clo
         <DialogContent kind="form">
           <DialogHeader>
             <DialogTitle>用人需求</DialogTitle>
-            <DialogDescription>共 {team.vacancies.length} 项缺主责。请按实际工作量填写人数，摘要仅供复制，不会自动发送。</DialogDescription>
+            <DialogDescription>{team.vacancies.length} 项待分配主责</DialogDescription>
           </DialogHeader>
           <div className="team-form team-fields">
             {draft === null ? <>
               <div className="team-change">{team.vacancies.map((entry) => <p key={entry.id}>{rangeLabel(entry)}</p>)}</div>
               <label>所需岗位<Input value={position} maxLength={60} placeholder="如 专业监理工程师"
                 onChange={(event) => setPosition(event.target.value)} /></label>
-              <label>所需人数<Input value={count} inputMode="numeric" maxLength={4} placeholder="按实际需要填写"
+              <label>所需人数<Input value={count} inputMode="numeric" maxLength={4}
                 onChange={(event) => setCount(event.target.value)} /></label>
               <label>到岗时间<Input value={arrival} maxLength={60} placeholder="如 下周一上午"
                 onChange={(event) => setArrival(event.target.value)} /></label>

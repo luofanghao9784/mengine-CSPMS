@@ -28,15 +28,15 @@
       <view wx:if="{{search}}" class="ly-link" role="button" hover-class="pressed" bindtap="reset">清除</view>
     </view>
     <view class="field-heading">
-      <text wx:if="{{tab === 'mine'}}">{{me.chief ? '项目统筹 · ' : ''}}主责 {{me.lead}} 项 · 协作 {{me.assist}} 项</text>
+      <text wx:if="{{tab === 'mine'}}">主责 {{me.lead}} 项 · 协作 {{me.assist}} 项</text>
       <text wx:elif="{{tab === 'members'}}">监理成员 · {{total}} 人</text>
       <text wx:else>责任范围 · {{total}} 项</text>
       <view wx:if="{{tab === 'all'}}" class="field-chip {{vacant ? 'active' : ''}}" role="button" aria-pressed="{{vacant}}" bindtap="toggleVacant">仅看待分配</view>
     </view>
     <template wx:if="{{!rows.length && (search || vacant)}}" is="empty" data="{{title: search ? '没有匹配的结果' : '暂无待分配范围'}}"/>
     <template wx:elif="{{!rows.length}}" is="empty" data="{{title:tab === 'members' ? '暂无在册监理' : !summary.requiredCount ? '本项目待设置分工' : '暂未安排个人分工'}}"/>
-    <view wx:for="{{rows}}" wx:key="id" class="field-panel team-item" role="button" data-id="{{item.id}}"
-      bindtap="expand" hover-class="pressed" aria-expanded="{{expanded === item.id}}">
+    <view wx:for="{{rows}}" wx:key="id" class="field-panel team-item" role="{{item.expandable ? 'button' : ''}}" data-id="{{item.id}}"
+      bindtap="expand" hover-class="{{item.expandable ? 'pressed' : 'none'}}" aria-expanded="{{item.expandable && expanded === item.id}}">
       <view class="field-row">
         <view class="field-title grow">{{item.title}}</view>
         <block wx:if="{{tab === 'members'}}">
@@ -45,31 +45,30 @@
           <text wx:elif="{{item.mine}}" class="field-tag">本人</text>
         </block>
         <block wx:else>
-          <text wx:if="{{item.mine}}" class="field-tag {{item.mine === '协作' ? 'green' : ''}}">{{item.mine}}</text>
+          <text wx:if="{{item.mine}}" class="field-tag {{item.mine === '协作' ? 'green' : ''}}">{{tab === 'mine' ? '' : '我'}}{{item.mine}}</text>
           <text wx:if="{{item.review}}" class="field-tag amber">待复核</text>
         </block>
-        <view class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
+        <view wx:if="{{item.expandable}}" class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
       </view>
       <block wx:if="{{tab === 'members'}}">
-        <view class="field-sub">{{item.position}} · 主责 {{item.leads.length}} 项 · 协作 {{item.assists.length}} 项</view>
+        <view class="field-sub">{{item.position}}<text wx:if="{{item.leads.length}}"> · 主责 {{item.leads.length}} 项</text><text wx:if="{{item.assists.length}}"> · 协作 {{item.assists.length}} 项</text></view>
         <view wx:if="{{expanded === item.id}}" class="team-detail">
-          <view wx:if="{{item.chief}}">统筹全项目</view>
           <view wx:for="{{item.leads}}" wx:for-item="area" wx:key="*this">主责　{{area}}</view>
           <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this">协作　{{area}}</view>
-          <view wx:if="{{!item.leads.length && !item.assists.length}}">暂无具体范围</view>
         </view>
       </block>
       <block wx:else>
-        <view class="field-sub">主责　<text class="{{item.vacant ? 'team-amber' : ''}}">{{item.lead}}</text></view>
-        <view wx:if="{{item.helpers}}" class="field-sub">协作　{{item.helpers}}</view>
+        <view wx:if="{{item.vacant}}" class="field-sub team-amber">主责待分配</view>
+        <block wx:if="{{expanded !== item.id}}">
+          <view wx:if="{{!item.vacant && (tab !== 'mine' || item.mine !== '主责')}}" class="field-sub">主责　{{item.lead}}</view>
+          <view wx:if="{{tab === 'mine' ? item.peers : item.helpers}}" class="field-sub">协作　{{tab === 'mine' ? item.peers : item.helpers}}</view>
+        </block>
         <view wx:if="{{expanded === item.id}}" class="team-detail">
           <view wx:for="{{item.details}}" wx:for-item="person" wx:key="*this">{{person}}</view>
-          <view wx:if="{{!item.details.length}}">暂无安排</view>
         </view>
       </block>
     </view>
     <view wx:if="{{more}}" class="ly-link" role="button" bindtap="more">查看更多</view>
-    <view class="field-meta">名单随公司派驻同步。下拉可刷新团队分工。</view>
   </block>
 </view>
 <ly-feedback id="feedback"/>
