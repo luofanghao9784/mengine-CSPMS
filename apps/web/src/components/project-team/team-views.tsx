@@ -30,7 +30,6 @@ function CoveragePanel({ team, show, filter, onFilter }: ViewProps & { filter: s
 
   return (
     <Panel title="区域分工" className="team-coverage" flush
-      meta={requiredCount > 0 && `已分配 ${requiredCount - vacantCount} / ${requiredCount} 项`}
       action={requiredCount > 0 && <>
         {filter !== "all" && team.canManage && vacantCount > 0 &&
           <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}

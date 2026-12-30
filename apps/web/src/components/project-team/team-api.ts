@@ -75,7 +75,6 @@ export function describeTeam(team: TeamData) {
     ...team, people, entries,
     nameOf: (id: string | null) => id ? byId.get(id)?.label ?? "未在册" : "待分配",
     me: team.meId ? byId.get(team.meId) : undefined,
-    chief: people.find((p) => p.position === "chief_supervisor"),
     vacancies: entries.filter((item) => !item.leadId),
     review: entries.filter((item) => item.needsReview),
     specialties: [...new Set(entries.map((entry) => entry.specialty))],

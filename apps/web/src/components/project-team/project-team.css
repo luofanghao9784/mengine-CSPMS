@@ -29,7 +29,6 @@
 .team-line { justify-content: space-between; }
 .team-overview { flex: 1; gap: 4px 16px; color: var(--ly-ink-2); overflow-wrap: anywhere; font-size: 12px; }
 .team-overview:empty { display: none; }
-.team-overview strong { color: var(--ly-ink); }
 .team-overview .team-success { margin-inline-start: auto; color: var(--ly-blue-text); }
 .team-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(245px, 25%); align-items: start; gap: var(--ly-space-3); }
 .team-coverage:only-child { grid-column: 1 / -1; }

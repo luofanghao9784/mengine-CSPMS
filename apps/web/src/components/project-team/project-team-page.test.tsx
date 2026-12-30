@@ -49,6 +49,18 @@ const tab = () => screen.getByRole("tab", { name: "监理成员" })
 const edit = () => screen.getByRole("dialog")
 
 describe("项目团队", () => {
+  it("责任分工不重复列总监、人数和已分配进度，成员页保留岗位和人数", async () => {
+    const { user } = await setup()
+    expect(screen.queryByText("总监")).toBeNull()
+    expect(screen.queryByText("在册监理")).toBeNull()
+    expect(screen.getByRole("heading", { name: "区域分工" })).toBeVisible()
+    expect(screen.queryByText("已分配 2 / 3 项")).toBeNull()
+    expect(within(button(/^待分配/)).getByText("1")).toBeVisible()
+    await user.click(tab())
+    expect(screen.getByRole("heading", { name: "在册监理4 人" })).toBeVisible()
+    expect(button("查看成员 测试-总监")).toHaveTextContent("总监理工程师")
+  })
+
   it("我的分工直接列出主责和协作，打开指定范围核对后再更换主责", async () => {
     const data = example()
     data.areas[1]!.scopes[0]!.assistantIds = ["chief"]
@@ -123,7 +135,9 @@ describe("项目团队", () => {
     await setup({ ...data, canManage: false, meId: "two" })
     expect(screen.queryByRole("complementary")).toBeNull()
     expect(screen.queryByText(/点击分工|所有责任范围均已指定主责/)).toBeNull()
-    expect(screen.getByText("已分配 3 / 3 项")).toBeVisible()
+    expect(screen.queryByText("已分配 3 / 3 项")).toBeNull()
+    expect(screen.getByRole("heading", { name: "区域分工" })).toBeVisible()
+    expect(within(screen.getByRole("table")).getAllByRole("button")).toHaveLength(3)
     expect(button("与我有关")).toBeEnabled()
   })
 
