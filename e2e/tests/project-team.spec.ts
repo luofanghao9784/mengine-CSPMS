@@ -103,6 +103,12 @@ test("总监分配、公司移出、项目保留协作并从成员详情补位",
     expect(result.summary).toEqual({ memberCount: 2, requiredCount: 1, vacantCount: 0, reviewCount: 0 })
     const manager = result.members.find((item: { name: string }) => item.name === safety)
     expect(result.areas[0].scopes[0]).toMatchObject({ specialty: "土建", leadId: manager.id, assistantIds: [] })
+    await page.setViewportSize({ width: 390, height: 844 })
+    const heading = page.getByRole("heading", { name: /^区域分工/ })
+    await expect(heading.getByText("已分配 1 / 1 项", { exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "与我有关" })).toBeVisible()
+    const widths = await heading.evaluate(element => ({ content: element.scrollWidth, visible: element.clientWidth }))
+    expect(widths.content).toBeLessThanOrEqual(widths.visible)
   } finally {
     for (const to of ["closing", "closed"]) {
       const status = await company.request.post(path + "/transitions", { headers, data: { to } })

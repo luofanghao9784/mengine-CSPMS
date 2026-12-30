@@ -16,7 +16,7 @@
   color: var(--ly-ink-2);
 }
 .project-team :is(.ly-panel, .ly-panel__body), .team-form fieldset { min-width: 0; }
-.project-team .ly-panel__head h3 { white-space: nowrap; }
+.project-team .ly-panel__head h3 { flex: 1 0 auto; white-space: nowrap; }
 .team-toolbar, .team-overview, .team-row, .team-filters, .team-actions, .team-cell, .team-line {
   display: flex;
   align-items: center;
