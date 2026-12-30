@@ -31,7 +31,7 @@ export function registerProjectTeamRoutes(app: FastifyInstance, deps: { db: Db |
         return reply.send(await readProjectTeam(deps.db, scope, viewer));
       }
       const change = teamChange.safeParse(request.body);
-      if (!change.success) throw new TeamError(400, '请检查区域、专业和分工信息');
+      if (!change.success) throw new TeamError(400, '请检查团队信息');
       return reply.send(await updateProjectTeam(deps.db, scope, viewer, change.data));
     } catch (error) {
       if (error instanceof TeamError) {
@@ -49,5 +49,6 @@ export function registerProjectTeamRoutes(app: FastifyInstance, deps: { db: Db |
     permission: 'project.home.view', scope: 'project', projectParam: 'pid',
   } } } as const;
   app.get('/projects/:pid/team', options, handle);
+  app.post('/projects/:pid/team', options, handle);
   app.patch('/projects/:pid/team', options, handle);
 }

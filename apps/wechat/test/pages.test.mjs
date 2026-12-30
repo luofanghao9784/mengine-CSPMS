@@ -93,6 +93,136 @@ describe('微信项目团队', () => {
     return { ...env, data };
   }
 
+  async function manager() {
+    const env = scenario();
+    const { data, page } = env;
+    data.areas[0].id = 'a';
+    data.areas[1].id = 'b';
+    Object.assign(data, {
+      version: 'version-1', canManage: true, candidates: [{ id: 'staff', name: '测试-公司监理' }],
+      catalog: [{ id: 's1', name: '土建' }, { id: 's2', name: '机电' }, { id: 's3', name: '给排水' }],
+    });
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    return { ...env, team };
+  }
+
+  it('总监检索专业，保留原有区域改名，成功后从回执更新并清除首页缓存', async () => {
+    const { team, wx, data, state } = await manager();
+    state.views.set('dashboard', {});
+    team.selectTab(event({ tab: 'specialties' }));
+    team.search({ detail: { value: '土建' } });
+    expect(team.data.rows).toEqual([{ id: 's1', title: '土建', description: '测试-甲区' }]);
+    team.openEdit(event({ id: 's1' }));
+    expect(team.data.editor.selected).toEqual(['a']);
+    team.editName({ detail: { value: '测试-结构' } });
+    const updated = structuredClone(data);
+    updated.version = 'version-2';
+    updated.catalog[0].name = '测试-结构';
+    updated.areas[0].scopes[0].specialty = '测试-结构';
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: updated }));
+    await team.saveEdit(event({}));
+    expect(wx.request.mock.calls[1][0]).toMatchObject({
+      url: 'https://example.invalid/projects/test-a/team', method: 'POST',
+      data: { version: 'version-1', action: 'specialty', specialtyId: 's1', name: '测试-结构', areaIds: ['a'] },
+    });
+    expect(team.data.rows[0]).toEqual({ id: 's1', title: '测试-结构', description: '测试-甲区' });
+    expect(team.data.editor).toBeNull();
+    expect(state.views.has('dashboard')).toBe(false);
+    team.selectTab(event({ tab: 'areas' }));
+    team.openEdit(event({}));
+    team.editName({ detail: { value: '测试-空区' } });
+    await team.saveEdit(event({}));
+    expect(wx.request.mock.calls[2][0].data).toEqual({
+      action: 'area', name: '测试-空区', areaId: null, specialties: [], version: 'version-2',
+    });
+  });
+
+  it.each([
+    ['areas', 'a', { action: 'retire', areaId: 'a' }, '协作 测试-同名（2）'],
+    ['specialties', 's1', { action: 'removeSpecialty', specialtyId: 's1' }, '主责 测试-甲'],
+    ['members', 'prof', { action: 'removeMember', memberId: 'prof' }, '协作　测试-甲区 · 土建'],
+  ])('删除 %s 列出影响，取消不写，确认后仅提交一次', async (tab, id, expected, line) => {
+    const { team, wx } = await manager();
+    team.selectTab(event({ tab }));
+    team.openEdit(event({ id }));
+    const confirm = vi.fn(({ success }) => success({ confirm: false }));
+    team.selectComponent = () => ({ confirm });
+    await team.saveEdit(event({ remove: true }));
+    expect(confirm.mock.calls[0][0].content).toContain(line);
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    expect(team.data.editor.id).toBe(id);
+    confirm.mockImplementationOnce(({ success }) => success({ confirm: true }));
+    await Promise.all([team.saveEdit(event({ remove: true })), team.saveEdit(event({ remove: true }))]);
+    expect(wx.request).toHaveBeenCalledTimes(2);
+    expect(wx.request.mock.calls[1][0].data).toEqual({ ...expected, version: 'version-1' });
+  });
+
+  it('总监不能调整本人，搜索公司员工加人、改岗和更换主责，主责不能兼协作', async () => {
+    const { team, wx } = await manager();
+    team.selectTab(event({ tab: 'members' }));
+    team.openEdit(event({ id: 'chief' }));
+    expect(team.data.editor).toBeNull();
+    team.openEdit(event({}));
+    await team.saveEdit(event({}));
+    expect(team.data.issue).toBe('请选择岗位');
+    team.findCandidate({ detail: { value: '公司监理' } });
+    expect(team.data.editor.candidates).toEqual([{ id: 'staff', name: '测试-公司监理' }]);
+    team.chooseCandidate(event({ id: 'staff' }));
+    team.chooseOption({ detail: { value: '3' } });
+    await team.saveEdit(event({}));
+    expect(wx.request.mock.calls[1][0].data).toEqual({
+      version: 'version-1', action: 'addMember', tenantMemberId: 'staff', position: 'inspector',
+    });
+    team.openEdit(event({ id: 'prof' }));
+    team.chooseOption({ detail: { value: '2' } });
+    await team.saveEdit(event({}));
+    expect(wx.request.mock.calls[2][0].data).toEqual({
+      version: 'version-1', action: 'position', memberId: 'prof', position: 'safety_supervisor',
+    });
+    team.selectTab(event({ tab: 'all' }));
+    team.openEdit(event({ id: 'civil' }));
+    team.chooseOption({ detail: { value: '3' } });
+    team.toggleChoice(event({ id: 'inspector' }));
+    await team.saveEdit(event({}));
+    expect(wx.request.mock.calls[3][0].data).toEqual({
+      version: 'version-1', action: 'assign', scopeId: 'civil', leadId: 'prof', assistantIds: ['inspector'],
+    });
+  });
+
+  it.each([403, 409, 200])('已失权、版本过期或回执不完整时不能沿用旧表单 %s', async statusCode => {
+    const { team, wx } = await manager();
+    team.selectTab(event({ tab: 'areas' }));
+    team.openEdit(event({ id: 'a' }));
+    team.editName({ detail: { value: '测试-新名称' } });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode, data: {} }));
+    await team.saveEdit(event({}));
+    expect(team.data.canManage).toBe(false);
+    expect(team.team).toBeNull();
+    expect(team.data.editor).toBeNull();
+    expect(team.data.rows).toEqual([]);
+    if (statusCode === 403) expect(wx.reLaunch).toHaveBeenCalledTimes(1);
+    else expect(team.data.error).toBe(statusCode === 409 ? '团队已变化，请刷新后再操作' : '未确认保存结果，请刷新核对');
+    await team.saveEdit(event({}));
+    expect(wx.request).toHaveBeenCalledTimes(2);
+  });
+
+  it('只读会话无维护按钮，直接调用页面方法也不写入', async () => {
+    const { page, wx } = scenario();
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    team.selectTab(event({ tab: 'members' }));
+    team.openEdit(event({ id: 'prof' }));
+    expect(team.data.editor).toBeNull();
+    await team.saveEdit(event({ remove: true }));
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{canManage && editor}}"');
+    expect(template).toContain('wx:if="{{canManage && !item.chief}}"');
+  });
+
   it('首页接入真实概况摘要，进入当前项目团队，首页之外不提供切换入口', async () => {
     vi.useFakeTimers();
     const { page, wx, load, state, session } = scenario();

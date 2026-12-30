@@ -16,6 +16,8 @@ function example(): TeamData {
       { id: "one", name: "测试-同名", position: "inspector" },
       { id: "two", name: "测试-同名", position: "inspector" },
     ],
+    catalog: [{ id: "one-subject", name: "土建" }, { id: "two-subject", name: "机电" }, { id: "three-subject", name: "安全" }],
+    candidates: [{ id: "candidate", name: "测试-候选" }, { id: "other", name: "测试-其他" }],
     areas: [
       { id: "a", name: "测试-甲区", scopes: [
         { id: "civil", specialty: "土建", leadId: "chief", assistantIds: [], needsReview: false },
@@ -49,6 +51,84 @@ const tab = () => screen.getByRole("tab", { name: "监理成员" })
 const edit = () => screen.getByRole("dialog")
 
 describe("项目团队", () => {
+  it("独立新增、搜索和删除专业，删除前核对受影响协作人", async () => {
+    const { user, api } = await setup()
+    await user.click(screen.getByRole("tab", { name: "区域与专业" }))
+    await user.click(button("新增专业"))
+    await user.type(screen.getByRole("textbox", { name: "专业名称" }), "测试-幕墙")
+    await user.click(button("保存专业"))
+    expect(api.change).toHaveBeenCalledExactlyOnceWith("demo-team", "team-1", {
+      action: "specialty", name: "测试-幕墙", specialtyId: null, areaIds: [],
+    })
+    await user.type(screen.getByRole("searchbox", { name: "搜索区域或专业" }), "机电")
+    expect(button("编辑区域 测试-甲区")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "编辑区域 测试-乙区" })).toBeNull()
+    await user.click(button("删除专业 机电"))
+    expect(edit()).toHaveTextContent("协作 测试-专监")
+    await user.click(button("取消"))
+    expect(api.change).toHaveBeenCalledTimes(1)
+    await user.click(button("删除专业 机电"))
+    await user.click(button("确认删除"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", { action: "removeSpecialty", specialtyId: "two-subject" })
+  })
+
+  it("独立区域、专业改名并关联其他区域、新增监理、改岗、移出按任职提交", async () => {
+    const { user, api } = await setup()
+    await user.click(screen.getByRole("tab", { name: "区域与专业" }))
+    await user.click(button("新增区域"))
+    await user.type(screen.getByRole("textbox", { name: "区域名称" }), "测试-空")
+    await user.click(button("保存区域"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", { action: "area", areaId: null, name: "测试-空", specialties: [] })
+    await user.click(button("编辑专业 机电"))
+    await user.type(screen.getByRole("textbox", { name: "专业名称" }), "安装")
+    await user.click(screen.getByRole("checkbox", { name: "测试-乙区" }))
+    await user.click(button("保存专业"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", {
+      action: "specialty", specialtyId: "two-subject", name: "机电安装", areaIds: ["a", "b"],
+    })
+    await user.click(tab())
+    await user.click(button("查看成员 测试-总监"))
+    expect(screen.queryByRole("button", { name: "移出项目" })).toBeNull()
+    await user.click(within(edit()).getByRole("button", { name: /^关闭$/ }))
+    await user.click(button("添加监理"))
+    expect(button("确认添加")).toBeDisabled()
+    await user.type(screen.getByRole("searchbox", { name: "搜索公司人员" }), "候选")
+    expect(screen.queryByRole("radio", { name: "测试-其他" })).toBeNull()
+    await user.click(screen.getByRole("radio", { name: "测试-候选" }))
+    await user.click(screen.getByRole("combobox", { name: "项目岗位" }))
+    expect(screen.queryByRole("option", { name: "总监理工程师" })).toBeNull()
+    await user.click(await screen.findByRole("option", { name: "监理员" }))
+    await user.click(button("确认添加"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", {
+      action: "addMember", tenantMemberId: "candidate", position: "inspector",
+    })
+    await user.click(button("查看成员 测试-专监"))
+    await user.click(button("调整岗位"))
+    await user.click(screen.getByRole("combobox", { name: "项目岗位" }))
+    await user.click(await screen.findByRole("option", { name: "安全监理工程师" }))
+    await user.click(button("保存岗位"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", {
+      action: "position", memberId: "prof", position: "safety_supervisor",
+    })
+    await user.click(button("查看成员 测试-专监"))
+    await user.click(button("移出项目"))
+    expect(edit()).toHaveTextContent("协作 测试-甲区 · 机电")
+    await user.click(button("确认移出"))
+    expect(api.change).toHaveBeenLastCalledWith("demo-team", "team-1", { action: "removeMember", memberId: "prof" })
+  })
+
+  it("普通成员可以检索清单，不能编辑区域、专业或任职", async () => {
+    const { user, api } = await setup({ ...example(), canManage: false, meId: "one" })
+    await user.click(screen.getByRole("tab", { name: "区域与专业" }))
+    expect(screen.getByText("测试-甲区", { selector: "strong" })).toBeVisible()
+    expect(screen.queryByRole("button", { name: /新增|编辑|删除/ })).toBeNull()
+    await user.click(tab())
+    expect(screen.queryByRole("button", { name: "添加监理" })).toBeNull()
+    await user.click(button("查看成员 测试-专监"))
+    expect(screen.queryByRole("button", { name: /调整岗位|移出项目/ })).toBeNull()
+    expect(api.change).not.toHaveBeenCalled()
+  })
+
   it("责任分工不重复列总监、人数和已分配进度，成员页保留岗位和人数", async () => {
     const { user } = await setup()
     expect(screen.queryByText("总监")).toBeNull()
@@ -241,7 +321,7 @@ describe("项目团队", () => {
     })
   })
 
-  it("取消专业和停用区域均须核对影响，取消确认不结束原分工", async () => {
+  it("取消专业和删除区域均须核对影响，取消确认不结束原分工", async () => {
     const { user, api } = await setup()
     await user.click(button("编辑区域 测试-甲区"))
     await user.click(screen.getByRole("checkbox", { name: "土建" }))
@@ -250,9 +330,9 @@ describe("项目团队", () => {
     expect(button("确认取消范围")).toBeEnabled()
     expect(api.change).not.toHaveBeenCalled()
     await user.click(button("返回编辑"))
-    await user.click(button("停用区域"))
+    await user.click(button("删除区域"))
     expect(within(edit()).getByText(/以下 2 个范围/)).toBeVisible()
-    await user.click(button("确认停用"))
+    await user.click(button("确认删除"))
     expect(api.change).toHaveBeenCalledWith("demo-team", "team-1", { action: "retire", areaId: "a" })
   })
 

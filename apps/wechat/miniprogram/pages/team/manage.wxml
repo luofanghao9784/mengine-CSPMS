@@ -1,0 +1,48 @@
+<view class="field-panel team-item">
+  <view class="field-row">
+    <view class="field-title grow">{{editor.title}}</view>
+    <view class="ly-link" role="button" bindtap="cancelEdit">取消</view>
+  </view>
+  <block wx:if="{{editor.type === 'members'}}">
+    <block wx:if="{{editor.id}}">
+      <view class="team-detail">{{editor.name}}</view>
+      <view wx:for="{{editor.duties}}" wx:key="*this" class="field-sub">{{item}}</view>
+    </block>
+    <block wx:else>
+      <input class="team-input" value="{{editor.query}}" bindinput="findCandidate" placeholder="搜索公司人员" aria-label="搜索公司人员"/>
+      <scroll-view scroll-y class="team-candidates">
+        <view wx:if="{{!editor.candidates.length}}" class="field-sub">暂无匹配人员</view>
+        <view wx:for="{{editor.candidates}}" wx:key="id" role="radio" aria-checked="{{item.id === editor.candidateId}}"
+          class="team-choice {{item.id === editor.candidateId ? 'chosen' : ''}}" data-id="{{item.id}}" bindtap="chooseCandidate">
+          <text class="grow">{{item.name}}</text><text wx:if="{{item.id === editor.candidateId}}">✓</text>
+        </view>
+      </scroll-view>
+    </block>
+  </block>
+  <block wx:if="{{editor.type === 'areas' || editor.type === 'specialties'}}">
+    <input class="team-input" value="{{editor.name}}" maxlength="{{editor.type === 'areas' ? 40 : 24}}" bindinput="editName"
+      aria-label="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}" placeholder="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}"/>
+  </block>
+  <picker wx:else range="{{editor.options}}" value="{{editor.index}}" bindchange="chooseOption">
+    <view class="team-detail field-row">
+      <text class="field-sub">{{editor.type === 'members' ? '项目岗位' : '主责人'}}</text>
+      <text class="grow">{{editor.options[editor.index]}}</text><view class="ly-chev"/>
+    </view>
+  </picker>
+  <block wx:if="{{editor.choices.length}}">
+    <view class="team-detail field-sub">{{editor.field}}</view>
+    <block wx:for="{{editor.choices}}" wx:key="id">
+      <view wx:if="{{item.id !== editor.lead}}" role="checkbox" aria-checked="{{item.checked}}" data-id="{{item.id}}" bindtap="toggleChoice"
+        class="team-choice {{item.checked ? 'chosen' : ''}}">
+        <text class="grow">{{item.name}}</text><text wx:if="{{item.checked}}">✓</text>
+      </view>
+    </block>
+  </block>
+</view>
+<view wx:if="{{issue}}" class="field-error">{{issue}}</view>
+<view class="field-row team-buttons">
+  <button wx:if="{{editor.id && editor.type !== 'assign'}}" class="ly-btn danger-text" disabled="{{saving}}" data-remove="{{true}}" bindtap="saveEdit">
+    {{editor.type === 'members' ? '移出项目' : '删除'}}
+  </button>
+  <button class="ly-btn" disabled="{{saving}}" loading="{{saving}}" bindtap="saveEdit">保存</button>
+</view>

@@ -102,12 +102,21 @@ registerDatabaseSuite('项目团队名单、范围、人员联动和权限', ({ 
       const ordinary = await login('plainUser');
       expect((await read(ordinary)).meId).toBe(staff);
       const mobile = await app.inject({ method: 'POST', url: '/auth/login', payload: {
-        phone: users.chief.phone, password: ACCESS_TEST_PASSWORD, wechat: true,
+        phone: users.plainUser.phone, password: ACCESS_TEST_PASSWORD, wechat: true,
       } });
       expect(mobile.statusCode).toBe(200);
       for (const token of [ownerToken, ordinary, await login('readonlyInspector'), mobile.json<{token:string}>().token]) {
         const teamReadOnly = await read(token);
         expect(teamReadOnly.canManage).toBe(false);
+        expect(teamReadOnly).not.toHaveProperty('candidates');
+        for (const body of [
+          { action: 'removeMember', memberId: staff },
+          { action: 'specialty', specialtyId: null, name: '测试-拒绝', areaIds: [] },
+        ]) {
+          const result = await app.inject({ method: 'POST', url: `/projects/${pid}/team`,
+            headers: { authorization: 'Bearer ' + token, 'x-tenant-id': tenantId }, payload: { ...body, version: teamReadOnly.version } });
+          expect(result.statusCode).toBe(403);
+        }
         expect((await patch(teamReadOnly.version, newArea, token)).statusCode).toBe(403);
       }
       for (const key of ['extOwner', 'extContractor', 'specialUser', 'otherTenantAdmin'] as const) {
@@ -127,6 +136,86 @@ registerDatabaseSuite('项目团队名单、范围、人员联动和权限', ({ 
       expect(blocked.canManage).toBe(false);
       expect((await patch(team.version, newArea)).statusCode).toBe(403);
       expect((await read(ownerToken)).areas).toEqual([]);
+    }));
+
+  it('专业按项目导入，独立维护并保留原分工，删除后区域仍在', async () => {
+    const migrations = await readMigrations(MIGRATIONS_DIR);
+    const upgrade = migrations.find((item) => item.name === '20261231070000_project_team_specialties')!;
+    await run('catalog', async ({ db, tenantId, pid, read, save, patch, staff }) => {
+      await db.query(`WITH a AS (
+        INSERT INTO project_team_areas (tenant_id,project_id,name) VALUES ($1,$2,'测试-旧区') RETURNING id)
+        INSERT INTO project_team_scopes (tenant_id,project_id,area_id,specialty) SELECT $1,$2,id,'测试-旧专业' FROM a`,
+        [tenantId, pid]);
+      await db.query(upgrade.sql);
+      const initial = await read();
+      expect(initial.catalog?.map((item) => item.name)).toEqual(['测试-旧专业']);
+      const first = await save(initial, assign(initial, staff));
+      const second = await save(first, { ...newArea, specialties: [] });
+      const create = { action: 'specialty', specialtyId: null, name: '测试-独立', areaIds: [] };
+      const third = await save(second, create);
+      expect(third.summary.requiredCount).toBe(1);
+      const specialtyId = third.catalog![0]!.id;
+      const edit = { ...create, specialtyId, name: '测试-改名', areaIds: third.areas.map((a) => a.id) };
+      for (const body of [create, { ...edit, specialtyId: randomUUID() }, { ...edit, areaIds: [randomUUID()] },
+        { action: 'removeSpecialty', specialtyId: randomUUID() }]) {
+        expect((await patch(third.version, body)).statusCode).toBe(400);
+      }
+      expect((await read()).version).toBe(third.version);
+      const renamed = await save(third, edit);
+      expect(renamed.areas[0]!.scopes).toEqual([{ ...first.areas[0]!.scopes[0], specialty: edit.name }]);
+      expect(renamed.areas[1]!.scopes[0]!.specialty).toBe(edit.name);
+      const reduced = await save(renamed, { ...edit, areaIds: [edit.areaIds[0]] });
+      expect(reduced.areas[1]!.scopes).toEqual([]);
+      expect(reduced.areas[0]!.scopes[0]!.leadId).toBe(staff);
+      await save(reduced, { action: 'removeSpecialty', specialtyId });
+      const final = await read();
+      expect(final.catalog?.map((item) => item.name)).toEqual(['测试-独立']);
+      expect(final.areas.map((a) => a.scopes)).toEqual([[], []]);
+      expect(final.summary.requiredCount).toBe(0);
+      expect((await db.query('SELECT ended_at IS NOT NULL AS ended FROM project_team_assignments WHERE project_id=$1',
+        [pid])).rows).toEqual([{ ended: true }]);
+    }, migrations.filter((item) => item.name < upgrade.name));
+  });
+
+  it('小程序总监从公司加人，网页改岗和移出同步公司名单及项目访问权限', () =>
+    run('manage', async ({ app, tenantId, pid, read, save, get, patch, create, login, tenantMember, users, chief, company, db, fixture }) => {
+      const mobile = await app.inject({ method: 'POST', url: '/auth/login', payload: {
+        phone: users.chief.phone, password: ACCESS_TEST_PASSWORD, wechat: true,
+      } });
+      const token = mobile.json<{token:string}>().token;
+      const team = await create();
+      expect((await read(token)).canManage).toBe(true);
+      const tenantMemberId = await tenantMember(users.specialUser.id);
+      expect(Object.keys(team.candidates!.find((m) => m.id === tenantMemberId)!).sort()).toEqual(['id', 'name']);
+      const add = { action: 'addMember', tenantMemberId, position: 'inspector' };
+      const foreign = await db.query<{id:string}>('SELECT id FROM tenant_members WHERE tenant_id=$1 LIMIT 1', [fixture.tenantB.tenantId]);
+      for (const id of [foreign.rows[0]!.id, await tenantMember(users.extOwner.id), await tenantMember(users.plainUser.id)]) {
+        expect((await patch(team.version, { ...add, tenantMemberId: id })).statusCode).toBe(400);
+      }
+      for (const memberId of [chief, randomUUID()]) {
+        expect((await patch(team.version, { action: 'removeMember', memberId })).statusCode).toBe(400);
+        expect((await patch(team.version, { action: 'position', memberId, position: 'inspector' })).statusCode).toBe(400);
+      }
+      expect((await read()).version).toBe(team.version);
+      const result = await app.inject({ method: 'POST', url: `/projects/${pid}/team`,
+        headers: { authorization: 'Bearer ' + token, 'x-tenant-id': tenantId }, payload: { ...add, version: team.version } });
+      expect(result.statusCode).toBe(200);
+      const joined = await read();
+      expect(joined.candidates!.some((m) => m.id === tenantMemberId)).toBe(false);
+      const user = await login('specialUser');
+      const memberId = (await read(user)).meId!;
+      const filled = await save(joined, assign(joined, memberId, [chief]));
+      const changed = await save(filled, { action: 'position', memberId, position: 'prof_supervisor' });
+      expect(changed.summary.reviewCount).toBe(1);
+      const roster = async () => (await company(pid + '/staff', 'GET')).json<{staff:{id:string;position:string}[]}>().staff;
+      expect((await roster()).find((m) => m.id === memberId)?.position).toBe('prof_supervisor');
+      const removed = await save(changed, { action: 'removeMember', memberId });
+      expect((await roster()).some((m) => m.id === memberId)).toBe(false);
+      expect((await get(user)).statusCode).toBe(403);
+      expect(removed.areas[0]!.scopes[0]).toMatchObject({ leadId: null, assistantIds: [chief] });
+      const restored = await save(removed, add);
+      expect(restored.members.find((m) => m.id === memberId)?.position).toBe('inspector');
+      expect((await read(user)).areas[0]!.scopes[0]!.leadId).toBeNull();
     }));
 
   it('并发写入保留一份最新结果，拒绝跨项目候选，移除专业与停用区域都保留历史', () =>
@@ -248,7 +337,7 @@ registerDatabaseSuite('项目团队名单、范围、人员联动和权限', ({ 
         expect(response.statusCode).toBe(200);
         expect(response.json<{ project: { status: string } }>().project.status).toBe(to);
       }
-      await db.query(upgrade.sql);
+      for (const migration of migrations.filter((item) => item.name >= upgrade.name)) await db.query(migration.sql);
       const historical = await read();
       expect(historical.snapshot).toBe(false);
       expect(historical.canManage).toBe(false);

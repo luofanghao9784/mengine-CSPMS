@@ -135,10 +135,21 @@
   .team-filters, .team-filters > * { max-width: 100%; }
   .team-coverage .ly-seg { flex-wrap: wrap; max-width: 100%; height: auto; }
 }
-@container team (width < 330px) {
+@container team (width < 490px) {
   .team-toolbar > .ly-seg svg { display: none; }
   .team-toolbar > .ly-seg button { padding-inline: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .team-line, .team-cell, button.team-roster { transition: none; }
+}
+
+.team-catalog { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--ly-space-3); }
+.team-catalog-row { padding-block: 14px; border-bottom: 1px solid var(--ly-border); }
+.team-catalog-row:last-child { border: 0; padding-bottom: 0; }
+.team-catalog-row > span { flex: 1; }
+.team-catalog-row small { display: block; color: var(--ly-ink-2); font-size: 12px; }
+.team-candidates { max-height: 220px; overflow: auto; }
+.team-candidates label { display: flex; gap: 10px; align-items: center; padding-block: 8px; cursor: pointer; overflow-wrap: anywhere; }
+@container team (width < 680px) {
+  .team-catalog { grid-template-columns: minmax(0, 1fr); }
 }

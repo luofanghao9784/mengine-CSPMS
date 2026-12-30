@@ -1,6 +1,5 @@
-.team-summary { padding: 14px 14px 0; }
 .team-refresh { flex: none; min-width: 44px; line-height: 32px; text-align: right; }
-.team-summary .field-sub, .team-item .field-sub { margin-top: 5px; }
+.team-item .field-sub { margin-top: 5px; }
 .team-tabs { flex: none; margin: 4px 0; }
 .team-item { padding: 13px 14px; overflow-wrap: anywhere; }
 .team-amber { color: var(--ly-amber-text); }
@@ -12,3 +11,11 @@
   font-size: 14px;
   line-height: 23px;
 }
+
+.team-tabs .ly-option { padding-inline: 3px; }
+.team-input { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--ly-fill); font-size: 15px; }
+.team-candidates { height: 220px; }
+.team-choice { margin-top: 4px; padding: 0 12px; display: flex; align-items: center; min-height: 44px; border-radius: 10px; font-size: 15px; }
+.team-choice.chosen { color: var(--ly-blue-action); background: var(--ly-fill); font-weight: 600; }
+.team-buttons .ly-btn { flex: 1; }
+.team-edit { padding: 9px 4px; margin-block: -7px; }

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input"
 import { OptionSelect } from "@/components/ui/select"
 import { positionLabels, rangeLabel, type Area, type Entry, type Person, type Team, type TeamChange } from "./team-api"
 
-interface EditorProps {
+export interface EditorProps {
   team: Team
   close: () => void
   save: (change: TeamChange) => void
@@ -17,7 +17,7 @@ interface EditorProps {
   refresh: () => void
 }
 
-function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, children, actions }: EditorProps & {
+export function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, children, actions }: EditorProps & {
   dirty: boolean; title: string; children: ReactNode; actions: ReactNode
 }) {
   const { requestClose, discardDialog } = useFormDismiss({ open: true, busy, dirty: dirty && !conflict, onClose: close })
@@ -46,10 +46,10 @@ function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, chil
 const presets = ["土建", "机电", "安全", "道路", "桥梁", "给排水", "暖通", "电气", "装饰", "园林"]
 const normalize = (text: string) => text.normalize("NFKC").trim()
 const key = (text: string) => normalize(text).replace(/\s/gu, "").toLowerCase()
-const toggle = (values: string[], value: string) =>
+export const toggle = (values: string[], value: string) =>
   values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 
-export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
+export function AreaEditor({ area, deleting, ...props }: EditorProps & { area?: Area; deleting?: boolean }) {
   const { team, busy, save } = props
   const original = area?.scopes.map((item) => item.specialty) ?? []
   const [name, setName] = useState(area?.name ?? "")
@@ -57,8 +57,8 @@ export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
   const [custom, setCustom] = useState("")
   const [added, setAdded] = useState<string[]>([])
   const [warning, setWarning] = useState("")
-  const [confirm, setConfirm] = useState<"retire" | "reduce" | null>(null)
-  const options = [...new Set([...team.specialties, ...presets, ...added])]
+  const [confirm, setConfirm] = useState<"retire" | "reduce" | null>(deleting ? "retire" : null)
+  const options = [...new Set([...team.catalog.map((item) => item.name), ...presets, ...added])]
   const removed = area?.scopes.filter((item) => confirm === "retire" || !specialties.includes(item.specialty)) ?? []
   const dirty = name !== (area?.name ?? "") || original.length !== specialties.length ||
     original.some((item) => !specialties.includes(item)) || !!custom.trim() || added.length > 0
@@ -76,24 +76,24 @@ export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
     if (area && confirm === "retire") return save({ action: "retire", areaId: area.id })
     if (!normalize(name)) return setWarning("请填写区域名称")
     if (custom.trim()) return setWarning("请先添加自定义专业或清空输入框")
-    if (!specialties.length || specialties.length > 32) return setWarning("每个区域请选择 1 至 32 个专业")
+    if (specialties.length > 32) return setWarning("每个区域最多选 32 个专业")
     if (removed.length && !confirm) return setConfirm("reduce")
     save({ action: "area", areaId: area?.id ?? null, name: normalize(name), specialties })
   }
   return (
-    <EditorFrame {...props} dirty={dirty} title={area ? "编辑区域" : "新增区域"}
+    <EditorFrame {...props} dirty={dirty} title={confirm === "retire" ? "删除区域" : area ? "编辑区域" : "新增区域"}
       actions={confirm ? <>
         <Button disabled={busy} onClick={() => setConfirm(null)}>返回编辑</Button>
         <Button variant="danger" loading={busy} onClick={submit}>
-          {confirm === "retire" ? "确认停用" : "确认取消范围"}
+          {confirm === "retire" ? "确认删除" : "确认取消范围"}
         </Button>
       </> : <>
-        {area && <Button variant="danger-text" disabled={busy} onClick={() => setConfirm("retire")}>停用区域</Button>}
+        {area && <Button variant="danger-text" disabled={busy} onClick={() => setConfirm("retire")}>删除区域</Button>}
         <Button variant="primary" loading={busy} onClick={submit}>保存区域</Button>
       </>}>
       {confirm ? (
         <div className="team-fields">
-          <p>将结束「{area?.name}」以下 {removed.length} 个范围的当前分工。历史分工保留，重新启用需重新安排。</p>
+          <p>{removed.length ? `将结束「${area?.name}」以下 ${removed.length} 个范围的分工，保留历史。` : `确认删除「${area?.name}」？`}</p>
           {removed.map((item) => (
             <div key={item.id}>
               <strong>{item.specialty}</strong>　主责 {team.nameOf(item.leadId)}

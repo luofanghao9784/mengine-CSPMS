@@ -2,13 +2,15 @@ const { state, request, checkSession, home } = require('../../lib/session')
 const { pullDown } = require('../../lib/page-cache')
 const { canViewTeam, teamView, results } = require('../../lib/project-team')
 
+const management = require('./manage')
 const pageSize = 24
 const empty = {
   rows: [], total: 0, expanded: '', summary: null, chief: '', me: null, snapshot: false,
-  project: '', more: false, error: '',
+  project: '', more: false, error: '', canManage: false, editor: null, saving: false, issue: '',
 }
 
 Page({
+  ...management,
   data: { ...empty, tab: 'mine', loading: true, search: '', vacant: false },
   onLoad() {
     this.project = state.project
@@ -39,7 +41,7 @@ Page({
     this.setData({ ...empty, loading: false })
   },
   async retry() {
-    if (this.hidden) return
+    if (this.hidden || this.data.saving || this.data.editor) return
     this.clearTeam()
     if (!checkSession()) return
     if (!this.valid()) return home()
@@ -50,16 +52,7 @@ Page({
       const data = await request('/projects/' + this.project.projectId + '/team')
       if (this.attempt !== attempt) return
       if (!this.valid()) return home()
-      if (!data.project || data.project.id !== this.project.projectId || !Array.isArray(data.members) ||
-          !Array.isArray(data.areas) || !data.summary) throw new Error('未取得本项目团队，请重试')
-      this.team = teamView(data)
-      const me = this.team.me
-      this.setData({
-        project: data.project.name, chief: this.team.chief, summary: data.summary,
-        me: me ? { lead: me.leads.length, assist: me.assists.length, chief: me.chief } : null,
-        snapshot: data.snapshot, loading: false,
-      })
-      this.display({ tab: !me && this.data.tab === 'mine' ? 'all' : this.data.tab })
+      this.applyTeam(data)
     } catch (error) {
       if (this.attempt !== attempt) return
       this.clearTeam()
@@ -70,6 +63,19 @@ Page({
       }
       this.setData({ error: error.message })
     }
+  },
+  applyTeam(data, patch = {}) {
+    if (!data.project || data.project.id !== this.project.projectId || !Array.isArray(data.members) ||
+        !Array.isArray(data.areas) || !data.summary) throw new Error('未取得本项目团队，请重试')
+    this.team = teamView(data)
+    const me = this.team.me
+    this.setData({
+      project: data.project.name, chief: this.team.chief, summary: data.summary,
+      me: me ? { lead: me.leads.length, assist: me.assists.length, chief: me.chief } : null,
+      snapshot: data.snapshot, loading: false, saving: false, editor: null, issue: '',
+      canManage: !!(data.canManage && data.version && !data.snapshot && me && me.chief),
+    })
+    this.display({ ...patch, tab: !me && this.data.tab === 'mine' ? 'all' : this.data.tab })
   },
   display(patch, size = pageSize) {
     if (!this.team || this.hidden) return
@@ -83,7 +89,7 @@ Page({
   },
   selectTab(event) {
     const { tab } = event.currentTarget.dataset
-    if (!['mine', 'all', 'members'].includes(tab) || (tab === 'mine' && !this.data.me)) return
+    if (!['mine', 'all', 'members', 'areas', 'specialties'].includes(tab) || (tab === 'mine' && !this.data.me)) return
     this.display({ tab, search: '', vacant: false })
   },
   search(event) { this.display({ search: event.detail.value }) },

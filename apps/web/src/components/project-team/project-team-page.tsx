@@ -1,10 +1,11 @@
 import { Button, IconButton, Loader, Segmented, Tag } from "@lanyun/ui"
-import { ClipboardList, Plus, RefreshCw, Users } from "lucide-react"
+import { ClipboardList, Layers, Plus, RefreshCw, Users } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { ApiError } from "@/lib/api/errors"
 import { AreaEditor, AssignmentEditor } from "./edit-team"
 import { describeTeam, teamApi, type TeamChange, type TeamData, type TeamDialog } from "./team-api"
+import { Catalog, SpecialtyEditor, StaffEditor } from "./team-management"
 import { AssignmentDetail, MemberDetail, StaffingRequest } from "./team-details"
 import { Assignments, Roster } from "./team-views"
 import "./project-team.css"
@@ -12,7 +13,12 @@ import "./project-team.css"
 const tabs = [
   { value: "assignments", label: "责任分工", icon: <ClipboardList size={15} /> },
   { value: "members", label: "监理成员", icon: <Users size={15} /> },
+  { value: "catalog", label: "区域与专业", icon: <Layers size={15} /> },
 ]
+const notices = {
+  assign: "分工已保存", area: "区域已保存", retire: "区域已删除", specialty: "专业已保存",
+  removeSpecialty: "专业已删除", addMember: "监理已添加", position: "岗位已更新", removeMember: "已移出项目",
+}
 const initialFilter = () => {
   const filter = new URLSearchParams(window.location.search).get("filter")
   return filter === "mine" || filter === "vacant" ? filter : "all"
@@ -121,7 +127,7 @@ export function ProjectTeamPage({ projectId, api = teamApi }: { projectId: strin
     setData(result.data)
     setDialog(undefined)
     if (change.action !== "assign") setFilter("all")
-    setNotice(change.action === "assign" ? "分工已保存" : change.action === "retire" ? "区域已停用" : "区域已保存")
+    setNotice(notices[change.action])
   }
 
   const details = { team, close, show }
@@ -142,12 +148,16 @@ export function ProjectTeamPage({ projectId, api = teamApi }: { projectId: strin
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => show({ kind: "area" })}>新增区域</Button>
           )}
           {team.canManage && tab === "members" && team.vacancies.length > 0 &&
-            <Button variant="primary" onClick={() => show({ kind: "request" })}>用人需求</Button>}
+            <Button variant="plain" onClick={() => show({ kind: "request" })}>用人需求</Button>}
+          {team.canManage && tab === "members" &&
+            <Button variant="primary" icon={<Plus size={15} />} onClick={() => show({ kind: "staff" })}>添加监理</Button>}
         </div>
       </div>
-      {tab === "members" ? <Roster team={team} show={show} />
+      {tab === "catalog" ? <Catalog team={team} show={show} /> : tab === "members" ? <Roster team={team} show={show} />
         : <Assignments team={team} show={show} filter={displayFilter} onFilter={setFilter} />}
-      {dialog?.kind === "area" && team.canManage && <AreaEditor {...editor} area={dialog.area} />}
+      {dialog?.kind === "area" && team.canManage && <AreaEditor {...editor} area={dialog.area} deleting={dialog.deleting} />}
+      {dialog?.kind === "specialty" && team.canManage && <SpecialtyEditor {...editor} item={dialog.item} deleting={dialog.deleting} />}
+      {dialog?.kind === "staff" && team.canManage && <StaffEditor {...editor} person={dialog.person} removing={dialog.removing} />}
       {dialog?.kind === "member" && <MemberDetail {...details} person={dialog.person} />}
       {dialog?.kind === "assign" && (team.canManage
         ? <AssignmentEditor {...editor} entry={dialog.entry} person={dialog.person} />

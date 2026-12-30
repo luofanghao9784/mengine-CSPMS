@@ -130,6 +130,43 @@ test("总监分配、公司移出、项目保留协作并从成员详情补位",
     await page.getByRole("button", { name: "全部", exact: true }).click()
     await expect(civil).toBeVisible()
     await expect(vacant).toBeEnabled()
+
+    await page.getByRole("tab", { name: "区域与专业" }).click()
+    await page.getByRole("button", { name: "编辑专业 土建" }).click()
+    await page.getByRole("textbox", { name: "专业名称" }).fill("测试-结构")
+    await page.getByRole("button", { name: "保存专业" }).click()
+    await expect(page.getByRole("button", { name: "编辑专业 测试-结构" })).toBeVisible()
+    await page.getByRole("tab", { name: "责任分工" }).click()
+    await expect(grid.getByRole("button", { name: "测试-主楼 测试-结构 " + safety, exact: true })).toBeVisible()
+    await page.getByRole("tab", { name: "监理成员" }).click()
+    await page.getByRole("button", { name: "添加监理" }).click()
+    await page.getByRole("radio", { name: professional }).check()
+    await page.getByRole("combobox", { name: "项目岗位" }).click()
+    await page.getByRole("option", { name: "监理员", exact: true }).click()
+    await page.getByRole("button", { name: "确认添加" }).click()
+    const added = page.getByRole("button", { name: "查看成员 " + professional })
+    await expect(added).toContainText("监理员")
+    const companyRoster = async () => {
+      const response = await company.request.get(path + "/staff", { headers })
+      expect(response.status()).toBe(200)
+      return (await response.json()).staff as { id: string; position: string }[]
+    }
+    const assigned = (await companyRoster()).find(item => item.position === "inspector")!
+    expect(assigned.id).toBeTruthy()
+    await added.click()
+    await page.getByRole("button", { name: "调整岗位" }).click()
+    await page.getByRole("combobox", { name: "项目岗位" }).click()
+    await page.getByRole("option", { name: "专业监理工程师" }).click()
+    await page.getByRole("button", { name: "保存岗位" }).click()
+    await expect(added).toContainText("专业监理工程师")
+    expect((await companyRoster()).find(item => item.id === assigned.id)?.position).toBe("prof_supervisor")
+    await added.click()
+    await page.getByRole("button", { name: "移出项目" }).click()
+    await page.getByRole("button", { name: "确认移出" }).click()
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    await expect(page.getByRole("heading", { name: "在册监理2 人" })).toBeVisible()
+    await expect(added).toHaveCount(0)
+    expect((await companyRoster()).some(item => item.id === assigned.id)).toBe(false)
   } finally {
     for (const to of ["closing", "closed"]) {
       const status = await company.request.post(path + "/transitions", { headers, data: { to } })

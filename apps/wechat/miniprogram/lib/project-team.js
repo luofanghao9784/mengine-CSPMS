@@ -18,15 +18,21 @@ function canViewTeam() {
 }
 
 // 仅将当前列表所需字段传到视图层，团队与姓名不落本地缓存。
-function teamView(data) {
+function displayNames(list) {
   const totals = new Map()
   const indices = new Map()
-  for (const item of data.members) totals.set(item.name, (totals.get(item.name) || 0) + 1)
-  const members = data.members.map(item => {
+  for (const item of list) totals.set(item.name, (totals.get(item.name) || 0) + 1)
+  return list.map(item => {
     const next = (indices.get(item.name) || 0) + 1
     indices.set(item.name, next)
+    return { ...item, name: totals.get(item.name) > 1 ? item.name + '（' + next + '）' : item.name }
+  })
+}
+
+function teamView(data) {
+  const members = displayNames(data.members).map(item => {
     return {
-      id: item.id, title: totals.get(item.name) > 1 ? item.name + '（' + next + '）' : item.name,
+      id: item.id, title: item.name,
       position: positions[item.position], chief: item.position === 'chief_supervisor',
       leads: [], assists: [], mine: item.id === data.meId,
     }
@@ -54,12 +60,24 @@ function teamView(data) {
   for (const member of members) member.expandable = member.leads.length + member.assists.length > 0
   return {
     members, entries, me: people.get(data.meId),
+    catalog: data.catalog || Array.from(new Set(data.areas.flatMap(a => a.scopes.map(s => s.specialty))), name => ({ id: name, name })),
+    source: { ...data, candidates: displayNames(data.candidates || []) },
     chief: (members.find(person => person.chief) || {}).title || '待公司指定',
   }
 }
 
 function results(team, tab, search, vacant) {
   const query = search.trim().toLowerCase()
+  if (tab === 'areas' || tab === 'specialties') {
+    const rows = tab === 'areas'
+      ? team.source.areas.map(a => ({ id: a.id, title: a.name, links: a.scopes.map(s => s.specialty) }))
+      : team.catalog.map(item => ({
+        id: item.id, title: item.name,
+        links: team.source.areas.filter(a => a.scopes.some(s => s.specialty === item.name)).map(a => a.name),
+      }))
+    return rows.filter(row => [row.title, ...row.links].some(value => value.toLowerCase().includes(query)))
+      .map(row => ({ id: row.id, title: row.title, description: row.links.join('、') || '未关联' }))
+  }
   if (tab === 'members') {
     return team.members.filter(member =>
       [member.title, member.position, ...member.leads, ...member.assists].some(value => value.toLowerCase().includes(query)))
@@ -68,4 +86,4 @@ function results(team, tab, search, vacant) {
     [item.title, item.lead, item.helpers, ...item.details].some(value => value.toLowerCase().includes(query)))
 }
 
-module.exports = { canViewTeam, teamView, results }
+module.exports = { canViewTeam, teamView, results, positions }

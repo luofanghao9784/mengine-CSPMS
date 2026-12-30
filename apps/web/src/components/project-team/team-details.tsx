@@ -26,6 +26,12 @@ export function MemberDetail({ team, person, close, show }: DetailProps & { pers
           <DialogDescription>{positionLabels[person.position]}</DialogDescription>
         </DialogHeader>
         <div className="team-form team-fields">
+          {team.canManage && person.position !== "chief_supervisor" && (
+            <div className="team-row">
+              <Button variant="outline" onClick={() => show({ kind: "staff", person })}>调整岗位</Button>
+              <Button variant="danger-text" onClick={() => show({ kind: "staff", person, removing: true })}>移出项目</Button>
+            </div>
+          )}
           {!person.leads.length && !person.assists.length && <p className="team-muted">暂无个人分工</p>}
           {([["主责", person.leads], ["协作", person.assists]] as const).map(([name, entries]) => entries.length > 0 && (
             <section key={name}>
