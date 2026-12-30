@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 
@@ -51,6 +51,35 @@ const tab = () => screen.getByRole("tab", { name: "监理成员" })
 const edit = () => screen.getByRole("dialog")
 
 describe("项目团队", () => {
+  it.each([true, false])("三个栏目均无刷新按钮，返回窗口自动同步分工，管理权限 %s", async (canManage) => {
+    const { user, api } = await setup({ ...example(), canManage })
+    for (const name of ["责任分工", "监理成员", "区域与专业"]) {
+      await user.click(screen.getByRole("tab", { name }))
+      expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true")
+      expect(screen.queryByRole("button", { name: /刷新/ })).toBeNull()
+    }
+    await user.click(screen.getByRole("tab", { name: "责任分工" }))
+    const latest = example()
+    latest.canManage = canManage
+    latest.areas[0]!.scopes[0]!.leadId = "prof"
+    api.read.mockResolvedValueOnce(ok(latest))
+    fireEvent(window, new Event("focus"))
+    expect(await screen.findByRole("button", { name: "测试-甲区 土建 测试-专监" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "测试-甲区 土建 测试-总监" })).toBeNull()
+    expect(api.change).not.toHaveBeenCalled()
+  })
+
+  it("编辑过程中窗口重新聚焦不覆盖未保存的内容", async () => {
+    const { user, api } = await setup()
+    await user.click(button("新增区域"))
+    const name = within(edit()).getByRole("textbox", { name: "区域名称" })
+    await user.type(name, "测试-待保存区域")
+    const reads = api.read.mock.calls.length
+    fireEvent(window, new Event("focus"))
+    expect(api.read).toHaveBeenCalledTimes(reads)
+    expect(name).toHaveValue("测试-待保存区域")
+  })
+
   it.each([true, false])("多人协作显示人数，点开可核对全部同名人员，管理权限 %s", async (canManage) => {
     const data = example()
     data.canManage = canManage
@@ -441,7 +470,7 @@ describe("项目团队", () => {
     expect(screen.getByRole("radio", { name: "测试-候选" })).toBeEnabled()
   })
 
-  it("过期提交停止重试，刷新后按服务端结果重建候选和权限", async () => {
+  it("过期提交停止重试，关闭提示后自动按服务端结果重建候选和权限", async () => {
     const { user, api } = await setup()
     api.change.mockResolvedValueOnce(fail(409, "人员已调动"))
     await user.click(button("测试-乙区 安全 测试-同名（1） 待复核"))
@@ -449,7 +478,8 @@ describe("项目团队", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("人员已调动")
     expect(screen.queryByRole("button", { name: "确认复核" })).toBeNull()
     api.read.mockResolvedValueOnce(ok({ ...example(), meId: null, canManage: false }))
-    await user.click(button("刷新团队"))
+    expect(within(edit()).queryByRole("button", { name: /刷新/ })).toBeNull()
+    await user.click(within(edit()).getByRole("button", { name: "知道了" }))
     expect(await screen.findByText("仅查看")).toBeVisible()
     expect(screen.queryByRole("button", { name: "新增区域" })).toBeNull()
     expect(api.change).toHaveBeenCalledTimes(1)

@@ -88,7 +88,10 @@ test("总监分配、公司移出、项目保留协作并从成员详情补位",
     await confirm.getByRole("button", { name: "确认移出" }).click()
     await expect(person).toHaveCount(0)
 
-    await page.getByRole("button", { name: "刷新团队" }).click()
+    await expect(page.getByRole("button", { name: "刷新团队" })).toHaveCount(0)
+    await page.goto(root + "/home")
+    await page.getByRole("button", { name: "查看团队" }).click()
+    await expect(page).toHaveURL(new RegExp(root + "/team$"))
     await expect(grid.getByRole("button", { name: "测试-主楼 土建 待分配 协作 " + safety })).toBeVisible()
     await page.getByRole("tab", { name: "监理成员" }).click()
     await expect(page.getByRole("button", { name: "查看成员 " + professional })).toHaveCount(0)

@@ -14,10 +14,9 @@ export interface EditorProps {
   busy: boolean
   error: string
   conflict: boolean
-  refresh: () => void
 }
 
-export function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, children, actions }: EditorProps & {
+export function EditorFrame({ close, busy, error, conflict, dirty, title, children, actions }: EditorProps & {
   dirty: boolean; title: string; children: ReactNode; actions: ReactNode
 }) {
   const { requestClose, discardDialog } = useFormDismiss({ open: true, busy, dirty: dirty && !conflict, onClose: close })
@@ -33,8 +32,10 @@ export function EditorFrame({ close, busy, error, conflict, refresh, dirty, titl
             {error && <p role="alert" className="text-destructive">{error}</p>}
           </div>
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={requestClose}>取消</Button>
-            {conflict ? <Button variant="primary" onClick={refresh}>刷新团队</Button> : actions}
+            <Button variant={conflict ? "primary" : "outline"} disabled={busy} onClick={requestClose}>
+              {conflict ? "知道了" : "取消"}
+            </Button>
+            {!conflict && actions}
           </DialogFooter>
         </DialogContent>
       </Dialog>
