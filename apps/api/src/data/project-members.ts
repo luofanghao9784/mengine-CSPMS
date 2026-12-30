@@ -79,6 +79,7 @@ export interface ProjectStaffMember {
   readonly name: string;
   readonly position: ProjectStaffPosition;
   readonly createdAt: Date;
+  readonly teamImpact?: { readonly lead: number; readonly assist: number };
 }
 
 export interface AddProjectStaffInput {
@@ -272,6 +273,8 @@ export async function listProjectMembershipsForUser(
 // ---------------------------------------------------------------------------
 
 interface ProjectStaffRow {
+  lead_count: number;
+  assist_count: number;
   id: string;
   tenant_member_id: string;
   name: string;
@@ -281,8 +284,16 @@ interface ProjectStaffRow {
 
 /** 只取展示所需字段：不含手机号、口令、摘要。 */
 const PROJECT_STAFF_SELECT = `
-  SELECT pm.id, pm.tenant_member_id, u.display_name AS name, pm.position, pm.created_at
+  SELECT pm.id, pm.tenant_member_id, u.display_name AS name, pm.position, pm.created_at,
+    impact.lead_count, impact.assist_count
   FROM project_members pm
+  CROSS JOIN LATERAL (
+    SELECT COUNT(*) FILTER (WHERE a.duty='lead')::int AS lead_count,
+      COUNT(*) FILTER (WHERE a.duty='assist')::int AS assist_count
+    FROM project_team_assignments a
+    WHERE a.tenant_id=pm.tenant_id AND a.project_id=pm.project_id
+      AND a.project_member_id=pm.id AND a.ended_at IS NULL
+  ) impact
   INNER JOIN tenant_members tm
     ON tm.tenant_id = pm.tenant_id AND tm.id = pm.tenant_member_id
   INNER JOIN users u ON u.id = tm.user_id
@@ -293,6 +304,8 @@ const PROJECT_STAFF_SELECT = `
 
 function toProjectStaffMember(row: ProjectStaffRow): ProjectStaffMember {
   return {
+    ...(row.lead_count || row.assist_count
+      ? { teamImpact: { lead: row.lead_count, assist: row.assist_count } } : {}),
     id: row.id,
     tenantMemberId: row.tenant_member_id,
     name: row.name,

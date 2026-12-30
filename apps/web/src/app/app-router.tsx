@@ -43,6 +43,7 @@ import { buildProjectNav, COMPANY_NAV_CONFIG, buildPlatformNav } from "./nav"
 import { canViewPlatform, platformRoles } from "./platform-roles"
 import { ORGANIZATION_SECTIONS, PLATFORM_PAGES } from "./page-config"
 import { COMPANY_PAGES, PROJECT_PAGES } from "./page-config"
+import { canViewTeam } from "./project-team-access"
 import { PlaceholderPage } from "./placeholder-page"
 import { ProjectPicker } from "./project-picker"
 import { consumeLoginNotice } from "./login-notice"
@@ -79,6 +80,9 @@ const KnowledgePage = lazy(async () => ({
 }))
 const ProjectHomePage = lazy(async () => ({
   default: (await import("@/components/project-home/project-home-page")).ProjectHomePage,
+}))
+const ProjectTeamPage = lazy(async () => ({
+  default: (await import("@/components/project-team/project-team-page")).ProjectTeamPage,
 }))
 const MonthlyReportsPage = lazy(async () => ({
   default: (await import("@/components/monthly-reports/monthly-reports-page")).MonthlyReportsPage,
@@ -446,7 +450,7 @@ export function AppRouter({
     return (
       <AppShell
         key={`shell-project-empty:${rootProjectId}`}
-        nav={buildProjectNav(rootProjectId)}
+        nav={buildProjectNav(rootProjectId, canViewTeam(accessSource.workspace, rootProjectId))}
         canAccess={(req) => permState.has(req)}
         pageTitle="项目"
         roleName={roleName}
@@ -556,6 +560,8 @@ export function AppRouter({
     if (permState === "forbidden") {
       return <ForbiddenPage backPath="/projects" />
     }
+    const showTeam = canViewTeam(accessSource.workspace, match.pid)
+    if (match.section === "team" && !showTeam) return <ForbiddenPage backPath="/projects" />
     const project = accessSource.projects.find((p) => p.id === match.pid)
     const subtitle = project?.name
     const initialStatus = accessSource.workspace?.projects.find((item) => item.projectId === match.pid)?.status
@@ -577,7 +583,7 @@ export function AppRouter({
       const shell = (
         <AppShell
           key={`${shellKeyForPath(pathname)}:${roleName}:${projectLocked}`}
-          nav={buildProjectNav(match.pid)}
+          nav={buildProjectNav(match.pid, showTeam)}
           canAccess={(req) => pagePermissions.has(req)}
           pageTitle={match.page === "weekly" ? "监理周报" : match.page === "periodic" ? "监理期报" : match.page === "monthly" ? "监理月报" : PROJECT_PAGES[match.section]?.title}
           roleName={roleName}
@@ -781,6 +787,9 @@ function renderProjectWorkspacePage(
   }
   if (section === "home") {
     return <ProjectHomePage projectId={pid} permissions={permissions} api={projectHomeApi} />
+  }
+  if (section === "team") {
+    return <ProjectTeamPage key={pid} projectId={pid} />
   }
   if (section === "approvals") {
     return <ApprovalsPage key={pid} projectId={pid} projectName={subtitle} permissions={permissions} api={approvalsApi} />

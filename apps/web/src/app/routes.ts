@@ -19,6 +19,7 @@ const COMPANY_SECTIONS = new Set([
 
 const PROJECT_SECTIONS = new Set([
   "home",
+  "team",
   "records",
   "approvals",
   "hazards",

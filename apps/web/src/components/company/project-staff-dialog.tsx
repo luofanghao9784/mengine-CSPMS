@@ -34,6 +34,16 @@ import {
   type ProjectStaffPosition,
 } from "@/lib/api/company-projects"
 
+function AssignmentImpact({ member }: { member: ProjectStaffMember | null }) {
+  const impact = member?.teamImpact
+  if (!impact) return null
+  return (
+    <span className="mt-2 block font-medium text-foreground">
+      原项目将空出 {impact.lead} 项主责，移除 {impact.assist} 项协作。重新派入需重新安排分工。
+    </span>
+  )
+}
+
 export type ProjectStaffApi = {
   listProjectStaff: (
     projectId: string,
@@ -496,6 +506,7 @@ export function ProjectStaffDialog({
             <DialogTitle>跨项目调动</DialogTitle>
             <DialogDescription>
               将「{moving?.name}」从「{project?.name}」调出，原项目权限随调动结束。需要兼任时请在目标项目直接添加人员。
+              <AssignmentImpact member={moving} />
             </DialogDescription>
           </DialogHeader>
           <Grid min={212} className="cspms-field-grid cspms-form-section">
@@ -543,6 +554,7 @@ export function ProjectStaffDialog({
             <DialogTitle>从本项目移出人员？</DialogTitle>
             <DialogDescription>
               确认将「{pendingRemove?.name ?? ""}」移出本项目的普通人员名单？仅移出本项目，不删除公司账号。需要时可重新添加。
+              <AssignmentImpact member={pendingRemove} />
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

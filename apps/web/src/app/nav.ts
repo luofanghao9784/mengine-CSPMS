@@ -125,7 +125,7 @@ export function buildPlatformNav(organizationPath = "/platform/users", role?: Pl
 }
 
 /** 项目工作区导航：按 pid 生成路径，9 项分 3 组。 */
-export function buildProjectNav(pid: string): NavConfig {
+export function buildProjectNav(pid: string, includeTeam = false): NavConfig {
   const base = `/projects/${pid}`
   return {
     groups: [
@@ -140,6 +140,13 @@ export function buildProjectNav(pid: string): NavConfig {
             path: `${base}/home`,
             requires: PERMISSION.projectHomeView,
           },
+          ...(includeTeam ? [{
+            id: "project-team",
+            label: "项目团队",
+            icon: "users" as const,
+            path: `${base}/team`,
+            requires: PERMISSION.projectHomeView,
+          }] : []),
           {
             id: "project-records",
             label: "每日记录",

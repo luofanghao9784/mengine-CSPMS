@@ -3,6 +3,7 @@
     "pages/dashboard/dashboard",
     "pages/index/index",
     "pages/overview/overview",
+    "pages/team/team",
     "pages/groups/groups",
     "pages/types/types",
     "pages/edit/edit",

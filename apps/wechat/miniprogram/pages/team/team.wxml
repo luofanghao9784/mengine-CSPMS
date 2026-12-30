@@ -1,0 +1,75 @@
+<import src="../../ui/base.wxml"/>
+<view class="ly-page field-page">
+  <template wx:if="{{loading}}" is="loading"/>
+  <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:'团队加载失败',detail:error,action:'retry'}}"/>
+  <block wx:if="{{summary}}">
+    <view class="field-panel team-summary">
+      <view class="field-row">
+        <view class="grow">
+          <view class="field-title">{{project}}</view>
+          <view class="field-sub">总监　{{chief}}{{snapshot ? ' · 结束时快照' : ''}}</view>
+        </view>
+        <view class="field-more team-refresh" role="button" aria-label="刷新团队" hover-class="pressed" bindtap="retry">刷新</view>
+      </view>
+      <view class="field-stats">
+        <view class="field-stat"><view class="field-num">{{summary.memberCount}}</view><text class="field-sub">在册监理</text></view>
+        <view class="field-stat"><view class="field-num blue">{{summary.requiredCount - summary.vacantCount}}</view><text class="field-sub">已分配</text></view>
+        <view class="field-stat"><view class="field-num {{summary.vacantCount ? 'team-amber' : ''}}">{{summary.vacantCount}}</view><text class="field-sub">待分配</text></view>
+      </view>
+    </view>
+    <view class="ly-seg team-tabs" role="tablist">
+      <view wx:if="{{me}}" class="ly-option {{tab === 'mine' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'mine'}}" data-tab="mine" bindtap="selectTab">我的分工</view>
+      <view class="ly-option {{tab === 'all' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'all'}}" data-tab="all" bindtap="selectTab">责任分工</view>
+      <view class="ly-option {{tab === 'members' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'members'}}" data-tab="members" bindtap="selectTab">监理成员</view>
+    </view>
+    <view class="ly-search">
+      <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+      <input value="{{search}}" placeholder="搜区域、专业、姓名或岗位" maxlength="60" bindinput="search" confirm-type="search" aria-label="搜索项目团队"/>
+      <view wx:if="{{search}}" class="ly-link" role="button" hover-class="pressed" bindtap="reset">清除</view>
+    </view>
+    <view class="field-heading">
+      <text wx:if="{{tab === 'mine'}}">{{me.chief ? '项目统筹 · ' : ''}}主责 {{me.lead}} 项 · 协作 {{me.assist}} 项</text>
+      <text wx:elif="{{tab === 'members'}}">监理成员 · {{total}} 人</text>
+      <text wx:else>责任范围 · {{total}} 项</text>
+      <view wx:if="{{tab === 'all'}}" class="field-chip {{vacant ? 'active' : ''}}" role="button" aria-pressed="{{vacant}}" bindtap="toggleVacant">仅看待分配</view>
+    </view>
+    <template wx:if="{{!rows.length && (search || vacant)}}" is="empty" data="{{title: search ? '没有匹配的结果' : '暂无待分配范围'}}"/>
+    <template wx:elif="{{!rows.length}}" is="empty" data="{{title:tab === 'members' ? '暂无在册监理' : !summary.requiredCount ? '本项目待设置分工' : '暂未安排个人分工'}}"/>
+    <view wx:for="{{rows}}" wx:key="id" class="field-panel team-item" role="button" data-id="{{item.id}}"
+      bindtap="expand" hover-class="pressed" aria-expanded="{{expanded === item.id}}">
+      <view class="field-row">
+        <view class="field-title grow">{{item.title}}</view>
+        <block wx:if="{{tab === 'members'}}">
+          <text wx:if="{{item.chief}}" class="field-tag">项目统筹</text>
+          <text wx:elif="{{!item.leads.length && !item.assists.length}}" class="field-tag amber">待分工</text>
+          <text wx:elif="{{item.mine}}" class="field-tag">本人</text>
+        </block>
+        <block wx:else>
+          <text wx:if="{{item.mine}}" class="field-tag {{item.mine === '协作' ? 'green' : ''}}">{{item.mine}}</text>
+          <text wx:if="{{item.review}}" class="field-tag amber">待复核</text>
+        </block>
+        <view class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
+      </view>
+      <block wx:if="{{tab === 'members'}}">
+        <view class="field-sub">{{item.position}} · 主责 {{item.leads.length}} 项 · 协作 {{item.assists.length}} 项</view>
+        <view wx:if="{{expanded === item.id}}" class="team-detail">
+          <view wx:if="{{item.chief}}">统筹全项目</view>
+          <view wx:for="{{item.leads}}" wx:for-item="area" wx:key="*this">主责　{{area}}</view>
+          <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this">协作　{{area}}</view>
+          <view wx:if="{{!item.leads.length && !item.assists.length}}">暂无具体范围</view>
+        </view>
+      </block>
+      <block wx:else>
+        <view class="field-sub">主责　<text class="{{item.vacant ? 'team-amber' : ''}}">{{item.lead}}</text></view>
+        <view wx:if="{{item.helpers}}" class="field-sub">协作　{{item.helpers}}</view>
+        <view wx:if="{{expanded === item.id}}" class="team-detail">
+          <view wx:for="{{item.details}}" wx:for-item="person" wx:key="*this">{{person}}</view>
+          <view wx:if="{{!item.details.length}}">暂无安排</view>
+        </view>
+      </block>
+    </view>
+    <view wx:if="{{more}}" class="ly-link" role="button" bindtap="more">查看更多</view>
+    <view class="field-meta">名单随公司派驻同步。下拉可刷新团队分工。</view>
+  </block>
+</view>
+<ly-feedback id="feedback"/>

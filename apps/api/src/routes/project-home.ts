@@ -14,6 +14,7 @@ import '../session/session-types.ts';
 
 import { archiveViewer, receivedArchiveFiles } from '../data/archive-files.ts';
 import { rectificationCounts } from '../data/events.ts';
+import { readTeamSummary } from '../data/project-team.ts';
 import { contractorInbox, contractorReplyTasks } from '../data/rectifications.ts';
 import type { Db } from '../data/db.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
@@ -468,6 +469,8 @@ export function registerProjectHomeRoutes(
         const chief = home.chief;
         return {
           ...home,
+          teamSummary: member?.kind === 'staff'
+            ? await readTeamSummary(db, context.scope, home.project.status === 'closed') : undefined,
           rectificationCounts: context.permissions.includes('project.event.view')
             ? await rectificationCounts(db, context.scope) : undefined,
           receivedFiles: isExternal && context.memberId
@@ -533,6 +536,8 @@ export function registerProjectHomeRoutes(
       const superDanger = result.hazards.filter((item) => item.isSuperDanger);
       reply.type('application/json; charset=utf-8').send({
         project: result.project,
+        teamSummary: result.teamSummary,
+        teamMember: result.teamSummary ? request.access?.via === 'member' : undefined,
         rectifications: result.rectifications,
         receivedFiles: result.receivedFiles,
         rectificationCounts: result.rectificationCounts,

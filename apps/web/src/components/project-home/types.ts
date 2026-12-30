@@ -265,6 +265,8 @@ export interface RecordOverview {
 }
 
 export interface ProjectHomeData {
+  readonly teamSummary?: import("../project-team/team-api").TeamSummary
+  readonly teamMember?: boolean
   readonly rectificationCounts?: {
     readonly open: number
     readonly overdue: number

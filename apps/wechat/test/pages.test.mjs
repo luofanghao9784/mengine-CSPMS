@@ -59,6 +59,216 @@ function mini() {
 
 afterEach(() => vi.useRealTimers());
 
+describe('微信项目团队', () => {
+  const event = dataset => ({ currentTarget: { dataset } });
+  const summary = { memberCount: 3, requiredCount: 3, vacantCount: 1, reviewCount: 1 };
+  function scenario() {
+    const env = mini();
+    const { wx, state } = env;
+    const { projectId, tenantId } = state.project;
+    Object.assign(state.project, { via: 'member', position: 'chief_supervisor', role: 'chief', name: '测试-工程' });
+    Object.assign(state.access, { via: 'member', tenantId, projectId });
+    state.me.tenants = [{ tenantId, kind: 'staff', role: 'company_user' }];
+    state.me.projects = [state.project];
+    wx.navigateTo = vi.fn();
+    wx.stopPullDownRefresh = vi.fn();
+    const data = {
+      project: { id: projectId, name: state.project.name }, summary, meId: 'chief', canManage: false, snapshot: false,
+      members: [
+        { id: 'chief', name: '测试-甲', position: 'chief_supervisor' },
+        { id: 'inspector', name: '测试-同名', position: 'inspector' },
+        { id: 'prof', name: '测试-同名', position: 'prof_supervisor' },
+      ],
+      areas: [
+        { name: '测试-甲区', scopes: [
+          { id: 'civil', specialty: '土建', leadId: 'chief', assistantIds: ['prof'], needsReview: false },
+          { id: 'electric', specialty: '机电', leadId: null, assistantIds: ['chief'], needsReview: false },
+        ] },
+        { name: '测试-乙区', scopes: [
+          { id: 'water', specialty: '给排水', leadId: 'inspector', assistantIds: [], needsReview: true },
+        ] },
+      ],
+    };
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data }));
+    return { ...env, data };
+  }
+
+  it('首页接入真实概况摘要，进入当前项目团队，首页之外不提供切换入口', async () => {
+    vi.useFakeTimers();
+    const { page, wx, load, state, session } = scenario();
+    session.projectRequest = vi.fn(path => Promise.resolve(path === '/home' ? {
+      constructionProgress: { constructedDays: 1, totalDays: 10 }, profile: {}, investment: {}, weather: { today: null },
+      photos: [], teamSummary: summary,
+    } : { today: '2026-11-12', days: [] }));
+    load('lib/records').overview = vi.fn().mockResolvedValue({ items: [], byStatus: {} });
+    const dashboard = page('dashboard');
+    dashboard.onLoad();
+    await dashboard.onShow();
+    expect(dashboard.data.canViewTeam).toBe(true);
+    expect(dashboard.data.summary.team).toEqual(summary);
+    dashboard.go(event({ page: 'team' }));
+    expect(wx.navigateTo).toHaveBeenCalledExactlyOnceWith({ url: '/pages/team/team', fail: expect.any(Function) });
+    const app = JSON.parse(readFileSync(path.join(root, 'app.json'), 'utf8'));
+    expect(app.pages.filter((route) => route === 'pages/team/team')).toEqual(['pages/team/team']);
+    state.me.tenants[0].kind = 'external';
+    dashboard.go(event({ page: 'team' }));
+    expect(wx.navigateTo).toHaveBeenCalledTimes(1);
+    dashboard.onHide();
+    const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
+    expect(template).not.toContain('project-switch');
+    expect(template).not.toContain('data-page="account"');
+    expect(template).not.toContain('保存分工');
+    const home = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+    expect(home).toContain('wx:if="{{canViewTeam && summary && summary.team}}"');
+  });
+
+  it('默认看本人主责与协作，按区域、专业、姓名和岗位搜索，查成员详情，全程只发一次 GET', async () => {
+    const { page, wx, state } = scenario();
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    expect(team.data.tab).toBe('mine');
+    expect(team.data.me).toEqual({ chief: true, lead: 1, assist: 1 });
+    expect(team.data.rows.map(row => [row.id, row.mine, row.lead, row.helpers])).toEqual([
+      ['civil', '主责', '测试-甲', '测试-同名（2）'], ['electric', '协作', '待分配', '测试-甲'],
+    ]);
+    team.selectTab(event({ tab: 'all' }));
+    expect(team.data.total).toBe(3);
+    team.toggleVacant();
+    expect(team.data.rows.map(row => row.id)).toEqual(['electric']);
+    team.reset();
+    team.search({ detail: { value: '乙区' } });
+    expect(team.data.rows.map(row => [row.id, row.review])).toEqual([['water', true]]);
+    team.search({ detail: { value: '测试-同名（2）' } });
+    expect(team.data.rows.map(row => row.details)).toEqual([['主责　测试-甲 · 总监理工程师', '协作　测试-同名（2） · 专业监理工程师']]);
+    team.selectTab(event({ tab: 'members' }));
+    team.search({ detail: { value: '给排水' } });
+    expect(team.data.rows.map(row => row.title)).toEqual(['测试-同名（1）']);
+    team.search({ detail: { value: '专业监理工程师' } });
+    team.expand(event({ id: 'prof' }));
+    expect(team.data.expanded).toBe('prof');
+    expect(team.data.rows[0].assists).toEqual(['测试-甲区 · 土建']);
+    expect(wx.request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      method: 'GET', url: 'https://example.invalid/projects/test-a/team', data: {},
+    }));
+    expect(state.views.has('team')).toBe(false);
+    team.onHide();
+    expect(team.data.rows).toEqual([]);
+    expect(team.team).toBeNull();
+    team.onUnload();
+  });
+
+  it('未派驻管理员默认看全项目，返回后重取，结束快照不显示个人分工', async () => {
+    const { page, state, data, wx } = scenario();
+    state.me.tenants[0].role = 'company_admin';
+    state.access.via = 'company_admin';
+    data.meId = null;
+    data.snapshot = true;
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    team.selectTab(event({ tab: 'mine' }));
+    expect(team.data.tab).toBe('all');
+    expect(team.data.me).toBeNull();
+    expect(team.data.snapshot).toBe(true);
+    team.onHide();
+    data.areas = [];
+    data.summary = { ...summary, requiredCount: 0, reviewCount: 0, vacantCount: 0 };
+    await team.onShow();
+    expect(team.data.total).toBe(0);
+    expect(team.data.summary.requiredCount).toBe(0);
+    expect(wx.request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['外部联系人', '不同项目', '其他公司', '无首页权限'])('拒绝%s直接进入，未发送名单请求', async type => {
+    const { state, page, wx } = scenario();
+    if (type === '外部联系人') state.me.tenants[0].kind = 'external';
+    if (type === '不同项目') state.access.projectId = 'test-other';
+    if (type === '其他公司') state.access.tenantId = 'test-other';
+    if (type === '无首页权限') state.access.permissions = ['project.record.view'];
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    expect(wx.request).not.toHaveBeenCalled();
+    expect(team.data.rows).toEqual([]);
+    expect(wx.reLaunch).toHaveBeenCalledWith({ url: '/pages/index/index' });
+  });
+
+  it('点击刷新或下拉刷新时保留筛选，更新网页补位和释放后的责任范围', async () => {
+    const { page, data, wx } = scenario();
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    team.selectTab(event({ tab: 'all' }));
+    team.search({ detail: { value: '机电' } });
+    team.toggleVacant();
+    expect(team.data.rows.map(item => item.id)).toEqual(['electric']);
+    const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
+    const button = template.match(/<view [^>]*aria-label="刷新团队"[^>]*>/u)?.[0];
+    expect(button).toContain('role="button"');
+    expect(button).toContain('bindtap="retry"');
+    data.areas[0].scopes[1].leadId = 'prof';
+    data.summary = { ...summary, vacantCount: 0 };
+    await team.retry();
+    expect(team.data.tab).toBe('all');
+    expect(team.data.search).toBe('机电');
+    expect(team.data.vacant).toBe(true);
+    expect(team.data.rows).toEqual([]);
+    expect(team.data.summary.vacantCount).toBe(0);
+    data.areas[0].scopes[1].leadId = null;
+    data.summary = summary;
+    await team.onPullDownRefresh();
+    expect(team.data.rows.map(item => [item.id, item.lead, item.helpers])).toEqual([['electric', '待分配', '测试-甲']]);
+    expect(team.data.summary.vacantCount).toBe(1);
+    expect(wx.stopPullDownRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('刷新遇到断网或权限被收回时清掉姓名与首页缓存，禁止打开已失权内容', async () => {
+    const { page, wx, state } = scenario();
+    const team = page('team');
+    team.onLoad();
+    await team.onShow();
+    wx.request.mockImplementationOnce(req => req.fail({ errMsg: 'timeout' }));
+    await team.onPullDownRefresh();
+    expect(wx.stopPullDownRefresh).toHaveBeenCalledTimes(1);
+    expect(team.data.rows).toEqual([]);
+    expect(team.data.error).toBe('连接超时，请检查网络后重试');
+    await team.retry();
+    expect(team.data.rows).toHaveLength(2);
+    state.views.set('dashboard', { data: { summary: { team: summary } } });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 403, data: {} }));
+    await team.onPullDownRefresh();
+    expect(team.data.rows).toEqual([]);
+    expect(team.data.chief).toBe('');
+    expect(team.data.me).toBeNull();
+    expect(state.views.has('dashboard')).toBe(false);
+    expect(wx.reLaunch).toHaveBeenCalledWith({ url: '/pages/index/index' });
+  });
+
+  it('延迟返回的旧请求不能覆盖新分工，切换项目时清除旧数据', async () => {
+    const { page, wx, data, state } = scenario();
+    let first;
+    wx.request.mockImplementationOnce(req => { first = req; });
+    const team = page('team');
+    team.onLoad();
+    const waiting = team.onShow();
+    await team.retry();
+    first.success({ statusCode: 200, data: { ...data, areas: [] } });
+    await waiting;
+    expect(team.data.total).toBe(2);
+    let last;
+    wx.request.mockImplementationOnce(req => { last = req; });
+    const switching = team.retry();
+    state.project = { ...state.project, projectId: 'test-other' };
+    last.success({ statusCode: 200, data });
+    await switching;
+    expect(team.data.rows).toEqual([]);
+    expect(team.data.chief).toBe('');
+    expect(team.data.summary).toBeNull();
+    expect(team.team).toBeNull();
+  });
+});
+
 describe('微信页面', () => {
   it('所有注册页面都可加载且具备模板和配置', () => {
     const { page } = mini();

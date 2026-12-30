@@ -92,6 +92,7 @@ export const PROJECT_STAFF_POSITION_LABELS: Record<ProjectStaffPosition, string>
 }
 
 export type ProjectStaffMember = {
+  teamImpact?: { lead: number; assist: number }
   id: string
   tenantMemberId: string
   name: string

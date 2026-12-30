@@ -1,7 +1,7 @@
 const { state, projectRequest } = require('./session')
 const { formatNumber, formatMoney, formatPercent } = require('./catalog')
 
-function projectSummary({ constructionProgress, profile, investment, rectificationCounts, hazards }) {
+function projectSummary({ constructionProgress, profile, investment, rectificationCounts, hazards, teamSummary }) {
   const progress = [
     ['工期消耗', constructionProgress.ratio, 'blue'],
     ['形象进度', profile.physicalProgressRatio, 'green'],
@@ -32,7 +32,7 @@ function projectSummary({ constructionProgress, profile, investment, rectificati
       .map(item => ({ id: item.id, name: item.categoryName, part: item.part, major: item.isSuperDanger }))
     : []
   const elapsed = '已施工 ' + formatNumber(constructedDays) + ' 天'
-  return { progress, days, payments, events, activeHazards, elapsed,
+  return { progress, days, payments, events, activeHazards, elapsed, team: teamSummary || null,
     totalDays: totalDays == null ? '' : formatNumber(totalDays), progressText: '形象进度 ' + progress[1].value }
 }
 

@@ -70,6 +70,7 @@
   "src/routes/project-home.routes.integration.test.ts": 14,
   "src/routes/project-seals.integration.test.ts": 14,
   "src/routes/project-staff.routes.integration.test.ts": 17,
+  "src/routes/project-team.routes.integration.test.ts": 10,
   "src/routes/projects-supervision-fee-progress.routes.integration.test.ts": 7,
   "src/routes/projects.routes.integration.test.ts": 29,
   "src/routes/qualification-personnel.routes.integration.test.ts": 13,

@@ -3,6 +3,7 @@ const { state, bootstrap, guard, context, home, open, url, toast } = require('..
 const { display, readView, trackScroll } = require('../../lib/page-cache')
 const { showDock } = require('../../lib/nav-dock')
 const { loadProjectHome } = require('../../lib/project-home')
+const { canViewTeam } = require('../../lib/project-team')
 const { overview } = require('../../lib/records')
 const { listCell } = require('../records/list')
 const { approvalOverview } = require('../../lib/approvals')
@@ -57,6 +58,7 @@ Page({
         }
       }
       this.setData({
+        canViewTeam: canViewTeam(),
         canProgress: ctx.canCreate && state.access.permissions.includes('project.archive.upload'),
         visible: true, project: ctx.project, me: ctx.me, theme: ctx.theme, canCreate: ctx.canCreate,
         shortcuts: [
@@ -296,6 +298,10 @@ Page({
     const ctx = context()
     if (!ctx.canViewHome) return home()
     const { page, view, stage, id } = e.currentTarget.dataset
+    if (page === 'team') {
+      if (canViewTeam() && this.data.summary && this.data.summary.team) return open('team')
+      return
+    }
     if (page === 'record' && this.data.recent.some(row => row.id === id)) return open('record', { id })
     if (page === 'account') return open('account', { mode: 'projects' })
     if (page === 'approval' && ctx.canReview) {

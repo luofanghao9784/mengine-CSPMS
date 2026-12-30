@@ -1,0 +1,178 @@
+import { Button, Checkbox, Tag } from "@lanyun/ui"
+import { useState, type ReactNode } from "react"
+
+import { useFormDismiss } from "@/components/form-dialog/use-form-dismiss"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { OptionSelect } from "@/components/ui/select"
+import { positionLabels, rangeLabel, type Area, type Entry, type Person, type Team, type TeamChange } from "./team-api"
+
+interface EditorProps {
+  team: Team
+  close: () => void
+  save: (change: TeamChange) => void
+  busy: boolean
+  error: string
+  conflict: boolean
+  refresh: () => void
+}
+
+function EditorFrame({ close, busy, error, conflict, refresh, dirty, title, hint, children, actions }: EditorProps & {
+  dirty: boolean; title: string; hint: string; children: ReactNode; actions: ReactNode
+}) {
+  const { requestClose, discardDialog } = useFormDismiss({ open: true, busy, dirty: dirty && !conflict, onClose: close })
+  return (
+    <>
+      <Dialog open onOpenChange={(open) => { if (!open) requestClose() }}>
+        <DialogContent kind="form">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{hint}</DialogDescription>
+          </DialogHeader>
+          <div className="team-form">
+            <fieldset disabled={busy || conflict} className="team-fields">{children}</fieldset>
+            {error && <p role="alert" className="text-destructive">{error}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={requestClose}>取消</Button>
+            {conflict ? <Button variant="primary" onClick={refresh}>刷新团队</Button> : actions}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {discardDialog}
+    </>
+  )
+}
+
+const presets = ["土建", "机电", "安全", "道路", "桥梁", "给排水", "暖通", "电气", "装饰", "园林"]
+const normalize = (text: string) => text.normalize("NFKC").trim()
+const key = (text: string) => normalize(text).replace(/\s/gu, "").toLowerCase()
+const toggle = (values: string[], value: string) =>
+  values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
+
+export function AreaEditor({ area, ...props }: EditorProps & { area?: Area }) {
+  const { team, busy, save } = props
+  const original = area?.scopes.map((item) => item.specialty) ?? []
+  const [name, setName] = useState(area?.name ?? "")
+  const [specialties, setSpecialties] = useState(original)
+  const [custom, setCustom] = useState("")
+  const [added, setAdded] = useState<string[]>([])
+  const [warning, setWarning] = useState("")
+  const [confirm, setConfirm] = useState<"retire" | "reduce" | null>(null)
+  const options = [...new Set([...team.specialties, ...presets, ...added])]
+  const removed = area?.scopes.filter((item) => confirm === "retire" || !specialties.includes(item.specialty)) ?? []
+  const dirty = name !== (area?.name ?? "") || original.length !== specialties.length ||
+    original.some((item) => !specialties.includes(item)) || !!custom.trim() || added.length > 0
+  function addCustom() {
+    const value = normalize(custom)
+    if (!value || value.length > 24) return setWarning("请输入 1 至 24 个字的专业名称")
+    const matches = options.find((item) => key(item) === key(value))
+    if (!matches) setAdded([...added, value])
+    if (!specialties.includes(matches ?? value)) setSpecialties([...specialties, matches ?? value])
+    setWarning("")
+    setCustom("")
+  }
+  function submit() {
+    if (busy) return
+    if (area && confirm === "retire") return save({ action: "retire", areaId: area.id })
+    if (!normalize(name)) return setWarning("请填写区域名称")
+    if (custom.trim()) return setWarning("请先添加自定义专业或清空输入框")
+    if (!specialties.length || specialties.length > 32) return setWarning("每个区域请选择 1 至 32 个专业")
+    if (removed.length && !confirm) return setConfirm("reduce")
+    save({ action: "area", areaId: area?.id ?? null, name: normalize(name), specialties })
+  }
+  return (
+    <EditorFrame {...props} dirty={dirty} title={area ? "编辑区域" : "新增区域"}
+      hint="仅勾选需要安排主责的专业。同一专业可按分区或全项目安排。"
+      actions={confirm ? <>
+        <Button disabled={busy} onClick={() => setConfirm(null)}>返回编辑</Button>
+        <Button variant="danger" loading={busy} onClick={submit}>
+          {confirm === "retire" ? "确认停用" : "确认取消范围"}
+        </Button>
+      </> : <>
+        {area && <Button variant="danger-text" disabled={busy} onClick={() => setConfirm("retire")}>停用区域</Button>}
+        <Button variant="primary" loading={busy} onClick={submit}>保存区域</Button>
+      </>}>
+      {confirm ? (
+        <div className="team-fields">
+          <p>将结束「{area?.name}」以下 {removed.length} 个范围的当前分工。历史分工保留，重新启用需重新安排。</p>
+          {removed.map((item) => (
+            <div key={item.id}>
+              <strong>{item.specialty}</strong>　主责 {team.nameOf(item.leadId)}
+              {item.assistantIds.length > 0 && `，协作 ${item.assistantIds.map(team.nameOf).join("、")}`}
+            </div>
+          ))}
+        </div>
+      ) : <>
+        <div>
+          <label htmlFor="team-area">区域名称</label>
+          <div className="team-row mt-1">
+            <Input id="team-area" value={name} maxLength={40} placeholder="如 2 号楼、地下车库、K0+000 至 K1+200"
+              onChange={(event) => setName(event.target.value)} />
+            <Button variant="plain" onClick={() => setName("全项目")}>使用全项目</Button>
+          </div>
+        </div>
+        <fieldset>
+          <legend>适用专业</legend>
+          <div className="team-checks">{options.map((item) => (
+            <Checkbox key={item} label={item} checked={specialties.includes(item)}
+              onChange={() => { setSpecialties(toggle(specialties, item)); setWarning("") }} />
+          ))}</div>
+        </fieldset>
+        <div className="team-row">
+          <Input aria-label="自定义专业" placeholder="输入其他专业" maxLength={24} value={custom}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addCustom() }
+            }}
+            onChange={(event) => { setCustom(event.target.value); setWarning("") }} />
+          <Button variant="outline" onClick={addCustom}>添加专业</Button>
+        </div>
+        {warning && <p role="alert" className="text-destructive">{warning}</p>}
+      </>}
+    </EditorFrame>
+  )
+}
+
+export function AssignmentEditor({ entry, person, ...props }: EditorProps & { entry: Entry; person?: Person }) {
+  const { team, busy, save } = props
+  const [leadId, setLead] = useState(person?.id ?? entry.leadId)
+  const [assistants, setAssistants] = useState(() => entry.assistantIds.filter((id) => id !== leadId))
+  const changed = entry.leadId !== leadId
+  const dirty = changed || assistants.length !== entry.assistantIds.length ||
+    entry.assistantIds.some((id) => !assistants.includes(id))
+  const submit = () => save({ action: "assign", scopeId: entry.id, leadId, assistantIds: assistants })
+  return (
+    <EditorFrame {...props} title={rangeLabel(entry)} dirty={dirty} hint="仅限本项目在册监理。保存后立即生效，其他范围保持不变。"
+      actions={<Button variant="primary" disabled={!dirty && !entry.needsReview} loading={busy} onClick={submit}>
+        {changed && entry.leadId ? (leadId ? "确认更换主责" : "确认释放主责") : entry.needsReview ? "确认复核" : "保存分工"}
+      </Button>}>
+      {entry.needsReview && <p className="team-caution">人员岗位有变化，请确认当前分工是否仍然适用。</p>}
+      <div className="team-fields gap-1">
+        <label htmlFor="team-lead">主责人</label>
+        <OptionSelect id="team-lead" aria-label="主责人" className="w-full" value={leadId ?? "none"}
+          options={[{ value: "none", label: "暂不指定" }, ...team.people.map((member) => ({
+            value: member.id, label: `${member.label} · ${positionLabels[member.position]}`,
+          }))]}
+          onValueChange={(value) => {
+            setLead(value === "none" ? null : value)
+            setAssistants((values) => values.filter((id) => id !== value))
+          }} />
+      </div>
+      <fieldset>
+        <legend>协作人（可多选）</legend>
+        <div className="team-checks team-helpers">
+          {team.people.filter((member) => member.id !== leadId).map((member) => (
+            <Checkbox key={member.id} label={member.label} description={positionLabels[member.position]}
+              checked={assistants.includes(member.id)} onChange={() => setAssistants(toggle(assistants, member.id))} />
+          ))}
+          {team.people.length === 1 && leadId && <p className="team-muted">暂无其他在册人员</p>}
+        </div>
+      </fieldset>
+      <div className="team-change">
+        {changed && <p>主责变更　{team.nameOf(entry.leadId)} → <strong>{team.nameOf(leadId)}</strong></p>}
+        <p>协作　{assistants.map(team.nameOf).join("、") || "无"}</p>
+        {!leadId && <Tag tone="amber">未指定主责，仍计入待分配</Tag>}
+      </div>
+    </EditorFrame>
+  )
+}

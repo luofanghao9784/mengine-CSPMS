@@ -21,6 +21,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Users,
   type LucideIcon,
 } from "lucide-react"
 
@@ -675,6 +676,23 @@ export function ProjectHomePage({
   return (
     <Page bg="paper" width="full" layout="flow" scene="architecture">
       <div ref={pageBody} className="project-home">
+        {home.teamSummary && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border bg-card px-4 py-2 ly-body">
+            <span className="inline-flex items-center gap-2 font-medium"><Users size={16} />项目团队</span>
+            <span>在册监理 {home.teamSummary.memberCount} 人</span>
+            {home.teamSummary.requiredCount === 0 ? (
+              <span className="text-muted-foreground">待设置分工</span>
+            ) : (
+              <Button variant="plain" onClick={() => navigateTo(`/projects/${projectId}/team?filter=vacant`)}>
+                待分配 {home.teamSummary.vacantCount} 项
+              </Button>
+            )}
+            <div className="ml-auto flex items-center gap-2">
+              {home.teamMember && <Button variant="plain" onClick={() => navigateTo(`/projects/${projectId}/team?filter=mine`)}>我的分工</Button>}
+              <Button variant="secondary" onClick={() => navigateTo(`/projects/${projectId}/team`)}>查看团队</Button>
+            </div>
+          </div>
+        )}
         {hasTasks && (
           <Grid columns={columns} gap="md">
             <div className={columns === 3 ? "col-span-2 min-w-0" : "min-w-0"}>

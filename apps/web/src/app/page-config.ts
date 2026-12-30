@@ -88,6 +88,7 @@ export const COMPANY_PAGES: Record<string, WorkspacePageDef> = {
 
 export const PROJECT_PAGES: Record<string, WorkspacePageDef> = {
   home: { id: "project-home", title: "项目首页", requires: PERMISSION.projectHomeView },
+  team: { id: "project-team", title: "项目团队", requires: PERMISSION.projectHomeView },
   records: { id: "project-records", title: "每日记录", requires: PERMISSION.projectRecordView },
   approvals: { id: "project-approvals", title: "总监审批", requires: PERMISSION.projectApprovalView },
   hazards: { id: "project-hazards", title: "危大管理", requires: PERMISSION.projectHazardView },

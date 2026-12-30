@@ -79,6 +79,15 @@
       </view>
     </view>
   </view>
+  <view wx:if="{{canViewTeam && summary && summary.team}}" class="field-card" data-page="team"
+    role="button" aria-label="查看项目团队" bindtap="go" hover-class="pressed">
+    <image class="field-icon" src="/assets/{{theme}}/user.png" aria-hidden="true"/>
+    <view class="grow">
+      <view class="field-title">项目团队</view>
+      <view class="field-sub">在册监理 {{summary.team.memberCount}} 人 · {{summary.team.requiredCount ? '待分配 ' + summary.team.vacantCount + ' 项' : '待设置分工'}}</view>
+    </view>
+    <text class="field-more">查看团队</text><view class="ly-chev"/>
+  </view>
   <block wx:if="{{tasks.length}}">
     <view class="field-heading">我的待办<view wx:if="{{tasks.length > 4}}" class="field-more" role="button" bindtap="toggleTasks">{{expanded ? '收起' : '查看全部 〉'}}</view></view>
     <view class="field-panel field-stats tasks">

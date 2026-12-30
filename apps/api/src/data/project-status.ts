@@ -3,6 +3,7 @@ import type { TenantPermissionCode } from '@mengine/shared';
 import type { ProjectScope, TenantScope } from '../permissions/scope.ts';
 import type { Db } from './db.ts';
 import { ACTIVE_RETENTION_UNTIL, findProjectById } from './projects.ts';
+import { freezeProjectTeam } from './project-team.ts';
 import { lockTenantMemberForUpdate } from './tenant-members.ts';
 import type { ProjectRecord, ProjectStatus } from './types.ts';
 
@@ -165,6 +166,7 @@ export async function transitionProjectStatus(
       throw new ProjectStatusError(PROJECT_STATUS_ERROR_CODES.permissionDenied, `缺少权限点 ${required}`);
     }
 
+    if (input.toStatus === 'closed') await freezeProjectTeam(tx, scope, input.projectId);
     await tx.query(
       `UPDATE projects SET status = $3 WHERE tenant_id = $1 AND id = $2`,
       [scope.tenantId, input.projectId, input.toStatus],

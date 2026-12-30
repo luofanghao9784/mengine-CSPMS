@@ -1,0 +1,206 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
+
+import { ApiError } from "@/lib/api/errors"
+import { ProjectTeamPage } from "./project-team-page"
+import { type TeamData, type teamApi } from "./team-api"
+
+function example(): TeamData {
+  return {
+    canManage: true, version: "team-1", meId: "chief", snapshot: false,
+    project: { id: "demo-team", name: "测试-团队项目", status: "in_progress" },
+    members: [
+      { id: "chief", name: "测试-总监", position: "chief_supervisor" },
+      { id: "prof", name: "测试-专监", position: "prof_supervisor" },
+      { id: "one", name: "测试-同名", position: "inspector" },
+      { id: "two", name: "测试-同名", position: "inspector" },
+    ],
+    areas: [
+      { id: "a", name: "测试-甲区", scopes: [
+        { id: "civil", specialty: "土建", leadId: "chief", assistantIds: [], needsReview: false },
+        { id: "me", specialty: "机电", leadId: null, assistantIds: ["prof"], needsReview: false },
+      ] },
+      { id: "b", name: "测试-乙区", scopes: [
+        { id: "safety", specialty: "安全", leadId: "one", assistantIds: [], needsReview: true },
+      ] },
+    ],
+    summary: { memberCount: 4, vacantCount: 1, requiredCount: 3, reviewCount: 1 },
+  }
+}
+
+const ok = (data: TeamData) => ({ ok: true as const, data })
+const fail = (status: number, message: string) => ({
+  ok: false as const, error: new ApiError(message, { code: "DEMO_ERROR", status, requestId: "demo" }),
+})
+
+async function setup(team = example()) {
+  const user = userEvent.setup()
+  const api = {
+    read: vi.fn<typeof teamApi.read>().mockResolvedValue(ok(team)),
+    change: vi.fn<typeof teamApi.change>().mockResolvedValue(ok(team)),
+  }
+  render(<ProjectTeamPage projectId="demo-team" api={api} />)
+  await screen.findByRole("tab", { name: "责任分工" })
+  return { user, api }
+}
+const button = (name: string | RegExp) => screen.getByRole("button", { name })
+const tab = () => screen.getByRole("tab", { name: "监理成员" })
+const edit = () => screen.getByRole("dialog")
+
+describe("项目团队", () => {
+  it("空项目可直接查看公司派驻名单，从全项目起步并增加专业", async () => {
+    const empty = example()
+    empty.areas = []
+    empty.summary = { ...empty.summary, requiredCount: 0, vacantCount: 0, reviewCount: 0 }
+    const { api, user } = await setup(empty)
+    expect(screen.getByText("待设置分工")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "用人需求" })).toBeNull()
+    await user.click(tab())
+    expect(button("查看成员 测试-同名（2）")).toHaveTextContent("待分工")
+    await user.click(screen.getByRole("tab", { name: "责任分工" }))
+    await user.click(button("新增区域"))
+    await user.click(button("使用全项目"))
+    await user.click(screen.getByRole("checkbox", { name: "道路" }))
+    await user.type(screen.getByRole("textbox", { name: "自定义专业" }), "隧道")
+    await user.click(button("添加专业"))
+    await user.click(button("保存区域"))
+    expect(api.change).toHaveBeenCalledWith("demo-team", "team-1", {
+      action: "area", name: "全项目", areaId: null, specialties: ["道路", "隧道"],
+    })
+  })
+
+  it("只操作启用的专业，筛选本人、待分配、复核，主责和多名协作人不能重复", async () => {
+    const { user, api } = await setup()
+    expect(screen.getAllByText("不涉及")).toHaveLength(3)
+    await user.click(button("与我有关"))
+    expect(button("测试-甲区 土建 测试-总监")).toBeEnabled()
+    expect(button("测试-甲区 机电 待分配 协作 测试-专监")).toBeDisabled()
+    await user.click(button(/^待复核/))
+    await user.click(button("测试-乙区 安全 测试-同名（1） 待复核"))
+    expect(button("确认复核")).toBeEnabled()
+    await user.click(button("取消"))
+    await user.click(button(/^待分配/))
+    await user.click(button("测试-甲区 机电 待分配 协作 测试-专监"))
+    await user.click(screen.getByRole("combobox", { name: "主责人" }))
+    await user.click(await screen.findByRole("option", { name: "测试-专监 · 专业监理工程师" }))
+    expect(screen.queryByRole("checkbox", { name: /测试-专监/ })).toBeNull()
+    await user.click(screen.getByRole("checkbox", { name: /测试-同名（1）/ }))
+    await user.click(screen.getByRole("checkbox", { name: /测试-同名（2）/ }))
+    const next = example()
+    next.summary.vacantCount = 0
+    Object.assign(next.areas[0]!.scopes[1]!, { leadId: "prof", assistantIds: ["one", "two"] })
+    api.change.mockResolvedValueOnce(ok(next))
+    await user.click(button("保存分工"))
+    expect(api.change).toHaveBeenCalledWith("demo-team", "team-1", {
+      action: "assign", scopeId: "me", leadId: "prof", assistantIds: ["one", "two"],
+    })
+    expect(await screen.findByRole("button", { name: "查看全部" })).toBeVisible()
+    await user.click(button("查看全部"))
+    expect(button("测试-甲区 机电 测试-专监 协作 测试-同名（1）、测试-同名（2）")).toBeVisible()
+  })
+
+  it("按范围和岗位检索，从成员详情指定一项待分配主责，保留其余协作人", async () => {
+    const { user, api } = await setup()
+    await user.click(tab())
+    const search = screen.getByRole("searchbox", { name: "搜索监理成员" })
+    await user.type(search, "乙区")
+    expect(screen.getAllByRole("button", { name: /^查看成员/ })).toHaveLength(1)
+    expect(button("查看成员 测试-同名（1）")).toHaveTextContent("测试-乙区 · 安全")
+    await user.clear(search)
+    await user.type(search, "机电")
+    expect(button("查看成员 测试-专监")).toHaveTextContent("测试-甲区 · 机电")
+    await user.clear(search)
+    await user.click(screen.getByRole("combobox", { name: "按正式岗位筛选" }))
+    await user.click(await screen.findByRole("option", { name: "监理员" }))
+    expect(screen.getAllByRole("button", { name: /^查看成员/ })).toHaveLength(2)
+    await user.click(button("查看成员 测试-同名（2）"))
+    await user.click(button("安排分工"))
+    expect(screen.getByRole("combobox", { name: "主责人" })).toHaveTextContent("测试-同名（2）")
+    await user.click(button("保存分工"))
+    expect(api.change).toHaveBeenCalledWith("demo-team", "team-1", {
+      action: "assign", scopeId: "me", leadId: "two", assistantIds: ["prof"],
+    })
+  })
+
+  it("取消专业和停用区域均须核对影响，取消确认不结束原分工", async () => {
+    const { user, api } = await setup()
+    await user.click(button("编辑区域 测试-甲区"))
+    await user.click(screen.getByRole("checkbox", { name: "土建" }))
+    await user.click(button("保存区域"))
+    expect(within(edit()).getByText(/主责 测试-总监/)).toBeVisible()
+    expect(button("确认取消范围")).toBeEnabled()
+    expect(api.change).not.toHaveBeenCalled()
+    await user.click(button("返回编辑"))
+    await user.click(button("停用区域"))
+    expect(within(edit()).getByText(/以下 2 个范围/)).toBeVisible()
+    await user.click(button("确认停用"))
+    expect(api.change).toHaveBeenCalledWith("demo-team", "team-1", { action: "retire", areaId: "a" })
+  })
+
+  it("只读用户能查人查范围，看不到新增、改派、用人需求等操作", async () => {
+    const { user, api } = await setup({ ...example(), canManage: false, meId: null })
+    for (const name of ["新增区域", "用人需求", "与我有关", "编辑区域 测试-甲区"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull()
+    }
+    await user.click(button("测试-甲区 机电 待分配 协作 测试-专监"))
+    expect(within(edit()).getByText("主责待分配")).toBeVisible()
+    expect(screen.queryByRole("combobox", { name: "主责人" })).toBeNull()
+    await user.click(button("协作 测试-专监 专业监理工程师"))
+    expect(within(edit()).getByText("协作范围 · 1 项")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "安排分工" })).toBeNull()
+    expect(api.change).not.toHaveBeenCalled()
+  })
+
+  it("复制摘要只带未分配范围、手动填报人数和补充内容，剪贴板失败时保留全文", async () => {
+    const { user, api } = await setup()
+    const copy = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("测试-拒绝")).mockResolvedValue(undefined)
+    await user.click(button("用人需求"))
+    await user.type(screen.getByRole("textbox", { name: "所需岗位" }), "测试-专监")
+    const count = screen.getByRole("textbox", { name: "所需人数" })
+    expect(count).toHaveValue("")
+    await user.type(count, "2")
+    await user.type(screen.getByRole("textbox", { name: "到岗时间" }), "下周一")
+    await user.click(button("生成摘要"))
+    const field = screen.getByRole("textbox", { name: "需求摘要" })
+    const text = "测试-团队项目 · 用人需求\n现有 1 项分工待指定主责\n1. 测试-甲区 · 机电（缺主责）\n申请增派 测试-专监 2 人，期望 下周一 到岗。"
+    expect(field).toHaveValue(text)
+    fireEvent.change(field, { target: { value: text + "\n测试-补充" } })
+    await user.click(button("复制摘要"))
+    expect(await screen.findByText("自动复制失败，请选中摘要手动复制")).toBeVisible()
+    expect(field).toHaveValue(text + "\n测试-补充")
+    await user.click(button("复制摘要"))
+    expect(copy).toHaveBeenLastCalledWith(text + "\n测试-补充")
+    expect(await screen.findByText("摘要已复制")).toBeVisible()
+    expect(api.change).not.toHaveBeenCalled()
+    copy.mockRestore()
+  })
+
+  it("过期提交停止重试，刷新后按服务端结果重建候选和权限", async () => {
+    const { user, api } = await setup()
+    api.change.mockResolvedValueOnce(fail(409, "人员已调动"))
+    await user.click(button("测试-乙区 安全 测试-同名（1） 待复核"))
+    await user.click(button("确认复核"))
+    expect(await screen.findByRole("alert")).toHaveTextContent("人员已调动")
+    expect(screen.queryByRole("button", { name: "确认复核" })).toBeNull()
+    api.read.mockResolvedValueOnce(ok({ ...example(), meId: null, canManage: false }))
+    await user.click(button("刷新团队"))
+    expect(await screen.findByText("仅查看")).toBeVisible()
+    expect(screen.queryByRole("button", { name: "新增区域" })).toBeNull()
+    expect(api.change).toHaveBeenCalledTimes(1)
+  })
+
+  it("服务器撤销权限后清空旧名单和弹窗，不展示旧项目的延迟响应", async () => {
+    const { user, api } = await setup()
+    api.change.mockResolvedValueOnce(fail(403, "测试-已失权"))
+    await user.click(button("测试-乙区 安全 测试-同名（1） 待复核"))
+    await user.click(button("确认复核"))
+    expect(await screen.findByRole("alert")).toHaveTextContent("测试-已失权")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(screen.queryByText("测试-总监")).toBeNull()
+    api.read.mockResolvedValueOnce(ok({ ...example(), project: { id: "other", name: "测试-其他项目", status: "closing" } }))
+    await user.click(button("重新加载"))
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("团队信息不完整，请重新加载"))
+    expect(screen.queryByRole("table")).toBeNull()
+  })
+})

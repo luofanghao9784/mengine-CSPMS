@@ -54,6 +54,7 @@ import { registerProjectHomeRoutes } from './routes/project-home.ts';
 import { registerProjectSealRoutes } from './routes/project-seals.ts';
 import { registerProjectRoutes } from './routes/projects.ts';
 import { registerProjectStaffRoutes } from './routes/project-staff.ts';
+import { registerProjectTeamRoutes } from './routes/project-team.ts';
 import { registerQualificationPersonnelRoutes } from './routes/qualification-personnel.ts';
 import { registerRecordAttachmentRoutes } from './routes/record-attachments.ts';
 import { registerSearchRoutes } from './routes/search.ts';
@@ -322,6 +323,7 @@ export function buildApp(options: BuildAppOptions): AppHandle {
   registerProjectRoutes(app, { db: appDb, logger });
   registerProjectSealRoutes(app, { db: appDb, logger, env: options.env });
   registerProjectStaffRoutes(app, { db: appDb, logger });
+  registerProjectTeamRoutes(app, { db: appDb, logger });
   registerProjectHomeRoutes(app, { db: appDb, logger });
   registerPartyRoutes(app, { db: appDb, logger, env: options.env });
   registerPartyAccountRoutes(app, { db: appDb, logger, env: options.env });
