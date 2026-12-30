@@ -4,78 +4,118 @@
   <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:'团队加载失败',detail:error,action:'retry'}}"/>
   <block wx:if="{{canManage && editor}}"><include src="./manage.wxml"/></block>
   <block wx:elif="{{summary}}">
-    <view class="field-row">
-      <view class="field-title grow">{{project}}</view>
+    <view class="field-row team-project">
+      <image class="team-building" src="/assets/{{theme}}/building.png" aria-hidden="true"/>
+      <view class="grow team-name">{{project}}</view>
       <text wx:if="{{snapshot}}" class="field-tag">结束时快照</text>
-      <view class="field-more team-refresh" role="button" aria-label="刷新团队" hover-class="pressed" bindtap="retry">刷新</view>
     </view>
-    <view class="ly-seg team-tabs" role="tablist">
-      <view wx:if="{{me}}" class="ly-option {{tab === 'mine' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'mine'}}" data-tab="mine" bindtap="selectTab">我的</view>
-      <view class="ly-option {{tab === 'all' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'all'}}" data-tab="all" bindtap="selectTab">分工</view>
-      <view class="ly-option {{tab === 'members' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'members'}}" data-tab="members" bindtap="selectTab">成员</view>
-      <view class="ly-option {{tab === 'areas' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'areas'}}" data-tab="areas" bindtap="selectTab">区域</view>
-      <view class="ly-option {{tab === 'specialties' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'specialties'}}" data-tab="specialties" bindtap="selectTab">专业</view>
+    <view class="ly-seg team-tabs" role="tablist" aria-label="项目团队栏目">
+      <view class="ly-option {{tab === 'all' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'all'}}" data-tab="all" bindtap="selectTab">责任分工</view>
+      <view class="ly-option {{tab === 'members' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'members'}}" data-tab="members" bindtap="selectTab">监理成员</view>
+      <view class="ly-option {{tab === 'catalog' ? 'selected' : ''}}" role="tab" aria-selected="{{tab === 'catalog'}}" data-tab="catalog" bindtap="selectTab">区域与专业</view>
     </view>
     <view class="ly-search">
       <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
-      <input value="{{search}}" placeholder="{{tab === 'areas' || tab === 'specialties' ? '搜区域或专业' : '搜区域、专业、姓名或岗位'}}" maxlength="60" bindinput="search" confirm-type="search" aria-label="搜索项目团队"/>
+      <input value="{{search}}" placeholder="{{tab === 'catalog' ? '搜区域或专业' : tab === 'members' ? '搜姓名、岗位、区域或专业' : '搜区域、专业、姓名或岗位'}}"
+        maxlength="60" bindinput="search" confirm-type="search" aria-label="搜索项目团队"/>
       <view wx:if="{{search}}" class="ly-link" role="button" hover-class="pressed" bindtap="reset">清除</view>
     </view>
-    <view class="field-heading">
-      <text wx:if="{{tab === 'mine'}}">主责 {{me.lead}} 项　协作 {{me.assist}} 项</text>
-      <text wx:elif="{{tab === 'members'}}">监理成员 {{total}} 人</text>
-      <text wx:elif="{{tab === 'areas'}}">区域 {{total}} 个</text>
-      <text wx:elif="{{tab === 'specialties'}}">专业 {{total}} 个</text>
-      <text wx:else>责任范围 {{total}} 项</text>
-      <view wx:if="{{tab === 'all'}}" class="field-chip {{vacant ? 'active' : ''}}" role="button" aria-pressed="{{vacant}}" bindtap="toggleVacant">待分配 {{summary.vacantCount}}</view>
-      <view wx:if="{{canManage && (tab === 'areas' || tab === 'specialties' || tab === 'members')}}" class="ly-link" role="button" bindtap="openEdit">
-        {{tab === 'areas' ? '新增区域' : tab === 'specialties' ? '新增专业' : '添加监理'}}
-      </view>
-    </view>
-    <template wx:if="{{!rows.length && (search || vacant)}}" is="empty" data="{{title: search ? '没有匹配的结果' : '暂无待分配范围'}}"/>
-    <template wx:elif="{{!rows.length && (tab === 'areas' || tab === 'specialties')}}" is="empty" data="{{title:tab === 'areas' ? '暂无区域' : '暂无专业'}}"/>
-    <template wx:elif="{{!rows.length}}" is="empty" data="{{title:tab === 'members' ? '暂无在册监理' : !summary.requiredCount ? '本项目待设置分工' : '暂未安排个人分工'}}"/>
-    <view wx:for="{{rows}}" wx:key="id" class="field-panel team-item" role="{{item.expandable ? 'button' : ''}}" data-id="{{item.id}}"
-      bindtap="expand" hover-class="{{item.expandable ? 'pressed' : 'none'}}" aria-expanded="{{item.expandable && expanded === item.id}}">
-      <view class="field-row">
-        <view class="field-title grow">{{item.title}}</view>
-        <block wx:if="{{tab === 'members'}}">
-          <text wx:if="{{item.chief}}" class="field-tag">项目统筹</text>
-          <text wx:elif="{{!item.leads.length && !item.assists.length}}" class="field-tag amber">待分工</text>
-          <text wx:elif="{{item.mine}}" class="field-tag">本人</text>
-        </block>
-        <block wx:else>
-          <text wx:if="{{item.mine}}" class="field-tag {{item.mine === '协作' ? 'green' : ''}}">{{tab === 'mine' ? '' : '我'}}{{item.mine}}</text>
-          <text wx:if="{{item.review}}" class="field-tag amber">待复核</text>
-        </block>
-        <view wx:if="{{canManage && !item.chief}}" class="ly-link team-edit" role="button" data-id="{{item.id}}" catchtap="openEdit">{{tab === 'mine' || tab === 'all' ? '分工' : '编辑'}}</view>
-        <view wx:if="{{item.expandable}}" class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
-      </view>
-      <block wx:if="{{tab === 'members'}}">
-        <view class="field-sub">{{item.position}}<text wx:if="{{item.leads.length}}">　主责 {{item.leads.length}} 项</text><text wx:if="{{item.assists.length}}">　协作 {{item.assists.length}} 项</text></view>
-        <view wx:if="{{expanded === item.id}}" class="team-detail">
-          <view wx:for="{{item.leads}}" wx:for-item="area" wx:key="*this">主责　{{area}}</view>
-          <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this">协作　{{area}}</view>
+    <block wx:if="{{tab === 'catalog'}}">
+      <view wx:for="{{sections}}" wx:key="kind" wx:for-item="section" class="field-panel team-list">
+        <view class="team-head">
+          <text>{{section.label}}</text><text class="team-count grow">{{section.total}}</text>
+          <view wx:if="{{canManage}}" class="ly-link team-edit" role="button" data-kind="{{section.kind}}" bindtap="openEdit">＋ 新增{{section.label}}</view>
         </view>
-      </block>
-      <view wx:elif="{{tab === 'areas' || tab === 'specialties'}}" class="team-links">
-        <text wx:for="{{item.links}}" wx:for-item="link" wx:key="*this">{{link}}</text>
-        <view wx:if="{{!item.links.length}}" class="field-sub">未关联</view>
+        <view wx:if="{{!section.items.length}}" class="team-empty field-sub">{{search ? '没有匹配的' : '暂无'}}{{section.label}}</view>
+        <view wx:for="{{section.items}}" wx:key="id" class="team-line field-row">
+          <view class="grow">
+            <view class="field-title">{{item.title}}</view>
+            <view wx:if="{{item.links.length}}" class="team-links">
+              <text wx:for="{{item.links}}" wx:for-item="link" wx:key="*this" class="team-link">{{link}}</text>
+            </view>
+            <view wx:else class="field-sub">未关联</view>
+          </view>
+          <view wx:if="{{canManage}}" class="ly-link team-edit" role="button" aria-label="编辑{{section.label}} {{item.title}}"
+            data-kind="{{section.kind}}" data-id="{{item.id}}" bindtap="openEdit">编辑</view>
+        </view>
+        <view wx:if="{{section.more}}" class="ly-link team-more" role="button" data-kind="{{section.kind}}" bindtap="moreCatalog">查看更多{{section.label}}</view>
       </view>
-      <block wx:else>
-        <view wx:if="{{item.vacant}}" class="field-sub team-amber">主责待分配</view>
-        <block wx:if="{{expanded !== item.id}}">
-          <view wx:if="{{!item.vacant && (tab !== 'mine' || item.mine !== '主责')}}" class="field-sub">主责　<text class="team-lead">{{item.lead}}</text></view>
-          <view wx:if="{{tab === 'mine' ? item.peers : item.helpers}}" class="field-sub">协作　{{tab === 'mine' ? item.peerSummary : item.helperSummary}}</view>
-        </block>
-        <view wx:if="{{expanded === item.id}}" class="team-detail">
-          <view wx:for="{{item.details}}" wx:for-item="person" wx:key="id" class="field-row team-person">
-            <text class="field-tag {{person.role === '协作' ? 'green' : ''}}">{{person.role}}</text>
-            <view class="grow">{{person.title}}<view class="team-secondary">{{person.position}}</view></view>
+    </block>
+    <block wx:elif="{{tab === 'members'}}">
+      <view class="field-panel team-list">
+        <view class="team-head">
+          <text class="grow">监理成员 {{total}} 人</text>
+          <view wx:if="{{canManage}}" class="ly-link team-edit" role="button" bindtap="openEdit">＋ 添加监理</view>
+        </view>
+        <view wx:if="{{!rows.length}}" class="team-empty field-sub">{{search ? '没有匹配的成员' : '暂无在册监理'}}</view>
+        <view wx:for="{{rows}}" wx:key="id" class="team-line">
+          <view class="field-row">
+            <view class="grow field-row" role="{{item.expandable ? 'button' : ''}}" data-id="{{item.id}}" bindtap="expand"
+              hover-class="{{item.expandable ? 'pressed' : 'none'}}" aria-expanded="{{item.expandable && expanded === item.id}}">
+              <view class="grow">
+                <view class="field-row">
+                  <view class="field-title">{{item.title}}</view>
+                  <text wx:if="{{item.mine}}" class="field-tag">本人</text>
+                  <text wx:elif="{{!item.chief && !item.expandable}}" class="field-tag amber">待分工</text>
+                </view>
+                <view class="field-sub">{{item.position}}</view>
+                <view wx:if="{{item.expandable && expanded !== item.id}}" class="field-sub">
+                  <text wx:if="{{item.leads.length}}">主责 {{item.leads.length}} 项　</text><text wx:if="{{item.assists.length}}">协作 {{item.assists.length}} 项</text>
+                </view>
+              </view>
+              <view wx:if="{{item.expandable}}" class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
+            </view>
+            <view wx:if="{{canManage && !item.chief}}" class="ly-link team-edit" role="button" data-id="{{item.id}}" aria-label="编辑 {{item.title}}" bindtap="openEdit">编辑</view>
+          </view>
+          <view wx:if="{{expanded === item.id}}" class="team-detail">
+            <view wx:for="{{item.leads}}" wx:for-item="area" wx:key="*this" class="field-row team-person"><text class="field-tag">主责</text>{{area}}</view>
+            <view wx:for="{{item.assists}}" wx:for-item="area" wx:key="*this" class="field-row team-person"><text class="field-tag green">协作</text>{{area}}</view>
           </view>
         </view>
-      </block>
-    </view>
+      </view>
+    </block>
+    <block wx:else>
+      <view wx:if="{{summary.requiredCount}}" class="team-filters" role="group" aria-label="筛选责任">
+        <view class="team-filter {{filter === 'all' ? 'active' : ''}}" role="button" aria-pressed="{{filter === 'all'}}" data-filter="all" bindtap="selectFilter">全部</view>
+        <view wx:if="{{me}}" class="team-filter {{filter === 'mine' ? 'active' : ''}}" role="button" aria-pressed="{{filter === 'mine'}}" data-filter="mine" bindtap="selectFilter">与我有关</view>
+        <view class="team-filter {{filter === 'vacant' ? 'active' : ''}}" role="button" aria-pressed="{{filter === 'vacant'}}" data-filter="vacant" bindtap="selectFilter">待分配 {{summary.vacantCount}}</view>
+        <view wx:if="{{summary.reviewCount}}" class="team-filter {{filter === 'review' ? 'active' : ''}}" role="button" aria-pressed="{{filter === 'review'}}" data-filter="review" bindtap="selectFilter">待复核 {{summary.reviewCount}}</view>
+      </view>
+      <view wx:if="{{filter === 'mine' && me && !search && rows.length}}" class="field-sub">主责 {{me.lead}} 项　协作 {{me.assist}} 项</view>
+      <template wx:if="{{!rows.length}}" is="empty" data="{{title:search ? '没有匹配的分工' : !summary.requiredCount ? '待设置分工' : filter === 'mine' ? '暂无个人分工' : filter === 'review' ? '暂无待复核分工' : '已全部分配'}}"/>
+      <view wx:if="{{!summary.requiredCount && canManage}}" class="ly-link" role="button" data-tab="catalog" bindtap="selectTab" aria-label="设置区域与专业">设置区域与专业</view>
+      <view wx:if="{{rows.length}}" class="field-panel team-list">
+        <block wx:for="{{rows}}" wx:key="id">
+          <view wx:if="{{item.start}}" class="team-area">{{item.area}}</view>
+          <view class="team-line">
+            <view class="field-row">
+              <view class="field-row grow" role="{{item.expandable ? 'button' : ''}}" data-id="{{item.id}}" bindtap="expand"
+                hover-class="{{item.expandable ? 'pressed' : 'none'}}" aria-expanded="{{item.expandable && expanded === item.id}}">
+                <view class="team-specialty">
+                  <view>{{item.specialty}}</view>
+                  <text wx:if="{{item.review}}" class="field-tag amber">待复核</text>
+                </view>
+                <view class="grow">
+                  <view wx:if="{{item.vacant}}" class="team-amber">待分配</view>
+                  <view wx:elif="{{filter === 'mine' && item.mine === '主责'}}" class="team-lead">我主责</view>
+                  <view wx:else class="team-lead">{{item.lead}}</view>
+                  <view wx:if="{{filter === 'mine' && item.mine === '协作'}}" class="field-sub">我协作<text wx:if="{{item.peers}}">　另有 {{item.peerSummary}}</text></view>
+                  <view wx:elif="{{item.helpers}}" class="field-sub">协作　{{item.helperSummary}}</view>
+                </view>
+                <view wx:if="{{item.expandable}}" class="ly-chev {{expanded === item.id ? 'team-open' : ''}}"/>
+              </view>
+              <view wx:if="{{canManage}}" class="ly-link team-edit" role="button" data-id="{{item.id}}" bindtap="openEdit" aria-label="分工 {{item.title}}">{{item.vacant ? '分配' : '调整'}}</view>
+            </view>
+            <view wx:if="{{expanded === item.id}}" class="team-detail">
+              <view wx:for="{{item.details}}" wx:for-item="person" wx:key="id" class="field-row team-person">
+                <text class="field-tag {{person.role === '协作' ? 'green' : ''}}">{{person.role}}</text>
+                <view class="grow">{{person.title}}<view class="team-secondary">{{person.position}}</view></view>
+              </view>
+            </view>
+          </view>
+        </block>
+      </view>
+    </block>
     <view wx:if="{{more}}" class="ly-link" role="button" bindtap="more">查看更多</view>
   </block>
 </view>

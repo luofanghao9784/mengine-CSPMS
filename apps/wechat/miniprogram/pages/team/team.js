@@ -4,14 +4,17 @@ const { canViewTeam, teamView, results } = require('../../lib/project-team')
 
 const management = require('./manage')
 const pageSize = 24
+const catalogSize = 4
+const catalogSections = [{ kind: 'areas', label: '区域' }, { kind: 'specialties', label: '专业' }]
 const empty = {
+  sections: [],
   rows: [], total: 0, expanded: '', summary: null, chief: '', me: null, snapshot: false,
   project: '', more: false, error: '', canManage: false, editor: null, saving: false, issue: '',
 }
 
 Page({
   ...management,
-  data: { ...empty, tab: 'mine', loading: true, search: '', vacant: false },
+  data: { ...empty, tab: 'all', filter: 'all', loading: true, search: '', theme: 'light' },
   onLoad() {
     this.project = state.project
     this.session = state.session
@@ -75,7 +78,9 @@ Page({
       snapshot: data.snapshot, loading: false, saving: false, editor: null, issue: '',
       canManage: !!(data.canManage && data.version && !data.snapshot && me && me.chief),
     })
-    this.display({ ...patch, tab: !me && this.data.tab === 'mine' ? 'all' : this.data.tab })
+    const filter = this.data.filter
+    const unavailable = !data.summary.requiredCount || (filter === 'mine' && !me) || (filter === 'review' && !data.summary.reviewCount)
+    this.display({ ...patch, filter: unavailable ? 'all' : filter })
   },
   display(patch, size = pageSize) {
     if (!this.team || this.hidden) return
@@ -83,19 +88,43 @@ Page({
       this.clearTeam()
       return home()
     }
-    const { tab, search, vacant } = { ...this.data, ...patch }
-    const all = results(this.team, tab, search, vacant)
-    this.setData({ ...patch, rows: all.slice(0, size), total: all.length, more: all.length > size, expanded: '' })
+    const { tab, search, filter } = { ...this.data, ...patch }
+    const rows = tab === 'catalog' ? [] : results(this.team, tab, search, filter)
+    const visible = rows.slice(0, size).map((row, index) => tab === 'all'
+      ? { ...row, start: !index || row.area !== rows[index - 1].area } : row)
+    const sections = tab === 'catalog' ? catalogSections.map(section => {
+      const items = results(this.team, section.kind, search)
+      return { ...section, items: items.slice(0, catalogSize), total: items.length, more: items.length > catalogSize }
+    }) : []
+    this.setData({ ...patch, sections, rows: visible, total: rows.length, more: rows.length > size, expanded: '' })
   },
   selectTab(event) {
     const { tab } = event.currentTarget.dataset
-    if (!['mine', 'all', 'members', 'areas', 'specialties'].includes(tab) || (tab === 'mine' && !this.data.me)) return
-    this.display({ tab, search: '', vacant: false })
+    if (!['all', 'members', 'catalog'].includes(tab)) return
+    this.display({ tab, search: '', filter: 'all' })
+  },
+  selectFilter(event) {
+    const { filter } = event.currentTarget.dataset
+    if (this.data.tab !== 'all' || !this.team || !['all', 'mine', 'vacant', 'review'].includes(filter)) return
+    if ((filter === 'mine' && !this.data.me) || (filter === 'review' && !this.data.summary.reviewCount)) return
+    this.display({ filter })
   },
   search(event) { this.display({ search: event.detail.value }) },
-  reset() { this.display({ search: '', vacant: false }) },
-  toggleVacant() {
-    if (this.data.tab === 'all') this.display({ vacant: !this.data.vacant })
+  reset() { this.display({ search: '' }) },
+  moreCatalog(event) {
+    if (!this.team || this.hidden || this.data.tab !== 'catalog') return
+    if (!this.valid()) {
+      this.clearTeam()
+      return home()
+    }
+    const { kind } = event.currentTarget.dataset
+    const sections = this.data.sections.map(section => {
+      if (section.kind !== kind || !section.more) return section
+      const limit = section.items.length + pageSize
+      const items = results(this.team, kind, this.data.search).slice(0, limit)
+      return { ...section, items, more: section.total > limit }
+    })
+    this.setData({ sections })
   },
   expand(event) {
     if (!this.valid()) {

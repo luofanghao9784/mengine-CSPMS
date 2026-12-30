@@ -109,13 +109,99 @@ describe('微信项目团队', () => {
     return { ...env, team };
   }
 
+  it('只保留三个栏目，分工按本人、空缺、复核互斥筛选，保留搜索并重算分组', async () => {
+    const { team, data } = await manager();
+    const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
+    expect([...template.matchAll(/role="tab"[^>]*data-tab="([^"]+)"[^>]*>([^<]+)</gu)].map(match => match.slice(1))).toEqual([
+      ['all', '责任分工'], ['members', '监理成员'], ['catalog', '区域与专业'],
+    ]);
+    expect(template).toContain('wx:if="{{me}}"');
+    expect(template).toContain('wx:if="{{summary.reviewCount}}"');
+    team.selectFilter(event({ filter: 'mine' }));
+    team.expand(event({ id: 'civil' }));
+    team.selectFilter(event({ filter: 'review' }));
+    expect(team.data.expanded).toBe('');
+    expect(team.data.rows.map(row => row.id)).toEqual(['water']);
+    team.search({ detail: { value: '机电' } });
+    expect(team.data.rows).toEqual([]);
+    team.selectFilter(event({ filter: 'vacant' }));
+    expect(team.data.search).toBe('机电');
+    expect(team.data.rows.map(row => [row.id, row.start])).toEqual([['electric', true]]);
+    team.reset();
+    expect(team.data.filter).toBe('vacant');
+    team.selectFilter(event({ filter: 'review' }));
+    data.areas[1].scopes[0].needsReview = false;
+    data.summary = { ...data.summary, reviewCount: 0 };
+    await team.onPullDownRefresh();
+    expect(team.data.filter).toBe('all');
+    team.selectFilter(event({ filter: 'mine' }));
+    data.meId = null;
+    await team.retry();
+    expect(team.data.filter).toBe('all');
+    expect(team.data.canManage).toBe(false);
+  });
+
+  it('区域与专业共用搜索，分别分页，未关联项仍能编辑，切换栏目清空结果', async () => {
+    const { team, data } = await manager();
+    data.areas.push(...Array.from({ length: 4 }, (_, i) => ({ id: 'new' + i, name: '测试-新区' + i, scopes: [] })));
+    data.catalog.push(...Array.from({ length: 3 }, (_, i) => ({ id: 'extra' + i, name: '测试-新专业' + i })));
+    await team.retry();
+    team.selectTab(event({ tab: 'catalog' }));
+    expect(team.data.sections.map(s => [s.kind, s.items.length, s.total, s.more])).toEqual([
+      ['areas', 4, 6, true], ['specialties', 4, 6, true],
+    ]);
+    team.moreCatalog(event({ kind: 'areas' }));
+    expect(team.data.sections.map(s => s.items.length)).toEqual([6, 4]);
+    team.moreCatalog(event({ kind: 'specialties' }));
+    expect(team.data.sections[1].items[5]).toEqual({ id: 'extra2', title: '测试-新专业2', links: [] });
+    team.search({ detail: { value: '甲区' } });
+    expect(team.data.sections.map(s => s.items.map(row => row.id))).toEqual([['a'], ['s1', 's2']]);
+    team.search({ detail: { value: '新专业2' } });
+    expect(team.data.sections.map(s => s.items.map(row => row.id))).toEqual([[], ['extra2']]);
+    team.openEdit(event({ kind: 'members', id: 'prof' }));
+    expect(team.data.editor).toBeNull();
+    team.openEdit(event({ kind: 'specialties', id: 'extra2' }));
+    expect(team.data.editor).toMatchObject({ type: 'specialties', name: '测试-新专业2', selected: [] });
+    team.cancelEdit();
+    team.selectTab(event({ tab: 'members' }));
+    expect(team.data.sections).toEqual([]);
+    expect(team.data.search).toBe('');
+    expect(team.data.rows.map(row => row.id)).toEqual(['chief', 'inspector', 'prof']);
+  });
+
+  it.each(['普通成员', '结束快照'])('%s可以查两个清单，不能通过任一清单修改团队', async mode => {
+    const { team, data, wx } = await manager();
+    if (mode === '普通成员') data.meId = 'prof';
+    else data.snapshot = true;
+    await team.retry();
+    team.selectTab(event({ tab: 'catalog' }));
+    expect(team.data.canManage).toBe(false);
+    expect(team.data.sections.map(s => s.total)).toEqual([2, 3]);
+    for (const kind of ['areas', 'specialties']) {
+      team.openEdit(event({ kind }));
+      expect(team.data.editor).toBeNull();
+      await team.saveEdit(event({}));
+    }
+    expect(wx.request.mock.calls.map(([req]) => req.method)).toEqual(['GET', 'GET']);
+    team.onHide();
+    expect(team.data.sections).toEqual([]);
+  });
+
+  it('团队名称和人员搜索输入框留足文本高度，选择器单独适配长名称', () => {
+    const form = readFileSync(path.join(root, 'pages/team/manage.wxml'), 'utf8');
+    const style = readFileSync(path.join(root, 'pages/team/team.wxss'), 'utf8');
+    expect(form.match(/<input class="team-input team-text-input"/gu)).toHaveLength(2);
+    expect(style).toMatch(/\.team-text-input\s*\{[^}]*height: var\(--ly-touch\);[^}]*padding: 0 12px;/u);
+    expect(form).toContain('class="team-input field-row"');
+  });
+
   it('总监检索专业，保留原有区域改名，成功后从回执更新并清除首页缓存', async () => {
     const { team, wx, data, state, session } = await manager();
     state.views.set('dashboard', {});
-    team.selectTab(event({ tab: 'specialties' }));
+    team.selectTab(event({ tab: 'catalog' }));
     team.search({ detail: { value: '土建' } });
-    expect(team.data.rows).toEqual([{ id: 's1', title: '土建', links: ['测试-甲区'] }]);
-    team.openEdit(event({ id: 's1' }));
+    expect(team.data.sections[1].items).toEqual([{ id: 's1', title: '土建', links: ['测试-甲区'] }]);
+    team.openEdit(event({ kind: 'specialties', id: 's1' }));
     expect(team.data.editor.selected).toEqual(['a']);
     team.editName({ detail: { value: '测试-结构' } });
     const updated = structuredClone(data);
@@ -129,11 +215,11 @@ describe('微信项目团队', () => {
       data: { version: 'version-1', action: 'specialty', specialtyId: 's1', name: '测试-结构', areaIds: ['a'] },
     });
     expect(session.toast.success).toHaveBeenCalledExactlyOnceWith('专业已保存');
-    expect(team.data.rows[0]).toEqual({ id: 's1', title: '测试-结构', links: ['测试-甲区'] });
+    expect(team.data.sections[1].items[0]).toEqual({ id: 's1', title: '测试-结构', links: ['测试-甲区'] });
     expect(team.data.editor).toBeNull();
     expect(state.views.has('dashboard')).toBe(false);
-    team.selectTab(event({ tab: 'areas' }));
-    team.openEdit(event({}));
+    team.selectTab(event({ tab: 'catalog' }));
+    team.openEdit(event({ kind: 'areas' }));
     team.editName({ detail: { value: '测试-空区' } });
     await team.saveEdit(event({}));
     expect(wx.request.mock.calls[2][0].data).toEqual({
@@ -147,8 +233,8 @@ describe('微信项目团队', () => {
     ['members', 'prof', { action: 'removeMember', memberId: 'prof' }, '协作　测试-甲区（土建）'],
   ])('删除 %s 列出影响，取消不写，确认后仅提交一次', async (tab, id, expected, line) => {
     const { team, wx } = await manager();
-    team.selectTab(event({ tab }));
-    team.openEdit(event({ id }));
+    team.selectTab(event({ tab: tab === 'members' ? 'members' : 'catalog' }));
+    team.openEdit(event({ kind: tab, id }));
     const confirm = vi.fn(({ success }) => success({ confirm: false }));
     team.selectComponent = () => ({ confirm });
     await team.saveEdit(event({ remove: true }));
@@ -183,8 +269,8 @@ describe('微信项目团队', () => {
     expect(team.data.editor.previousLead).toBe('');
     expect(team.data.editor.selectedCount).toBe(1);
     team.cancelEdit();
-    team.selectTab(event({ tab: 'specialties' }));
-    team.openEdit(event({ id: 's1' }));
+    team.selectTab(event({ tab: 'catalog' }));
+    team.openEdit(event({ kind: 'specialties', id: 's1' }));
     const confirm = vi.fn(({ success }) => success({ confirm: false }));
     team.selectComponent = () => ({ confirm });
     await team.saveEdit(event({ remove: true }));
@@ -215,8 +301,8 @@ describe('微信项目团队', () => {
     expect(team.data.editor.choices[1].change).toBe('');
     expect(team.data.editor.selectedCount).toBe(1);
     team.cancelEdit();
-    team.selectTab(event({ tab: 'areas' }));
-    team.openEdit(event({ id: 'a' }));
+    team.selectTab(event({ tab: 'catalog' }));
+    team.openEdit(event({ kind: 'areas', id: 'a' }));
     expect(team.data.editor.selectedCount).toBe(2);
     const template = readFileSync(path.join(root, 'pages/team/manage.wxml'), 'utf8');
     expect(template).toContain('{{editor.selectedCount}}');
@@ -258,8 +344,8 @@ describe('微信项目团队', () => {
 
   it.each([403, 409, 200])('已失权、版本过期或回执不完整时不能沿用旧表单 %s', async statusCode => {
     const { team, wx, session } = await manager();
-    team.selectTab(event({ tab: 'areas' }));
-    team.openEdit(event({ id: 'a' }));
+    team.selectTab(event({ tab: 'catalog' }));
+    team.openEdit(event({ kind: 'areas', id: 'a' }));
     team.editName({ detail: { value: '测试-新名称' } });
     wx.request.mockImplementationOnce(req => req.success({ statusCode, data: {} }));
     await team.saveEdit(event({}));
@@ -321,21 +407,27 @@ describe('微信项目团队', () => {
     expect(home).toContain('在册监理 {{summary.team.memberCount}} 人　{{summary.team.requiredCount');
   });
 
-  it('默认看本人主责与协作，按区域、专业、姓名和岗位搜索，查成员详情，全程只发一次 GET', async () => {
+  it('默认看全部分工，筛选本人主责与协作，按区域、专业、姓名和岗位搜索，查成员详情，全程只发一次 GET', async () => {
     const { page, wx, state } = scenario();
     const team = page('team');
     team.onLoad();
     await team.onShow();
-    expect(team.data.tab).toBe('mine');
+    expect(team.data.tab).toBe('all');
+    expect(team.data.filter).toBe('all');
+    expect(team.data.rows.map(row => [row.id, row.area, row.specialty, row.start])).toEqual([
+      ['civil', '测试-甲区', '土建', true], ['electric', '测试-甲区', '机电', false], ['water', '测试-乙区', '给排水', true],
+    ]);
+    team.selectFilter(event({ filter: 'mine' }));
+    expect(team.data.filter).toBe('mine');
     expect(team.data.me).toEqual({ chief: true, lead: 1, assist: 1 });
     expect(team.data.rows.map(row => [row.id, row.mine, row.lead, row.helpers])).toEqual([
       ['civil', '主责', '测试-甲', '测试-同名（2）'], ['electric', '协作', '待分配', '测试-甲'],
     ]);
     team.selectTab(event({ tab: 'all' }));
     expect(team.data.total).toBe(3);
-    team.toggleVacant();
+    team.selectFilter(event({ filter: 'vacant' }));
     expect(team.data.rows.map(row => row.id)).toEqual(['electric']);
-    team.reset();
+    team.selectFilter(event({ filter: 'all' }));
     team.search({ detail: { value: '乙区' } });
     expect(team.data.rows.map(row => [row.id, row.review])).toEqual([['water', true]]);
     team.search({ detail: { value: '协作　测试-同名（2）' } });
@@ -371,6 +463,7 @@ describe('微信项目团队', () => {
     const team = page('team');
     team.onLoad();
     await team.onShow();
+    team.selectFilter(event({ filter: 'mine' }));
     expect(team.data.rows.map(row => [row.mine, row.lead, row.peers])).toEqual([
       ['主责', '测试-甲', '测试-同名（2）'], ['协作', '待分配', '测试-同名（2）'],
     ]);
@@ -409,7 +502,8 @@ describe('微信项目团队', () => {
     const team = page('team');
     team.onLoad();
     await team.onShow();
-    team.selectTab(event({ tab: 'mine' }));
+    team.selectFilter(event({ filter: 'mine' }));
+    expect(team.data.filter).toBe('all');
     expect(team.data.tab).toBe('all');
     expect(team.data.me).toBeNull();
     expect(team.data.snapshot).toBe(true);
@@ -436,25 +530,26 @@ describe('微信项目团队', () => {
     expect(wx.reLaunch).toHaveBeenCalledWith({ url: '/pages/index/index' });
   });
 
-  it('点击刷新或下拉刷新时保留筛选，更新网页补位和释放后的责任范围', async () => {
+  it('下拉刷新时保留筛选，更新网页补位和释放后的责任范围', async () => {
     const { page, data, wx } = scenario();
     const team = page('team');
     team.onLoad();
     await team.onShow();
     team.selectTab(event({ tab: 'all' }));
     team.search({ detail: { value: '机电' } });
-    team.toggleVacant();
+    team.selectFilter(event({ filter: 'vacant' }));
     expect(team.data.rows.map(item => item.id)).toEqual(['electric']);
     const template = readFileSync(path.join(root, 'pages/team/team.wxml'), 'utf8');
-    const button = template.match(/<view [^>]*aria-label="刷新团队"[^>]*>/u)?.[0];
-    expect(button).toContain('role="button"');
-    expect(button).toContain('bindtap="retry"');
+    expect(template).not.toContain('刷新团队');
+    expect(template).not.toContain('bindtap="retry"');
+    expect(template).toContain('action:\'retry\'');
+    expect(JSON.parse(readFileSync(path.join(root, 'pages/team/team.json'), 'utf8')).enablePullDownRefresh).toBe(true);
     data.areas[0].scopes[1].leadId = 'prof';
     data.summary = { ...summary, vacantCount: 0 };
-    await team.retry();
+    await team.onPullDownRefresh();
     expect(team.data.tab).toBe('all');
     expect(team.data.search).toBe('机电');
-    expect(team.data.vacant).toBe(true);
+    expect(team.data.filter).toBe('vacant');
     expect(team.data.rows).toEqual([]);
     expect(team.data.summary.vacantCount).toBe(0);
     data.areas[0].scopes[1].leadId = null;
@@ -462,7 +557,7 @@ describe('微信项目团队', () => {
     await team.onPullDownRefresh();
     expect(team.data.rows.map(item => [item.id, item.lead, item.helpers])).toEqual([['electric', '待分配', '测试-甲']]);
     expect(team.data.summary.vacantCount).toBe(1);
-    expect(wx.stopPullDownRefresh).toHaveBeenCalledTimes(1);
+    expect(wx.stopPullDownRefresh).toHaveBeenCalledTimes(2);
   });
 
   it('刷新遇到断网或权限被收回时清掉姓名与首页缓存，禁止打开已失权内容', async () => {
@@ -476,7 +571,7 @@ describe('微信项目团队', () => {
     expect(team.data.rows).toEqual([]);
     expect(team.data.error).toBe('连接超时，请检查网络后重试');
     await team.retry();
-    expect(team.data.rows).toHaveLength(2);
+    expect(team.data.rows.map(row => row.id)).toEqual(['civil', 'electric', 'water']);
     state.views.set('dashboard', { data: { summary: { team: summary } } });
     wx.request.mockImplementationOnce(req => req.success({ statusCode: 403, data: {} }));
     await team.onPullDownRefresh();
@@ -497,7 +592,8 @@ describe('微信项目团队', () => {
     await team.retry();
     first.success({ statusCode: 200, data: { ...data, areas: [] } });
     await waiting;
-    expect(team.data.total).toBe(2);
+    expect(team.data.total).toBe(3);
+    expect(team.data.rows.map(row => row.id)).toEqual(['civil', 'electric', 'water']);
     let last;
     wx.request.mockImplementationOnce(req => { last = req; });
     const switching = team.retry();

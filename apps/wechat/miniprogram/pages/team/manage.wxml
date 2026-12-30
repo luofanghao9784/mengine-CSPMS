@@ -9,7 +9,7 @@
     </block>
     <block wx:else>
       <view class="team-label">公司人员</view>
-      <input class="team-input" value="{{editor.query}}" bindinput="findCandidate" placeholder="搜索公司人员" aria-label="搜索公司人员"/>
+      <input class="team-input team-text-input" value="{{editor.query}}" bindinput="findCandidate" placeholder="搜索公司人员" aria-label="搜索公司人员"/>
       <scroll-view scroll-y class="team-candidates">
         <view wx:if="{{!editor.candidates.length}}" class="field-sub">暂无匹配人员</view>
         <view wx:for="{{editor.candidates}}" wx:key="id" role="radio" aria-checked="{{item.id === editor.candidateId}}"
@@ -21,7 +21,7 @@
   </block>
   <block wx:if="{{editor.type === 'areas' || editor.type === 'specialties'}}">
     <view class="team-label">{{editor.type === 'areas' ? '区域名称' : '专业名称'}}</view>
-    <input class="team-input" value="{{editor.name}}" maxlength="{{editor.type === 'areas' ? 40 : 24}}" bindinput="editName"
+    <input class="team-input team-text-input" value="{{editor.name}}" maxlength="{{editor.type === 'areas' ? 40 : 24}}" bindinput="editName"
       aria-label="{{editor.type === 'areas' ? '区域名称' : '专业名称'}}" placeholder="{{editor.type === 'areas' ? '输入区域名称' : '输入专业名称'}}"/>
   </block>
   <picker wx:else range="{{editor.options}}" value="{{editor.index}}" bindchange="chooseOption">

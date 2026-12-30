@@ -57,7 +57,7 @@ function teamView(data) {
       const peers = helpers.filter(item => !item.mine)
       const assigned = lead ? [lead, ...helpers] : helpers
       entries.push({
-        id: duty.id, title, vacant: !lead, review: duty.needsReview,
+        id: duty.id, title, area: area.name, specialty: duty.specialty, vacant: !lead, review: duty.needsReview,
         mine: lead && lead.mine ? '主责' : helpers.some(item => item.mine) ? '协作' : '',
         lead: lead ? lead.title : '待分配', helpers: helpers.map(item => item.title).join('、'),
         peers: peers.map(item => item.title).join('、'),
@@ -78,7 +78,7 @@ function teamView(data) {
   }
 }
 
-function results(team, tab, search, vacant) {
+function results(team, tab, search, filter = 'all') {
   const query = search.trim().toLowerCase()
   if (tab === 'areas' || tab === 'specialties') {
     const rows = tab === 'areas'
@@ -93,7 +93,7 @@ function results(team, tab, search, vacant) {
     return team.members.filter(member =>
       [member.title, member.position, ...member.leads, ...member.assists].some(value => value.toLowerCase().includes(query)))
   }
-  return team.entries.filter(item => (tab !== 'mine' || item.mine) && (!vacant || item.vacant) &&
+  return team.entries.filter(item => (filter === 'all' || item[filter]) &&
     [item.title, item.lead, item.helpers, ...item.details.map(person => person.role + '　' + personLabel(person))].some(value => value.toLowerCase().includes(query)))
 }
 

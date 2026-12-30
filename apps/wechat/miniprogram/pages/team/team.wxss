@@ -1,6 +1,41 @@
-.team-refresh { flex: none; min-width: 44px; line-height: 32px; text-align: right; }
+.team-project { gap: 6px; padding: 2px 1px; }
+.team-building { flex: none; width: 20px; height: 20px; }
+.team-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 16px; line-height: 23px; font-weight: 600; }
+.team-tabs { flex: none; padding: 3px; }
+.team-tabs .ly-option { padding-inline: 2px; font-size: 14px; min-height: 36px; }
+.team-tabs .selected { color: var(--ly-blue-text); }
+.team-filters { display: flex; flex-wrap: wrap; gap: 0 6px; margin: -5px 0; }
+.team-filter {
+  position: relative;
+  display: flex;
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ly-ink-2);
+}
+.team-filter.active { color: var(--ly-on-dark); font-weight: 600; isolation: isolate; }
+.team-filter.active::before { content: ""; position: absolute; inset: 7px 0; border-radius: 16px; background: var(--ly-blue-action); z-index: -1; }
+@media (max-width: 389px) {
+  .team-filters { gap: 0 3px; }
+  .team-filter { padding: 0 6px; }
+}
+.team-list { flex: none; }
+.team-head, .team-area { display: flex; align-items: center; gap: 7px; padding: 0 14px; font-weight: 600; font-size: 16px; min-height: 46px; }
+.team-area { background: var(--ly-blue-soft); color: var(--ly-blue-text); font-size: 15px; min-height: 38px; line-height: 21px; padding-block: 8px; overflow-wrap: anywhere; }
+.team-count { font-size: 13px; font-weight: 400; color: var(--ly-ink-2); }
+.team-line { padding: 10px 0; margin: 0 14px; font-size: 14px; line-height: 21px; overflow-wrap: anywhere; }
+.team-line + .team-line, .team-head + .team-line, .team-more { border-top: .5px solid var(--ly-sep); }
+.team-line .field-sub { margin-top: 3px; }
+.team-line .grow.field-row { min-height: 44px; }
+.team-specialty { width: 19%; flex: none; font-weight: 500; }
+.team-specialty .field-tag { display: inline-block; margin-top: 3px; padding: 1px 4px; }
+.team-empty { text-align: center; padding: 14px 0 22px; }
+.team-more { font-size: 14px; }
 .team-item .field-sub { margin-top: 5px; }
-.team-tabs { flex: none; margin: 4px 0; }
 .team-item { padding: 13px 14px; overflow-wrap: anywhere; }
 .team-amber { color: var(--ly-amber-text); }
 .team-open { transform: rotate(135deg); }
@@ -12,16 +47,16 @@
   line-height: 23px;
 }
 
-.team-tabs .ly-option { padding-inline: 3px; }
 .team-lead { color: var(--ly-ink); font-weight: 600; }
 .team-label { margin: 18px 0 7px; font-size: 14px; font-weight: 600; }
 .team-secondary { font-size: 13px; line-height: 20px; font-weight: 400; color: var(--ly-ink-2); }
 .team-input { padding: 10px 12px; border-radius: 10px; background: var(--ly-fill); font-size: 15px; }
+.team-text-input { height: var(--ly-touch); padding: 0 12px; }
 .team-candidates { height: 220px; }
 .team-choice { margin-top: 6px; padding: 8px 12px; border: 1px solid var(--ly-sep); box-sizing: border-box; display: flex; align-items: center; min-height: 44px; border-radius: 10px; font-size: 15px; }
 .team-choice.chosen { color: var(--ly-blue-action); background: var(--ly-blue-soft); border-color: var(--ly-blue-action); font-weight: 600; }
 .team-buttons .ly-btn { flex: 1; }
-.team-edit { padding: 9px 4px; margin-block: -7px; }
+.team-edit { flex: none; font-size: 14px; justify-content: flex-end; }
 .team-mark {
   flex: none;
   margin-left: 8px;
@@ -36,4 +71,4 @@
 .chosen .team-mark { background: var(--ly-blue-action); border-color: var(--ly-blue-action); color: #fff; }
 .team-person + .team-person { margin-top: 8px; }
 .team-links { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.team-links text { padding: 2px 7px; background: var(--ly-fill); color: var(--ly-ink-2); font-size: 13px; border-radius: 5px; }
+.team-link { padding: 2px 7px; background: var(--ly-fill); color: var(--ly-ink-2); font-size: 13px; border-radius: 5px; }

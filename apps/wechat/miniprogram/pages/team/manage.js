@@ -136,7 +136,10 @@ module.exports = {
   },
   openEdit(event) {
     if (!this.editable()) return
-    const editor = form(this.team, this.data.tab, event.currentTarget.dataset.id || null)
+    const { kind, id } = event.currentTarget.dataset
+    const { tab } = this.data
+    if (tab === 'catalog' && kind !== 'areas' && kind !== 'specialties') return
+    const editor = form(this.team, tab === 'catalog' ? kind : tab, id || null)
     if (!editor) return
     this.setData({ editor: counted(editor), issue: '' })
     wx.pageScrollTo({ scrollTop: 0, duration: 0 })
@@ -193,7 +196,7 @@ module.exports = {
       if (this.team !== team) return
       if (!this.valid()) return this.clearTeam()
       if (!result || !result.version) throw new Error('未收到最新团队信息')
-      this.applyTeam(result, { search: '', vacant: false })
+      this.applyTeam(result, { search: '' })
       toast.success(saved[change.action])
       wx.pageScrollTo({ scrollTop: 0, duration: 0 })
     } catch (error) {
