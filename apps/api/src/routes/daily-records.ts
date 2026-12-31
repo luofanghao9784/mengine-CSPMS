@@ -50,6 +50,9 @@ import { ERROR_CODES, buildErrorBody, type ErrorCode } from '../errors.ts';
 import type { AppLogger } from '../logging.ts';
 import type { ProjectScope } from '../permissions/scope.ts';
 import { scopeFromAccess } from '../permissions/scope.ts';
+import { loadVoiceContext } from '../data/record-voice-context.ts';
+import { checkRecordVoiceAccess } from '../data/record-voice.ts';
+import { recordVoiceRequest, suggestRecord, VoiceError } from './record-voice.ts';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
 
@@ -463,6 +466,47 @@ export function registerDailyRecordRoutes(
       throw error;
     }
   }
+
+  const activeVoiceUsers = new Set<string>();
+  app.post(
+    '/projects/:pid/daily-records/voice-fill',
+    {
+      bodyLimit: 3 * 1024 * 1024,
+      config: { access: { permission: 'project.record.view', scope: 'project', projectParam: 'pid' } },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const context = requestScopeOf(request, reply);
+      if (!context) return;
+      const body = parseOrReply(recordVoiceRequest, request.body, reply, request.id);
+      if (!body) return;
+      const allowed = await runWithDb(request, reply, async db => {
+        await checkRecordVoiceAccess(db, context.scope, context, body);
+        return db;
+      });
+      if (!allowed || reply.raw.destroyed) return;
+      if (activeVoiceUsers.has(context.userId) || activeVoiceUsers.size >= 8) {
+        sendError(reply, request.id, 429, ERROR_CODES.invalidRequest, '正在处理其他录音，请稍后再试');
+        return;
+      }
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      activeVoiceUsers.add(context.userId);
+      reply.raw.once('close', cancel);
+      try {
+        const result = await suggestRecord(body, controller.signal,
+          text => loadVoiceContext(allowed, context.scope, context, text, deps.fileStorageDir));
+        if (!reply.raw.destroyed) return reply.send(result);
+      } catch (error) {
+        if (!(error instanceof VoiceError)) throw error;
+        if (!reply.raw.destroyed) sendError(reply, request.id, error.status,
+          error.status >= 500 ? ERROR_CODES.internalError : ERROR_CODES.invalidRequest, error.message);
+      } finally {
+        reply.raw.off('close', cancel);
+        activeVoiceUsers.delete(context.userId);
+      }
+    },
+  );
 
   app.get(
     '/projects/:pid/records/report-source',

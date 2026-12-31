@@ -51,7 +51,8 @@
     </view>
   </view>
 </template>
-<view class="ly-page field-page editor {{kind && !loading && !comparing ? 'has-foot' : ''}}">
+<view class="ly-page field-page editor {{kind && !loading && !comparing ? 'has-foot' : ''}}"
+  capture-bind:touchend="stopVoice" capture-bind:touchcancel="cancelVoice">
   <template wx:if="{{loading || !kind}}" is="loadState" data="{{loading,error}}"/>
   <block wx:else>
     <view class="ly-sub">{{groupLabel}} · {{project}}</view>
@@ -180,10 +181,18 @@
       <button wx:if="{{progress}}" class="ly-btn" disabled loading aria-busy="true">{{progress}}</button>
       <button wx:elif="{{pending}}" class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="check">核对保存结果</button>
       <block wx:else>
-        <button class="ly-btn outline" disabled="{{busy}}" bindtap="save" data-action="draft">{{returned || conflict || missing ? '存本机' : '暂存'}}</button>
+        <button class="ly-btn outline {{voiceAllowed && !conflict ? 'voice-draft' : ''}}" disabled="{{busy || !!voicePhase}}" bindtap="save" data-action="draft">{{returned || conflict || missing ? '存本机' : '暂存'}}</button>
+        <button wx:if="{{voiceAllowed && !pending && !comparing && !conflict}}" class="ly-btn voice-mic {{voicePhase === 'recording' ? 'recording' : ''}}"
+          disabled="{{busy || voicePhase === 'processing'}}" aria-label="智能语音填表" loading="{{voicePhase === 'processing'}}" hover-class="none"
+          catchtouchstart="startVoice" catchtouchmove="moveVoice" catchtouchend="stopVoice" catchtouchcancel="cancelVoice">
+          <view class="voice-waves" aria-hidden="true">
+            <view/><view/><view/><view/><view/>
+          </view>
+          <view hidden="{{voicePhase === 'recording' || voicePhase === 'processing'}}" class="voice-icon" aria-hidden="true"><view/></view>
+        </button>
         <button wx:if="{{conflict}}" class="ly-btn" disabled="{{busy}}" loading="{{busy}}" bindtap="compare">{{busy ? '正在核对' : '核对最新记录'}}</button>
-        <button wx:elif="{{missing}}" class="ly-btn" disabled="{{busy}}" bindtap="nextMissing">去补填 {{missing}} 项</button>
-        <button wx:else class="ly-btn" disabled="{{busy}}" bindtap="save" data-action="submit">{{canDecide ? '提交生效' : (returned ? '重新提交' : '提交审批')}}</button>
+        <button wx:elif="{{missing}}" class="ly-btn" disabled="{{busy || !!voicePhase}}" bindtap="nextMissing">去补填 {{missing}} 项</button>
+        <button wx:else class="ly-btn" disabled="{{busy || !!voicePhase}}" bindtap="save" data-action="submit">{{canDecide ? '提交生效' : (returned ? '重新提交' : '提交审批')}}</button>
       </block>
     </view>
   </block>

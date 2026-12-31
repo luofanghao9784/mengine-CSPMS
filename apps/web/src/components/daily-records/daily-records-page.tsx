@@ -1,3 +1,4 @@
+import { parseChecklistValue } from "./fields/checklist-field"
 import { SuccessFeedback } from "@/components/business/success-feedback"
 import { FilterActions } from "@/components/list/filter-actions"
 import { ActionMenu } from "@/components/business/action-menu"
@@ -34,6 +35,7 @@ import { StatusTag } from "@/components/business/status-tag"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { RecordSummary } from "./record-content-view"
+import { RecordVoiceFill } from "./record-voice"
 import { ReportNavigation } from "./report-navigation"
 import {
   Dialog,
@@ -572,6 +574,8 @@ export function DailyRecordsPage({
   const [formDirty, setFormDirty] = useState(false)
   const [formError, setFormError] = useState<string | NoticeFieldError>()
   const [formBusy, setFormBusy] = useState(false)
+  const [voiceBusy, setVoiceBusy] = useState(false)
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(() => new Set())
   const [contactFormDrafts, setContactFormDrafts] = useState<NoticeContactFormDrafts>(
     createEmptyNoticeContactFormDrafts,
   )
@@ -708,6 +712,7 @@ export function DailyRecordsPage({
 
   const openCreate = (definition = activeSubType) => {
     if (definition === undefined) return
+    setAnswered(new Set())
     setEditing(null)
     setFormSubType(definition)
     setFormatting({})
@@ -891,7 +896,7 @@ export function DailyRecordsPage({
   }, [api, contactFormDrafts, formUploadDraft, projectId, tailDraft])
 
   const submitForm = async (action: "draft" | "submit"): Promise<boolean> => {
-    if (formSubType === null || formBusy) return false
+    if (formSubType === null || formBusy || voiceBusy) return false
     const recordDate = (formValues.recordDate ?? "").trim()
     if (!isValidRecordDate(recordDate)) {
       setFormError("请选择合法的填写日期")
@@ -1368,7 +1373,7 @@ export function DailyRecordsPage({
           editing !== null
           && (editing.status === "approved" || editing.status === "submitted" || editing.status === "returned")
         }
-        disableSubmit={submitDisabled || (correcting && !changeReason.trim())}
+        disableSubmit={submitDisabled || voiceBusy || (correcting && !changeReason.trim())}
         preventDismiss={formBusy}
         groups={inspectionCorrection ? [
           { id: "content", title: "记录信息", columns: 2 },
@@ -1438,12 +1443,37 @@ export function DailyRecordsPage({
               readOnly={context.readOnly}
               invalid={context.invalid}
               onChange={(value) => {
+                if (["boolean", "select", "date", "datetime"].includes(definition.type)) {
+                  setAnswered(previous => new Set(previous).add(definition.id))
+                }
+                if (definition.type === "checklist") {
+                  const old = parseChecklistValue(formValues[definition.id] ?? "", definition.items)
+                  const current = parseChecklistValue(value, definition.items)
+                  setAnswered(previous => {
+                    const next = new Set(previous)
+                    current.forEach((answer, i) => {
+                      if (answer !== old[i]) next.add(definition.id + "-" + i)
+                    })
+                    return next
+                  })
+                }
                 setFormValues((previous) => ({ ...previous, [definition.id]: value }))
                 setFormDirty(true)
               }}
               tableRows={definition.type === "table" ? arrayRows[definition.id] ?? [] : undefined}
               onTableChange={definition.type === "table"
                 ? (next) => {
+                  if (definition.id === "items" || definition.id === "personnel") {
+                    const column = definition.id === "items" ? "result" : "validUntil"
+                    const old = arrayRows[definition.id] ?? []
+                    setAnswered(previous => {
+                      const touched = new Set(previous)
+                      next.forEach((row, i) => {
+                        if ((row[column] ?? "") !== (old[i]?.[column] ?? "")) touched.add(definition.id + "-" + i + "-" + column)
+                      })
+                      return touched
+                    })
+                  }
                   setArrayRows((previous) => ({ ...previous, [definition.id]: next }))
                   setFormDirty(true)
                 }
@@ -1506,6 +1536,21 @@ export function DailyRecordsPage({
             imageApi={noticeImageApi}
           />
         ) : null}
+        {formOpen && camera !== "form" && formSubType && permissions.has("project.record.view")
+          && (editing ? canUpdateOwn && canEditRecord(editing, canUpdateOwn, canUpdateAny) : canCreate) && (
+          <RecordVoiceFill
+            key={[projectId, photoGroup, formSubType.code, editing?.id].join(":")}
+            projectId={projectId} groupCode={photoGroup} form={formSubType} recordId={editing?.id}
+            values={formValues} tables={arrayRows} touched={answered} disabled={formBusy}
+            onBusy={setVoiceBusy}
+            onChange={({ values, tables }) => {
+              setFormValues(previous => ({ ...previous, ...values }))
+              setArrayRows(previous => ({ ...previous, ...tables }))
+              setFormDirty(true)
+              setFormError(undefined)
+            }}
+          />
+        )}
         {formSubType !== null && showTailUploads ? (
           <RecordTailUploadsSection
             camera={cameraDefinition && !cameraDefinition.destinations.length && !correcting && canCapture && (

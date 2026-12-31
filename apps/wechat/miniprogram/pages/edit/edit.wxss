@@ -148,3 +148,67 @@
   width: 9px;
   height: 9px;
 }
+
+/* 表单底部只占一行，录音与等待时麦克风位置不变。 */
+.editor .ly-block .ly-area { min-height: 56px; }
+.editor .ly-foot .ly-btn.voice-draft { flex: 2; }
+.editor .ly-foot button.voice-mic {
+  flex: none;
+  width: var(--ly-touch);
+  height: var(--ly-touch);
+  border-radius: 50%;
+  padding: 0;
+  touch-action: none;
+}
+.editor button.voice-mic.recording {
+  background: var(--ly-red-fill);
+  box-shadow: 0 0 0 var(--ly-space-1) var(--ly-red-soft);
+}
+/* 触摸始终落在按钮上，切换录音动画时保留原触摸目标。 */
+.voice-mic view { pointer-events: none; }
+.voice-icon {
+  width: 14px;
+  height: 9px;
+  margin-top: 3px;
+  border: 1.5px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  position: relative;
+  box-sizing: border-box;
+}
+.voice-icon > view, .voice-icon:after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: var(--ly-radius-pill);
+}
+.voice-icon > view {
+  box-sizing: border-box;
+  width: 8px;
+  height: 13px;
+  top: -7px;
+  border: 1.5px solid currentColor;
+}
+.voice-icon:after { width: 1.5px; height: 4px; top: 8px; background: currentColor; }
+.voice-mic.recording .voice-waves { display: flex; }
+.voice-waves { display: none; align-items: center; height: 18px; gap: 2px; }
+.voice-waves > view {
+  width: 2px;
+  height: 100%;
+  background: currentColor;
+  border-radius: var(--ly-radius-pill);
+}
+.voice-waves > view:nth-child(even) { height: 70%; animation-delay: -100ms; }
+.voice-waves > view:first-child, .voice-waves > view:last-child { height: 45%; animation-delay: -200ms; }
+@keyframes voice-wave {
+  from { transform: scaleY(0.4); }
+  to { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .editor button.voice-mic {
+    transition: background-color 200ms var(--ly-ease), transform 150ms var(--ly-ease), box-shadow 200ms var(--ly-ease);
+  }
+  .editor button.voice-mic.recording { transform: scale(0.96); }
+  .voice-waves > view { animation: voice-wave 300ms var(--ly-ease) infinite alternate; }
+}

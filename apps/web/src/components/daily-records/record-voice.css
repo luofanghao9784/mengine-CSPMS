@@ -1,0 +1,100 @@
+/* 只收紧可填写的每日记录。单据展开后各自占满整行，保留表格、富文本和附件的阅读空间。 */
+.daily-record-form:has(.record-mic) .cspms-fields {
+  container: record-editor / inline-size;
+  & > * + * { margin-top: var(--ly-space-2); }
+  & > .ly-group .cspms-field-grid { row-gap: var(--ly-space-2); }
+  & .cspms-form-cell [data-slot="record-rich-field"] > textarea {
+    min-height: calc(2lh + var(--ly-space-4));
+    field-sizing: content;
+    max-height: 10lh;
+  }
+  & .ly-group:has(.record-document) > .ly-group__title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  & .record-document { padding-block: var(--ly-space-2); }
+}
+@container record-editor (width >= 480px) {
+  .daily-record-form .ly-group__body:has(> .record-document):not(:has([aria-checked="true"])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    & .record-document + .record-document {
+      border-block-start: 0;
+      border-inline-start: 1px solid var(--ly-sep);
+    }
+  }
+}
+
+/* 宽屏居中，空间不足时向左给暂存、提交让位。错误信息独占一行。 */
+.daily-record-form .ly-sheet__foot:has(.record-mic) {
+  padding-inline: var(--ly-space-4);
+  & > .ly-sheet__hint:empty { display: none; }
+}
+.daily-record-form [data-slot="dialog-footer"]:has(.record-mic) {
+  width: 100%;
+  & > .form-submit-error { flex-basis: 100%; order: -2; }
+  & > .record-mic {
+    order: -1;
+    flex: none;
+    margin-inline: clamp(0px, 100% - 344px, 50% - 22px) auto;
+  }
+}
+.daily-record-form [data-slot="dialog-footer"] .record-mic {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--ly-on-dark);
+  background: var(--ly-theme-accent);
+  box-shadow: var(--ly-shadow-control);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  & svg { width: 20px; height: 20px; pointer-events: none; }
+  &:disabled { opacity: 0.75; }
+  &[aria-pressed="true"] {
+    background: var(--ly-red-fill);
+    box-shadow: 0 0 0 var(--ly-space-1) var(--ly-red-soft);
+  }
+}
+.record-waves {
+  display: inline-flex;
+  gap: 2px;
+  height: 18px;
+  align-items: center;
+  pointer-events: none;
+  & i {
+    width: 2px;
+    height: 100%;
+    background: currentColor;
+    border-radius: var(--ly-radius-pill);
+  }
+  & i:nth-child(even) { height: 70%; animation-delay: -100ms; }
+  & i:first-child, & i:last-child { height: 45%; animation-delay: -200ms; }
+}
+@keyframes record-wave {
+  from { transform: scaleY(0.4); }
+  to { transform: scaleY(1); }
+}
+@keyframes record-spin {
+  to { transform: rotate(90deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .daily-record-form [data-slot="dialog-footer"] .record-mic {
+    transition: background-color 200ms var(--ly-ease), transform 150ms var(--ly-ease), box-shadow 200ms var(--ly-ease);
+    &:hover { transform: scale(1.05); }
+    &:active, &[aria-pressed="true"] { transform: scale(0.96); }
+  }
+  .record-waves i { animation: record-wave 300ms var(--ly-ease) infinite alternate; }
+  .record-mic[aria-busy="true"] svg { animation: record-spin 300ms var(--ly-ease) infinite alternate; }
+}
+@media (max-width: 460px) {
+  .daily-record-form [data-slot="dialog-footer"]:has(.record-mic) > [data-slot="button"]:not(.record-mic) {
+    min-width: 0;
+    padding-inline: var(--ly-space-2);
+  }
+}

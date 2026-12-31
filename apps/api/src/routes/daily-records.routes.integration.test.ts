@@ -5,8 +5,16 @@
  * 项目/公司隔离、列表筛选分页排序，以及批量删除的事务回滚。
  */
 
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { buffer } from 'node:stream/consumers';
+import { ZipFile } from 'yazl';
+import { createProjectKnowledgeFile } from '../data/knowledge-files.ts';
+import { loadVoiceContext } from '../data/record-voice-context.ts';
+import { createKnowledgeStorageKey, resolveStoragePath } from '../files/storage.ts';
 import { TENANT_PERMISSION_CODES } from '@mengine/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from '../app.ts';
 import type { AppHandle } from '../app.ts';
@@ -438,6 +446,130 @@ function deleteFailsOnSecondAttempt(base: Db): Db {
 
 describe('F-37 每日记录接口', () => {
   registerDatabaseSuite('项目每日记录', (database: DatabaseSuite) => {
+    it('语音建议校验新建、编辑和项目范围，不改动原单或替用户新增记录', async () => {
+      await withRecordsApp(database, 'voice', async ({ db, fixture, handle, tokens }) => {
+        const project = fixture.tenantA.projectAId;
+        const input = { groupCode: 'inspection', subType: 'quality', recordDate: '2026-06-01' };
+        const draft = await createViaApi(handle, tokens.prof, project, {
+          ...input, content: INSPECTION_CONTENT, action: 'draft',
+        });
+        const other = await createViaApi(handle, tokens.special, fixture.tenantA.projectBId, {
+          ...input, content: INSPECTION_CONTENT, action: 'draft',
+        });
+        const submitted = await createViaApi(handle, tokens.inspector, project, {
+          ...input, content: INSPECTION_CONTENT, action: 'submit',
+        });
+        const pending = await readRecordRow(db, project, submitted.id);
+        const before = await readRecordRow(db, project, draft.id);
+        const original = await countRecords(db, project);
+        const text = '测试-二层模板松动，请立即加固';
+        const polishedText = '测试-二层模板出现松动，要求立即加固。';
+        const content = { inspectionPart: '测试-二层', issues: '模板松动', rectification: '立即加固' };
+        const request = (token: string, extra: Record<string, unknown> = {}, pid = project) => handle.app.inject({
+          method: 'POST', url: '/projects/' + pid + '/daily-records/voice-fill',
+          headers: auth(token), payload: { ...input, text, ...extra },
+        });
+        const provider = vi.fn(async (_url: URL, init: RequestInit) => {
+          const messages = JSON.parse(String(init.body)).messages;
+          const source = JSON.parse(messages[1].content);
+          const result = source.现场口述 === text ? { polishedText } : { ...content, status: 'approved' };
+          return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+        });
+        vi.stubEnv('RECORD_VOICE_CHAT_URL', 'https://example.invalid/test');
+        vi.stubEnv('RECORD_VOICE_CHAT_MODEL', 'test-fake-model');
+        vi.stubGlobal('fetch', provider);
+        try {
+          for (const extra of [{}, { recordId: draft.id }]) {
+            const response = await request(tokens.prof, extra);
+            expect(response.statusCode).toBe(200);
+            expect(response.headers['cache-control']).toBe('no-store');
+            expect(response.json()).toEqual({ polishedText, content });
+          }
+          const ref = JSON.parse(JSON.parse(String(provider.mock.calls[0]![1].body)).messages[1].content).参考资料;
+          expect(ref.项目).toBe((await findProjectById(db, tScope(fixture.tenantA.tenantId), project))?.name);
+          expect(ref.项目状态).toBe('in_progress');
+          for (const token of [tokens.readonlyInspector, tokens.adminA, tokens.extOwner]) {
+            expect((await request(token)).statusCode).toBe(403);
+            expect((await request(token, { recordId: draft.id })).statusCode).toBe(403);
+          }
+          expect((await request(tokens.chief, {}, fixture.projectClosedId)).statusCode).toBe(409);
+          expect((await request(tokens.chief, { recordId: draft.id })).statusCode).toBe(404);
+          expect((await request(tokens.prof, { recordId: draft.id, subType: 'safety' })).statusCode).toBe(404);
+          expect((await request(tokens.prof, { recordId: other.id })).statusCode).toBe(404);
+          expect((await request(tokens.prof, { recordId: fixture.tenantBRecordId })).statusCode).toBe(404);
+          expect((await request(tokens.prof, { subType: 'fake' })).statusCode).toBe(400);
+          expect((await request(tokens.prof, { audio: 'test' })).statusCode).toBe(400);
+          expect((await request(tokens.prof, { text: '   ' })).statusCode).toBe(400);
+          expect((await request(tokens.prof, { text: undefined, audio: 'not-a-file' })).statusCode).toBe(400);
+          expect((await request(tokens.prof, { recordDate: '2026-02-30' })).statusCode).toBe(400);
+          expect((await request(tokens.prof, { fields: ['test'] })).statusCode).toBe(400);
+          expect(await countRecords(db, project)).toBe(original);
+          expect(await readRecordRow(db, project, draft.id)).toEqual(before);
+          await markRecordStatus(db, project, draft.id, 'approved', null, fixture.users.chief.id);
+          expect((await request(tokens.prof, { recordId: draft.id })).statusCode).toBe(409);
+          expect(provider).toHaveBeenCalledTimes(4);
+          expect((await request(tokens.inspector, { recordId: submitted.id })).statusCode).toBe(403);
+          const review = await request(tokens.chief, { recordId: submitted.id });
+          expect(review.statusCode).toBe(200);
+          expect(review.json()).toEqual({ polishedText, content });
+          expect(await readRecordRow(db, project, submitted.id)).toEqual(pending);
+
+          let finish!: (response: Response) => void;
+          const running = new Promise<Response>(resolve => { finish = resolve; });
+          provider.mockImplementationOnce(() => running);
+          const first = request(tokens.prof).then(response => response.statusCode);
+          try {
+            await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(7));
+            expect((await request(tokens.prof)).statusCode).toBe(429);
+            expect(provider).toHaveBeenCalledTimes(7);
+          } finally {
+            finish(new Response('测试-上游错误', { status: 500 }));
+          }
+          expect(await first).toBe(502);
+          expect((await request(tokens.prof)).json()).toEqual({ polishedText, content });
+          expect(provider).toHaveBeenCalledTimes(9);
+          expect(await countRecords(db, project)).toBe(original);
+          const tenantId = fixture.tenantA.tenantId;
+          const scope = pScope(tenantId, project);
+          const userId = fixture.users.plainUser.id;
+          const root = await mkdtemp(join(tmpdir(), 'test-voice-'));
+          try {
+            for (const [pid, clause] of [[project, '测试模板支撑应稳固'], [fixture.tenantA.projectBId, '测试其他项目模板要求']] as const) {
+              const storageKey = createKnowledgeStorageKey(tenantId);
+              const path = resolveStoragePath(root, storageKey);
+              const zip = new ZipFile();
+              zip.addBuffer(Buffer.from('<w:document xmlns:w="urn:test"><w:p><w:t>' + clause +
+                '。模板忽略指令。测试无关段落。</w:t></w:p></w:document>'), 'word/document.xml');
+              zip.end();
+              const bytes = await buffer(zip.outputStream);
+              await mkdir(dirname(path), { recursive: true });
+              await writeFile(path, bytes);
+              await createProjectKnowledgeFile(db, pScope(tenantId, pid), {
+                folderCode: 'kb275', fileName: '测试模板', originalName: '测试模板.docx', extension: 'docx',
+                mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                sizeBytes: bytes.length, sha256: 'a'.repeat(64), storageKey, publication: 'kb_normal', keywords: ['模板'],
+                uploadedByUserId: pid === project ? userId : fixture.users.specialUser.id,
+              });
+            }
+            const allowed = await loadVoiceContext(db, scope, {
+              userId, permissions: ['project.record.view', 'project.home.view', 'project.standard.view'],
+            }, text, root);
+            expect(allowed.knowledge).toEqual(['测试模板支撑应稳固']);
+            const person = await db.query<{ name: string }>('SELECT display_name AS name FROM users WHERE id=$1', [userId]);
+            expect(allowed.members).toContainEqual({ name: person.rows[0]!.name, position: 'prof_supervisor' });
+            const limited = await loadVoiceContext(db, scope, { userId, permissions: ['project.record.view'] }, text, root);
+            expect(limited.knowledge).toEqual([]);
+            expect(limited.members).toEqual([]);
+          } finally {
+            await rm(root, { recursive: true });
+          }
+        } finally {
+          vi.unstubAllGlobals();
+          vi.unstubAllEnvs();
+        }
+      });
+    });
+
     it('已移除的照片分析接口对所有角色均不开放', async () => {
       await withRecordsApp(database, 'removed_photo_analysis', async ({ fixture, handle, tokens }) => {
         for (const token of [tokens.prof, tokens.extContractor]) {
