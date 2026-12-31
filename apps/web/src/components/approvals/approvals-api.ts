@@ -12,6 +12,7 @@ import type {
   PendingApprovalList,
   PendingApprovalParams,
   ReturnPayload,
+  ReturnResult,
 } from "./types"
 
 function approvalsPath(projectId: string, suffix: string): string {
@@ -58,7 +59,7 @@ export function createApprovalsApi(
       })),
     returnPending: async (projectId: string, payload: ReturnPayload) =>
       adapt(
-        await request<{ id: string; reason: string }>(approvalsPath(projectId, "return"), {
+        await request<ReturnResult>(approvalsPath(projectId, "return"), {
           method: "POST",
           body: payload,
         }),

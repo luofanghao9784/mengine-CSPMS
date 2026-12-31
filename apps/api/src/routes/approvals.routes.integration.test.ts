@@ -457,6 +457,15 @@ async function returnViaApi(
   return { statusCode: response.statusCode, body: response.json() };
 }
 
+function returnBatch(ctx: ApprovalContext, ids: string[], reason = '测试-补充资料', token = ctx.tokens.chief) {
+  return ctx.handle.app.inject({
+    method: 'POST',
+    url: returnPath(ctx.fixture.tenantA.projectAId),
+    headers: auth(token),
+    payload: { targetType: 'daily_record', ids, reason, expectedStatus: 'submitted' },
+  });
+}
+
 async function readDailyRow(
   db: Db,
   tenantId: string,
@@ -776,6 +785,7 @@ describe('F-39 总监审批', () => {
             [first.id, second.id],
           );
           expect(response.statusCode).toBe(500);
+          expect((await returnBatch(ctx, [first.id, second.id])).statusCode).toBe(500);
           for (const id of [first.id, second.id]) {
             const row = await readDailyRow(
               ctx.db,
@@ -790,6 +800,58 @@ describe('F-39 总监审批', () => {
         },
         { wrapAppDb: failOnLogInsert },
       );
+    });
+
+    it('批量退回仅允许总监处理本项目待审批项，失败整批不变，成功逐条留存原因和快照', async () => {
+      await withApprovalApp(database, 'batch_return', async (ctx) => {
+        const { tenantId, projectAId, projectBId } = ctx.fixture.tenantA;
+        const submit = (projectId: string) => createDaily(ctx.handle, ctx.tokens.inspector, projectId, { action: 'submit' });
+        const first = await submit(projectAId);
+        const second = await submit(projectAId);
+        const other = await submit(projectBId);
+        const draft = await createDaily(ctx.handle, ctx.tokens.inspector, projectAId, { action: 'draft' });
+        const ids = [first.id, second.id];
+        for (const invalid of [[], [first.id, first.id], Array.from({ length: 51 }, () => randomUUID())]) {
+          expect((await returnBatch(ctx, invalid)).statusCode).toBe(400);
+        }
+        for (const reason of ['   ', '测'.repeat(501)]) {
+          expect((await returnBatch(ctx, ids, reason)).statusCode).toBe(400);
+        }
+        for (const token of [ctx.tokens.adminA, ctx.tokens.inspector]) {
+          expect((await returnBatch(ctx, ids, '测试-无权限', token)).statusCode).toBe(403);
+        }
+        expect((await returnBatch(ctx, [...ids, other.id])).statusCode).toBe(404);
+        expect((await returnBatch(ctx, [...ids, draft.id])).statusCode).toBe(409);
+        expect((await readDailyRow(ctx.db, tenantId, projectBId, other.id)).status).toBe('submitted');
+        expect((await readDailyRow(ctx.db, tenantId, projectAId, draft.id)).status).toBe('draft');
+        for (const id of ids) {
+          expect(await readDailyRow(ctx.db, tenantId, projectAId, id)).toMatchObject({
+            status: 'submitted', return_reason: null, decided_at: null,
+          });
+        }
+        expect(await logsOf(ctx.db, tenantId, projectAId)).toEqual([]);
+
+        const result = await returnBatch(ctx, ids, '  测试-补充资料  ');
+        expect(result.statusCode).toBe(200);
+        expect(result.json()).toEqual({ returnedCount: 2, reason: '测试-补充资料', decision: 'returned' });
+        expect((await returnBatch(ctx, ids)).statusCode).toBe(409);
+        const logs = await logsOf(ctx.db, tenantId, projectAId);
+        expect(logs).toHaveLength(2);
+        for (const id of ids) {
+          expect(await readDailyRow(ctx.db, tenantId, projectAId, id)).toMatchObject({
+            status: 'returned', return_reason: '测试-补充资料', decided_by_user_id: ctx.fixture.users.chief.id,
+          });
+          expect(logs.find(row => row.target_id === id)).toMatchObject({
+            decision: 'returned', reason: '测试-补充资料', batch_id: null, decided_by_user_id: ctx.fixture.users.chief.id,
+          });
+        }
+        const snapshots = await ctx.db.query<{ id: string }>(
+          `SELECT content_snapshot->>'id' AS id FROM approval_logs
+           WHERE tenant_id = $1 AND project_id = $2 AND target_id::text = content_snapshot->>'id'`,
+          [tenantId, projectAId],
+        );
+        expect(snapshots.rows.map(row => row.id).sort()).toEqual([...ids].sort());
+      });
     });
 
     it('验收4：退回原因校验、退回后可编辑重新提交、submitted_at 更新并可再次审批（记录与周报）', async () => {

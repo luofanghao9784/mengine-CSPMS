@@ -314,6 +314,7 @@ describe("ApprovalsPage 页签与列表", () => {
     expect(request).not.toHaveBeenCalledWith(`/projects/${PROJECT_ID}/payment-changes`, expect.anything())
     await screen.findByText("演示施工进度记录-1（测试）")
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "批量退回" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "批量通过" })).not.toBeInTheDocument()
     const row = screen.getByText("演示施工进度记录-1（测试）").closest<HTMLElement>('[role="row"]')
     expect(within(row as HTMLElement).getByRole("button", { name: "查看" })).toBeInTheDocument()
@@ -491,6 +492,52 @@ describe("ApprovalsPage 批量通过与退回", () => {
     })
     expect(await screen.findByText("已通过 3 条每日记录。")).toBeInTheDocument()
     expect(harness.listPending).toHaveBeenCalledTimes(2)
+  })
+
+  it("批量退回仅提交勾选项，共用去空白后的原因，成功后清空并刷新", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeDaily(1), makeDaily(2), makeDaily(3)]))
+    const all = await screen.findByRole("checkbox", { name: "全选当前页" })
+    expect(screen.queryByRole("button", { name: "批量退回" })).not.toBeInTheDocument()
+    await user.click(all)
+    await user.click(within(screen.getByText("演示施工进度记录-2（测试）").closest('[role="row"]') as HTMLElement).getByRole("checkbox"))
+    await user.click(screen.getByRole("button", { name: "批量退回" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "批量退回" }))
+    expect(dialog.getByText("已选 2 条每日记录")).toBeInTheDocument()
+    await user.click(dialog.getByRole("button", { name: "确认退回" }))
+    expect(dialog.getByRole("alert")).toHaveTextContent("请填写退回原因")
+    expect(harness.returnPending).not.toHaveBeenCalled()
+    fireEvent.change(dialog.getByLabelText("退回原因"), { target: { value: "  测试-补充说明  " } })
+    harness.returnPending.mockResolvedValueOnce({ ok: true, data: { returnedCount: 2, reason: "测试-补充说明", decision: "returned" } })
+    await user.click(dialog.getByRole("button", { name: "确认退回" }))
+    expect(harness.returnPending).toHaveBeenCalledTimes(1)
+    expect(harness.returnPending).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "daily_record", ids: [makeDaily(1).id, makeDaily(3).id],
+      expectedStatus: "submitted", reason: "测试-补充说明",
+    })
+    expect(await screen.findByText("已退回 2 条每日记录。")).toBeInTheDocument()
+    expect(harness.listPending).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
+  })
+
+  it("批量退回周报未收到完整回执不报成功，刷新后重新核对", async () => {
+    const user = userEvent.setup()
+    const harness = renderPage(FULL_PERMISSIONS, createApi([makeWeekly(), { ...makeWeekly(), id: "test-week-2" }]))
+    await user.click(screen.getByRole("tab", { name: "监理周报审批" }))
+    await user.click(await screen.findByRole("checkbox", { name: "全选当前页" }))
+    await user.click(screen.getByRole("button", { name: "批量退回" }))
+    const dialog = within(await screen.findByRole("dialog", { name: "批量退回" }))
+    expect(dialog.getByText("已选 2 份周报")).toBeInTheDocument()
+    fireEvent.change(dialog.getByLabelText("退回原因"), { target: { value: "测试-补充说明" } })
+    harness.returnPending.mockResolvedValueOnce({ ok: true, data: { returnedCount: 1, reason: "测试-补充说明", decision: "returned" } })
+    await user.click(dialog.getByRole("button", { name: "确认退回" }))
+    expect(harness.returnPending).toHaveBeenCalledWith(PROJECT_ID, {
+      targetType: "weekly_report", ids: [makeWeekly().id, "test-week-2"],
+      expectedStatus: "submitted", reason: "测试-补充说明",
+    })
+    expect(await screen.findByText("未确认退回结果，请核对审批状态。")).toBeInTheDocument()
+    expect(screen.queryByText("已退回 2 份周报。")).not.toBeInTheDocument()
+    expect(screen.queryByRole("toolbar", { name: "批量操作" })).not.toBeInTheDocument()
   })
 
   it("退回：空原因与超过 500 字都提示，有效原因调用接口并显示成功提示", async () => {

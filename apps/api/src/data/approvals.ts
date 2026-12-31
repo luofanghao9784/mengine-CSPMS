@@ -587,12 +587,25 @@ export interface ReturnApprovalResult {
   readonly reason: string;
 }
 
-/** 退回：必须填 1～500 字原因；单个对象逐条处理，状态变更与日志同一事务。 */
 export async function returnApproval(
   db: Db,
   scope: ProjectScope,
   input: ReturnApprovalInput,
 ): Promise<ReturnApprovalResult> {
+  const { reason } = await returnApprovals(db, scope, { ...input, ids: [input.id] });
+  return { id: input.id, reason };
+}
+
+/** 同批共用退回原因，逐项保留审批时的内容和附件，任一项失效则整批回滚。 */
+export async function returnApprovals(
+  db: Db,
+  scope: ProjectScope,
+  input: Omit<ReturnApprovalInput, 'id'> & { readonly ids: readonly string[] },
+) {
+  const { ids } = input;
+  if (ids.length === 0) {
+    throw new ApprovalError(APPROVAL_ERROR_CODES.targetNotFound, '待审批对象不存在');
+  }
   const reason = input.reason.trim();
   if (reason.length === 0 || reason.length > 500) {
     throw new ApprovalError(
@@ -603,12 +616,11 @@ export async function returnApproval(
 
   return db.transaction(async (tx) => {
     await lockWritableProject(tx, scope);
-    await lockTargets(tx, scope, input.targetType, [input.id], input.expectedUpdatedAt);
+    await lockTargets(tx, scope, input.targetType, ids, input.expectedUpdatedAt);
     const { items } = await listPendingApprovals(tx, scope, {
-      targetType: input.targetType, targetIds: [input.id], page: 1, pageSize: 1,
+      targetType: input.targetType, targetIds: ids, page: 1, pageSize: ids.length,
     });
-    const snapshot = items[0];
-    if (snapshot === undefined) {
+    if (items.length !== ids.length) {
       throw new ApprovalError(APPROVAL_ERROR_CODES.stateConflict, '待审批对象已变化，请刷新后重试');
     }
 
@@ -617,17 +629,17 @@ export async function returnApproval(
       `UPDATE ${table}
        SET status = 'returned', return_reason = $4,
            decided_at = NOW(), decided_by_user_id = $5
-       WHERE tenant_id = $1 AND project_id = $2 AND id = $3 AND status = $6`,
+       WHERE tenant_id = $1 AND project_id = $2 AND id = ANY($3::uuid[]) AND status = $6`,
       [
         scope.tenantId,
         scope.projectId,
-        input.id,
+        ids,
         reason,
         input.actorUserId,
         input.expectedStatus,
       ],
     );
-    if (updated.rowCount !== 1) {
+    if (updated.rowCount !== ids.length) {
       throw new ApprovalError(
         APPROVAL_ERROR_CODES.stateConflict,
         '对象状态已变化，请刷新后重试',
@@ -638,12 +650,12 @@ export async function returnApproval(
       `INSERT INTO approval_logs
          (tenant_id, project_id, target_type, target_id, decision, reason,
           decided_by_user_id, batch_id, summary_snapshot, content_snapshot)
-       VALUES ($1, $2, $3, $4, 'returned', $5, $6, NULL, $7, $8::jsonb)`,
-      [scope.tenantId, scope.projectId, input.targetType, input.id, reason, input.actorUserId,
-        snapshot.summary, JSON.stringify(snapshot)],
+       SELECT $1, $2, $3, (item->>'id')::uuid, 'returned', $4, $5, NULL, item->>'summary', item
+       FROM jsonb_array_elements($6::jsonb) AS item`,
+      [scope.tenantId, scope.projectId, input.targetType, reason, input.actorUserId, JSON.stringify(items)],
     );
 
-    if (input.targetType === 'daily_record' && snapshot.attachments.length > 0) {
+    if (input.targetType === 'daily_record' && items.some(item => item.attachments.length > 0)) {
       await tx.query(
         `INSERT INTO approval_attachment_history
                (id, tenant_id, project_id, daily_record_id, notice_contact_form_id, slot, field_code,
@@ -651,12 +663,12 @@ export async function returnApproval(
          SELECT id, tenant_id, project_id, daily_record_id, notice_contact_form_id, slot, field_code,
                 file_name, storage_key, size_bytes, sha256, mime_type, uploaded_by_user_id, created_at, claimed_at
          FROM record_attachments
-         WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = $3 AND claimed_at IS NOT NULL
+         WHERE tenant_id = $1 AND project_id = $2 AND daily_record_id = ANY($3::uuid[]) AND claimed_at IS NOT NULL
          ON CONFLICT (id) DO NOTHING`,
-        [scope.tenantId, scope.projectId, input.id],
+        [scope.tenantId, scope.projectId, ids],
       );
     }
-    return { id: input.id, reason };
+    return { returnedCount: updated.rowCount, reason };
   });
 }
 
