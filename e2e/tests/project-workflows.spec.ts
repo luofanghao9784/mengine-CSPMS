@@ -61,6 +61,113 @@ function quality(part: string, action = "submit") {
   return { ...inspection, content: { ...inspection.content, inspectionPart: part }, action }
 }
 
+test("智能语音填表后人工核对，暂存与重开只保留最终表单", async ({ page }) => {
+  const { root, headers } = await enter(page, "a_prof")
+  const polishedText = "测试-墙面检查发现两处空鼓，要求处理。"
+  const part = "测试-语音-" + randomUUID().slice(0, 8)
+  const final = "测试-核实后要求返工"
+  await page.route("**/daily-records/voice-fill", route => route.fulfill({
+    json: { polishedText, content: { ...inspection.content, inspectionPart: part, issues: "测试-发现两处空鼓" } },
+  }))
+  await page.goto(root + qualityList)
+  await page.getByRole("button", { name: "添加记录" }).click()
+  const form = page.getByRole("dialog", { name: "添加记录" })
+  const microphone = form.getByRole("button", { name: "智能语音填表" })
+  await expect(microphone).toBeVisible()
+  await expect(microphone).toHaveCSS("border-radius", "50%")
+  await expect(microphone).toHaveCSS("width", "44px")
+  await expect(microphone).toHaveCSS("height", "44px")
+  // 用空音轨驱动浏览器原生录音器，验证按住和滑出，不请求物理麦克风。
+  await page.evaluate(() => {
+    const context = new AudioContext()
+    navigator.mediaDevices.getUserMedia = async () => {
+      await context.resume()
+      const output = context.createMediaStreamDestination()
+      const source = context.createBufferSource()
+      source.buffer = context.createBuffer(1, context.sampleRate / 2, context.sampleRate)
+      source.connect(output)
+      const ready = new Promise<void>(resolve => { source.onended = () => resolve() })
+      Object.assign(window, { sampleRecorded: ready })
+      source.start()
+      return output.stream
+    }
+  })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await microphone.hover()
+  await page.mouse.down()
+  await expect(microphone).toHaveAttribute("aria-pressed", "true")
+  const waves = microphone.locator("i")
+  await expect(waves).toHaveCount(5)
+  expect(await waves.evaluateAll(bars => bars.map(el => getComputedStyle(el).animationDelay)))
+    .toEqual(["-0.2s", "-0.1s", "0s", "-0.1s", "-0.2s"])
+  await expect(waves.first()).toHaveCSS("animation-duration", "0.3s")
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(waves.first()).toHaveCSS("animation-name", "none")
+  await page.mouse.move(1, 1)
+  await page.mouse.up()
+  await expect(microphone).toHaveAttribute("aria-pressed", "false")
+  await expect(form.getByText("按住语音填表")).toHaveCount(0)
+  const contact = form.getByRole("switch", { name: "是否生成工作联系单:" })
+  const notice = form.getByRole("switch", { name: "是否生成通知单:" })
+  await expect(contact).toBeVisible()
+  await expect(notice).toBeVisible()
+  const [contactY, noticeY] = await contact.or(notice).evaluateAll(controls => controls.map(el => el.getBoundingClientRect().y))
+  expect(contactY).toBe(noticeY)
+  await contact.click()
+  await expect(form.getByRole("region", { name: "工作联系单" }).getByLabel("处理时间")).toBeVisible()
+  await contact.click()
+  await expect(contact).toHaveAttribute("aria-checked", "false")
+  await page.setViewportSize({ width: 390, height: 844 })
+  const footer = form.locator('[data-slot="dialog-footer"]')
+  await expect(footer.getByRole("button", { name: "智能语音填表" })).toBeVisible()
+  await expect(form.getByRole("button", { name: /文字描述|整理并填表|查看润色稿|撤销填入/ })).toHaveCount(0)
+  expect(await form.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const cancel = footer.getByRole("button", { name: "取消", exact: true })
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    const mic = await microphone.boundingBox()
+    const action = await cancel.boundingBox()
+    if (!mic || !action) throw new Error("未找到底部录音或取消按钮")
+    expect(mic.x).toBeGreaterThan(0)
+    expect(mic.x + mic.width).toBeLessThan(action.x)
+    expect(mic.y + mic.height / 2).toBeCloseTo(action.y + action.height / 2, 0)
+    if (width === 1280) expect(mic.x + mic.width / 2).toBeCloseTo(width / 2, 0)
+  }
+  const fill = page.waitForRequest(request => request.url().endsWith(root + "/daily-records/voice-fill"))
+  await microphone.hover()
+  await page.mouse.down()
+  await expect(microphone).toHaveAttribute("aria-pressed", "true")
+  await page.evaluate(() => (window as Window & { sampleRecorded?: Promise<void> }).sampleRecorded)
+  await page.mouse.up()
+  const body = (await fill).postDataJSON()
+  expect(body).toMatchObject({ groupCode: "inspection", subType: "quality", audio: expect.stringMatching(/^GkXf/) })
+  expect(body).not.toHaveProperty("text")
+  await expect(form.getByLabel("现场描述")).toHaveCount(0)
+  await expect(form.getByRole("button", { name: /查看润色稿|撤销填入/ })).toHaveCount(0)
+  await expect(form.getByLabel(/存在问题及处理情况/)).toHaveValue("测试-发现两处空鼓")
+  await form.getByLabel(/整改要求/).fill(final)
+  const created = page.waitForResponse(response =>
+    response.url().endsWith(root + "/records") && response.request().method() === "POST")
+  await form.getByRole("button", { name: "暂存" }).click()
+  const response = await created
+  expect(response.status()).toBe(201)
+  const row = await response.json()
+  try {
+    expect(row.status).toBe("draft")
+    expect(row.content).toEqual({ ...inspection.content, inspectionPart: part, issues: "测试-发现两处空鼓", rectification: final })
+    await page.reload()
+    await page.getByRole("row").filter({ hasText: part }).getByRole("button", { name: "更多操作" }).click()
+    await page.getByRole("button", { name: "编辑", exact: true }).click()
+    const reopened = page.getByRole("dialog", { name: "编辑记录" })
+    await expect(reopened.getByLabel(/整改要求/)).toHaveValue(final)
+    await expect(reopened.getByRole("button", { name: "智能语音填表" })).toBeEnabled()
+    await expect(reopened.getByRole("button", { name: "查看润色稿" })).toHaveCount(0)
+    await expect(reopened.getByRole("button", { name: "文字描述" })).toHaveCount(0)
+  } finally {
+    await post(page, headers, root + "/records/batch-delete", { ids: [row.id] }, 204)
+  }
+})
+
 test("专业监理在页面填写质量巡视，暂存后刷新仍能编辑", async ({ page }) => {
   const { root, headers } = await enter(page, "a_prof")
   await page.goto(root + qualityList)

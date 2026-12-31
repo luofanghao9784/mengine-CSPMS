@@ -1,3 +1,4 @@
+const { voice } = require('./voice')
 const { recordChanged } = require('../../lib/page-cache')
 const { formScene } = require('../../lib/photo-scenes')
 const { noticeFields, noticeValues, documentFields, units } = require('../../lib/documents')
@@ -16,9 +17,11 @@ const {
 const photoName = /\.(jpe?g|png)$/i
 
 Page({
+  ...voice,
   data: { loading: true, error: '', busy: false, comparing: false, dirty: false, groups: [], contractors: [], missing: 0, problem: null, previews: {} },
   async onLoad(params) {
     if (!guard()) return
+    this.voiceAnswered = new Set()
     this.references = {}
     this.previewing = new Set()
     this.params = params
@@ -27,7 +30,12 @@ Page({
     this.session = state.session
     return this.retry()
   },
+  onHide() {
+    this.cancelVoice()
+  },
   onUnload() {
+    this.cancelVoice()
+    this.voiceLast = undefined
     this.project = null
   },
   async retry() {
@@ -58,6 +66,7 @@ Page({
       wx.setNavigationBarTitle({ title: (row.id ? '编辑' : '新增') + this.form.label })
       this.setData({
         ...context(), groupLabel: recordGroupLabel(row.groupCode), kind: this.form.label,
+        voiceAllowed: row.id ? context().canUpdate : context().canCreate,
         allowNotice: recordTailCapability(this.form).noticeForm, noticeFields,
         returned, reason: row.reason || '', pending: !!row.pending, conflict: !!row.conflict,
       })
@@ -313,14 +322,19 @@ Page({
   },
   changeDate(e) {
     if (this.row.pending || this.data.busy || this.data.comparing || e.detail.value === this.row.date) return
+    this.cancelVoice()
+    this.voiceLast = undefined
     this.changed()
+    this.setRecordDate(e.detail.value)
+  },
+  setRecordDate(date) {
     if (this.row.notice && !this.row.noticeLocked && this.autoNoticeDate) {
-      this.row.notice.processingTime = e.detail.value
+      this.row.notice.processingTime = date
       this.setData({ notice: this.row.notice })
     }
-    this.row.date = e.detail.value
-    this.row.values.recordDate = e.detail.value
-    this.setData({ date: e.detail.value })
+    this.row.date = date
+    this.row.values.recordDate = date
+    this.setData({ date })
   },
   update(e) {
     if (this.row.pending || this.data.busy || this.data.comparing) return
@@ -363,11 +377,14 @@ Page({
     if (f.type === 'check') {
       const field = this.form.fields.find((item) => item.id === f.parent)
       const answers = parseChecklistValue(this.row.values[f.parent], field.items)
+      this.voiceAnswered.add(f.parent + '-' + f.index)
       answers[f.index] = value || null
       this.row.values[f.parent] = JSON.stringify(answers)
     } else if (f.parent) {
+      if (f.id === 'result' || f.id === 'validUntil') this.voiceAnswered.add(key)
       this.row.tables[f.parent][f.index][f.id] = value
     } else {
+      this.voiceAnswered.add(f.id)
       this.row.values[f.id] = value
     }
     if (f.type === 'hazard') this.row.values.hazardLabel = f.options[e.detail.value].label
@@ -498,7 +515,7 @@ Page({
     this.setData({ local: true, dirty: false })
   },
   discard() {
-    if (this.row.pending || this.data.busy) return
+    if (this.row.pending || this.data.busy || this.voiceRun) return
     this.selectComponent('#feedback').confirm({
       title: '删除本机暂存？',
       content: '项目内的记录和附件将保留。',
@@ -514,7 +531,7 @@ Page({
   },
   async save(e) {
     const row = this.row
-    if (this.data.busy || this.project !== state.project) return
+    if (this.data.busy || this.voiceRun || this.project !== state.project) return
     if (row.id ? !context().canUpdate : !context().canCreate) return home()
     const action = e.currentTarget.dataset.action
     let issue

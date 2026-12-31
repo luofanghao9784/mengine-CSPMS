@@ -1017,3 +1017,525 @@ describe('微信现场工作区', () => {
     expect(list.data.allCount).toBe(2);
   });
 });
+
+describe('微信每日记录智能语音填表', () => {
+  function setup() {
+    const app = mini();
+    const { wx, state } = app;
+    app.session.toast.error = vi.fn();
+    state.access.permissions.push('project.record.create');
+    state.date = '2026-12-01';
+    state.project.name = '测试-语音项目';
+    const manager = {
+      onStart(fn) { this.ready = fn; },
+      onInterruptionBegin(fn) { this.interrupt = fn; },
+      onStop(fn) { this.done = fn; },
+      onError(fn) { this.error = fn; },
+      start: vi.fn(() => manager.ready()),
+      stop: vi.fn(() => manager.done({ tempFilePath: 'fake-voice.mp3' })),
+    };
+    const files = {
+      readFile: vi.fn(({ success }) => success({ data: 'ZmFrZS1hdWRpbw==' })),
+      unlink: vi.fn(),
+    };
+    wx.getFileSystemManager = () => files;
+    wx.getRecorderManager = () => manager;
+    return { ...app, manager, files };
+  }
+
+  function record(form) {
+    const result = form.startVoice();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1600);
+    form.stopVoice();
+    now.mockRestore();
+    return result;
+  }
+
+  const draft = { currentTarget: { dataset: { action: 'draft' } } };
+  const edit = (key, value) => ({ currentTarget: { dataset: { key } }, detail: { value } });
+
+  it('每一种新建表单均从编辑页进入，全部 39 种可录音，麦克风在暂存和提交之间', async () => {
+    const { page, load, wx } = setup();
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [], total: 0 } }));
+    const template = readFileSync(path.join(root, 'pages/edit/edit.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{voiceAllowed && !pending && !comparing && !conflict}}"');
+    expect(template).toContain('aria-label="智能语音填表"');
+    expect(template).not.toMatch(/查看润色稿|重新整理|按住语音填表|撤销填入|文字描述|整理并填表|现场描述/);
+    expect(template).toContain('catchtouchstart="startVoice"');
+    expect(template).toContain('catchtouchmove="moveVoice"');
+    expect(template).toContain('catchtouchend="stopVoice"');
+    expect(template).toContain('catchtouchcancel="cancelVoice"');
+    const microphone = template.indexOf('catchtouchstart="startVoice"');
+    expect(template.indexOf('data-action="draft"')).toBeGreaterThan(template.indexOf('class="ly-foot"'));
+    expect(microphone).toBeGreaterThan(template.indexOf('data-action="draft"'));
+    expect(microphone).toBeLessThan(template.indexOf('data-action="submit"'));
+    const opened = [];
+    for (const group of load('lib/catalog').DAILY_RECORD_GROUPS) {
+      for (const type of group.subTypes) {
+        const form = page('edit');
+        await form.onLoad({ group: group.code, kind: type.code });
+        expect(form.data.error).toBe('');
+        expect(form.data.voiceAllowed).toBe(true);
+        expect(form.data.kind).toBe(type.label);
+        const recording = form.startVoice();
+        expect(form.data.voicePhase).toBe('recording');
+        form.onHide();
+        await recording;
+        expect(form.data.voicePhase).toBe('');
+        form.onUnload();
+        opened.push(group.code + '.' + type.code);
+      }
+    }
+    expect(new Set(opened).size).toBe(39);
+    expect(wx.request.mock.calls.some(([req]) => req.method === 'POST')).toBe(false);
+  });
+
+  const finger = { identifier: 7, clientX: 50, clientY: 60 };
+  const release = { changedTouches: [finger], touches: [] };
+
+  it('录音切换声波时保留触摸目标，外层收到松手即可停止并回填一次', async () => {
+    const { page, wx, manager, files } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    const template = readFileSync(path.join(root, 'pages/edit/edit.wxml'), 'utf8');
+    const editor = template.match(/<view class="ly-page field-page editor [^>]*>/u)[0];
+    expect(editor).toContain('capture-bind:touchend="stopVoice"');
+    expect(editor).toContain('capture-bind:touchcancel="cancelVoice"');
+    const button = template.split('catchtouchcancel="cancelVoice">')[1].split('</button>')[0];
+    expect(button).not.toMatch(/wx:(?:if|elif|else)/u);
+    const styles = readFileSync(path.join(root, 'pages/edit/edit.wxss'), 'utf8');
+    expect(styles).toMatch(/\.voice-mic view\s*\{\s*pointer-events: none;/u);
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-模板松动。', content: { issues: '测试-模板松动。' },
+    } }));
+    const result = form.startVoice({ touches: [finger] });
+    form.voiceRun.started -= 1600;
+    manager.stop.mockImplementationOnce(() => undefined);
+    form.stopVoice(release);
+    expect(manager.stop).toHaveBeenCalledTimes(1);
+    expect(form.data.voicePhase).toBe('processing');
+    form.stopVoice(release);
+    form.cancelVoice(release);
+    manager.done({ tempFilePath: 'fake-voice.mp3' });
+    await result;
+    expect(manager.stop).toHaveBeenCalledTimes(1);
+    expect(files.unlink).toHaveBeenCalledExactlyOnceWith({ filePath: 'fake-voice.mp3' });
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    expect(form.row.values.issues).toBe('测试-模板松动。');
+    expect(form.data.voicePhase).toBe('');
+  });
+
+  it('另一根手指松开不结束录音，原手指松开后迟到的开始事件不能恢复录音状态', async () => {
+    const { page, manager, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    manager.stop.mockImplementationOnce(() => undefined);
+    const result = form.startVoice({ touches: [finger] });
+    form.voiceRun.started -= 1600;
+    form.stopVoice({ changedTouches: [{ identifier: 8 }], touches: [finger] });
+    expect(manager.stop).not.toHaveBeenCalled();
+    expect(form.data.voicePhase).toBe('recording');
+    form.stopVoice(release);
+    manager.ready();
+    expect(form.data.voicePhase).toBe('processing');
+    expect(manager.stop).toHaveBeenCalledTimes(1);
+    manager.error();
+    await result;
+    expect(form.data.voicePhase).toBe('');
+    expect(wx.request).not.toHaveBeenCalled();
+  });
+
+  it.each(['触摸取消', '系统中断', '再次按下'])('%s时停止未结束的录音，丢弃音频并可再次填写', async action => {
+    const { page, manager, wx, files } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    const result = form.startVoice({ touches: [finger] });
+    form.voiceRun.started -= 1600;
+    if (action === '触摸取消') form.cancelVoice(release);
+    else if (action === '系统中断') manager.interrupt();
+    else form.startVoice({ touches: [finger] });
+    expect(manager.stop).toHaveBeenCalledTimes(1);
+    await result;
+    expect(files.readFile).not.toHaveBeenCalled();
+    expect(files.unlink).toHaveBeenCalledTimes(1);
+    expect(wx.request).not.toHaveBeenCalled();
+    expect(form.data.voicePhase).toBe('');
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-整改。', content: { rectification: '测试-整改。' },
+    } }));
+    await record(form);
+    expect(manager.stop).toHaveBeenCalledTimes(2);
+    expect(form.row.values.rectification).toBe('测试-整改。');
+  });
+
+  it('语音修改记录日期后显示、再次录音和暂存一致，保存前不改变列表日期', async () => {
+    const { page, wx, state } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'environment' });
+    form.update(edit('weatherOk', 'true'));
+    const speak = async date => {
+      wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+        polishedText: '测试-填写日期。', content: {}, timeEdits: { recordDate: date },
+      } }));
+      await record(form);
+    };
+    await speak('2026-12-02');
+    expect(form.data.date).toBe('2026-12-02');
+    expect(form.row.values.recordDate).toBe('2026-12-02');
+    expect(form.data.dirty).toBe(true);
+    expect(form.data.voicePhase).toBe('');
+    expect(state.date).toBe('2026-12-01');
+    await speak('2026-12-03');
+    expect(wx.request.mock.calls[1][0].data.recordDate).toBe('2026-12-02');
+    expect(form.row.date).toBe('2026-12-03');
+    wx.getNetworkType = ({ success }) => success({ networkType: 'wifi' });
+    wx.switchTab = vi.fn();
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 201, data: {
+      id: 'test-voice-date', recordDate: '2026-12-03', status: 'draft',
+    } }));
+    await form.save(draft);
+    const saved = wx.request.mock.calls[2][0].data;
+    expect(saved.recordDate).toBe('2026-12-03');
+    expect(saved.content).toEqual({ weatherOk: true });
+    expect(state.date).toBe('2026-12-03');
+    expect(state.savedRecord).toBe('test-voice-date');
+  });
+
+  it('语音改日期只联动自动生成的通知单日期，不能覆盖人工指定的日期', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    form.setData({ units: [] });
+    form.toggleNotice({ detail: { value: true } });
+    for (const [date, expected] of [['2026-12-02', '2026-12-02'], ['2026-12-03', '2026-12-09']]) {
+      wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+        polishedText: '测试-填写日期。', content: {}, timeEdits: { recordDate: date },
+      } }));
+      await record(form);
+      expect(form.row.date).toBe(date);
+      expect(form.row.notice.processingTime).toBe(expected);
+      form.noticeInput(edit('processingTime', '2026-12-09'));
+    }
+  });
+
+  it('旁站时间支持分次修改，保留手改日期，拒绝倒序时段', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'side_station', kind: 'quality' });
+    const speak = async (content, timeEdits) => {
+      wx.request.mockImplementationOnce(req => req.success({ statusCode: 200,
+        data: { polishedText: '测试-时间。', content, timeEdits } }));
+      await record(form);
+    };
+    await speak({ startAt: '2026-12-02T08:00', endAt: '2026-12-02T11:30' });
+    expect(form.controls.startAt.date).toBe('2026-12-02');
+    expect(form.controls.endAt.time).toBe('11:30');
+    await speak({ startAt: '2026-12-01T09:00' }, { clockOnly: ['startAt'] });
+    expect(form.row.values.startAt).toBe('2026-12-02T09:00');
+    await speak({ endAt: '2026-12-02T08:30' });
+    expect(form.row.values.endAt).toBe('2026-12-02T11:30');
+    form.update(edit('startAt', '2026-12-02T08:15'));
+    await speak({}, { clear: ['startAt', 'endAt'] });
+    expect(form.row.values.startAt).toBe('2026-12-02T08:15');
+    expect(form.row.values.endAt).toBe('');
+    expect(form.row.date).toBe('2026-12-01');
+  });
+
+  it('按行设置人员证书到期日期，保留姓名，不创建不存在的行', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'review', kind: 'personnel_qualification' });
+    wx.nextTick = fn => fn();
+    form.addRow({ currentTarget: { dataset: { id: 'personnel' } } });
+    form.update(edit('personnel-0-name', '测试甲'));
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-有效期。', content: {}, timeEdits: { personnelDates: { 1: '2028-02-29', 2: '2027-01-02' } },
+    } }));
+    await record(form);
+    expect(form.row.tables.personnel).toEqual([{ name: '测试甲', validUntil: '2028-02-29' }]);
+  });
+
+  it('短按、滑离和等待授权时松手不上传，已取消的迟到录音不会影响下一次', async () => {
+    const { page, wx, manager, files } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    const start = { touches: [{ clientX: 50, clientY: 60 }] };
+    const short = form.startVoice(start);
+    form.stopVoice();
+    await short;
+    expect(form.data.voicePhase).toBe('');
+    const moved = form.startVoice(start);
+    form.moveVoice({ touches: [{ clientX: 50, clientY: 5 }] });
+    await moved;
+    expect(form.data.voicePhase).toBe('');
+    manager.start.mockImplementationOnce(() => undefined);
+    const late = form.startVoice(start);
+    expect(form.data.voicePhase).toBe('opening');
+    form.stopVoice();
+    manager.ready();
+    await late;
+    expect(manager.stop).toHaveBeenCalledTimes(3);
+    expect(files.readFile).not.toHaveBeenCalled();
+    expect(files.unlink).toHaveBeenCalledTimes(3);
+    expect(wx.request).not.toHaveBeenCalled();
+    expect(form.data.dirty).toBe(false);
+    expect(form.data.voicePhase).toBe('');
+  });
+
+  it('从录音到回填，保留手工字段，人工暂存只发送确认后的内容', async () => {
+    const { page, state, load, wx, manager, files } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    form.update(edit('workName', '测试-手填工作'));
+    const content = {
+      inspectionPart: '测试-二层', workName: '测试-模型工作', inspectionContent: '测试-检查模板',
+      issues: '测试-模板松动', rectification: '测试-及时加固',
+    };
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { polishedText: '测试-二层模板松动，需及时加固。', content } }));
+    const recording = form.startVoice();
+    await form.startVoice();
+    await form.save(draft);
+    expect(manager.start).toHaveBeenCalledExactlyOnceWith({
+      duration: 90000, sampleRate: 16000, numberOfChannels: 1, encodeBitRate: 48000, format: 'mp3',
+    });
+    expect(wx.request).not.toHaveBeenCalled();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1600);
+    form.stopVoice();
+    now.mockRestore();
+    await recording;
+    expect(files.readFile.mock.calls[0][0].encoding).toBe('base64');
+    expect(files.unlink).toHaveBeenCalledExactlyOnceWith({ filePath: 'fake-voice.mp3' });
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    const request = wx.request.mock.calls[0][0];
+    expect(new URL(request.url).pathname).toBe('/projects/test-a/daily-records/voice-fill');
+    expect(request.method).toBe('POST');
+    expect(request.data).toEqual({ groupCode: 'inspection', subType: 'quality', recordDate: state.date, audio: 'ZmFrZS1hdWRpbw==' });
+    expect(form.data.voiceText).toBeUndefined();
+    expect(form.data.voicePhase).toBe('');
+    expect(form.controls.inspectionPart.value).toBe(content.inspectionPart);
+    expect(form.controls.inspectionContent.value).toBe(content.inspectionContent);
+    expect(form.controls.rectification.value).toBe(content.rectification);
+    expect(form.data.missing).toBe(0);
+    expect(form.data.dirty).toBe(true);
+    expect(form.controls.issues.value).toBe(content.issues);
+    expect(form.controls.workName.value).toBe('测试-手填工作');
+    expect(load('lib/record-editor').localCopies()).toEqual([]);
+    form.update(edit('issues', '测试-核对后的结论'));
+    wx.getNetworkType = ({ success }) => success({ networkType: 'wifi' });
+    wx.switchTab = vi.fn();
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 201, data: {
+      id: 'test-draft-id', recordDate: state.date, status: 'draft',
+    } }));
+    await form.save(draft);
+    const saved = wx.request.mock.calls[1][0].data;
+    expect(saved.action).toBe('draft');
+    expect(saved.content).toEqual({ ...content, workName: '测试-手填工作', issues: '测试-核对后的结论' });
+    expect(saved).not.toHaveProperty('audio');
+    expect(saved).not.toHaveProperty('voiceText');
+    expect(state.savedRecord).toBe('test-draft-id');
+    expect(load('lib/record-editor').localCopies()).toEqual([]);
+  });
+
+  it('录音整理中断时不显示原话，再次录音只发送新音频', async () => {
+    const { page, wx, manager, session } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'inspection', kind: 'quality' });
+    const text = '测试-楼板模板有一处松动';
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { retryText: text, content: {} } }));
+    await record(form);
+    expect(session.toast.error).toHaveBeenCalledExactlyOnceWith('未能整理这段描述，请重新录音', { source: form });
+    expect(form.data.voiceText).toBeUndefined();
+    expect(form.voiceRetryText).toBeUndefined();
+    expect(form.data.voicePhase).toBe('');
+    expect(form.data.dirty).toBe(false);
+    const polishedText = '测试-楼板模板有一处松动。';
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { polishedText, content: { issues: polishedText } } }));
+    await record(form);
+    expect(wx.request.mock.calls[1][0].data.audio).toBe('ZmFrZS1hdWRpbw==');
+    expect(wx.request.mock.calls[1][0].data).not.toHaveProperty('text');
+    expect(manager.start).toHaveBeenCalledTimes(2);
+    expect(form.row.values.issues).toBe(polishedText);
+  });
+
+  it('语音分次勾选危大巡视，手工修正后不能被录音覆盖', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: { items: [] } }));
+    await form.onLoad({ group: 'inspection', kind: 'hazard' });
+    const speak = async (index, value) => {
+      const inspectionItems = Array.from({ length: 16 }, (_, i) => i === index ? value : null);
+      wx.request.mockImplementationOnce(req => req.success({ statusCode: 200,
+        data: { polishedText: '测试-巡视。', content: { inspectionItems } } }));
+      await record(form);
+    };
+    await speak(2, '未在岗');
+    await speak(3, '已交底');
+    await speak(2, '在岗履职');
+    expect(form.controls['inspectionItems-2-answer'].value).toBe('在岗履职');
+    form.update(edit('inspectionItems-2-answer', '履职较差'));
+    await speak(2, '未在岗');
+    expect(JSON.parse(form.row.values.inspectionItems)).toEqual([null, null, '履职较差', '已交底', ...Array(12).fill(null)]);
+  });
+
+  it('指定审查行时只选择已有行，不改手填审查项', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'review', kind: 'company_qualification' });
+    wx.nextTick = fn => fn();
+    wx.pageScrollTo = vi.fn();
+    form.addRow({ currentTarget: { dataset: { id: 'items' } } });
+    form.update(edit('items-0-itemName', '测试-资质'));
+    form.update(edit('items-0-remark', '测试-保留备注'));
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200,
+      data: { polishedText: '第一行符合。', content: {}, rowChoices: { 1: 'conform', 3: 'nonconform' } } }));
+    await record(form);
+    expect(form.controls['items-0-result'].value).toBe('conform');
+    expect(form.row.tables.items).toEqual([{ itemName: '测试-资质', result: 'conform', remark: '测试-保留备注' }]);
+  });
+
+  it('录音后直接填写润色后的影响原因，缺少润色稿时不回填', async () => {
+    const { page, wx, session } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'environment' });
+    const raw = '因降雨原因导致施工暂停';
+    const polishedText = '受降雨影响，现场施工暂停。';
+    const content = { weatherOk: false, impactReason: polishedText };
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { text: raw, content } }));
+    await record(form);
+    expect(session.toast.error).toHaveBeenCalledExactlyOnceWith('未能整理这段描述，请重新录音', { source: form });
+    expect(form.data.voiceText).toBeUndefined();
+    expect(form.row.values.impactReason).toBe('');
+    expect(form.data.dirty).toBe(false);
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { polishedText, content } }));
+    await record(form);
+    expect(form.row.values.weatherOk).toBe('false');
+    expect(form.row.values.impactReason).toBe(polishedText);
+    expect(form.data.voiceText).toBeUndefined();
+    expect(form.data.voicePhase).toBe('');
+  });
+
+  it.each(['更改日期', '退出表单'])('%s后丢弃之前的录音结果，也不保存转写', async action => {
+    const { page, wx, load } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'environment' });
+    const task = record(form);
+    await vi.waitFor(() => expect(wx.request).toHaveBeenCalledTimes(1));
+    expect(form.data.voicePhase).toBe('processing');
+    if (action === '退出表单') form.onUnload();
+    else form.changeDate({ detail: { value: '2026-01-21' } });
+    wx.request.mock.calls[0][0].success({ statusCode: 200, data: {
+      polishedText: '测试-雨天停工。', content: { weatherOk: false, impactReason: '测试-雨天停工。' },
+    } });
+    await task;
+    expect(form.row.values.impactReason).toBe('');
+    expect(form.voiceLast).toBeUndefined();
+    expect(form.data.voicePhase).toBe('');
+    expect(load('lib/record-editor').localCopies()).toEqual([]);
+  });
+
+  it('拒绝录音和服务失败后恢复按钮，允许重录和手填', async () => {
+    const { page, manager, wx, session } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'progress' });
+    const recording = form.startVoice();
+    manager.error();
+    await recording;
+    expect(session.toast.error).toHaveBeenCalledExactlyOnceWith('无法使用麦克风，请检查录音权限', { source: form });
+    expect(form.data.voicePhase).toBe('');
+    expect(wx.request).not.toHaveBeenCalled();
+    wx.request.mockImplementationOnce(req => req.fail({ errMsg: 'request timeout' }));
+    await record(form);
+    expect(session.toast.error).toHaveBeenCalledTimes(2);
+    expect(form.data.dirty).toBe(false);
+    expect(form.data.voicePhase).toBe('');
+    form.update(edit('constructionPart', '测试-手动修正'));
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-二层木工两人。', content: { constructionPart: '测试-二层', labor: [{ type: '测试-木工', count: 2 }] },
+    } }));
+    await record(form);
+    expect(wx.request.mock.calls[1][0].data.audio).toBe('ZmFrZS1hdWRpbw==');
+    expect(form.row.tables.labor).toEqual([{ type: '测试-木工', count: '2' }]);
+    expect(form.row.values.constructionPart).toBe('测试-手动修正');
+  });
+
+  it('再次录音时更新未手改的表格，保留手工修正', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'progress' });
+    async function fill(count) {
+      wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+        polishedText: '测试-三层木工' + count + '人。', content: { constructionPart: '测试-三层', labor: [{ type: '测试-木工', count }] },
+      } }));
+      await record(form);
+    }
+    await fill(2);
+    form.update(edit('constructionPart', '测试-手改部位'));
+    await fill(3);
+    expect(form.row.tables.labor).toEqual([{ type: '测试-木工', count: '3' }]);
+    expect(form.row.values.constructionPart).toBe('测试-手改部位');
+    expect(form.data.voicePhase).toBe('');
+  });
+
+  it('用户清空自动填写的部位和表格后，再次录音不重新添加已删除内容', async () => {
+    const { page, wx } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'construction', kind: 'progress' });
+    wx.request.mockImplementation(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-三层木工两人。', content: { constructionPart: '测试-三层', labor: [{ type: '测试-木工', count: 2 }] },
+    } }));
+    await record(form);
+    expect(form.row.values.constructionPart).toBe('测试-三层');
+    expect(form.row.tables.labor).toEqual([{ type: '测试-木工', count: '2' }]);
+    form.update(edit('constructionPart', ''));
+    form.selectComponent = () => ({ confirm: ({ success }) => success({ confirm: true }) });
+    form.removeRow({ currentTarget: { dataset: { id: 'labor', index: 0 } } });
+    await record(form);
+    expect(form.row.values.constructionPart).toBe('');
+    expect(form.row.tables.labor).toEqual([]);
+  });
+
+  it('无新建权限或项目已结束不能使用麦克风，只有修改权限可在本人草稿生成建议', async () => {
+    const { page, state, wx, manager } = setup();
+    state.access.permissions = ['project.record.view', 'project.record.update_own'];
+    const denied = page('edit');
+    await denied.onLoad({ group: 'construction', kind: 'environment' });
+    await denied.startVoice();
+    expect(denied.data.voiceAllowed).toBeUndefined();
+    expect(manager.start).not.toHaveBeenCalled();
+    const id = '00000000-0000-4000-8000-000000000001';
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      id, groupCode: 'construction', subType: 'environment', status: 'draft', createdByMe: true,
+      content: { weatherOk: false }, recordDate: state.date, files: [], images: [],
+    } }));
+    const form = page('edit');
+    await form.onLoad({ id });
+    expect(form.data.voiceAllowed).toBe(true);
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      polishedText: '测试-降雨停工。', content: { impactReason: '测试-降雨停工', weatherOk: true },
+    } }));
+    await record(form);
+    expect(wx.request.mock.calls[1][0].data.recordId).toBe(id);
+    expect(form.row.values.weatherOk).toBe('false');
+    expect(form.row.values.impactReason).toBe('测试-降雨停工');
+    state.project.status = 'closed';
+    await form.startVoice();
+    expect(manager.start).toHaveBeenCalledTimes(1);
+    expect(wx.request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['取消', '切换项目', '离开页面'])('%s后迟到的建议不写回表单或本机草稿', async action => {
+    const { page, wx, state, load } = setup();
+    const form = page('edit');
+    await form.onLoad({ group: 'other', kind: 'other' });
+    const result = record(form);
+    await vi.waitFor(() => expect(wx.request).toHaveBeenCalledTimes(1));
+    if (action === '取消') form.cancelVoice();
+    else if (action === '切换项目') state.project = { ...state.project, projectId: 'test-b' };
+    else form.onUnload();
+    wx.request.mock.calls[0][0].success({ statusCode: 200, data: { polishedText: '测试', content: { content: '测试-迟到' } } });
+    await result;
+    expect(form.row.values.content).toBe('');
+    expect(form.data.dirty).toBeFalsy();
+    expect(load('lib/record-editor').localCopies()).toEqual([]);
+  });
+});
