@@ -18,6 +18,7 @@ import {
   listApprovalLogs,
   listPendingApprovals,
   returnApproval,
+  returnApprovals,
 } from '../data/approvals.ts';
 import { DAILY_RECORD_GROUP_CODES } from '../data/daily-records-catalog.ts';
 import { isDbUnavailableError } from '../data/db-unavailable.ts';
@@ -70,7 +71,7 @@ const approveBodySchema = z
   })
   .strict();
 
-const returnBodySchema = z
+const singleReturnSchema = z
   .object({
     targetType: targetTypeSchema,
     id: z.string().uuid(),
@@ -79,6 +80,11 @@ const returnBodySchema = z
     expectedUpdatedAt: z.iso.datetime().optional(),
   })
   .strict();
+
+const returnBodySchema = z.union([
+  singleReturnSchema,
+  approveBodySchema.omit({ expectedUpdatedAt: true }).extend({ reason: singleReturnSchema.shape.reason }),
+]);
 
 export interface ApprovalRoutesDeps {
   readonly fileStorageDir: string;
@@ -299,22 +305,15 @@ export function registerApprovalRoutes(
       const context = requestContextOf(request, reply);
       if (context === null) return;
 
-      const result = await runWithDb(request, reply, async (db) =>
-        returnApproval(db, context.scope, {
-          targetType: body.targetType,
-          id: body.id,
-          reason: body.reason,
-          expectedStatus: body.expectedStatus,
-          expectedUpdatedAt: body.expectedUpdatedAt,
-          actorUserId: context.userId,
-        }));
+      const result = await runWithDb(request, reply, async (db) => {
+        if ('ids' in body) {
+          return returnApprovals(db, context.scope, { ...body, actorUserId: context.userId });
+        }
+        return returnApproval(db, context.scope, { ...body, actorUserId: context.userId });
+      });
       if (result === undefined) return;
 
-      reply.type('application/json; charset=utf-8').send({
-        id: result.id,
-        decision: 'returned',
-        reason: result.reason,
-      });
+      reply.type('application/json; charset=utf-8').send({ ...result, decision: 'returned' });
     },
   );
 

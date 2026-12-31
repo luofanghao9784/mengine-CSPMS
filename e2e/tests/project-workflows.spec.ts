@@ -221,12 +221,46 @@ for (const approve of [true, false]) {
   })
 }
 
+test("总监一次退回两条每日记录，填报人能分别查看原因，未勾选记录不变", async ({ page }) => {
+  const { root } = await enter(page, "a_chief")
+  const staff = await asRole(page, "a_prof")
+  const prefix = "测试-批退-" + randomUUID().slice(0, 8)
+  const records = []
+  for (const suffix of ["甲", "乙", "丙"]) {
+    const part = prefix + suffix
+    const { id } = await (await post(page, staff, root + "/records", quality(part), 201)).json()
+    records.push({ part, id })
+  }
+  await page.goto(root + "/approvals")
+  const rows = page.getByRole("row").filter({ hasText: prefix })
+  await expect(rows).toHaveCount(3)
+  for (const record of records.slice(0, 2)) {
+    await rows.filter({ hasText: record.part }).getByRole("checkbox").click()
+  }
+  await page.getByRole("button", { name: "批量退回" }).click()
+  const dialog = page.getByRole("dialog", { name: "批量退回" })
+  await expect(dialog).toContainText("已选 2 条每日记录")
+  await dialog.getByLabel("退回原因").fill("测试-补全巡视部位")
+  await dialog.getByRole("button", { name: "确认退回" }).click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText(prefix + "丙")
+  for (const record of records) {
+    const saved = await read(page, staff, root + "/records/" + record.id)
+    const selected = record.part !== prefix + "丙"
+    expect(saved.status).toBe(selected ? "returned" : "submitted")
+    if (selected) expect(saved.returnReason).toBe("测试-补全巡视部位")
+  }
+})
+
 test("专业监理无法访问总监审批，直调审批接口也被拒绝", async ({ page }) => {
   const { root, headers } = await enter(page, "a_prof")
   const record = await (await post(page, headers, root + "/records", quality("测试-禁止自批"), 201)).json()
   await page.goto(root + "/approvals")
   await expect(page.getByRole("heading", { name: "没有访问权限" })).toBeVisible()
   await expect(page.getByRole("button", { name: "批量通过" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "批量退回" })).toHaveCount(0)
+  await post(page, headers, root + "/approvals/return",
+    { targetType: "daily_record", ids: [record.id], expectedStatus: "submitted", reason: "测试-禁止自批" }, 403)
   await post(page, headers, root + "/approvals/approve",
     { targetType: "daily_record", ids: [record.id], expectedStatus: "submitted" }, 403)
   expect((await read(page, headers, root + "/records/" + record.id)).status).toBe("submitted")

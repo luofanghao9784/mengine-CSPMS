@@ -833,6 +833,159 @@ describe('微信现场工作区', () => {
     expect(fs.unlinkSync).toHaveBeenCalledTimes(2);
   });
 
+  async function batchPage(canDecide = true) {
+    const env = mini();
+    const { page, load, state } = env;
+    state.access.permissions.push('project.approval.view');
+    if (canDecide) state.access.permissions.push('project.approval.decide');
+    const rows = ['test-a', 'test-b'].map(id => ({ id, key: id, title: '测试-' + id, fields: [] }));
+    const overview = load('lib/approvals').approvalOverview = vi.fn().mockResolvedValue({
+      total: 2, items: rows, pageSize: 20, forms: [{ ...rows[0], key: 'test-form', notice: 'test-form' }], voids: [rows[1]],
+    });
+    const pendingRecords = load('lib/approvals').pendingRecords = vi.fn();
+    const approval = page('approval');
+    const notify = vi.fn();
+    const confirm = vi.fn(({ success }) => success({ confirm: true }));
+    approval.selectComponent = () => ({ notify, confirm });
+    await approval.onShow();
+    return { ...env, approval, confirm, notify, overview, pendingRecords };
+  }
+
+  it('总监全选仅通过已加载的每日记录，核对数量、阻止重复提交并刷新缓存', async () => {
+    const { approval, wx, state, confirm, notify, overview } = await batchPage();
+    const dock = { setData: vi.fn() };
+    approval.getTabBar = () => dock;
+    approval.toggleBatch();
+    expect(dock.setData).toHaveBeenCalledWith({ visible: false });
+    approval.openCell(event({ id: 'forms-test-form' }));
+    approval.openCell(event({ id: 'voids-test-b' }));
+    expect(approval.data.selectedCount).toBe(0);
+    approval.toggleAll();
+    expect(approval.data.selectedCount).toBe(2);
+    confirm.mockImplementationOnce(({ success }) => success({ confirm: false }));
+    await approval.approveBatch();
+    expect(wx.request).not.toHaveBeenCalled();
+    state.views.set('record:test-a', {});
+    state.views.set('log:test-b', {});
+    overview.mockResolvedValueOnce({ total: 0, items: [], forms: [], voids: [], pageSize: 20 });
+    let finish;
+    wx.request.mockImplementationOnce(req => { finish = () => req.success({ statusCode: 200, data: { approvedCount: 2 } }); });
+    const pending = approval.approveBatch();
+    await approval.approveBatch();
+    expect(confirm.mock.calls[1][0].title).toBe('通过所选 2 条每日记录？');
+    expect(wx.request).toHaveBeenCalledTimes(1);
+    expect(wx.request.mock.calls[0][0]).toMatchObject({
+      url: 'https://example.invalid/projects/test-a/approvals/approve', method: 'POST',
+      data: { targetType: 'daily_record', ids: ['test-a', 'test-b'], expectedStatus: 'submitted' },
+    });
+    finish();
+    await pending;
+    expect(approval.data.batch).toBe(false);
+    expect(approval.data.pendingTotal).toBe(0);
+    expect(approval.data.rows).toEqual([]);
+    expect(state.views.has('record:test-a')).toBe(false);
+    expect(state.views.has('log:test-b')).toBe(false);
+    expect(notify).toHaveBeenCalledWith('已通过 2 条每日记录', 'success', '');
+  });
+
+  it('批量退回共用原因，空原因拦截，取消保留选择，实际请求只包含勾选的记录', async () => {
+    const { approval, wx, notify } = await batchPage();
+    approval.toggleBatch();
+    approval.openCell(event({ id: 'records-test-b' }));
+    expect(approval.data.selected).toEqual({ 'records-test-b': true });
+    approval.startReturn();
+    approval.cancelReturn();
+    expect(approval.data.selectedCount).toBe(1);
+    approval.toggleAll();
+    approval.startReturn();
+    approval.inputReason({ detail: { value: '  ' } });
+    await approval.returnBatch();
+    expect(wx.request).not.toHaveBeenCalled();
+    approval.inputReason({ detail: { value: '  测试-补充资料  ' } });
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
+      returnedCount: 2, decision: 'returned', reason: '测试-补充资料',
+    } }));
+    await approval.returnBatch();
+    expect(wx.request.mock.calls[0][0]).toMatchObject({
+      url: 'https://example.invalid/projects/test-a/approvals/return', method: 'POST',
+      data: { targetType: 'daily_record', ids: ['test-a', 'test-b'], expectedStatus: 'submitted', reason: '测试-补充资料' },
+    });
+    expect(approval.data.selectedCount).toBe(0);
+    expect(approval.data.reason).toBe('');
+    expect(notify).toHaveBeenCalledWith('已退回 2 条每日记录', 'success', '');
+  });
+
+  it('只读、切换筛选或确认时项目变更，均不能提交旧选择', async () => {
+    const { approval, wx, state, confirm } = await batchPage(false);
+    approval.toggleBatch();
+    approval.toggleAll();
+    await approval.approveBatch();
+    expect(approval.data.batch).toBe(false);
+    expect(approval.data.canDecide).toBe(false);
+    const template = readFileSync(path.join(root, 'pages/approval/approval.wxml'), 'utf8');
+    expect(template).toContain('wx:if="{{canDecide && !handled && hasBatchRows}}"');
+    state.access.permissions.push('project.approval.decide');
+    await approval.onShow();
+    approval.toggleBatch();
+    approval.toggleAll();
+    await approval.switchQueue(event({ queue: 'forms' }));
+    expect(approval.data.selectedCount).toBe(0);
+    expect(approval.data.hasBatchRows).toBe(false);
+    await approval.switchQueue(event({ queue: 'records' }));
+    approval.toggleBatch();
+    approval.toggleAll();
+    confirm.mockImplementationOnce(({ success }) => {
+      state.project = { ...state.project, projectId: 'test-other' };
+      success({ confirm: true });
+    });
+    await approval.approveBatch();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(wx.request).not.toHaveBeenCalled();
+  });
+
+  it('多页勾选不带入后来加载的记录，最多选 50 条，切换到历史后取消多选', async () => {
+    const { approval, wx, notify, overview, pendingRecords } = await batchPage();
+    const items = Array.from({ length: 51 }, (_, index) => ({
+      id: 'test-' + index, key: 'test-' + index, fields: [], title: '测试-巡视',
+    }));
+    const slice = page => ({ pageSize: 20, total: 51, items: items.slice((page - 1) * 20, page * 20) });
+    overview.mockResolvedValue({ ...slice(1), forms: [], voids: [] });
+    pendingRecords.mockImplementation(async page => slice(page));
+    await approval.retry();
+    approval.toggleBatch();
+    approval.toggleAll();
+    await approval.onReachBottom();
+    expect(approval.data.batchSize).toBe(40);
+    expect(approval.data.selectedCount).toBe(20);
+    expect(approval.data.selected['records-test-20']).toBeUndefined();
+    await approval.onReachBottom();
+    approval.toggleAll();
+    expect(approval.data.selectedCount).toBe(0);
+    approval.toggleAll();
+    expect(approval.data.selectedCount).toBe(50);
+    approval.openCell(event({ id: 'records-test-50' }));
+    expect(notify).toHaveBeenCalledWith('一次最多选择 50 条', 'error', '');
+    expect(approval.data.selected['records-test-50']).toBeUndefined();
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { total: 0, items: [] } }));
+    await approval.switchTab(event({ mode: 'handled' }));
+    expect(approval.data.batch).toBe(false);
+    expect(approval.data.selectedCount).toBe(0);
+    approval.toggleBatch();
+    await approval.approveBatch();
+    expect(wx.request.mock.calls.map(([req]) => req.method)).toEqual(['GET']);
+  });
+
+  it('审批回执数量不匹配，取消勾选并重新加载，不误报成功', async () => {
+    const { approval, notify, wx, overview } = await batchPage();
+    approval.toggleBatch();
+    approval.toggleAll();
+    wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: { approvedCount: 1 } }));
+    await approval.approveBatch();
+    expect(overview).toHaveBeenCalledTimes(2);
+    expect(approval.data.selectedCount).toBe(0);
+    expect(notify).toHaveBeenCalledWith('未确认审批结果，请核对审批状态', 'error', '');
+  });
+
   it('审批跨页检索，保留同一原单的两份单据，历史按本人查询，只读不可打开作废', async () => {
     const { page, load, state, wx } = mini();
     state.access.permissions.push('project.approval.view');

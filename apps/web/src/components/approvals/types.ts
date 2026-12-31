@@ -110,12 +110,15 @@ export interface ApprovePayload {
   readonly expectedStatus: "submitted"
 }
 
-export interface ReturnPayload {
+export type ReturnPayload = {
   readonly targetType: ApprovalTargetType
-  readonly id: string
   readonly reason: string
   readonly expectedStatus: "submitted"
-}
+} & ({ readonly id: string } | { readonly ids: readonly string[] })
+
+export type ReturnResult =
+  | { readonly id: string; readonly reason: string }
+  | { readonly returnedCount: number; readonly decision: "returned"; readonly reason: string }
 
 export interface ApproveResult {
   readonly archiveCount?: number
@@ -133,7 +136,7 @@ export interface ApprovalsApi {
   returnPending(
     projectId: string,
     payload: ReturnPayload,
-  ): Promise<ApprovalsResult<{ readonly id: string; readonly reason: string }>>
+  ): Promise<ApprovalsResult<ReturnResult>>
   listLogs(
     projectId: string,
     params: { readonly eventId?: string; readonly page: number; readonly pageSize: number; readonly signal?: AbortSignal },

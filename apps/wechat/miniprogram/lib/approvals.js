@@ -7,6 +7,7 @@ async function pendingRecords(page) {
     const [group, type] = item.typeLabel.split(' / ')
     return {
       id: item.id, key: item.id, title: type || item.typeLabel,
+      summary: item.summary,
       fields: [
         { label: '分组', value: type ? group : '' },
         { label: '填报人', value: item.createdByName },

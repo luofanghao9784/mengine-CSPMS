@@ -1,12 +1,14 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
+<view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}} {{batch ? 'has-foot' : ''}} {{returning ? 'batch-return' : ''}}">
   <view class="field-row" role="tablist">
     <view class="field-tab {{!handled ? 'active' : ''}}" role="tab" aria-selected="{{!handled}}" data-mode="pending" bindtap="switchTab">{{canDecide ? '待我审批' : '待审批'}} {{pendingTotal === 0 ? 0 : pendingTotal || '—'}}</view>
     <view class="field-tab {{handled ? 'active' : ''}}" role="tab" aria-selected="{{handled}}" data-mode="handled" bindtap="switchTab">我已处理</view>
+    <view wx:if="{{canDecide && !handled && hasBatchRows}}" class="ly-link batch-toggle" role="button"
+      aria-disabled="{{busy}}" bindtap="toggleBatch">{{batch ? '取消' : '批量审批'}}</view>
   </view>
   <view class="ly-search">
     <image src="/assets/{{theme}}/line-search.png"/>
-    <input value="{{query}}" placeholder="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" maxlength="100" bindinput="search" confirm-type="search"/>
+    <input disabled="{{busy || returning}}" value="{{query}}" placeholder="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" maxlength="100" bindinput="search" confirm-type="search"/>
     <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
   </view>
   <scroll-view scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
@@ -16,18 +18,43 @@
     <view wx:if="{{canDecide && !handled}}" class="field-chip {{queue === 'voids' ? 'active' : ''}}" role="button" data-queue="voids" bindtap="switchQueue">作废 {{voidCount === 0 ? 0 : voidCount || '—'}}</view>
   </scroll-view>
   <view wx:if="{{handled}}" class="field-meta">仅显示我处理的每日记录和关联单据</view>
-  <view class="ly-cells ly-pad approval-card" wx:for="{{rows}}" wx:key="id" wx:for-item="entry"
-    role="button" data-id="{{entry.id}}" bindtap="openCell" hover-class="pressed">
-    <view class="ly-heading"><view class="grow approval-title">{{entry.title}}</view>
-      <text class="field-tag {{entry.tone}}">{{entry.status}}</text><view wx:if="{{entry.recordId}}" class="ly-chev"/>
+  <view wx:for="{{rows}}" wx:key="id" wx:for-item="entry" wx:if="{{!batch || entry.queue === 'records'}}"
+    class="ly-cells ly-pad approval-card {{selected[entry.id] ? 'chosen' : ''}}"
+    role="{{batch ? 'checkbox' : 'button'}}" aria-checked="{{!!selected[entry.id]}}" data-id="{{entry.id}}" bindtap="openCell" hover-class="pressed">
+    <view class="ly-heading">
+      <view class="grow approval-title">{{entry.title}}</view>
+      <view wx:if="{{batch}}" class="batch-mark" aria-hidden="true"/>
+      <block wx:else>
+        <text class="field-tag {{entry.tone}}">{{entry.status}}</text><view wx:if="{{entry.recordId}}" class="ly-chev"/>
+      </block>
     </view>
-    <view class="field-meta">{{entry.type}}</view>
+    <view wx:if="{{!batch}}" class="field-meta">{{entry.type}}</view>
+    <view wx:elif="{{entry.summary}}" class="field-sub batch-summary">{{entry.summary}}</view>
     <view class="ly-kv" wx:for="{{entry.fields}}" wx:key="label"><text>{{item.label}}</text><text>{{item.value}}</text></view>
   </view>
   <view wx:if="{{more}}" class="ly-cells">
-    <template is="loadMore" data="{{shown:rows.length,total:!handled && !query && queue === 'all' ? pendingTotal : total,loading,failed}}"/>
+    <template is="loadMore" data="{{shown:batch ? batchSize : rows.length,total:!batch && !handled && !query && queue === 'all' ? pendingTotal : total,loading,failed}}"/>
   </view>
   <template wx:if="{{!more || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>
   <template wx:if="{{!loading && !error && !rows.length}}" is="empty" data="{{title:query ? '没有匹配的事项' : handled ? '暂无处理记录' : '暂无待审批事项'}}"/>
+  <view wx:if="{{batch && canDecide}}" class="ly-foot batch-foot">
+    <block wx:if="{{returning}}">
+      <view class="field-heading">退回 {{selectedCount}} 条每日记录</view>
+      <textarea class="ly-area" maxlength="500" value="{{reason}}" bindinput="inputReason" disabled="{{busy}}"
+        aria-label="退回原因" placeholder="填写退回原因" focus="{{returning}}" cursor-spacing="88"/>
+      <view class="field-row">
+        <button class="ly-btn outline" disabled="{{busy}}" bindtap="cancelReturn">取消</button>
+        <button class="ly-btn" loading="{{busy}}" disabled="{{busy || !reason}}" bindtap="returnBatch">确认退回</button>
+      </view>
+    </block>
+    <view wx:else class="field-row">
+      <view class="ly-link" role="button" bindtap="toggleAll" aria-disabled="{{busy}}">
+        {{selectedCount === batchSize || (batchSize > batchLimit && selectedCount) ? '清空' : batchSize > batchLimit ? '选前' + batchLimit + '条' : more ? '全选已加载' : '全选'}}
+      </view>
+      <text class="field-sub">已选 {{selectedCount}}</text>
+      <button class="ly-btn danger-text" disabled="{{busy || !selectedCount || loading}}" bindtap="startReturn">退回</button>
+      <button class="ly-btn" disabled="{{busy || !selectedCount || loading}}" loading="{{busy}}" bindtap="approveBatch">通过</button>
+    </view>
+  </view>
 </view>
 <ly-feedback id="feedback"/>

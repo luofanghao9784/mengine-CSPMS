@@ -332,7 +332,7 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
   const [reviewMode, setReviewMode] = useState<ReviewMode>("preview")
   const [viewing, setViewing] = useState<PendingApprovalItem | null>(null)
   const confirmSingle = reviewMode === "direct" || reviewMode === "confirm"
-  const [returnTarget, setReturnTarget] = useState<PendingApprovalItem | null>(null)
+  const [returnTarget, setReturnTarget] = useState<PendingApprovalItem | { ids: readonly string[] } | null>(null)
   const [reason, setReason] = useState("")
   const [returnError, setReturnError] = useState<string | undefined>()
 
@@ -345,6 +345,7 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
 
   useEffect(() => {
     const controller = new AbortController()
+    setSelectedIds(new Set())
     setLoadState("loading")
     setLoadError(undefined)
     void api
@@ -369,7 +370,6 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
         }
         setItems([...result.data.items])
         setTotal(result.data.total)
-        setSelectedIds(new Set())
         setLoadState(result.data.items.length === 0 ? "empty" : "ready")
       })
     return () => {
@@ -378,6 +378,14 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
   }, [api, groupCode, page, periodic, projectId, reloadKey, targetType])
 
   const unit = targetType === "daily_record" ? "条" : "份"
+
+  const refreshAfterError = (text: string) => {
+    setActionError(text)
+    setSelectedIds(new Set())
+    setReturnTarget(null)
+    setViewing(null)
+    reload()
+  }
 
   const approve = async (ids: readonly string[]) => {
     if (!canDecide || ids.length === 0 || busy) return
@@ -391,7 +399,12 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
         expectedStatus: "submitted",
       })
       if (!result.ok) {
-        setActionError(errorMessage(result.error))
+        if (viewing) setActionError(errorMessage(result.error))
+        else refreshAfterError(errorMessage(result.error))
+        return
+      }
+      if (result.data.approvedCount !== ids.length) {
+        refreshAfterError("未确认审批结果，请核对审批状态。")
         return
       }
       setViewing(null)
@@ -400,13 +413,14 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
       setSelectedIds(new Set())
       reload()
     } catch {
-      setActionError("未确认审批结果，请刷新列表核对审批状态。")
+      refreshAfterError("未确认审批结果，请核对审批状态。")
     } finally {
       setBusy(false)
     }
   }
 
-  const requestReturn = (item: PendingApprovalItem) => {
+  const requestReturn = (item: PendingApprovalItem | { ids: readonly string[] }) => {
+    setNotice(undefined)
     setReturnTarget(item)
     setReason("")
     setReturnError(undefined)
@@ -429,22 +443,33 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
     try {
       const result = await api.returnPending(projectId, {
         targetType,
-        id: returnTarget.id,
+        ...("ids" in returnTarget ? { ids: returnTarget.ids } : { id: returnTarget.id }),
         reason: trimmed,
         expectedStatus: "submitted",
       })
       if (!result.ok) {
-        setReturnError(errorMessage(result.error))
+        if ("ids" in returnTarget) refreshAfterError(errorMessage(result.error))
+        else setReturnError(errorMessage(result.error))
         return
       }
-      setNotice(`已退回 1 ${unit}${label}。`)
+      const count = "ids" in returnTarget ? returnTarget.ids.length : 1
+      const receipt = result.data
+      const confirmed = "ids" in returnTarget
+        ? "returnedCount" in receipt && receipt.returnedCount === count && receipt.decision === "returned"
+        : "id" in receipt && receipt.id === returnTarget.id
+      if (!confirmed || receipt.reason !== trimmed) {
+        refreshAfterError("未确认退回结果，请核对审批状态。")
+        return
+      }
+      setNotice(`已退回 ${count} ${unit}${label}。`)
       setReturnTarget(null)
       setViewing(null)
       setReason("")
       setSelectedIds(new Set())
       reload()
     } catch {
-      setReturnError("未确认退回结果，请刷新列表核对审批状态。")
+      if ("ids" in returnTarget) refreshAfterError("未确认退回结果，请核对审批状态。")
+      else setReturnError("未确认退回结果，请刷新列表核对审批状态。")
     } finally {
       setBusy(false)
     }
@@ -561,7 +586,7 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
         pagination={{ total, page, pageSize: PAGE_SIZE, onPageChange: setPage }}
         selectable={canDecide}
         selectedIds={selectedIds}
-        onSelectedIdsChange={setSelectedIds}
+        onSelectedIdsChange={(ids) => { if (!busy) setSelectedIds(ids) }}
         errorDescription={loadError}
         onRetry={reload}
         emptyTitle={`暂无待审批的${label}`}
@@ -571,12 +596,18 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
         emptyAction={targetType === "daily_record" ? eventAction : undefined}
       />
 
-      {canDecide ? (
+      {canDecide && loadState === "ready" ? (
         <BatchBar
           selectedIds={selectedIds}
-          totalSelectable={total}
           onDeselectAll={() => setSelectedIds(new Set())}
           actions={[
+            {
+              id: "return",
+              label: "批量退回",
+              variant: "outline",
+              visible: canDecide,
+              onAction: (ids) => requestReturn({ ids: [...ids] }),
+            },
             {
               id: "approve",
               label: "批量通过",
@@ -647,9 +678,11 @@ function ApprovalQueue({ compact, periodic, groupCode = "all", projectId, target
       >
         <DialogContent kind="form" className="approval-return max-h-[calc(100dvh-2rem)] overflow-y-auto wrap-anywhere">
           <DialogHeader>
-            <DialogTitle>退回审批对象</DialogTitle>
+            <DialogTitle>{returnTarget && "ids" in returnTarget ? "批量退回" : "退回审批对象"}</DialogTitle>
             <DialogDescription>
-              {returnTarget === null ? "" : `${returnTarget.typeLabel} · ${returnTarget.summary}`}
+              {returnTarget === null ? "" : "ids" in returnTarget
+                ? `已选 ${returnTarget.ids.length} ${unit}${label}`
+                : `${returnTarget.typeLabel} · ${returnTarget.summary}`}
             </DialogDescription>
           </DialogHeader>
           <div className="cspms-form-section space-y-1">
@@ -917,7 +950,7 @@ export function ApprovalsPage({
           {tab === "ledger" ? (
             <PageHelp>选择申请核对更正前后的内容或待作废记录。通过后重新生成相关台账，驳回时需填写审批意见。</PageHelp>
           ) : (
-            <PageHelp>点击行内“...”并选择“通过”可单条审批，勾选多条后可批量通过。通过后，需跟进的事项转入事件提醒，由监理人员跟进整改与复查。周报、月报和期报通过后自动归档。</PageHelp>
+            <PageHelp>勾选记录或报告后可批量通过或退回。通过后，需跟进的事项转入事件提醒，由监理人员跟进整改与复查。周报、月报和期报通过后自动归档。</PageHelp>
           )}
           <Button variant="outline" onClick={() => setLogsOpen(true)}>
             <History className="size-3.5" aria-hidden="true" />
@@ -960,7 +993,7 @@ export function ApprovalsPage({
         ) : (
           <ApprovalQueue
             canReadAttachments={permissions.has("project.record.view")}
-            key={tab === "daily" ? `daily-${groupCode}` : tab}
+            key={`${projectId}-${canDecide}-${tab}-${tab === "daily" ? groupCode : ""}`}
             groupCode={tab === "daily" ? groupCode : "all"}
             projectId={projectId}
             compact={compact}
