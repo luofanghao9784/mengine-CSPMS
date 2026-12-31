@@ -1,6 +1,7 @@
 .editor .ly-heading {
   padding: var(--ly-space-1) var(--ly-gutter-touch);
   min-height: var(--ly-touch);
+  font-size: 16px;
   gap: var(--ly-space-2);
   color: var(--ly-ink);
 }
@@ -36,8 +37,8 @@
   min-width: 48px;
   line-height: 34px;
   padding: 0 10px;
-  border-radius: var(--ly-radius-pill);
-  background: var(--ly-fill);
+  border-radius: var(--ly-radius-sm);
+  background: var(--ly-ios-paper);
   color: var(--ly-ink-2);
   text-align: center;
   font-size: 14px;
@@ -150,7 +151,7 @@
 }
 
 /* 表单底部只占一行，录音与等待时麦克风位置不变。 */
-.editor .ly-block .ly-area { min-height: 56px; }
+.editor .ly-block .ly-area { min-height: 68px; font-size: 16px; }
 .editor .ly-foot .ly-btn.voice-draft { flex: 2; }
 .editor .ly-foot button.voice-mic {
   flex: none;

@@ -20,9 +20,7 @@
   <template wx:if="{{monthError && !error}}" is="loadState" data="{{error:monthError}}"/>
   <block wx:if="{{date}}">
     <view wx:if="{{drafts.length}}" class="field-meta">橙点表示本机暂存，未计入项目记录。</view>
-    <view wx:for="{{localRows}}" wx:key="key" class="field-card" data-key="{{item.key}}" bindtap="continueLocal" role="button">
-      <view class="grow field-title">{{item.title}}</view><text class="field-tag amber">{{item.value}}</text><view class="ly-chev"/>
-    </view>
+    <template is="draftRows" data="{{rows:localRows}}"/>
     <view class="field-heading">{{date === today ? '今日记录' : '当日记录'}}<text class="field-meta">{{total}} 份</text></view>
     <template is="fieldCards" data="{{rows,theme}}"/>
     <template wx:if="{{more}}" is="loadMore" data="{{shown:rows.length,total,loading,failed}}"/>

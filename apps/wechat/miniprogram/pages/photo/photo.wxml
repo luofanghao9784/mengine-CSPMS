@@ -5,7 +5,7 @@
   <block wx:elif="{{!loading && !error}}">
     <view wx:if="{{recent && !photos.length}}" class="field-panel field-row resume-card">
       <view class="grow" bindtap="resumeGroup" role="button">
-        <view class="field-title">继续上次拍摄 · {{recent.count}} 张</view><view class="field-meta">从本机暂存恢复 〉</view>
+        <view class="field-title">继续上次拍摄 · {{recent.count}} 张</view><view class="field-meta">从本机暂存恢复</view>
       </view>
       <view class="field-more" role="button" bindtap="newGroup">另拍一组</view>
     </view>

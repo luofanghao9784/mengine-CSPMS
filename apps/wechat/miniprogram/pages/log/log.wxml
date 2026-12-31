@@ -1,16 +1,21 @@
 <import src="../../ui/base.wxml"/>
 <view class="ly-page field-page">
-  <view class="ly-cells ly-pad log" wx:for="{{rows}}" wx:key="id">
-    <view class="flex log-heading">
-      <text class="grow">{{item.title}}</text>
-      <text class="log-result {{item.tone}}">{{item.result}}</text>
-    </view>
-    <view class="ly-kv" wx:if="{{item.group}}"><text>分组</text><text>{{item.group}}</text></view>
-    <view class="ly-kv"><text>审批人</text><text>{{item.reviewer}}</text></view>
-    <view class="ly-kv"><text>审批时间</text><text>{{item.time}}</text></view>
-    <view class="log-reason" wx:if="{{item.reason}}">
-      <view class="ly-sub">退回原因</view>
-      <text user-select="{{true}}">{{item.reason}}</text>
+  <view wx:if="{{rows.length}}" class="field-panel field-list">
+    <view class="field-card" wx:for="{{rows}}" wx:key="id">
+      <view class="grow list-main">
+        <view class="field-row">
+          <text class="field-title">{{item.title}}</text>
+          <text wx:if="{{item.group}}" class="field-sub">{{item.group}}</text>
+          <text class="list-status {{item.tone}}">{{item.result}}</text>
+        </view>
+        <view class="field-row">
+          <text class="grow field-sub" aria-label="审批人 {{item.reviewer}}">{{item.reviewer}}</text>
+          <text class="field-meta list-time" aria-label="审批时间 {{item.time}}">{{item.time}}</text>
+        </view>
+        <view wx:if="{{item.reason}}" class="log-reason">
+          <text class="field-sub">退回原因　</text><text user-select="{{true}}">{{item.reason}}</text>
+        </view>
+      </view>
     </view>
   </view>
   <view class="ly-cells" wx:if="{{more}}">

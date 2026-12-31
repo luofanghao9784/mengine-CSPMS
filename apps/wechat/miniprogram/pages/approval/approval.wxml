@@ -1,5 +1,5 @@
 <import src="../../ui/base.wxml"/>
-<view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}} {{batch ? 'has-foot' : ''}} {{returning ? 'batch-return' : ''}}">
+<view class="ly-page field-page list-page {{dockVisible ? 'has-dock' : ''}} {{batch ? 'has-foot' : ''}} {{returning ? 'batch-return' : ''}}">
   <view class="field-row" role="tablist">
     <view class="field-tab {{!handled ? 'active' : ''}}" role="tab" aria-selected="{{!handled}}" data-mode="pending" bindtap="switchTab">{{canDecide ? '待我审批' : '待审批'}} {{pendingTotal === 0 ? 0 : pendingTotal || '—'}}</view>
     <view class="field-tab {{handled ? 'active' : ''}}" role="tab" aria-selected="{{handled}}" data-mode="handled" bindtap="switchTab">我已处理</view>
@@ -7,30 +7,51 @@
       aria-disabled="{{busy}}" bindtap="toggleBatch">{{batch ? '取消' : '批量审批'}}</view>
   </view>
   <view class="ly-search">
-    <image src="/assets/{{theme}}/line-search.png"/>
-    <input disabled="{{busy || returning}}" value="{{query}}" placeholder="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" maxlength="100" bindinput="search" confirm-type="search"/>
+    <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+    <input aria-label="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" disabled="{{busy || returning}}" value="{{query}}" placeholder="{{handled ? '搜索类型、摘要、意见' : '搜索事项、人员或单位'}}" maxlength="100" bindinput="search" confirm-type="search"/>
     <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
   </view>
-  <scroll-view scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
-    <view class="field-chip {{queue === 'all' ? 'active' : ''}}" role="button" data-queue="all" bindtap="switchQueue">全部</view>
-    <view class="field-chip {{queue === 'records' ? 'active' : ''}}" role="button" data-queue="records" bindtap="switchQueue">每日记录 {{handled ? '' : recordCount === 0 ? 0 : recordCount || '—'}}</view>
-    <view class="field-chip {{queue === 'forms' ? 'active' : ''}}" role="button" data-queue="forms" bindtap="switchQueue">单据 {{handled ? '' : formCount === 0 ? 0 : formCount || '—'}}</view>
-    <view wx:if="{{canDecide && !handled}}" class="field-chip {{queue === 'voids' ? 'active' : ''}}" role="button" data-queue="voids" bindtap="switchQueue">作废 {{voidCount === 0 ? 0 : voidCount || '—'}}</view>
+  <scroll-view wx:if="{{handled || queue !== 'all' || multipleQueues}}"
+    scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
+    <view class="field-chip {{queue === 'all' ? 'active' : ''}}" role="button" aria-pressed="{{queue === 'all'}}" data-queue="all" bindtap="switchQueue">全部</view>
+    <view wx:if="{{handled || recordCount || queue === 'records'}}" class="field-chip {{queue === 'records' ? 'active' : ''}}"
+      role="button" aria-pressed="{{queue === 'records'}}" data-queue="records" bindtap="switchQueue">每日记录{{handled ? '' : ' ' + recordCount}}</view>
+    <view wx:if="{{handled || formCount || queue === 'forms'}}" class="field-chip {{queue === 'forms' ? 'active' : ''}}"
+      role="button" aria-pressed="{{queue === 'forms'}}" data-queue="forms" bindtap="switchQueue">单据{{handled ? '' : ' ' + formCount}}</view>
+    <view wx:if="{{canDecide && !handled && (voidCount || queue === 'voids')}}" class="field-chip {{queue === 'voids' ? 'active' : ''}}"
+      role="button" aria-pressed="{{queue === 'voids'}}" data-queue="voids" bindtap="switchQueue">作废 {{voidCount}}</view>
   </scroll-view>
-  <view wx:if="{{handled}}" class="field-meta">仅显示我处理的每日记录和关联单据</view>
-  <view wx:for="{{rows}}" wx:key="id" wx:for-item="entry" wx:if="{{!batch || entry.queue === 'records'}}"
-    class="ly-cells ly-pad approval-card {{selected[entry.id] ? 'chosen' : ''}}"
-    role="{{batch ? 'checkbox' : 'button'}}" aria-checked="{{!!selected[entry.id]}}" data-id="{{entry.id}}" bindtap="openCell" hover-class="pressed">
-    <view class="ly-heading">
-      <view class="grow approval-title">{{entry.title}}</view>
-      <view wx:if="{{batch}}" class="batch-mark" aria-hidden="true"/>
-      <block wx:else>
-        <text class="field-tag {{entry.tone}}">{{entry.status}}</text><view wx:if="{{entry.recordId}}" class="ly-chev"/>
+  <view wx:if="{{rows.length}}" class="field-panel field-list">
+    <block wx:for="{{rows}}" wx:key="id" wx:for-item="entry">
+      <block wx:if="{{!batch || entry.queue === 'records'}}">
+        <view wx:if="{{entry.section && (!index || entry.section !== rows[index - 1].section)}}" class="list-section" role="heading" aria-level="2">{{entry.section}}</view>
+        <view class="field-card {{selected[entry.id] ? 'chosen' : ''}}"
+          role="{{batch ? 'checkbox' : entry.recordId ? 'button' : 'text'}}" aria-checked="{{batch ? !!selected[entry.id] : undefined}}"
+          data-id="{{entry.id}}" bindtap="openCell" hover-class="{{entry.recordId ? 'pressed' : 'none'}}">
+          <view class="grow list-main">
+            <view class="field-row">
+              <view class="field-title {{entry.recordId && !batch ? 'list-line' : ''}}">{{entry.title}}</view>
+              <text wx:if="{{handled}}" class="list-status {{entry.tone}}">{{entry.status}}</text>
+              <text wx:elif="{{entry.author}}" class="list-author field-sub {{batch ? '' : 'list-line'}}">{{entry.author}}</text>
+            </view>
+            <view wx:if="{{batch && entry.summaryParts.length}}" class="approval-summary">
+              <text wx:for="{{entry.summaryParts}}" wx:key="index">{{item.text}}</text>
+            </view>
+            <view wx:elif="{{handled && (entry.deleted || !entry.recordId)}}" class="field-sub">
+              <view wx:if="{{entry.archivedSummary}}">{{entry.archivedSummary}}</view>
+              <view wx:if="{{entry.reason}}">{{entry.reason}}</view>
+              <view class="field-meta">{{entry.type}}　{{entry.clock}}</view>
+            </view>
+            <view wx:elif="{{entry.preview || handled || entry.queue === 'voids'}}" class="field-row">
+              <view class="grow field-sub list-line">{{entry.reason || entry.preview}}</view>
+              <text wx:if="{{handled}}" class="field-meta list-time">{{entry.clock}}</text>
+              <text wx:elif="{{entry.queue === 'voids'}}" class="field-meta list-time">{{entry.recordDate}}</text>
+            </view>
+          </view>
+          <view wx:if="{{batch}}" class="batch-mark" aria-hidden="true"/>
+        </view>
       </block>
-    </view>
-    <view wx:if="{{!batch}}" class="field-meta">{{entry.type}}</view>
-    <view wx:elif="{{entry.summary}}" class="field-sub batch-summary">{{entry.summary}}</view>
-    <view class="ly-kv" wx:for="{{entry.fields}}" wx:key="label"><text>{{item.label}}</text><text>{{item.value}}</text></view>
+    </block>
   </view>
   <view wx:if="{{more}}" class="ly-cells">
     <template is="loadMore" data="{{shown:batch ? batchSize : rows.length,total:!batch && !handled && !query && queue === 'all' ? pendingTotal : total,loading,failed}}"/>

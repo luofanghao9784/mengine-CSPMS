@@ -1,28 +1,33 @@
 <import src="../../ui/base.wxml"/>
 <view class="ly-page field-page">
   <view class="field-heading">
-    <view class="grow field-title">{{project}}</view>
+    <view class="grow field-title list-line">{{project}}</view>
+    <text class="field-meta list-time">{{contractor ? '本单位收件 ' : ''}}{{loading ? '更新中…' : '共 ' + total + ' 项'}}</text>
+  </view>
+  <view class="field-row">
+    <view class="ly-search grow">
+      <image src="/assets/{{theme}}/line-search.png" aria-hidden="true"/>
+      <input value="{{query}}" placeholder="搜索事由、单位或期限" aria-label="搜索事由、单位或期限" maxlength="100" bindinput="search" confirm-type="search"/>
+      <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
+    </view>
     <view class="field-chip {{overdue ? 'late' : ''}}" role="button" aria-pressed="{{overdue}}" bindtap="toggleLate">{{overdue ? '✓ ' : ''}}仅逾期</view>
   </view>
-  <view class="ly-search">
-    <image src="/assets/{{theme}}/line-search.png"/>
-    <input value="{{query}}" placeholder="搜索事由、单位或期限" maxlength="100" bindinput="search" confirm-type="search"/>
-    <view wx:if="{{query}}" role="button" class="ly-link" bindtap="reset">清除</view>
-  </view>
   <scroll-view scroll-x class="field-chips" enhanced show-scrollbar="{{false}}">
-    <view wx:for="{{tabs}}" wx:key="code" class="field-chip {{filter === item.code ? 'active' : ''}}" role="button" data-index="{{index}}" bindtap="switchTab">{{item.label}}</view>
+    <view wx:for="{{tabs}}" wx:key="code" class="field-chip {{filter === item.code ? 'active' : ''}}" role="button" aria-pressed="{{filter === item.code}}" data-index="{{index}}" bindtap="switchTab">{{item.label}}</view>
   </scroll-view>
-  <view class="field-heading">{{contractor ? '本单位收件' : '整改通知单'}}<view class="field-meta">{{loading ? '更新中…' : '共 ' + total + ' 项'}}</view></view>
-  <view class="ly-cells ly-pad notice-card" wx:for="{{rows}}" wx:key="id" wx:for-item="notice"
-    role="button" data-id="{{notice.id}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
-    <view class="ly-heading">
-      <text class="grow notice-title">{{notice.title}}</text>
-      <text class="field-tag {{notice.tone}}">{{notice.status}}</text>
-      <view class="ly-chev" aria-hidden="true"/>
-    </view>
-    <view class="ly-kv" wx:for="{{notice.fields}}" wx:key="label">
-      <text>{{item.label}}</text>
-      <text class="{{item.overdue ? 'red' : ''}}">{{item.value}}</text>
+  <view wx:if="{{rows.length}}" class="field-panel field-list">
+    <view class="field-card" wx:for="{{rows}}" wx:key="id" wx:for-item="notice"
+      role="button" data-id="{{notice.id}}" bindtap="openCell" hover-class="pressed" hover-stay-time="80">
+      <view class="grow list-main">
+        <view class="field-row">
+          <view class="grow field-title list-line">{{notice.title}}</view>
+          <text class="list-status {{notice.tone}}">{{notice.status}}</text>
+        </view>
+        <view wx:if="{{notice.party || notice.schedule}}" class="field-row">
+          <view class="grow field-sub list-line">{{notice.party}}</view>
+          <text wx:if="{{notice.schedule}}" class="field-meta list-time {{notice.overdue ? 'red' : ''}}">{{notice.schedule}}</text>
+        </view>
+      </view>
     </view>
   </view>
   <view wx:if="{{more}}" class="ly-cells">

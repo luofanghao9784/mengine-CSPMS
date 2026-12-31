@@ -1,5 +1,21 @@
-.profile { padding: 16px; gap: 12px; position: relative; isolation: isolate; background: linear-gradient(115deg,var(--ly-blue-soft),var(--ly-paper)); }
-.profile-bg { position: absolute; z-index: -1; right: 0; top: 0; width: 48%; height: 100%; opacity: .25; mask-image: linear-gradient(to right,transparent,black); }
-.avatar { width: 60px; height: 60px; border-radius: 50%; padding: 11px; background: var(--ly-surface); }
-.name { flex-wrap: wrap; font-size: 21px; font-weight: 650; overflow-wrap: anywhere; }
-.profile .field-sub { margin-top: 4px; }
+.profile {
+  padding: var(--ly-space-5) var(--ly-space-4);
+  gap: var(--ly-space-3);
+  border-bottom: .5px solid var(--ly-sep);
+}
+.avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  padding: 12px;
+  background: var(--ly-blue-soft);
+}
+.name {
+  flex-wrap: wrap;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.profile .field-sub { margin-top: 3px; }
+.profile + .ly-cell .field-title { font-size: 15px; font-weight: 500; }

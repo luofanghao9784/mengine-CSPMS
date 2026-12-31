@@ -1,41 +1,174 @@
-/* 项目工作区共用的卡片、状态筛选和列表。 */
-.field-page { gap: 10px; padding-top: 10px; }
-.field-panel, .field-card, .field-page .ly-cells {
-  border-radius: 15px;
-  background: var(--ly-surface);
-  box-shadow: 0 2px 9px rgba(25,55,110,.035),0 0 0 .5px var(--ly-sep);
-  overflow: hidden;
+/* 分区、列表与筛选沿用同一套触控尺度。 */
+.field-heading, .field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ly-space-2);
+  min-width: 0;
 }
-.field-heading, .field-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.field-heading { justify-content: space-between; font-size: 16px; font-weight: 650; min-height: 26px; margin-top: 3px; }
-.field-more { color: var(--ly-blue-action); font-size: 13px; font-weight: 500; padding: 6px 0 6px 6px; }
-.field-sub, .field-meta { font-size: 13px; line-height: 19px; color: var(--ly-ink-2); }
-.field-meta { color: var(--ly-ink-3); font-size: 12px; }
-.field-tag { flex: none; border-radius: 7px; padding: 3px 8px; font-size: 12px; line-height: 18px; color: var(--ly-blue-text); background: var(--ly-blue-soft); font-weight: 500; }
+.field-heading {
+  justify-content: space-between;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  margin: 8px 2px -4px;
+}
+.field-heading:first-child { margin-top: 0; }
+.field-more {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  color: var(--ly-blue-text);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 0 2px 0 6px;
+  min-height: var(--ly-touch);
+  margin-block: -10px;
+}
+.field-more .ly-chev { color: inherit; width: 7px; height: 7px; border-color: currentColor; }
+.field-sub, .field-meta {
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 400;
+  color: var(--ly-ink-2);
+  overflow-wrap: anywhere;
+}
+.field-meta { color: var(--ly-ink-3); font-size: 12px; line-height: 18px; }
+.field-tag {
+  flex: none;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ly-blue-text);
+  background: var(--ly-blue-soft);
+  font-weight: 500;
+}
 .field-tag.red { background: var(--ly-red-soft); color: var(--ly-red); }
 .field-tag.green { background: var(--ly-green-soft); color: var(--ly-green); }
 .field-tag.amber { background: var(--ly-amber-soft); color: var(--ly-amber-text); }
-.field-card { display: flex; gap: 11px; padding: 13px; align-items: center; }
-.field-card .field-sub, .field-card .field-meta { margin-top: 4px; }
-.field-card .field-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.field-title { font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
-.field-icon { flex: none; width: 44px; height: 44px; border-radius: 12px; padding: 9px; background: var(--ly-blue-soft); }
-.field-tab { color: var(--ly-ink-3); font-size: 15px; padding: 8px 0; margin-right: 12px; border-bottom: 3px solid transparent; }
-.field-tab.active { color: var(--ly-blue-action); border-color: currentColor; font-weight: 650; }
-.field-chips { width: 100%; white-space: nowrap; }
-.field-chip { display: inline-block; font-size: 13px; line-height: 32px; padding: 0 12px; border-radius: 16px; margin: 3px 6px 3px 0; color: var(--ly-ink-2); background: var(--ly-surface); }
-.field-chip.active { background: var(--ly-blue-action); color: var(--ly-on-dark); }
-.field-stats { display: flex; padding: 14px 5px; }
+.list-section {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ly-ink-2);
+  padding: 12px var(--ly-space-4) 2px;
+}
+.field-list .field-card {
+  display: flex;
+  border-radius: 0;
+  box-shadow: none;
+  align-items: center;
+  gap: var(--ly-space-3);
+  position: relative;
+  min-height: 58px;
+  padding: 10px var(--ly-space-4);
+}
+.field-card + .field-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: var(--ly-space-4);
+  right: var(--ly-space-4);
+  height: 1px;
+  background: var(--ly-sep);
+  transform: scaleY(.5);
+}
+.field-card.pressed { background: var(--ly-fill); }
+.field-list .field-card.draft-row { padding: 0; gap: 0; }
+.draft-open { min-height: 58px; padding: 10px var(--ly-space-4); }
+.draft-row .ly-link { margin-right: 6px; }
+.draft-open:not(:last-child) { padding-right: 0; }
+.list-main, .list-end {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.list-end { flex: none; align-items: flex-end; }
+.list-line {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-status { flex: none; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--ly-ink-2); }
+.list-status.red { color: var(--ly-red); }
+.list-status.green { color: var(--ly-green); }
+.list-status.amber { color: var(--ly-amber-text); }
+.field-title { font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+.field-tab {
+  position: relative;
+  color: var(--ly-ink-3);
+  font-size: 16px;
+  line-height: var(--ly-touch);
+  margin-right: var(--ly-space-3);
+  white-space: nowrap;
+}
+.field-tab.active { color: var(--ly-ink); font-weight: 600; }
+.field-tab.active::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 3px;
+  background: var(--ly-blue-action);
+  border-radius: 2px;
+}
+.field-chips { width: 100%; white-space: nowrap; margin: -4px 0; }
+.field-chip {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  font-size: 13px;
+  line-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--ly-radius-sm);
+  margin: 6px 6px 6px 0;
+  color: var(--ly-ink-2);
+  background: var(--ly-surface);
+}
+.field-chip::after { content: ""; position: absolute; inset: -6px 0; }
+.field-chip.active { color: var(--ly-blue-text); background: var(--ly-blue-soft); font-weight: 600; }
+.field-stats { display: flex; padding: 16px 4px; }
 .field-stat { flex: 1; text-align: center; position: relative; min-width: 0; }
-.field-stat + .field-stat::before { content: ""; position: absolute; left: 0; top: 18%; height: 64%; width: 1px; background: var(--ly-sep); }
-.field-num { font-size: 23px; font-weight: 650; line-height: 28px; margin-bottom: 4px; }
-.field-num.blue { color: var(--ly-blue-action); }
+.field-stat + .field-stat::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 18%;
+  height: 64%;
+  width: .5px;
+  background: var(--ly-sep);
+}
+.field-num { font-size: 24px; font-weight: 600; line-height: 30px; margin-bottom: 3px; }
+.field-num.blue { color: var(--ly-blue-text); }
 .field-num.red { color: var(--ly-red); }
-.field-page .ly-cell__title { font-size: 15px; font-weight: 500; }
-.field-page .ly-cell__main { min-height: 46px; }
-.field-page .ly-cell .ly-glyph { width: 21px; height: 21px; }
-
+.field-page .ly-cell .ly-glyph { width: 24px; height: 24px; }
 .field-local { color: var(--ly-amber-text); }
-.field-page .ly-search { border-radius: 12px; background: var(--ly-surface); }
-.field-page .ly-btn { border-radius: 13px; }
-.field-page .ly-group { border-radius: 15px; background: var(--ly-surface); }
+.field-page .ly-search { background: var(--ly-surface); }
+
+/* 仅手机底部导航需要遮住其下方的滚动内容，宽屏导航在侧边。 */
+@media (max-width: 599px) {
+  .list-page.has-dock::after {
+    content: "";
+    position: fixed;
+    z-index: 9;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(var(--actions-bottom) + var(--ly-space-3));
+    background: linear-gradient(transparent, var(--ly-ios-paper) var(--ly-space-3));
+  }
+}
+
+@media (max-width: 359px) {
+  .field-tab { font-size: 15px; margin-right: 4px; }
+  .field-stat .field-sub { font-size: 12px; }
+  .list-section, .draft-open { padding-inline: 12px; }
+  .field-list .field-card { padding-inline: 12px; gap: 8px; }
+  .field-card + .field-card::before { left: 12px; right: 12px; }
+}

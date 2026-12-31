@@ -10,14 +10,14 @@
   <template is="notice" data="{{tone:'red',title:'项目加载失败',detail:startupError,action:'onShow'}}"/>
   <button class="ly-btn outline" bindtap="signIn">重新登录</button>
 </view>
-<view wx:elif="{{ready && canView}}" class="ly-page {{dockVisible ? 'has-dock' : ''}} field-page {{canCreate ? 'with-actions' : ''}}">
+<view wx:elif="{{ready && canView}}" class="ly-page field-page list-page {{dockVisible ? 'has-dock' : ''}} {{canCreate ? 'with-actions' : ''}}">
   <view class="field-row record-heading">
     <view class="field-row" role="tablist">
       <view class="field-tab {{daily ? 'active' : ''}}" role="tab" aria-selected="{{daily}}" data-range="today" bindtap="switchRange">今日记录</view>
       <view class="field-tab {{!daily ? 'active' : ''}}" role="tab" aria-selected="{{!daily}}" data-range="all" bindtap="switchRange">全部记录</view>
     </view>
     <text wx:if="{{total !== null}}" class="field-meta">共 {{total}} 份</text>
-    <view class="field-more" role="button" data-page="calendar" bindtap="go">记录日历 〉</view>
+    <view class="field-more" role="button" data-page="calendar" bindtap="go">记录日历<view class="ly-chev"/></view>
   </view>
   <template wx:if="{{daily && canCreate && !drafts.length && total === 0 && !hasVoided && !filter && !group && !query && !loading && !error}}"
     is="groupRows" data="{{title:'选择分组新增记录',meta:'今日暂无记录',groups:createGroups,theme}}"/>
@@ -30,13 +30,13 @@
         <text class="field-sub">{{drafts[0].title}}</text><view class="ly-chev"/>
       </view>
     </view>
-    <template is="recordList" data="{{sections,theme,loading,more,error,shown,total,failed,empty:query || group || filter ? '没有匹配的记录' : daily ? '今日还没有记录' : '暂无记录'}}"/>
+    <template is="recordList" data="{{daily,sections,theme,loading,more,error,shown,total,failed,empty:query || group || filter ? '没有匹配的记录' : daily ? '今日还没有记录' : '暂无记录'}}"/>
   </block>
   <view wx:if="{{!canViewHome && canViewEvents}}" class="ly-cells">
     <template is="rectificationEntry" data="{{rectificationCount}}"/>
   </view>
   <view wx:if="{{canCreate}}" class="daily-actions field-row">
-    <button class="ly-btn" data-page="groups" bindtap="go">＋ 新增记录</button>
+    <button class="ly-btn" data-page="groups" bindtap="go"><view class="add-icon" aria-hidden="true"/>新增记录</button>
     <button class="ly-btn secondary" data-page="photo" bindtap="go"><image src="/assets/{{theme}}/entry-camera.png"/>相机</button>
   </view>
 </view>

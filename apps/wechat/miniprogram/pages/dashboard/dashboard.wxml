@@ -3,39 +3,38 @@
   scroll-top="{{initialTop}}" bindscroll="trackHomeScroll" capture-bind:touchstart="startPull"
   capture-bind:touchend="finishPull" capture-bind:touchcancel="cancelPull">
 <view class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
-  <view wx:if="{{project || summary}}" class="home-heading">
-    <view wx:if="{{project}}" class="project-switch" role="button" bindtap="go" data-page="account"
-      hover-class="pressed" hover-stay-time="80" aria-label="{{project}}，切换项目">
-      <image class="project-mark" src="/assets/{{theme}}/building.png" aria-hidden="true"/>
-      <view class="home-name">{{project}}</view>
-      <view class="home-down" aria-hidden="true"/>
-    </view>
-    <view wx:if="{{summary}}" class="weather" role="button" bindtap="updateWeather" aria-label="{{canCreate ? '更新天气' : '天气'}}">
-      <text>{{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '更新天气' : '天气暂无')}}</text>
-      <view wx:if="{{canCreate}}" class="weather-refresh" aria-hidden="true"/>
-    </view>
-  </view>
   <view class="ly-hero">
+    <view wx:if="{{project || summary}}" class="home-heading">
+      <view wx:if="{{project}}" class="project-switch" role="button" bindtap="go" data-page="account"
+        hover-class="pressed" hover-stay-time="80" aria-label="{{project}}，切换项目">
+        <view class="home-name">{{project}}</view>
+        <view class="home-down" aria-hidden="true"/>
+      </view>
+      <view wx:if="{{summary}}" class="weather" role="{{canCreate ? 'button' : 'text'}}" bindtap="updateWeather"
+        aria-label="{{weather.condition || '天气暂无'}} {{weather.detail || ''}} {{canCreate ? '更新天气' : ''}}">
+        <text>{{weatherBusy && weatherManual ? '更新中…' : weather.condition || (canCreate ? '更新天气' : '天气暂无')}}</text>
+        <text wx:if="{{weather.condition}}" class="weather-detail">{{weather.detail}}</text>
+        <view wx:if="{{canCreate}}" class="weather-refresh" aria-hidden="true"/>
+      </view>
+    </view>
     <swiper class="slides" current="{{slide}}" circular autoplay="{{visible && motion && !held && !!summary}}"
       duration="{{motion ? 300 : 0}}" interval="6000" bindchange="changeSlide" bindanimationfinish="prepareNextCover" aria-label="项目概况和现场进度照片">
       <swiper-item>
-        <view class="hero-card" role="button" aria-label="查看工程概况" data-page="overview" bindtap="go">
+        <view class="hero-card" role="button" aria-label="查看工程概况，{{summary.days}}，{{summary.progressText}}" data-page="overview" bindtap="go">
           <image class="cover" src="{{weather.cover || '/assets/dashboard/progress-glass.jpg'}}" mode="aspectFill"/>
-          <view wx:if="{{summary}}" class="hero-text">
-            <view class="hero-caption">工程概况 〉</view>
-            <view class="headline">{{summary.elapsed}}<text wx:if="{{summary.totalDays}}" class="plan"> / {{summary.totalDays}} 天</text></view>
-            <view class="headline-meta">{{summary.progressText}}</view>
-            <view wx:if="{{summary.progress[1].width !== null}}" class="home-meter"><view style="width:{{summary.progress[1].width}}%"/></view>
-            <view wx:if="{{weather.condition}}" class="hero-weather">{{weather.detail}}</view>
+          <view wx:if="{{summary}}" class="hero-text progress">
+            <view class="progress-line">
+              <text>{{summary.days}}</text><text>{{summary.progressText}}</text><view class="ly-chev"/>
+            </view>
+            <view wx:if="{{summary.progress[1].width !== null}}" class="home-meter" aria-hidden="true"><view style="width:{{summary.progress[1].width}}%"/></view>
           </view>
         </view>
       </swiper-item>
       <swiper-item>
-        <view class="hero-card" role="button" data-page="records" data-view="week" bindtap="go" aria-label="查看本周填报">
+        <view class="hero-card" role="button" data-page="records" data-view="week" bindtap="go" aria-label="查看本周填报，{{records.weekFrom}} 至 {{records.date}}，共 {{records.total}} 份">
           <image class="cover" wx:if="{{recordCover}}" src="{{recordCover}}" mode="aspectFill"/>
           <view wx:if="{{records}}" class="hero-text">
-            <view class="hero-caption">{{records.weekFrom}} 至 {{records.date}}</view>
-            <view class="headline">本周填报 {{records.total}} 份 〉</view>
+            <view class="headline">本周填报 {{records.total}} 份<text class="week-range">{{records.weekFrom}} 至 {{records.date}}</text></view>
             <view class="headline-meta">已生效 {{records.approved}} · 待审批 {{records.submitted}} · 退回 {{records.returned}}</view>
           </view>
         </view>
@@ -43,55 +42,60 @@
       <swiper-item wx:if="{{!photos.length && canProgress}}">
         <view class="hero-card" role="button" data-page="photo" data-view="progress" bindtap="go">
           <image class="cover" src="/assets/dashboard/progress-glass.jpg" mode="aspectFill"/>
-          <view class="hero-text"><view class="headline">现场进度照片</view><view class="headline-meta">拍摄第一组进度照片 〉</view></view>
+          <view class="hero-text"><view class="headline">现场进度照片</view><view class="headline-meta">拍摄第一组进度照片</view></view>
         </view>
       </swiper-item>
       <swiper-item wx:for="{{photos}}" wx:key="id">
         <view class="hero-card" role="button" data-index="{{index}}" bindtap="previewPhoto" aria-label="查看现场进度照片大图">
           <image class="cover" src="{{item.src}}" data-src="{{item.src}}" binderror="photoFailed" mode="aspectFill"/>
-          <view class="hero-text"><view class="headline">现场进度照片</view><view class="headline-meta">查看大图 〉</view></view>
+          <view class="hero-text"><view class="headline">现场进度照片</view><view class="headline-meta">查看大图</view></view>
         </view>
       </swiper-item>
     </swiper>
-    <view wx:if="{{summary && slide === 1}}" class="corner" data-page="calendar" role="button" catchtap="go">记录日历 〉</view>
-    <view wx:if="{{summary && slide >= 2 && photos.length && canProgress}}" class="corner" data-page="photo" data-view="progress" role="button" catchtap="go">＋ 拍进度照</view>
+    <view wx:if="{{summary && slide === 1}}" class="corner" data-page="calendar" role="button" catchtap="go">记录日历</view>
+    <view wx:if="{{summary && slide >= 2 && photos.length && canProgress}}" class="corner" data-page="photo" data-view="progress" role="button" catchtap="go">拍进度照</view>
     <view wx:if="{{refreshing && summary}}" class="hero-dots" role="status">刷新中…</view>
     <view wx:elif="{{summary}}" class="hero-dots" aria-hidden="true">
       <view class="dot {{slide === 0 ? 'on' : ''}}"/><view class="dot {{slide === 1 ? 'on' : ''}}"/>
       <view wx:if="{{!photos.length && canProgress}}" class="dot {{slide === 2 ? 'on' : ''}}"/>
       <view wx:for="{{photos}}" wx:key="id" class="dot {{slide === index + 2 ? 'on' : ''}}"/>
     </view>
-    <view wx:if="{{motion && summary}}" class="pause" role="button" aria-label="{{held ? '继续轮播' : '暂停轮播'}}" catchtap="toggleMotion">{{held ? '▶' : 'Ⅱ'}}</view>
+    <view wx:if="{{motion && summary}}" class="pause" role="button" aria-label="{{held ? '继续轮播' : '暂停轮播'}}" catchtap="toggleMotion"><view class="{{held ? 'play-icon' : 'pause-icon'}}" aria-hidden="true"/></view>
   </view>
   <template wx:if="{{loading}}" is="loading"/>
   <template wx:if="{{error}}" is="notice" data="{{tone:'red',title:summary ? '更新失败，当前显示上次数据' : '首页加载失败',detail:error,action:'retry'}}"/>
-  <view wx:if="{{records}}" class="field-panel">
-    <view class="field-row intro">
-      <view class="grow" role="button" data-page="records" data-view="reported" bindtap="go" hover-class="pressed">
-        <view class="field-title">每日记录</view>
-        <view class="field-sub">今日已填报 {{records.today}} 份 〉</view>
+  <view wx:if="{{tasks.length || records}}" class="field-panel workspace">
+    <view wx:if="{{tasks.length}}" class="inbox {{tasks.length === 1 ? 'single' : ''}}">
+      <view class="field-heading">我的待办<view wx:if="{{tasks.length > 4}}" class="field-more" role="button" bindtap="toggleTasks">{{expanded ? '收起' : '查看全部'}}<view class="ly-chev {{expanded ? 'up' : 'down'}}"/></view></view>
+      <view class="field-stats tasks">
+        <block wx:for="{{tasks}}" wx:key="title">
+          <view wx:if="{{expanded || index < 4}}" class="field-stat {{tasks.length === 1 || index >= 4 ? 'compact-task' : ''}}" role="button" aria-label="{{item.title}}，{{item.value}}"
+            data-page="{{item.page}}" data-view="{{item.view}}" data-stage="{{item.stage}}" bindtap="go" hover-class="pressed">
+            <view class="field-num {{item.n >= 1000 ? 'large-count' : ''}} {{item.view === 'mineReturned' ? 'red' : item.page === 'approval' ? 'blue' : ''}}">{{item.n}}</view>
+            <view class="field-sub">{{item.label}}</view>
+            <view wx:if="{{tasks.length === 1 || index >= 4}}" class="ly-chev" aria-hidden="true"/>
+          </view>
+        </block>
       </view>
-      <button wx:if="{{canCreate}}" class="ly-btn add" data-page="groups" bindtap="go">＋ 新增记录</button>
     </view>
-    <view class="entries">
-      <view wx:for="{{shortcuts}}" wx:key="page" class="entry" hover-class="pressed" data-page="{{item.page}}" bindtap="go" role="button">
-        <image src="/assets/{{theme}}/{{item.icon}}.png" aria-hidden="true"/>{{item.label}}
+    <view wx:if="{{records}}" class="site">
+      <view class="field-heading">每日记录
+        <view class="field-more" role="button" data-page="records" data-view="reported" bindtap="go">今日已填报 {{records.today}} 份<view class="ly-chev"/></view>
+      </view>
+      <view wx:if="{{canCreate}}" class="site-actions">
+        <button class="ly-btn create" data-page="groups" bindtap="go">新增记录<image src="/assets/dashboard/write.svg" mode="aspectFit" aria-hidden="true"/></button>
+        <button class="ly-btn shoot" data-page="photo" bindtap="go">现场拍摄<image src="/assets/dashboard/shoot.svg" mode="aspectFit" aria-hidden="true"/></button>
+      </view>
+      <view class="entries">
+        <view wx:for="{{shortcuts}}" wx:key="page" class="entry" hover-class="pressed" data-page="{{item.page}}" bindtap="go" role="button">
+          <image src="/assets/{{theme}}/{{item.icon}}.png" aria-hidden="true"/>{{item.label}}
+        </view>
       </view>
     </view>
   </view>
-  <block wx:if="{{tasks.length}}">
-    <view class="field-heading">我的待办<view wx:if="{{tasks.length > 4}}" class="field-more" role="button" bindtap="toggleTasks">{{expanded ? '收起' : '查看全部 〉'}}</view></view>
-    <view class="field-panel field-stats tasks">
-      <block wx:for="{{tasks}}" wx:key="title">
-        <view wx:if="{{expanded || index < 4}}" class="field-stat" role="button" data-page="{{item.page}}" data-view="{{item.view}}" data-stage="{{item.stage}}" bindtap="go" hover-class="pressed">
-          <view class="field-num {{item.view === 'mineReturned' ? 'red' : 'blue'}}">{{item.n}}</view><view class="field-sub">{{item.label}}</view>
-        </view>
-      </block>
-    </view>
-  </block>
   <block wx:if="{{records}}">
-    <view class="field-heading">最近填报<view class="field-more" role="button" data-page="records" data-view="recent" bindtap="go">近 30 天 〉</view></view>
-    <template is="fieldCards" data="{{rows:recent,theme}}"/>
+    <view class="field-heading">最近填报<view class="field-more" role="button" data-page="records" data-view="recent" bindtap="go">近 30 天<view class="ly-chev"/></view></view>
+    <template is="fieldCards" data="{{rows:recent,theme,compact:true}}"/>
     <view wx:if="{{!records.reported && !recent.length && !recentError}}" class="field-panel field-sub ly-empty">近 30 天暂无填报记录</view>
   </block>
   <template wx:if="{{taskError}}" is="notice" data="{{tone:'amber',title:'部分待办未更新',action:'retry'}}"/>

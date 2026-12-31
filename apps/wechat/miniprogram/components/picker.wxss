@@ -12,9 +12,9 @@
   min-width: 0;
   max-width: 100%;
   padding: 0 10px 0 12px;
-  min-height: 36px;
-  border-radius: var(--ly-radius-pill);
-  background: var(--ly-fill);
+  min-height: 40px;
+  border-radius: var(--ly-radius-md);
+  background: var(--ly-surface);
   color: var(--ly-ink);
   font-size: 15px;
   line-height: 20px;

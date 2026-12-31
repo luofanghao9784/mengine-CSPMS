@@ -48,7 +48,10 @@
   </block>
   <form wx:elif="{{mode === 'login'}}" bindsubmit="enter">
     <view class="login">
-      <image class="brand" src="/assets/brand-blue.png" aria-label="岚云监理"/>
+      <view class="login-brand">
+        <image class="brand" src="/assets/brand-blue.png" aria-hidden="true"/>
+        <view>岚云监理</view>
+      </view>
       <view class="ly-group">
         <view class="ly-row {{errorField === 'phone' ? 'invalid' : ''}}">账号
           <input class="ly-field" name="phone" aria-label="账号" disabled="{{busy}}" data-field="phone" bindinput="clearError" cursor-spacing="96" type="text" maxlength="20" placeholder="请输入登录电话"/>

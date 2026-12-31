@@ -7,7 +7,7 @@ async function pendingRecords(page) {
     const [group, type] = item.typeLabel.split(' / ')
     return {
       id: item.id, key: item.id, title: type || item.typeLabel,
-      summary: item.summary,
+      summary: item.summary, author: item.createdByName, recordDate: item.recordDate,
       fields: [
         { label: '分组', value: type ? group : '' },
         { label: '填报人', value: item.createdByName },
@@ -30,6 +30,7 @@ function approvalOverview() {
         const type = item.kind === 'notice' ? '监理通知单' : '工作联系单'
         return {
           id: item.recordId, key: item.id, notice: item.id, title: item.reason || type,
+          author: item.createdByName, preview: [item.reason && type, item.recipient].filter(Boolean).join(' · '),
           fields: [
             { label: '单据类型', value: item.reason ? type : '' },
             { label: '发文对象', value: item.recipient },
@@ -40,6 +41,7 @@ function approvalOverview() {
       })
       const voids = (context().canDecide && instant.voids || []).map(item => ({
         id: item.recordId, key: item.id, title: item.title || '每日记录',
+        author: item.applicant, preview: item.reason, recordDate: item.recordDate,
         fields: [
           { label: '申请人', value: item.applicant },
           { label: '记录日期', value: item.recordDate },

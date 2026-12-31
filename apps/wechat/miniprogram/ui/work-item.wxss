@@ -1,0 +1,8 @@
+/* 审批与整改的次要信息靠右对齐，给左侧事由留出空间。 */
+.list-time {
+  flex: none;
+  max-width: 60%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.field-card .list-time.red { color: var(--ly-red); }

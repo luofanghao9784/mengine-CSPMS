@@ -60,9 +60,8 @@ Page({
         canProgress: ctx.canCreate && state.access.permissions.includes('project.archive.upload'),
         visible: true, project: ctx.project, me: ctx.me, theme: ctx.theme, canCreate: ctx.canCreate,
         shortcuts: [
-          ...(ctx.canCreate ? [{ page: 'photo', label: '相机', icon: 'entry-camera' }] : []),
-          { page: 'calendar', label: '记录日历', icon: 'entry-renew' },
-          { page: 'records', label: '全部记录', icon: 'entry-all' },
+          { page: 'calendar', label: '记录日历', icon: 'renew' },
+          { page: 'records', label: '全部记录', icon: 'all' },
           ...(ctx.canViewEvents ? [{ page: 'rectifications', label: '整改管理', icon: 'fix' }] : []),
         ],
       })
@@ -175,7 +174,7 @@ Page({
         view: 'reported', from: records.recentFrom, to: records.date, pageSize: 3,
       })
       if (!current()) return
-      const recent = result.items.map(row => listCell(row))
+      const recent = result.items.map(row => ({ ...listCell(row), meta: '' }))
       this.setData({ recent, recentError: false })
     } catch (error) {
       if (error.status === 401 || error.status === 403) throw error

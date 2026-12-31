@@ -15,25 +15,58 @@ function selectable(rows) {
   return rows.filter(row => row.queue === 'records' && row.recordId)
 }
 
+// 只整理展示副本，查询和审批继续使用原始数据。
+function summaryParts(summary) {
+  return (summary || '').split('｜').map(part => part.trim()).filter(Boolean)
+    .map((text, index) => ({ index, text }))
+}
+
+function shortSummary(parts, title) {
+  const details = parts.map(part => part.text).filter(text => text !== title)
+  return [...new Set(details)].slice(0, 2).join(' · ')
+}
+
+function queueCounts(recordCount, formCount, voidCount) {
+  return {
+    recordCount, formCount, voidCount, pendingTotal: recordCount + formCount + voidCount,
+    multipleQueues: [recordCount, formCount, voidCount].filter(count => count > 0).length > 1,
+  }
+}
+
 function pending(item, queue) {
   const type = { records: '每日记录', forms: '关联单据', voids: '作废申请' }[queue]
-  return { ...item, id: queue + '-' + item.key, recordId: item.id, queue, type, status: '待审批', tone: 'amber' }
+  const parts = summaryParts(item.summary)
+  return {
+    ...item, id: queue + '-' + item.key, recordId: item.id, queue, type, status: '待审批', tone: 'amber',
+    section: queue === 'records' && item.recordDate ? item.recordDate : type, summaryParts: parts,
+    preview: queue === 'records' ? shortSummary(parts, item.title) : item.preview,
+  }
+}
+
+function historyRow(item) {
+  const decided = timeText(item.decidedAt)
+  const parts = summaryParts(item.targetSummary)
+  const summary = parts.map(part => part.text).join('\n')
+  return {
+    id: item.id, recordId: item.sourceRecordId, notice: item.sourceFormId,
+    queue: item.targetType === 'daily_record' ? 'records' : 'forms',
+    title: item.typeLabel, type: item.targetDeleted ? '原单已删除' : '已处理',
+    section: decided.slice(0, 10), clock: decided.slice(11), reason: item.reason,
+    preview: shortSummary(parts, item.typeLabel), deleted: item.targetDeleted,
+    archivedSummary: item.targetDeleted || !item.sourceRecordId ? summary : '',
+    status: { approved: '已通过', returned: '已退回', rejected: '未通过' }[item.decision],
+    tone: item.decision === 'approved' ? 'green' : 'red',
+    fields: [
+      { label: '摘要', value: item.targetSummary, display: summary },
+      { label: '处理意见', value: item.reason },
+      { label: '处理时间', value: decided },
+    ].filter(field => field.value),
+  }
 }
 
 async function history(page) {
   const result = await projectRequest('/approvals/logs', 'GET', { view: 'myField', page, pageSize: 20 })
-  return { total: result.total, pageSize: 20, items: result.items.map(item => ({
-    id: item.id, recordId: item.sourceRecordId, notice: item.sourceFormId,
-    queue: item.targetType === 'daily_record' ? 'records' : 'forms',
-    title: item.typeLabel, type: item.targetDeleted ? '原单已删除' : '已处理',
-    status: { approved: '已通过', returned: '已退回', rejected: '未通过' }[item.decision],
-    tone: item.decision === 'approved' ? 'green' : 'red',
-    fields: [
-      { label: '摘要', value: item.targetSummary },
-      { label: '处理意见', value: item.reason },
-      { label: '处理时间', value: timeText(item.decidedAt) },
-    ].filter(field => field.value),
-  })) }
+  return { total: result.total, pageSize: 20, items: result.items.map(historyRow) }
 }
 
 Page({
@@ -52,8 +85,7 @@ Page({
     if (!this.data.query && !this.data.handled && this.data.queue === 'all') restore(this, this.viewKey)
     this.setData(context())
     const first = state.approvals && state.approvals.first
-    if (first) this.setData({ pendingTotal: first.pending, recordCount: first.total,
-      formCount: first.forms.length, voidCount: first.voids.length })
+    if (first) this.setData(queueCounts(first.total, first.forms.length, this.data.canDecide ? first.voids.length : 0))
     showDock(this)
     return this.retry()
   },
@@ -75,8 +107,7 @@ Page({
       if (!this.canLoad() || this.sequence !== sequence) return { items: [], total: 0, pageSize: 20 }
       const forms = first.forms.map(item => pending(item, 'forms'))
       const voids = context().canDecide ? first.voids.map(item => pending(item, 'voids')) : []
-      this.setData({ pendingTotal: first.total + forms.length + voids.length,
-        recordCount: first.total, formCount: forms.length, voidCount: voids.length })
+      this.setData(queueCounts(first.total, forms.length, voids.length))
       if (!this.data.batch) showDock(this)
       if (queue === 'forms' || queue === 'voids') {
         const items = queue === 'forms' ? forms : voids

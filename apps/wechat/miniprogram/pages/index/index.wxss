@@ -1,8 +1,5 @@
 @import "../records/records.wxss";
 
-.site-cover {
-  opacity: 0.14;
-}
 .record-heading { flex-wrap: wrap; row-gap: 0; }
 .record-heading .field-tab:last-child { margin-right: 0; }
 .record-heading .field-more { margin-left: auto; }
@@ -24,8 +21,8 @@
   max-width: calc(var(--ly-page-form) - var(--dock-side, 0px));
   margin: auto;
   padding: var(--ly-space-3) var(--ly-gutter-touch);
-  background: linear-gradient(transparent, var(--ly-ios-paper) 18%, var(--ly-ios-paper) 82%, transparent);
+  background: linear-gradient(transparent, var(--ly-ios-paper) 16%, var(--ly-ios-paper));
 }
-.daily-actions .ly-btn { flex: 1.5; border-radius: 13px; }
-.daily-actions .ly-btn.secondary { flex: 1; background: var(--ly-surface); color: var(--ly-blue-action); }
+.daily-actions .ly-btn { flex: 1.5; }
+.daily-actions .ly-btn.secondary { flex: 1; background: var(--ly-surface); color: var(--ly-blue-text); box-shadow: var(--ly-shadow-control); }
 .daily-actions image { width: 21px; height: 21px; }
