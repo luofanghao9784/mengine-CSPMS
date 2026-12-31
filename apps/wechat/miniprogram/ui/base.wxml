@@ -67,27 +67,50 @@
 </template>
 <template name="fieldFilters">
   <scroll-view class="field-chips" scroll-x enhanced show-scrollbar="{{false}}">
-    <view class="field-chip {{!filter ? 'active' : ''}}" role="button" data-label="" bindtap="filterStatus">全部 {{allCount === 0 ? 0 : allCount || '—'}}</view>
-    <view wx:for="{{counts}}" wx:key="label" class="field-chip {{filter === item.label ? 'active' : ''}}" role="button"
-      aria-pressed="{{filter === item.label}}" data-label="{{item.label}}" bindtap="filterStatus">{{item.label === '已通过' ? '已生效' : item.label}} {{item.n}}</view>
+    <view class="field-chip {{!filter ? 'active' : ''}}" role="button" aria-pressed="{{!filter}}" data-label="" bindtap="filterStatus">全部{{filter && allCount ? ' ' + allCount : ''}}</view>
+    <view wx:for="{{counts}}" wx:key="label" wx:if="{{item.n || filter === item.label}}" class="field-chip {{filter === item.label ? 'active' : ''}}" role="button"
+      aria-pressed="{{filter === item.label}}" data-label="{{item.label}}" bindtap="filterStatus">{{item.label === '已通过' ? '已生效' : item.label}}{{item.n ? ' ' + item.n : ''}}</view>
   </scroll-view>
 </template>
-<template name="fieldCards">
-  <view wx:for="{{rows}}" wx:key="key" class="field-card" data-id="{{item.id}}" data-notice="{{item.notice}}" role="button" bindtap="openCell" hover-class="pressed">
-    <record-cover wx:if="{{item.coverId}}" file="{{item.coverId}}" fallback="/assets/{{theme}}/{{item.icon}}.png"/>
-    <image wx:else class="field-icon" src="/assets/{{theme}}/{{item.icon}}.png"/>
-    <view class="grow">
-      <view class="field-row"><view class="grow field-title">{{item.title}}</view><text class="field-tag {{item.tone}}">{{item.value === '已通过' ? '已生效' : item.value}}</text></view>
-      <view wx:if="{{item.subtitle}}" class="field-sub">{{item.subtitle}}</view>
-      <view wx:if="{{item.meta}}" class="field-meta">{{item.meta}}<text wx:if="{{item.modified}}" class="field-local"> · 有本机修改</text></view>
+<template name="draftRows">
+  <view wx:if="{{rows.length}}" class="field-panel field-list">
+    <view wx:for="{{rows}}" wx:key="key" class="field-card draft-row">
+      <view class="grow field-row draft-open" role="button" data-key="{{item.key}}" bindtap="continueLocal" hover-class="pressed">
+        <view class="grow list-main">
+          <view class="field-title list-line">{{item.title}}</view>
+          <text wx:if="{{canRemove && item.subtitle}}" class="field-sub">{{item.subtitle}}</text>
+        </view>
+        <text class="list-status amber">{{item.value}}</text>
+      </view>
+      <view wx:if="{{canRemove && item.batch}}" class="ly-link red" role="button" aria-label="删除{{item.title}}"
+        catchtap="removeBatch" data-batch="{{item.batch}}">删除</view>
     </view>
-    <view class="ly-chev"/>
+  </view>
+</template>
+<template name="fieldCards">
+  <view wx:if="{{rows.length}}" class="field-panel field-list {{compact ? 'recent-list' : ''}}">
+    <view wx:if="{{heading}}" class="list-section">
+      <text role="heading" aria-level="2">{{heading === '已通过' ? '已生效' : heading}}</text>
+      <text wx:if="{{showCount}}" class="field-meta">{{rows.length}} 份</text>
+    </view>
+    <view wx:for="{{rows}}" wx:key="key" class="field-card" data-id="{{item.id}}" data-notice="{{item.notice}}"
+      role="button" bindtap="openCell" hover-class="pressed"
+      aria-label="{{item.title}} {{item.subtitle}} {{item.statusText}} {{item.meta}} {{item.modified ? '有本机修改' : ''}}">
+      <record-cover wx:if="{{item.coverId}}" file="{{item.coverId}}" fallback="/assets/{{theme}}/{{item.icon}}.png"/>
+      <view class="grow list-main">
+        <view class="field-title list-line">{{item.title}}</view>
+        <view wx:if="{{item.subtitle}}" class="field-sub list-line">{{compact ? item.brief : item.subtitle}}</view>
+      </view>
+      <view class="list-end">
+        <text class="list-status {{item.tone}}">{{item.statusText}}</text>
+        <text wx:if="{{item.modified}}" class="field-local field-meta">有本机修改</text>
+      </view>
+    </view>
   </view>
 </template>
 <template name="recordList">
   <block wx:for="{{sections}}" wx:key="title">
-    <view class="field-heading">{{item.title === '已通过' ? '已生效' : item.title}}<text class="field-meta">{{item.rows.length}} 份</text></view>
-    <template is="fieldCards" data="{{rows:item.rows,theme}}"/>
+    <template is="fieldCards" data="{{rows:item.rows,theme,heading:daily && sections.length === 1 && item.title === '今日记录' ? '' : item.title,showCount:sections.length > 1}}"/>
     <template wx:if="{{more && index === sections.length - 1}}" is="loadMore" data="{{shown,total,loading,failed}}"/>
   </block>
   <template wx:if="{{!more || !sections.length || (error && !failed)}}" is="loadState" data="{{loading,error}}"/>

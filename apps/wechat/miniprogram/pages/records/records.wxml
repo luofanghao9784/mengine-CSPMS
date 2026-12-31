@@ -3,11 +3,7 @@
   <block wx:if="{{local}}">
     <view class="field-heading">本机暂存 · {{drafts.length}}</view>
     <view class="field-sub">仅在本机当前账号和项目下可见，未计入项目填报。</view>
-    <view wx:for="{{drafts}}" wx:key="key" class="field-card" data-key="{{item.key}}" role="button" hover-class="pressed" bindtap="continueLocal">
-      <image class="field-icon" src="/assets/{{theme}}/{{item.icon}}.png"/>
-      <view class="grow"><view class="field-title">{{item.title}}</view><view class="field-sub">{{item.value}} · {{item.subtitle}}</view></view>
-      <view wx:if="{{item.batch}}" class="ly-link red" role="button" catchtap="removeBatch" data-batch="{{item.batch}}">删除</view><view class="ly-chev"/>
-    </view>
+    <template is="draftRows" data="{{rows:drafts,canRemove:true}}"/>
     <template wx:if="{{!drafts.length}}" is="empty" data="{{title:'没有本机暂存'}}"/>
   </block>
   <block wx:else>

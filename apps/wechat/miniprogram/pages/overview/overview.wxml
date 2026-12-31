@@ -69,7 +69,7 @@
       <view class="ly-count"><view class="ly-number">{{records.acceptance.total}}</view><view class="ly-count__label">已审批</view></view>
       <view class="ly-count"><view class="ly-number">{{records.acceptance.passed}}</view><view class="ly-count__label">通过</view></view>
       <view class="ly-count"><view class="ly-number {{records.acceptance.failed ? 'red' : ''}}">{{records.acceptance.failed}}</view><view class="ly-count__label">不通过</view></view>
-      <view class="ly-count"><view class="ly-number">{{records.acceptance.rate}}</view><view class="ly-count__label">通过率 〉</view></view>
+      <view class="ly-count"><view class="ly-number">{{records.acceptance.rate}}</view><view class="ly-count__label">通过率</view></view>
     </view>
     <view wx:else class="ly-empty ly-sub">暂无已审批的质量验收记录</view>
   </view>

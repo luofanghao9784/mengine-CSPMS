@@ -10,14 +10,18 @@ const initialFilters = {
 function listCell(row, localIds) {
   const cell = recordCell(row)
   // 只取前两项摘要，如部位、作业名称，避免标题和摘要重复。
-  const parts = row.summary.split('｜', 2).map(part => part.trim())
+  const parts = (row.summary || '').split('｜', 2).map(part => part.trim())
   const details = parts.filter(part => part && part !== cell.title)
   if (row.acceptanceResult === 'pass' || row.acceptanceResult === 'fail') {
     details.unshift(row.acceptanceResult === 'pass' ? '验收通过' : '验收不通过')
   }
   const created = row.createdAt && timeText(row.createdAt)
   const meta = [row.createdByName, row.recordDate, created && created.startsWith(row.recordDate) && created.slice(11)].filter(Boolean).join(' · ')
-  return { ...cell, meta, modified: !!localIds && localIds.has(row.id), coverId: row.coverId || '', subtitle: [...new Set(details)].join(' · ') }
+  return {
+    ...cell, meta, modified: !!localIds && localIds.has(row.id), coverId: row.coverId || '',
+    statusText: cell.value === '已通过' ? '已生效' : cell.value,
+    brief: details[0] || '', subtitle: [...new Set(details)].join(' · '),
+  }
 }
 
 const recordList = {

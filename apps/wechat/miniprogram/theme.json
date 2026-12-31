@@ -1,4 +1,4 @@
 {
-  "light": { "paper": "#eff3f9", "title": "black", "washTop": "#e1eaf7", "refreshText": "dark" },
-  "dark": { "paper": "#0c0e14", "title": "white", "washTop": "#1b2436", "refreshText": "light" }
+  "light": { "paper": "#eff3f9", "title": "black", "washTop": "#eff3f9", "refreshText": "dark" },
+  "dark": { "paper": "#0c0e14", "title": "white", "washTop": "#0c0e14", "refreshText": "light" }
 }

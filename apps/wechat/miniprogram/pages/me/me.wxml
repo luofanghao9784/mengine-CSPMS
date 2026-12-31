@@ -2,12 +2,11 @@
 <view wx:if="{{theme}}" class="ly-page field-page {{dockVisible ? 'has-dock' : ''}}">
   <view class="field-panel">
     <view class="profile field-row" data-mode="profile" bindtap="go" role="button" hover-class="pressed">
-      <image src="/assets/dashboard/weather/clear.jpg" class="profile-bg" mode="aspectFill"/>
       <image class="avatar" src="/assets/{{theme}}/user.png"/>
       <view class="grow">
         <view class="field-row name">{{me.user}}<text wx:if="{{me.title}}" class="field-tag">{{me.title}}</text></view>
-        <view class="field-sub">{{me.phone}}</view>
-        <view class="field-sub">{{me.unit}}</view>
+        <view wx:if="{{me.phone}}" class="field-sub">{{me.phone}}</view>
+        <view wx:if="{{me.unit}}" class="field-sub">{{me.unit}}</view>
       </view>
       <view class="ly-chev"/>
     </view>
@@ -16,7 +15,7 @@
       <view class="ly-cell__main"><view class="grow field-title">{{project}}</view><text class="field-more">切换项目</text><view class="ly-chev"/></view>
     </view>
   </view>
-  <view class="field-heading">我的记录<view class="field-more" role="button" data-page="records" data-view="mine" bindtap="visit">查看全部 〉</view></view>
+  <view class="field-heading">我的记录<view class="field-more" role="button" data-page="records" data-view="mine" bindtap="visit">查看全部<view class="ly-chev"/></view></view>
   <view class="field-panel field-stats">
     <view wx:if="{{canCreate || canUpdate}}" class="field-stat" role="button" data-page="records" data-view="local" bindtap="visit"><view class="field-num blue">{{local}}</view><view class="field-sub">本机暂存</view></view>
     <view class="field-stat" role="button" data-page="records" data-view="mineDraft" bindtap="visit"><view class="field-num">{{mine ? mine.draft || 0 : '—'}}</view><view class="field-sub">项目草稿</view></view>

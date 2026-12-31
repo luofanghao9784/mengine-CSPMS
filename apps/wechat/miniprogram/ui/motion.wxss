@@ -40,6 +40,9 @@
     transform: scale(0.97);
   }
   .ly-more,
+  .field-card,
+  .field-chip,
+  .field-tab,
   .ly-cell,
   .ly-row,
   .entry,

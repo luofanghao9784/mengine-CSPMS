@@ -213,11 +213,9 @@ button.shutter::after {
 
 .resume-card { padding: 12px 14px; }
 .shot-tools { min-height: 38px; }
-.field-page .finder { border-radius: 17px; }
 .field-page .stamp { border-left: 4px solid var(--ly-blue-bright); text-align: left; }
-.field-page .camera-foot .ly-btn { border-radius: 13px; }
 .arrange-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
-.arrange-shot { position: relative; border: 3px solid transparent; border-radius: 14px; overflow: hidden; }
+.arrange-shot { position: relative; border: 3px solid transparent; border-radius: var(--ly-radius-lg); overflow: hidden; }
 .arrange-shot.marked { border-color: var(--ly-blue-action); }
 .arrange-shot image { width: 100%; height: 26vw; max-height: 150px; display: block; }
 .arrange-shot text { position: absolute; right: 6px; top: 6px; background: rgba(10,23,50,.65); color: white; border-radius: 50%; font-size: 13px; width: 24px; text-align: center; line-height: 24px; }

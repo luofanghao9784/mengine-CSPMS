@@ -1,6 +1,7 @@
 .title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .summary-row {
   padding: 0 var(--ly-space-4) var(--ly-space-3);
@@ -45,7 +46,7 @@
   gap: var(--ly-space-3);
 }
 .ly-progress {
-  gap: 6px;
+  gap: var(--ly-space-2);
 }
 .ly-progress__label {
   display: flex;
@@ -60,7 +61,7 @@
   font-weight: 600;
 }
 .ly-progress__track {
-  height: 8px;
+  height: 6px;
   background: var(--ly-fill);
   border-radius: 4px;
   overflow: hidden;

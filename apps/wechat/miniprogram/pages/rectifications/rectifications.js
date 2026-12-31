@@ -8,17 +8,19 @@ const { timeText } = require('../../lib/site-photos')
 function noticeRow(item) {
   const { id, title, value, tone } = noticeCell(item)
   const source = item.source || item
-  const fields = []
-  if (item.contractor) fields.push({ label: '责任单位', value: item.contractor })
-  else if (source.recipient) fields.push({ label: '发文对象', value: source.recipient })
-  else if (item.assignedBy) fields.push({ label: '下发人', value: item.assignedBy })
-
+  const party = item.contractor || source.recipient || item.assignedBy || ''
+  const partyLabel = item.contractor ? '责任单位' : source.recipient ? '发文对象' : '下发人'
+  const fields = party ? [{ label: partyLabel, value: party }] : []
+  let schedule = ''
   if (item.assignedAt) {
-    fields.push({ label: '整改期限', value: timeText(item.dueAt).slice(0, 10), overdue: item.overdue })
+    const due = timeText(item.dueAt).slice(0, 10)
+    schedule = '截止 ' + due
+    fields.push({ label: '整改期限', value: due, overdue: item.overdue })
   } else if (source.processingTime) {
+    schedule = '处理 ' + source.processingTime
     fields.push({ label: '处理时间', value: source.processingTime })
   }
-  return { id, title, overdue: !!item.overdue, status: value, tone: tone || 'amber', fields }
+  return { id, title, overdue: !!item.overdue, status: value, tone: tone || 'amber', party, schedule, fields }
 }
 
 Page({

@@ -1,57 +1,20 @@
-.site-cover {
-  opacity: 0.14;
-}
-.ly-seg .ly-count-badge {
-  min-width: 16px;
-  padding: 0 var(--ly-space-1);
-  border-radius: var(--ly-radius-pill);
-  background: rgba(var(--ly-ink-rgb), 0.07);
-  color: var(--ly-ink-2);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 15px;
-  text-align: center;
-}
-.approval-card {
-  background-color: var(--ly-surface);
-}
-.approval-card.pressed {
-  background: var(--ly-fill);
-}
-.ly-heading {
-  align-items: flex-start;
-  gap: 6px;
-  padding: 0;
-  font-size: 16px;
-}
-.approval-title,
-.ly-kv > text:last-child {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  text-wrap: pretty;
-  overflow: hidden;
-  min-width: 0;
-}
-.approval-status {
-  flex: none;
-  font-size: 15px;
-}
-.ly-chev {
-  margin-top: 7px;
-}
-.ly-kv {
-  padding: 0;
-  margin-top: var(--ly-space-2);
-  gap: var(--ly-space-3);
-  font-size: 14px;
-  line-height: 20px;
-}
-.ly-kv + .ly-kv {
-  margin-top: var(--ly-space-1);
-  border: 0;
-}
+@import "../../ui/work-item.wxss";
 
+.field-card + .list-section { border-top: 1px solid var(--ly-sep); }
+.field-card .field-title { flex: none; max-width: 70%; }
+.field-card .field-title:only-child { max-width: 100%; }
+.list-author, .field-card .list-status { margin-left: auto; text-align: right; }
+.approval-summary {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--ly-space-3);
+  margin-top: 6px;
+  color: var(--ly-ink-2);
+  font-size: 14px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+.approval-summary text:nth-child(n+3) { display: block; width: 100%; }
 .batch-toggle {
   margin-left: auto;
 }
@@ -62,8 +25,8 @@
   border-radius: 50%;
   border: 1px solid var(--ly-ink-4);
 }
-.approval-card.chosen {
-  box-shadow: inset 0 0 0 1.5px var(--ly-blue-action);
+.field-card.chosen {
+  background: var(--ly-blue-soft);
 }
 .chosen .batch-mark {
   border-color: var(--ly-blue-action);
@@ -79,16 +42,12 @@
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
 }
-.batch-summary {
-  margin-top: var(--ly-space-1);
-  overflow-wrap: anywhere;
-}
 .batch-foot {
   flex-direction: column;
   align-items: stretch;
-  background: var(--ly-surface);
-  box-shadow: 0 -1px var(--ly-sep);
+  gap: var(--ly-space-2);
 }
+.batch-foot .field-heading { margin: 0; }
 .batch-foot .ly-btn {
   flex: 1;
   min-width: 0;

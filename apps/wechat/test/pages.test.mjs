@@ -495,7 +495,7 @@ describe('微信现场工作区', () => {
     const template = readFileSync(path.join(root, 'pages/index/index.wxml'), 'utf8');
     expect(template).not.toMatch(/切换项目|data-mode="projects"/);
     expect(template).not.toMatch(/{{\s*project\s*}}/);
-    expect(template).toContain('data-page="calendar" bindtap="go">记录日历 〉</view>');
+    expect(template).toContain('data-page="calendar" bindtap="go">记录日历<view class="ly-chev"/></view>');
     expect(template).toContain('wx:if="{{total !== null}}" class="field-meta">共 {{total}} 份</text>');
   });
 
@@ -589,6 +589,113 @@ describe('微信现场工作区', () => {
     await old;
     expect(user.data.mine).toBeNull();
     expect(user.data.pending).toBeNull();
+  });
+
+  it.each([true, false])('首页单独展示现场操作，保留今日填报入口，能填报=%s', async allowed => {
+    const { page, state, load, wx } = mini();
+    const records = { date: '2026-01-30', today: 2 };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ ...homeData, records });
+    if (allowed) state.access.permissions.push('project.record.create', 'project.event.view');
+    wx.navigateTo = vi.fn();
+    const home = page('dashboard');
+    home.refreshWeather = vi.fn();
+    try {
+      await home.onShow();
+      expect(home.data.canCreate).toBe(allowed);
+      expect(home.data.shortcuts.map(item => item.page)).toEqual(
+        allowed ? ['calendar', 'records', 'rectifications'] : ['calendar', 'records']);
+      expect(home.data.tasks).toEqual([]);
+      home.go(event({ page: 'groups' }));
+      home.go(event({ page: 'photo' }));
+      home.go(event({ page: 'records', view: 'reported' }));
+      expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual([
+        ...(allowed ? ['/pages/groups/groups', '/pages/photo/photo?entry=record'] : []),
+        '/pages/records/records?view=reported&day=2026-01-30',
+      ]);
+      if (allowed) expect(state.date).toBe('2026-01-30');
+      const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+      const actions = template.match(/<view wx:if="{{canCreate}}" class="site-actions">([\s\S]*?)<\/view>/);
+      expect(actions).not.toBeNull();
+      expect(actions[1].match(/data-page="[^"]+"/g)).toEqual(['data-page="groups"', 'data-page="photo"']);
+    } finally {
+      home.onHide();
+    }
+  });
+
+  it('首页待办优先，展开后可分别进入项目草稿和对应整改阶段', async () => {
+    const { page, state, load, wx } = mini();
+    state.access.permissions.push('project.record.create', 'project.record.update_own', 'project.approval.view',
+      'project.approval.decide', 'project.event.view', 'project.event.manage');
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({
+      ...homeData, summary: { events: { review: 2, dispatch: 4 } },
+    });
+    load('lib/records').overview = vi.fn(async ({ view }) => ({ total: view === 'mineDraft' ? 3 : 1 }));
+    load('lib/approvals').approvalOverview = vi.fn(async () => ({ pending: 6 }));
+    wx.navigateTo = vi.fn();
+    const home = page('dashboard');
+    home.refreshWeather = vi.fn();
+    try {
+      await home.onShow();
+      expect(home.data.tasks.map(item => [item.label, item.n])).toEqual([
+        ['退回修改', 1], ['待我审批', 6], ['复查整改', 2], ['待下发', 4], ['项目草稿', 3],
+      ]);
+      home.toggleTasks();
+      expect(home.data.expanded).toBe(true);
+      for (const i of [2, 3, 4]) home.go(event(home.data.tasks[i]));
+      expect(wx.navigateTo.mock.calls.map(([req]) => req.url)).toEqual([
+        '/pages/rectifications/rectifications?stage=review',
+        '/pages/rectifications/rectifications?stage=dispatch',
+        '/pages/records/records?view=mineDraft',
+      ]);
+      home.toggleTasks();
+      expect(home.data.expanded).toBe(false);
+      home.setData({ motion: true });
+      home.changeSlide({ detail: { source: 'touch', current: 1 } });
+      expect([home.data.held, home.data.slide]).toEqual([true, 1]);
+      home.toggleMotion();
+      expect(home.data.held).toBe(false);
+      const template = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+      expect(template).toMatch(/wx:if="{{tasks.length}}"[\s\S]*我的待办[\s\S]*expanded \|\| index < 4[\s\S]*class="site-actions"/);
+    } finally {
+      home.onHide();
+    }
+  });
+
+  it('最近填报只展示类型、状态和简短摘要，保留封面、详情及完整列表的填报信息', async () => {
+    const { page, load, wx } = mini();
+    const records = { date: '2026-01-05', recentFrom: '2025-12-07', reported: 2 };
+    const row = {
+      id: 'test-photo', groupCode: 'inspection', subType: 'quality', status: 'approved', coverId: 'test-cover',
+      summary: '测试-楼梯｜模板安装｜检查拼缝', createdByName: '测试-甲', recordDate: records.date, createdAt: time,
+    };
+    load('lib/project-home').loadProjectHome = vi.fn().mockResolvedValue({ ...homeData, records });
+    load('lib/records').overview = vi.fn().mockResolvedValue({
+      items: [row, { ...row, id: 'test-empty', summary: '', status: 'submitted' }],
+    });
+    wx.navigateTo = vi.fn();
+    const home = page('dashboard');
+    try {
+      await home.onShow();
+      expect(home.data.recent.map(item => [item.title, item.value, item.subtitle, item.meta])).toEqual([
+        ['质量巡视', '已通过', '测试-楼梯 · 模板安装', ''], ['质量巡视', '待审批', '', ''],
+      ]);
+      expect(home.data.recent[0].coverId).toBe('test-cover');
+      expect(home.data.recent.map(item => item.statusText)).toEqual(['已生效', '待审批']);
+      expect(home.data.recent.map(item => item.brief)).toEqual(['测试-楼梯', '']);
+      const dashboard = readFileSync(path.join(root, 'pages/dashboard/dashboard.wxml'), 'utf8');
+      expect(dashboard).toContain('is="fieldCards" data="{{rows:recent,theme,compact:true}}"');
+      const cards = readFileSync(path.join(root, 'ui/base.wxml'), 'utf8').split('<template name="fieldCards">')[1].split('</template>')[0];
+      expect(cards).toContain('<record-cover wx:if="{{item.coverId}}"');
+      expect(cards).not.toContain('<image');
+      expect(cards.match(/\{\{item\.meta\}\}/g)).toEqual(['{{item.meta}}']);
+      expect(cards).toContain('{{compact ? item.brief : item.subtitle}}');
+      expect(cards).toContain('aria-label="{{item.title}} {{item.subtitle}} {{item.statusText}} {{item.meta}}');
+      home.openCell(event({ id: row.id }));
+      expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/record/record?id=test-photo');
+      expect(load('pages/records/list').listCell(row).meta).toBe('测试-甲 · 2026-01-05 · 07:00');
+    } finally {
+      home.onHide();
+    }
   });
 
   it('首页最近填报空提示独立居中，近 30 天入口、记录和失败提示保留各自状态', async () => {
@@ -851,6 +958,99 @@ describe('微信现场工作区', () => {
     return { ...env, approval, confirm, notify, overview, pendingRecords };
   }
 
+  it('待审批记录使用记录日期和填报人，摘要不重复标题，仍可按分组查询并打开原记录', async () => {
+    const { page, state, session, wx } = mini();
+    state.access.permissions.push('project.approval.view');
+    const item = { id: 'test-one', typeLabel: '巡视检查 / 安全巡视', createdByName: '测试-安全员',
+      recordDate: '2026-01-03', submittedAt: time, summary: '安全巡视｜测试-东区｜临时用电｜检查配电箱' };
+    session.projectRequest = vi.fn(async route => {
+      if (route === '/approvals/instant') return { items: [] };
+      if (route === '/approvals/pending') return { total: 1, items: [item] };
+      throw new Error('未预期的查询 ' + route);
+    });
+    wx.navigateTo = vi.fn();
+    const approval = page('approval');
+    await approval.onShow();
+    expect(approval.data.rows[0]).toMatchObject({
+      title: '安全巡视', author: '测试-安全员', recordDate: '2026-01-03', preview: '测试-东区 · 临时用电',
+      summary: item.summary,
+    });
+    expect(approval.data.multipleQueues).toBe(false);
+    approval.setData({ query: '巡视检查' });
+    await approval.applyFilter();
+    expect(approval.data.rows.map(row => row.recordId)).toEqual(['test-one']);
+    approval.openCell(event({ id: 'records-test-one' }));
+    expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/record/record?id=test-one');
+  });
+
+  it.each([true, false])('按日期和事项分段，单据可查原单，作废信息只给总监，审批权限=%s', async canDecide => {
+    const { page, state, session, wx } = mini();
+    state.access.permissions.push('project.approval.view');
+    if (canDecide) state.access.permissions.push('project.approval.decide');
+    const items = ['2026-01-05', '2026-01-05', '2026-01-04'].map((recordDate, i) => ({
+      id: 'test-r' + i, typeLabel: '巡视检查 / 安全巡视', recordDate, createdByName: '测试-甲', summary: '测试-部位' + i,
+    }));
+    session.projectRequest = vi.fn(async route => {
+      if (route === '/approvals/pending') return { total: 3, items };
+      if (route === '/approvals/instant') return {
+        items: [{ recordId: 'test-r1', id: 'test-note', kind: 'notice', reason: '测试-需复核',
+          recipient: '测试-单位', createdByName: '测试-乙', createdAt: time }],
+        voids: [{ recordId: 'test-r2', id: 'test-void', title: '测试-作废项', applicant: '测试-丙',
+          reason: '测试-重复录入', recordDate: '2026-01-04' }],
+      };
+      if (route === '/approvals/logs') return { total: 1, items: [{ id: 'test-history', targetType: 'daily_record',
+        typeLabel: '测试-原单', targetSummary: '测试-东区｜测试-安全', decision: 'returned',
+        reason: '测试-补充照片', decidedAt: time, targetDeleted: true, sourceRecordId: null }] };
+      throw new Error('未预期的查询 ' + route);
+    });
+    wx.navigateTo = vi.fn();
+    const approval = page('approval');
+    await approval.onShow();
+    const { rows } = approval.data;
+    expect(approval.data.multipleQueues).toBe(true);
+    expect(approval.data.pendingTotal).toBe(canDecide ? 5 : 4);
+    expect(rows.slice(0, 3).map(row => row.section)).toEqual(['2026-01-05', '2026-01-05', '2026-01-04']);
+    expect(rows[3]).toMatchObject({ section: '关联单据', title: '测试-需复核', author: '测试-乙', preview: '监理通知单 · 测试-单位' });
+    expect(rows.length).toBe(canDecide ? 5 : 4);
+    if (canDecide) expect(rows[4]).toMatchObject({ section: '作废申请', title: '测试-作废项', author: '测试-丙', preview: '测试-重复录入' });
+    approval.setData({ query: '测试-单位' });
+    await approval.applyFilter();
+    expect(approval.data.rows.map(row => row.id)).toEqual(['forms-test-note']);
+    approval.openCell(event({ id: 'forms-test-note' }));
+    expect(wx.navigateTo.mock.calls[0][0].url).toBe('/pages/record/record?id=test-r1&notice=test-note');
+    await approval.switchTab(event({ mode: 'handled' }));
+    expect(approval.data.rows[0]).toMatchObject({ section: '2026-01-05', status: '已退回', type: '原单已删除',
+      archivedSummary: '测试-东区\n测试-安全', preview: '测试-东区 · 测试-安全', reason: '测试-补充照片' });
+    approval.openCell(event({ id: 'test-history' }));
+    expect(wx.navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('审批摘要按段展示，保留原文和只读边界，审批权限=%s', async canDecide => {
+    const { approval, overview } = await batchPage(canDecide);
+    const summaries = ['测试-东区｜ 钢筋绑扎 ｜ 测试-核查保护层｜测试-复核', '测试-单句 | 手填', '', undefined];
+    const items = summaries.map((summary, i) => ({
+      id: 'test-' + i, key: 'test-' + i, title: '测试-巡视', summary,
+      fields: [{ label: '填报人', value: '测试-填报人' }],
+    }));
+    overview.mockResolvedValue({ total: items.length, items, pageSize: 20, forms: [], voids: [] });
+    await approval.retry();
+    expect(approval.data.rows.map(row => row.summaryParts.map(part => part.text))).toEqual([
+      ['测试-东区', '钢筋绑扎', '测试-核查保护层', '测试-复核'], ['测试-单句 | 手填'], [], [],
+    ]);
+    expect(approval.data.rows.map(row => row.summary)).toEqual(summaries);
+    expect(approval.data.rows.map(row => row.preview)).toEqual(['测试-东区 · 钢筋绑扎', '测试-单句 | 手填', '', '']);
+    expect(approval.data.rows[0].fields).toEqual([{ label: '填报人', value: '测试-填报人' }]);
+    approval.toggleBatch();
+    expect(approval.data.batch).toBe(canDecide);
+    if (canDecide) {
+      approval.openCell(event({ id: 'records-test-0' }));
+      expect(approval.data.selected).toEqual({ 'records-test-0': true });
+      approval.toggleBatch();
+      expect(approval.data.selectedCount).toBe(0);
+    }
+    expect(approval.data.rows[0].summaryParts[2]).toEqual({ index: 2, text: '测试-核查保护层' });
+  });
+
   it('总监全选仅通过已加载的每日记录，核对数量、阻止重复提交并刷新缓存', async () => {
     const { approval, wx, state, confirm, notify, overview } = await batchPage();
     const dock = { setData: vi.fn() };
@@ -924,6 +1124,8 @@ describe('微信现场工作区', () => {
     expect(approval.data.canDecide).toBe(false);
     const template = readFileSync(path.join(root, 'pages/approval/approval.wxml'), 'utf8');
     expect(template).toContain('wx:if="{{canDecide && !handled && hasBatchRows}}"');
+    expect(template).toContain('aria-checked="{{batch ? !!selected[entry.id] : undefined}}"');
+    expect(template).toContain('role="heading" aria-level="2">{{entry.section}}</view>');
     state.access.permissions.push('project.approval.decide');
     await approval.onShow();
     approval.toggleBatch();
@@ -1011,15 +1213,73 @@ describe('微信现场工作区', () => {
     expect(approval.data.rows.map(item => item.recordId)).toEqual(['test-b']);
     wx.request.mockImplementationOnce(req => req.success({ statusCode: 200, data: {
       items: [{ id: 'test-log', targetType: 'daily_record', decision: 'approved', sourceRecordId: 'test-a',
-        decidedAt: time, typeLabel: '测试-巡视' }], total: 1,
+        decidedAt: time, typeLabel: '测试-巡视', targetSummary: '测试-东区｜测试-巡查' }], total: 1,
     } }));
     await approval.switchTab(event({ mode: 'handled' }));
     expect(wx.request.mock.calls[0][0].data).toEqual({ view: 'myField', page: 1, pageSize: 20 });
     expect(approval.data.rows[0].status).toBe('已通过');
+    expect(approval.data.rows[0].fields[0]).toEqual({
+      label: '摘要', value: '测试-东区｜测试-巡查', display: '测试-东区\n测试-巡查',
+    });
     state.access.permissions = ['project.record.view'];
     expect(approval.canLoad()).toBe(false);
     await approval.retry();
     expect(wx.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('单条审批记录保留审批人、时间与完整退回原因，撤权后停止读取', async () => {
+    const { page, state, session } = mini();
+    state.access.permissions.push('project.approval.view');
+    const id = '00000000-0000-4000-8000-000000000001';
+    const reason = '测试-核对钢筋间距\n测试-补充现场照片';
+    session.projectRequest = vi.fn().mockResolvedValue({ total: 1, items: [{
+      id: 'test-log', typeLabel: '巡视检查 / 质量巡视', decision: 'returned', decidedByName: '测试-甲', decidedAt: time, reason,
+    }] });
+    const log = page('log');
+    log.onLoad({ id });
+    await log.onShow();
+    expect(session.projectRequest).toHaveBeenCalledWith('/approvals/logs', 'GET', { recordId: id, page: 1, pageSize: 20 });
+    expect(log.data.rows[0]).toMatchObject({ title: '质量巡视', group: '巡视检查', result: '已退回', tone: 'red',
+      reviewer: '测试-甲', time: '2026-01-05 07:00', reason });
+    const template = readFileSync(path.join(root, 'pages/log/log.wxml'), 'utf8');
+    expect(template).not.toContain('ly-kv');
+    expect(template).toContain('user-select="{{true}}">{{item.reason}}</text>');
+    state.access.permissions = ['project.record.view'];
+    expect(log.canLoad()).toBe(false);
+    await log.retry();
+    expect(session.projectRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('本机暂存和日历共用草稿行，继续编辑和删除照片批次互不干扰', async () => {
+    const { page, state, load, wx } = mini();
+    state.access.permissions.push('project.record.create');
+    wx.navigateTo = vi.fn();
+    const camera = load('lib/camera-drafts');
+    const photos = [{ id: 'test-set', scene: { category: 'photo' }, photos: [{ capturedAt: time }], savedAt: Date.parse(time) }];
+    camera.batches = vi.fn(() => photos);
+    camera.discardBatch = vi.fn(id => photos.splice(photos.findIndex(row => row.id === id), 1));
+    load('lib/record-editor').localCopies = vi.fn(() => [{
+      key: 'test-local', groupCode: 'inspection', typeCode: 'quality', date: '2026-01-05', savedAt: Date.parse(time) - 1000,
+    }]);
+    const drafts = page('records');
+    drafts.onLoad({ view: 'local' });
+    await drafts.onShow();
+    expect(drafts.data.drafts.map(row => row.key)).toEqual(['batch-test-set', 'test-local']);
+    drafts.continueLocal(event({ key: 'test-local' }));
+    drafts.continueLocal(event({ key: 'batch-test-set' }));
+    expect(wx.navigateTo.mock.calls.map(([arg]) => arg.url)).toEqual(['/pages/edit/edit?local=test-local', '/pages/photo/photo?batch=test-set']);
+    let confirm = false;
+    drafts.selectComponent = () => ({ confirm: ({ success }) => success({ confirm }) });
+    drafts.removeBatch(event({ batch: 'test-set' }));
+    expect(camera.discardBatch).not.toHaveBeenCalled();
+    confirm = true;
+    drafts.removeBatch(event({ batch: 'test-set' }));
+    expect(camera.discardBatch).toHaveBeenCalledWith('test-set');
+    expect(drafts.data.drafts.map(row => row.key)).toEqual(['test-local']);
+    const list = readFileSync(path.join(root, 'pages/records/records.wxml'), 'utf8');
+    const calendar = readFileSync(path.join(root, 'pages/calendar/calendar.wxml'), 'utf8');
+    expect(list).toContain('is="draftRows" data="{{rows:drafts,canRemove:true}}"');
+    expect(calendar).toContain('is="draftRows" data="{{rows:localRows}}"');
   });
 
   it('整改支持逾期和单位组合筛选，施工单位没有下发入口，只查本单位收件', async () => {
@@ -1037,6 +1297,9 @@ describe('微信现场工作区', () => {
     list.setData({ query: '测试-单位' });
     await list.toggleLate();
     expect(list.data.rows.map(row => row.id)).toEqual(['test-1']);
+    expect(list.data.rows[0]).toMatchObject({
+      title: '测试-整改', status: '逾期 · 待回复', tone: 'red', party: '测试-单位', schedule: '截止 2026-01-05',
+    });
     expect(wx.request.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/projects/test-a/home', '/projects/test-a/home']);
     state.access.permissions = [];
     expect(list.canLoad()).toBe(false);
@@ -1107,6 +1370,7 @@ describe('微信现场工作区', () => {
     await list.onShow();
     expect(list.listParams()).toEqual({ view: 'acceptance', from: records.recentFrom, to: records.date, pageSize: 20 });
     expect(list.data.sections[0].rows[0].subtitle).toBe('验收不通过 · 测试-部位');
+    expect(list.data.sections[0].rows[0].brief).toBe('验收不通过');
     state.access.permissions = ['project.record.view'];
     overview.go(event({ page: 'acceptance' }));
     expect(wx.navigateTo).toHaveBeenCalledTimes(1);
@@ -1148,6 +1412,13 @@ describe('微信现场工作区', () => {
     expect(download).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['index', 'approval'])('%s 列表仅在手机底部导航出现时遮住下方滚动的文字', name => {
+    const view = readFileSync(path.join(root, 'pages', name, name + '.wxml'), 'utf8');
+    const style = readFileSync(path.join(root, 'ui/field.wxss'), 'utf8');
+    expect(view).toContain("field-page list-page {{dockVisible ? 'has-dock' : ''}}");
+    expect(style).toMatch(/@media \(max-width: 599px\)\s*\{\s*\.list-page\.has-dock::after\s*\{[^}]*position: fixed;[^}]*height: calc\(var\(--actions-bottom\) \+ var\(--ly-space-3\)\);/);
+  });
+
   it('每日记录默认优先显示本人待完善，切换全部后按日分组，保留本机修改提示', async () => {
     const { page, state, session, wx } = mini();
     session.bootstrap = vi.fn().mockResolvedValue(true);
@@ -1167,6 +1438,7 @@ describe('微信现场工作区', () => {
     await list.switchRange(event({ range: 'all' }));
     expect(list.data.sections[0].title).toBe('2026-01-05');
     expect(list.data.sections[0].rows.map(row => row.modified)).toEqual([false, true]);
+    expect(list.data.sections[0].rows.map(row => row.statusText)).toEqual(['已生效', '已退回']);
     expect(list.data.allCount).toBe(2);
   });
 });
